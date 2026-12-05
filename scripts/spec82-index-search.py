@@ -61,14 +61,22 @@ def recall(index, args, queries, now):
     return [], "empty"
 
 
+def dominant_field_match(rows):
+    # FTS5 scores are negative, with lower values indicating better matches.
+    return len(rows) >= 2 and rows[0]["raw_score"] < 2 * rows[1]["raw_score"]
+
+
 def refine_field_recall(index, args, queries, candidates, mode, now):
     if not args.field_fallback or mode == "phrase" or mode.startswith("github_release") or (args.strict and candidates):
         return candidates, mode, None
     fields = index.field_fallback(args.query, now, args.source, variants=queries[1:])
     if not fields:
         return candidates, mode, None
-    # FTS5 scores are negative, with lower values indicating better matches.
-    dominant = len(fields) >= 2 and fields[0]["raw_score"] < 2 * fields[1]["raw_score"]
+    dominant = dominant_field_match(fields)
+    if not dominant and len(queries) > 1 and not args.strict:
+        original = index.field_fallback(args.query, now, args.source)
+        # Keep a clear original lead when the variants agree on its winner.
+        dominant = dominant_field_match(original) and original[0]["document_id"] == fields[0]["document_id"]
     preferred = fields[0]["canonical_url"] if dominant and not args.strict else None
     if not candidates:
         return fields, "field_fallback", preferred

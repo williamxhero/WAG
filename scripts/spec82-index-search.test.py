@@ -432,6 +432,21 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(index.field_fallback(original, NOW), [])
             self.assertEqual([x["document_id"] for x in index.field_fallback(original, NOW, variants=forms[1:])], ["full"])
 
+    def test_a_shared_field_winner_keeps_its_clear_original_lead(self):
+        refine = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["refine_field_recall"]
+        args = SimpleNamespace(field_fallback=True, strict=False, query="original", source=None)
+        winner = {"document_id": "a", "canonical_url": "https://a.example/", "raw_score": -9}
+        competitor = {"document_id": "b", "canonical_url": "https://b.example/", "raw_score": -3}
+        expanded_competitor = {**competitor, "raw_score": -6}
+
+        def field_fallback(query, now, source, variants=()):
+            return [winner, expanded_competitor] if variants else [winner, competitor]
+
+        index = SimpleNamespace(field_fallback=field_fallback)
+        _, mode, preferred = refine(
+            index, args, ["original", "variant"], [competitor], "han_fallback", NOW)
+        self.assertEqual((mode, preferred), ("field_fallback", winner["canonical_url"]))
+
 
     def test_acceptance_keeps_real_ranks_and_counts_labelled_reprints_as_one_source(self):
         scorer = runpy.run_path(str(SCRIPTS / "spec82-index-acceptance.py"))

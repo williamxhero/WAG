@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from spec82_query_expansion import query_variants
+
 
 SCRIPTS = Path(__file__).resolve().parent
 NOW = "2026-10-13T04:00:00Z"
@@ -37,7 +39,7 @@ class LocalSearchTests(unittest.TestCase):
             snapshot("old", name, CIRCULATED, '<meta name="pubdate" content="2026-10-10T04:00Z">')
             snapshot("copy", name, CIRCULATED + "快讯", '<meta name="pubdate" content="2026-10-13T03:00Z">')
             fresh_body = "市区公园公布美术展览计划。展览包括雕塑、绘画和建筑模型，共四个展厅，活动期间面向公众开放，并安排定时导览。"
-            snapshot("fresh", "城市展览计划", fresh_body + "快讯",
+            snapshot("fresh", "城市展览计划", fresh_body + "快讯 art exhibition",
                      '<script type="application/ld+json">{"@type":"NewsArticle",'
                      '"mainEntityOfPage":"https://fresh.example/article","datePublished":"2026-10-13T03:00Z"}</script>')
             snapshot("foreign", "城市健康服务升级", "医疗机构公开义诊预约细则。",
@@ -69,8 +71,42 @@ class LocalSearchTests(unittest.TestCase):
             self.assertNotIn("https://old.example/article", [row["url"] for row in matching_only])
             strict_synonym = json.loads(subprocess.check_output(synonym_query + ["--strict"], timeout=30))["results"]
             self.assertEqual([row["url"] for row in strict_synonym], ["https://fresh.example/article"])
+
+            expansion = root / "expansion.json"
+            expansion.write_text(json.dumps({
+                "aliases": [["城市简报", "快讯"], ["城展", "城市展览"]],
+                "technology": {"科技展讯": "art exhibition"},
+            }), encoding="utf-8")
+            for expression in ("城市简报", "城展计划", "科技展讯"):
+                with self.subTest(query=expression):
+                    expanded_query = [*query]
+                    expanded_query[expanded_query.index("--query") + 1] = expression
+                    original_only = json.loads(subprocess.check_output(expanded_query, timeout=30))["results"]
+                    self.assertEqual(original_only, [])
+                    expanded = json.loads(subprocess.check_output(expanded_query + [
+                        "--expansion-config", str(expansion), "--strict",
+                    ], timeout=30))["results"]
+                    self.assertEqual([(row["url"], row["status"]) for row in expanded],
+                                     [("https://fresh.example/article", "verified")])
             self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
             self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
+
+    def test_expansion_deduplicates_bounds_and_matches_complete_ascii_tokens(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "expansion.json"
+            path.write_text(json.dumps({
+                "aliases": [["CAT", "Cat Ltd", "CAT-A", "CAT-B", "CAT-C", "CAT-D", "CAT-E"]],
+                "technology": {"电池 CAT": "battery guide"},
+            }), encoding="utf-8")
+            self.assertEqual(query_variants("CATL", path), ["CATL"])
+            variants = query_variants("电池 CAT", path)
+            self.assertEqual(variants[:3], ["电池 CAT", "battery guide", "电 池 cat ltd"])
+            self.assertEqual(len(variants), 7)
+            with self.assertRaises(ValueError):
+                query_variants("x" * 257, path)
+            path.write_text('{"aliases":[["CAT", "猫"], ["cat", "狗"]]}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                query_variants("CAT", path)
 
 
 if __name__ == "__main__":

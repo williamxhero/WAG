@@ -78,6 +78,49 @@ class IndexIngestTests(unittest.TestCase):
             self.assertIsNotNone(index.get("saved"))
             self.assertIsNone(index.get("new"))
 
+    @unittest.skipUnless(sys.platform == "linux", "managed inbox uses POSIX spool locking")
+    def test_managed_inbox_publishes_only_after_ack_and_preserves_expiry(self):
+        def batch(name, documents):
+            file = self.directory / f"{name}.batch.json"
+            file.write_text(json.dumps({"version": 1, "documents": documents}), encoding="utf-8")
+            file.chmod(0o600)
+            return file
+
+        def run(*flags, now=OBSERVED, database=None, check=True):
+            output = subprocess.run([sys.executable, str(SCRIPT), "--inbox", str(self.directory),
+                                     "--database", str(database or self.database), "--now", now, *flags],
+                                    capture_output=True, check=check, timeout=30)
+            return json.loads(output.stdout) if check else output
+
+        html = f'<meta name="pubdate" content="{OBSERVED}">'
+        document = self.document("old", html)
+        first, second = batch("first", [document]), batch("next", [])
+        old_snapshot = self.directory / document["snapshot"]
+        current = self.directory / "current.json"
+        digest = hashlib.sha256(first.read_bytes()).hexdigest()
+        self.assertEqual(run("--publish-batch", str(first)), {"publication": "published", "manifest_sha256": digest})
+        self.assertFalse(self.database.exists())
+        self.assertEqual(run("--publish-batch", str(first))["publication"], "already_current")
+        self.assertEqual(run("--publish-batch", str(second), check=False).returncode, 1)
+        self.assertEqual(current.read_bytes(), first.read_bytes())
+
+        old_snapshot.write_text("tampered", encoding="utf-8")
+        self.assertEqual(run(check=False).returncode, 1)
+        self.assertFalse(self.database.exists())
+        self.assertEqual(run("--publish-batch", str(second), check=False).returncode, 1)
+        old_snapshot.write_text(html, encoding="utf-8")
+        self.assertEqual(run()["processed"], 1)
+        self.assertEqual(run("--publish-batch", str(second), database=self.directory / "wrong.sqlite",
+                             check=False).returncode, 1)
+
+        old_snapshot.unlink()
+        self.assertEqual(run(now=EXPIRES)["removed"], [])
+        expired = run(now=AFTER_EXPIRY)
+        self.assertEqual((expired["processed"], expired["removed"]), (0, ["old"]))
+        self.assertEqual(run("--publish-batch", str(second), now=AFTER_EXPIRY)["publication"], "published")
+        self.assertEqual(run("--publish-batch", str(first), now=AFTER_EXPIRY)["publication"], "already_acknowledged")
+        self.assertEqual(current.read_bytes(), second.read_bytes())
+
     def test_cluster_title_is_private_to_matching_and_can_be_removed_on_replay(self):
         saved = self.document("saved", "<article>已有内容</article>")
         self.run_batch([{**saved, "cluster_title": "转载专用引题"}], OBSERVED)
@@ -113,7 +156,7 @@ class IndexIngestTests(unittest.TestCase):
         release = self.directory / "release"
         scripts = release / "scripts"
         scripts.mkdir(parents=True)
-        for name in ("spec82-index-maintenance.sh", "spec82-index-ingest.py", "spec82_index.py"):
+        for name in ("spec82-index-maintenance.sh", "spec82-index-ingest.py", "spec82_index.py", "spec82_snapshot_batch.py"):
             shutil.copyfile(SCRIPT.with_name(name), scripts / name)
         runtime = release / "runtime"
         node_bin = runtime / "node/bin"
@@ -144,6 +187,12 @@ class IndexIngestTests(unittest.TestCase):
             self.assertIn(b"already running", blocked.stderr)
             self.assertEqual(self.database.read_bytes(), before)
         self.assertEqual(json.loads(subprocess.check_output(command, cwd=self.directory, timeout=30))["processed"], 2)
+        manifest.chmod(0o600)
+        managed = [*command[:-2], "--inbox", str(self.directory), str(self.database)]
+        publish_command = [*command[:-2], "--publish-batch", str(manifest), str(self.directory), str(self.database)]
+        self.assertEqual(json.loads(subprocess.check_output(publish_command, timeout=30))["publication"], "published")
+        self.assertEqual(json.loads(subprocess.check_output(managed, timeout=30))["processed"], 2)
+        self.assertEqual(json.loads(subprocess.check_output(managed, timeout=30))["processed"], 0)
         with closing(OfflineIndex(self.database, "pretokenized")) as index:
             self.assertIsNotNone(index.get("fresh"))
             self.assertIsNone(index.get("old"))

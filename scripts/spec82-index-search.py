@@ -11,20 +11,22 @@ import subprocess
 from spec82_index import OfflineIndex, SOURCE, clock, timestamp
 
 
+def source_article(row, registry):
+    source = row["source_id"]
+    publisher = registry[source]
+    if publisher["tier"] != row["source_tier"]:
+        raise ValueError("index row disagrees with registered source tier")
+    return {"source": source, "publisher": publisher["publisher"], "tier": publisher["tier"]}, {
+        "document_id": row["document_id"], "url": row["canonical_url"],
+        "title": row["title"], "body": row["body"], "pageEvidence": row["page"],
+    }
+
+
 def ranked_sources(candidates, registry):
     groups = {}
     for row in candidates:
-        source = row["source_id"]
-        publisher = registry[source]
-        if publisher["tier"] != row["source_tier"]:
-            raise ValueError("index row disagrees with registered source tier")
-        if source not in groups:
-            groups[source] = {"source": source, "publisher": publisher["publisher"],
-                              "tier": publisher["tier"], "results": []}
-        groups[source]["results"].append({
-            "document_id": row["document_id"], "url": row["canonical_url"],
-            "title": row["title"], "body": row["body"], "pageEvidence": row["page"],
-        })
+        metadata, article = source_article(row, registry)
+        groups.setdefault(metadata["source"], {**metadata, "results": []})["results"].append(article)
     return list(groups.values())
 
 
@@ -43,11 +45,18 @@ def main():
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
         registry = json.loads(args.publishers.read_text(encoding="utf-8"))
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
-            # Cluster before strict filtering or limiting. An old article matching
-            # the query remains date evidence for any newer copies.
+            # Query ranks and publication witnesses must use the same DB snapshot.
+            index.db.execute("BEGIN")
             candidates = index.candidates(args.query, timestamp(now))
+            witnesses = []
+            if args.strict and candidates:
+                matched = {row["document_id"] for row in candidates}
+                for row in index.retained_documents(timestamp(now)):
+                    if row["document_id"] not in matched:
+                        metadata, article = source_article(row, registry)
+                        witnesses.append({**metadata, "result": article})
         request = {"sources": ranked_sources(candidates, registry), "now": timestamp(now),
-                   "window": args.window, "strict": args.strict, "limit": args.limit}
+                   "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
         result = subprocess.run(
             ["node", str(SOURCE / "gateway/spec82-index-search.mjs")],
             input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True,

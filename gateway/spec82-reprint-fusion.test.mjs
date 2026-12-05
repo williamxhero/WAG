@@ -86,3 +86,19 @@ test('source tier changes ranking credit while leaving a lower tier eligible', (
   assert.throws(() => reprintRankFusion([sources[0], source('duplicate', 'one', 'T1', official)], window),
     /multiple tiers/);
 });
+
+test('a matching witness can identify the original without adding rank credit or independent results', () => {
+  const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z');
+  const original = article('https://official.test/original', '2026-10-13T01:00:00Z');
+  const unrelated = article('https://official.test/unrelated', '2026-10-13T01:00:00Z', { body: '' });
+  const ranked = [source('news', 'news-publisher', 'T3', copy)];
+  const witnesses = [
+    { source: 'official', publisher: 'official-publisher', tier: 'T1', result: original },
+    { source: 'official', publisher: 'official-publisher', tier: 'T1', result: unrelated },
+  ];
+  const results = reprintRankFusion(ranked, window, { strict: true, witnesses });
+  assert.deepEqual(results.map(item => item.url), [original.url]);
+  assert.equal(results[0].score, 1 / 61);
+  assert.deepEqual(results[0].contributors.map(item => item.publisher), ['news-publisher']);
+  assert.equal(results[0].members.find(item => item.url === original.url).witness.publisher, 'official-publisher');
+});

@@ -35,9 +35,9 @@ class LocalSearchTests(unittest.TestCase):
 
             name = "城市轨道交通建设计划"
             snapshot("old", name, CIRCULATED, '<meta name="pubdate" content="2026-10-10T04:00Z">')
-            snapshot("copy", name, CIRCULATED, '<meta name="pubdate" content="2026-10-13T03:00Z">')
+            snapshot("copy", name, CIRCULATED + "快讯", '<meta name="pubdate" content="2026-10-13T03:00Z">')
             fresh_body = "市区公园公布美术展览计划。展览包括雕塑、绘画和建筑模型，共四个展厅，活动期间面向公众开放，并安排定时导览。"
-            snapshot("fresh", "城市展览计划", fresh_body,
+            snapshot("fresh", "城市展览计划", fresh_body + "快讯",
                      '<script type="application/ld+json">{"@type":"NewsArticle",'
                      '"mainEntityOfPage":"https://fresh.example/article","datePublished":"2026-10-13T03:00Z"}</script>')
             snapshot("foreign", "城市健康服务升级", "医疗机构公开义诊预约细则。",
@@ -62,6 +62,13 @@ class LocalSearchTests(unittest.TestCase):
             strict = json.loads(subprocess.check_output(query + ["--strict", "--limit", "1"], timeout=30))["results"]
             self.assertEqual([row["url"] for row in strict], ["https://fresh.example/article"])
             self.assertEqual(strict[0]["status"], "verified")
+            synonym_query = [*query]
+            synonym_query[synonym_query.index("--query") + 1] = "快讯"
+            matching_only = json.loads(subprocess.check_output(synonym_query, timeout=30))["results"]
+            self.assertIn("https://copy.example/article", [row["url"] for row in matching_only])
+            self.assertNotIn("https://old.example/article", [row["url"] for row in matching_only])
+            strict_synonym = json.loads(subprocess.check_output(synonym_query + ["--strict"], timeout=30))["results"]
+            self.assertEqual([row["url"] for row in strict_synonym], ["https://fresh.example/article"])
             self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
             self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
 

@@ -167,6 +167,11 @@ class OfflineIndex:
         self.last_sqlite_query_ms = (perf_counter() - started) * 1000
         return [{**json.loads(row["payload"]), "raw_score": row["score"]} for row in rows]
 
+    def retained_documents(self, now):
+        cutoff = timestamp(clock(now))
+        for row in self.db.execute("SELECT payload FROM documents WHERE expires_at >= ? ORDER BY document_id", (cutoff,)):
+            yield json.loads(row["payload"])
+
     def query(self, text, now, window="rolling_24h", strict=False, limit=10, source_id=None):
         if type(limit) is not int or limit < 1:
             raise ValueError("positive integer limit required")

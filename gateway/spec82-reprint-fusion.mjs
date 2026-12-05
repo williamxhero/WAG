@@ -52,10 +52,22 @@ function publisherMetadata(sources) {
     if (byPublisher.has(publisher) && byPublisher.get(publisher) !== tier) {
       throw new TypeError('one publisher cannot have multiple tiers');
     }
+    if (bySource.has(source) && bySource.get(source).publisher !== publisher) {
+      throw new TypeError('one source cannot have multiple publishers');
+    }
     byPublisher.set(publisher, tier);
     bySource.set(source, { publisher, tier, weight: TIER_WEIGHT[tier] });
   }
   return bySource;
+}
+
+function matchingGroup(groups, member) {
+  return groups.find(items => items.every(item =>
+    similar(member.title, item.title, 10) && similar(member.body, item.body, 8)));
+}
+
+function articleMember(url, article, contributions, witness = null) {
+  return { url, title: simhash(article?.title, 6), body: simhash(article?.body, 32), contributions, witness };
 }
 
 function publicationFor(contribution, url, window, calendar) {
@@ -75,26 +87,42 @@ function publicationFor(contribution, url, window, calendar) {
 
 // Sources are ranked lists with a registered publisher ID and tier. Results
 // carry canonicalizable URLs, article text and optional trusted page evidence.
-export function reprintRankFusion(sources, window, { limit = 20, strict = false } = {}) {
+export function reprintRankFusion(sources, window, { limit = 20, strict = false, witnesses = [] } = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 20 || typeof strict !== 'boolean') {
     throw new TypeError('expected an integer limit from 0 through 20 and a boolean strict flag');
   }
   const candidates = rankFusionCandidates(sources);
-  const metadata = publisherMetadata(sources);
+  const metadata = publisherMetadata([...sources, ...witnesses]);
   const calendar = resolveNewsWindow({ now: window.evaluated_at, window: 'calendar_today' });
   const groups = [];
 
   for (const candidate of candidates.sort((left, right) => compareText(left.url, right.url))) {
     const contributions = candidate.contributions.map(item => ({ ...item, ...metadata.get(item.source) }));
     const article = contributions.find(({ result }) => result.title && result.body)?.result;
-    const title = simhash(article?.title, 6);
-    const body = simhash(article?.body, 32);
-    const member = { url: candidate.url, title, body, contributions };
+    const member = articleMember(candidate.url, article, contributions);
     // Require agreement with every existing member so two weakly related endpoint
     // articles cannot be joined by a chain of pairwise matches.
-    const group = groups.find(items => items.every(item => similar(title, item.title, 10) && similar(body, item.body, 8)));
+    const group = matchingGroup(groups, member);
     if (group) group.push(member);
     else groups.push([member]);
+  }
+
+  const seen = new Set(candidates.map(candidate => candidate.url));
+  const retained = witnesses.map(witness => {
+    const parsed = new URL(witness.result.url);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw new TypeError('invalid witness URL');
+    }
+    return { url: normalizeUrlForDedup(parsed.href), witness };
+  }).sort((left, right) => compareText(left.url, right.url) || compareText(left.witness.source, right.witness.source));
+  for (const { url, witness } of retained) {
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const contribution = { ...witness, ...metadata.get(witness.source) };
+    // A retained witness can constrain the publication date, but cannot start
+    // a result cluster or earn reciprocal-rank credit.
+    const member = articleMember(url, witness.result, [], contribution);
+    matchingGroup(groups, member)?.push(member);
   }
 
   const ranked = groups.map(members => {
@@ -106,6 +134,10 @@ export function reprintRankFusion(sources, window, { limit = 20, strict = false 
         const weightedScore = weight * score;
         if (weightedScore > (credits.get(publisher)?.score ?? 0)) credits.set(publisher, { ...contribution, score: weightedScore });
         const publication = publicationFor(contribution, member.url, window, calendar);
+        if (publication) publications.push({ ...publication, url: member.url });
+      }
+      if (member.witness) {
+        const publication = publicationFor(member.witness, member.url, window, calendar);
         if (publication) publications.push({ ...publication, url: member.url });
       }
     }
@@ -126,7 +158,10 @@ export function reprintRankFusion(sources, window, { limit = 20, strict = false 
       publication: oldest?.evidence ?? null,
       status: oldest?.evidence.status ?? 'unknown',
       reprint_count: members.length - 1,
-      members: members.map(({ url, contributions }) => ({ url, contributions })),
+      members: members.map(({ url, contributions, witness }) => ({
+        url, contributions,
+        ...(witness ? { witness: { source: witness.source, publisher: witness.publisher, document_id: witness.result.document_id } } : {}),
+      })),
     };
   });
   return ranked.filter(item => !strict || item.status === 'verified')

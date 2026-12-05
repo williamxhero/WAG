@@ -154,6 +154,14 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 仅测离线导入、查询、批量删除的 wall time、数据库/索引大小、峰值内存和失败可恢复性。这里不先设未经用户确认的硬资源承诺；若任一 arm 需要常驻服务、额外外部网络、未授权凭证或无法在隔离环境清理，直接标记为本阶段不适用。
 
+### 6.6 对最终索引结果计分
+
+`python scripts/spec82-index-acceptance.py --plan <labels.json> --database <index.sqlite> --publishers <publishers.json> --now <ISO 时间>` 将现有 SQLite 索引复制为只读评测快照，逐条调用本地索引的正式查询 CLI。快照、来源注册表和计划都记录 SHA-256。
+
+计划的 `queries` 数组为每条查询指定 `id`、`query`、`language`、`category` 和 `expected`。类别使用 `general`、`news`、`strict_day`、`long_tail` 或 `platform`。`expected` 逐条列出期望的规范 URL，strict 查询须另写人工标注的 `published_on`。可选的 `window` 指定日期口径，`source` 限制参与排名的来源。其他来源的留存原文仍可约束同簇的 strict 发布日期。
+
+`reprints` 可为同一查询声明多个 `left`、`right` URL 对，以及它们是否应 `together`。报告分别记录合并正确、误合并、误拆分和未观察。Recall@10、MRR@10 和首条相关率按返回给用户的代表 URL 计分。正例查询出错或无结果会保留在分母，负例和 strict 日期另计。报告使用冻结计划作为输入，真实样本覆盖仍需独立审核。
+
 ## 7. 选择、回滚与停止条件
 
 选择规则（仅适用于实验结束后的候选结论）：

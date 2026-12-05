@@ -419,7 +419,9 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       }
       // Reserve publisher reads only for fallbacks that can add candidates to this query.
       const reserveFallback = !candidateOnly && ((strict && hasStrictFallback) || (wechat && hasWechatFallback));
-      merge(results, 'searxng', reserveFallback ? Math.floor(pageLimit / 2) : pageLimit);
+      // Cached publisher evidence uses candidate capacity but does not consume a new read.
+      const initialLimit = strict && !candidateOnly ? maxCandidates : pageLimit;
+      merge(results, 'searxng', reserveFallback ? Math.floor(pageLimit / 2) : initialLimit);
       await evaluate();
       if (!candidateOnly) {
         if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');

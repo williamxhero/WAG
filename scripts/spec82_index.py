@@ -259,6 +259,17 @@ class OfflineIndex:
                     observed = timestamp(clock(observed))
                     if observed > now:
                         raise ValueError("snapshot observation is after the indexing clock")
+                    if first_observed and observed < timestamp(clock(previous["page"]["retrieved_at"])):
+                        # A delayed batch can move the retention anchor earlier, but it cannot replace
+                        # the newer page evidence, searchable text or source attribution.
+                        if (observed < first_observed and previous["canonical_url"] == proof["canonical_url"]
+                                and proof["evidence"]["reason"] != "mismatched_evidence_url"):
+                            previous["first_observed_at"] = observed
+                            if previous["retention_basis"] == "first_observed_at":
+                                previous["expires_at"] = timestamp(clock(observed) + timedelta(days=90))
+                            self.db.execute("UPDATE documents SET payload=?, expires_at=? WHERE document_id=?",
+                                            (json.dumps(previous, ensure_ascii=False), previous["expires_at"], document_id))
+                        continue
                     first_observed = min(first_observed or indexed_at, observed)
                 fallback = first_observed or indexed_at
                 basis = proof["publication"] or fallback

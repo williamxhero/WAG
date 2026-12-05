@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
-import { isReleaseId, parseSearchProtection } from './outbound-protection.mjs';
+import { expectedSearchHostname } from './eval-case.mjs';
+import { isReleaseId, parseSearchProtection, responsiveEngineCount } from './outbound-protection.mjs';
 
 function unavailable() {
   return Object.assign(new Error('No matching release search evidence is available'), {
@@ -31,7 +32,7 @@ async function readBounded(file, limit, signal) {
   }
 }
 
-export async function replayReleaseSearch({ root, transaction, releaseId, query, protectionState, signal, now = Date.now }) {
+export async function replayReleaseSearch({ root, transaction, releaseId, query, expectedDomain, protectionState, signal, now = Date.now }) {
   try {
     if (!isReleaseId(releaseId) || !protectionState || !path.isAbsolute(root)
         || await fs.realpath(root) !== root) throw unavailable();
@@ -44,6 +45,13 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
         || !['activated', 'committed'].includes(state.status)) throw unavailable();
     const pointer = path.join(root, state.status === 'committed' ? '.release-current' : '.release-pending');
     if ((await readBounded(pointer, 4096, signal)).toString('utf8').trim() !== transaction) throw unavailable();
+
+    const samples = await readBounded(path.join(root, 'eval/samples.json'), 65536, signal);
+    if (createHash('sha256').update(samples).digest('hex') !== state.inventory?.['eval/samples.json']?.sha256) throw unavailable();
+    const approvedSearch = JSON.parse(samples).search;
+    const expectedHost = expectedSearchHostname(expectedDomain);
+    if (!expectedHost || approvedSearch?.query !== query
+        || expectedSearchHostname(approvedSearch.expected_domain) !== expectedHost) throw unavailable();
 
     const snapshot = await protectionState.snapshot({ signal });
     const evidence = snapshot?.public_snapshot;
@@ -59,10 +67,13 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
     if (record.schema !== 1 || record.release_id !== releaseId || record.artifact_digest !== evidence.artifact_digest
         || record.config_digest !== evidence.config_digest || record.checked_at !== evidence.checked_at
         || !Number.isFinite(age) || age < 0 || age >= 60000 || payload?.query !== query
-        || payload.release_id !== releaseId || payload.backend_transactions !== 1 || !Array.isArray(payload.results)
+        || payload.release_id !== releaseId || payload.backend_transactions !== 1
+        || !Array.isArray(payload.results) || payload.results.length > 20
         || !Number.isFinite(record.total_ms) || record.total_ms < 0 || record.total_ms > 10000) throw unavailable();
     const summary = parseSearchProtection(payload, snapshot.descriptor);
-    if (!summary || summary.status !== evidence.search.protection_status) throw unavailable();
+    if (!summary || summary.status !== evidence.search.protection_status
+        || payload.results.length !== evidence.search.result_count
+        || responsiveEngineCount(summary) !== evidence.search.responsive_engine_count) throw unavailable();
     if ((await readBounded(pointer, 4096, signal)).toString('utf8').trim() !== transaction) throw unavailable();
     signal?.throwIfAborted();
     const first = payload.telemetry?.first_valid_result_ms;

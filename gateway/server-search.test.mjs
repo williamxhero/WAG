@@ -3,10 +3,13 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { searchSearxng } from './search.mjs';
 
 // MCP-boundary regression for the opt-in news mode wiring added to server.mjs (SPEC #72 follow-up).
 // The search module already tests ranking/dedup in isolation; this file checks that the *tool*
@@ -35,7 +38,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function searchFixture(t, getBody = () => SEARCH_BODY) {
+async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
   let calls = 0;
   const upstream = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://searxng.test');
@@ -65,6 +68,7 @@ async function searchFixture(t, getBody = () => SEARCH_BODY) {
       GATEWAY_PORT: String(gatewayPort),
       GATEWAY_TOKEN_RATE_LIMIT: '1000',
       SEARXNG_URL: `http://127.0.0.1:${upstreamPort}`,
+      ...environment,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -84,13 +88,15 @@ async function searchFixture(t, getBody = () => SEARCH_BODY) {
     child.once('exit', code => finish(new Error(`gateway exited during startup (${code}): ${output}`)));
   });
 
-  const client = new Client({ name: 'search-news-contract-test', version: '1.0.0' });
-  t.after(() => client.close());
-  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gatewayPort}/mcp`), {
-    requestInit: { headers: { authorization: `Bearer ${token}` } },
-  }));
-  const search = args => client.callTool({ name: 'web_search', arguments: args });
-  return { client, search, calls: () => calls };
+  const connect = async headers => {
+    const client = new Client({ name: 'search-news-contract-test', version: '1.0.0' });
+    t.after(() => client.close());
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gatewayPort}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${token}`, ...headers } },
+    }));
+    return { client, search: args => client.callTool({ name: 'web_search', arguments: args }) };
+  };
+  return { ...await connect(), connect, calls: () => calls };
 }
 
 function engine(status, changes = {}) {
@@ -103,6 +109,73 @@ function summary(status, engines) {
   return { version: 2, contract: 'wag.outbound.v2', enabled: true, artifact_digest: 'b'.repeat(64),
     registry_digest: 'a'.repeat(64), config_digest: 'c'.repeat(64), status, retryable: status === 'complete', engines };
 }
+
+test('a release header cannot fall through to an ordinary search without a manifest', async t => {
+  const fixture = await searchFixture(t, () => SEARCH_BODY, { WAG_PROTECTION_MANIFEST: '', ARTIFACT_MANIFEST_PATH: '' });
+  for (const [header, reason] of [['x'.repeat(32), 'invalid_release_id'], ['d'.repeat(32), 'manifest_required']]) {
+    const client = await fixture.connect({ 'X-WAG-Release-Attempt': header });
+    const result = await client.search({ query: 'release search' });
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.blocked_reason, reason);
+  }
+  assert.equal(fixture.calls(), 0);
+  const ordinary = await fixture.search({ query: 'ordinary search' });
+  assert.notEqual(ordinary.isError, true);
+  assert.equal(fixture.calls(), 1);
+});
+
+test('release mode rejects a redirect at the upstream search boundary', async () => {
+  const descriptor = summary('complete', []);
+  let sends = 0;
+  await assert.rejects(searchSearxng({
+    baseUrl: 'http://fixture.test', input: { query: 'release' }, releaseId: 'd'.repeat(32),
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor }), consumeReleaseIngress: async () => ({ success: true }) },
+    fetchImpl: async (_url, options) => {
+      sends++;
+      assert.equal(options.redirect, 'error');
+      throw new Error('redirect refused by fetch');
+    },
+  }), /redirect refused by fetch/);
+  assert.equal(sends, 1);
+});
+
+test('one receipt authorizes one backend transaction, even for an empty result', { skip: process.platform === 'win32' }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'wag-ingress-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const id = 'd'.repeat(32);
+  const complete = summary('complete', [engine('admitted', { outcome: 'empty' })]);
+  const { enabled, status, retryable, engines, ...descriptor } = complete;
+  const interpreter = path.join(directory, 'protection-fixture');
+  // Exercise the real MCP ingress and adapter wire. A dedicated installed-A
+  // acceptance exercises the ledger itself.
+  await writeFile(interpreter, `#!/bin/sh
+case "$5" in
+  snapshot) printf '%s\\n' '${JSON.stringify({ enabled: true, descriptor })}';;
+  consume-release-ingress)
+    if [ "\${11}" != "${id}" ]; then printf '%s\\n' '{"error":true,"reason":"evidence_unknown"}'; exit 1; fi
+    if (set -C; : > "${path.join(directory, 'consumed')}") 2>/dev/null; then
+      printf '%s\\n' '{"success":true}'
+    else
+      printf '%s\\n' '{"error":true,"reason":"release_consumed"}'; exit 1
+    fi;;
+  *) exit 2;;
+esac
+`, { mode: 0o700 });
+  const fixture = await searchFixture(t, () => ({ results: [], outbound_protection: complete }),
+    { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), SEARXNG_PYTHON: interpreter });
+  const invalid = await fixture.connect({ 'X-WAG-Release-Attempt': 'e'.repeat(32) });
+  assert.equal((await invalid.search({ query: 'unknown receipt' })).structuredContent.blocked_reason, 'evidence_unknown');
+  assert.equal(fixture.calls(), 0);
+  const client = await fixture.connect({ 'X-WAG-Release-Attempt': id });
+  const result = await client.search({ query: 'empty release', time_range: 'day' });
+  assert.notEqual(result.isError, true);
+  assert.equal(result.structuredContent.release_id, id);
+  assert.equal(result.structuredContent.backend_transactions, 1);
+  assert.equal(result.structuredContent.time_range_applied, true);
+  const replay = await client.search({ query: 'same release' });
+  assert.equal(replay.structuredContent.blocked_reason, 'release_consumed');
+  assert.equal(fixture.calls(), 1);
+});
 
 test('MCP projects a native refusal on a non-2xx response without retrying or leaking raw text', async t => {
   const native = summary('refused', [engine('refused', { reason: 'engine_rate' })]);

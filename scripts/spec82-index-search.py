@@ -21,6 +21,7 @@ def source_article(row, registry):
     return {"source": source, "publisher": publisher["publisher"], "tier": publisher["tier"]}, {
         "document_id": row["document_id"], "url": row["canonical_url"],
         "title": row["title"], "body": row["body"], "pageEvidence": row["page"],
+        **({"cluster_title": row["cluster_title"]} if "cluster_title" in row else {}),
     }
 
 

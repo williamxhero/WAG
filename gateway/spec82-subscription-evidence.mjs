@@ -44,7 +44,11 @@ function articleTitle(document, scope, url, titleSelector) {
     || document.querySelector('meta[name="ArticleTitle" i]')?.content.trim() || document.title;
 }
 
-function snapshotArticle(html, url, selector, titleSelector) {
+function compactHeadline(text) {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+function snapshotArticle(html, url, selector, titleSelector, clusterTitleSelector) {
   const finalUrl = safeUrl(url);
   if (mismatchedPageIdentity(html, finalUrl, safeUrl, { allowTranslatedCanonical: true })) return null;
   const dom = new JSDOM(html, { url: finalUrl });
@@ -54,10 +58,13 @@ function snapshotArticle(html, url, selector, titleSelector) {
     if (!scope) return null;
     if (scope.closest(SNAPSHOT_NOISE)) return null;
     for (const node of scope.querySelectorAll(SNAPSHOT_NOISE)) node.remove();
-    const title = articleTitle(document, scope, finalUrl, titleSelector).replace(/\s+/g, ' ').trim().slice(0, 300);
+    const title = compactHeadline(articleTitle(document, scope, finalUrl, titleSelector));
+    const clusterTitle = clusterTitleSelector
+      ? compactHeadline(articleTitle(document, scope, finalUrl, clusterTitleSelector)) : '';
     const paragraphs = [...scope.querySelectorAll('p')].map(node => node.textContent);
     const body = (paragraphs.length ? paragraphs.join(' ') : scope.textContent).replace(/\s+/g, ' ').trim().slice(0, 12000);
-    return title && body ? { title, body } : null;
+    if (!title || !body) return null;
+    return { title, body, ...(clusterTitle && clusterTitle !== title ? { cluster_title: clusterTitle } : {}) };
   } finally {
     dom.window.close();
   }
@@ -72,9 +79,10 @@ try {
   else if (request.operation === 'snapshot_article') {
     if (typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
       || typeof request.selector !== 'string' || !request.selector.length || request.selector.length > 160
-      || (request.title_selector != null && (typeof request.title_selector !== 'string'
-        || !request.title_selector.length || request.title_selector.length > 160))) throw new Error();
-    process.stdout.write(JSON.stringify(snapshotArticle(request.html, request.url, request.selector, request.title_selector)));
+      || [request.title_selector, request.cluster_title_selector].some(selector => selector != null
+        && (typeof selector !== 'string' || !selector.length || selector.length > 160))) throw new Error();
+    process.stdout.write(JSON.stringify(snapshotArticle(request.html, request.url, request.selector,
+      request.title_selector, request.cluster_title_selector)));
   }
   else {
     if (request.operation !== 'evaluate' || typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576

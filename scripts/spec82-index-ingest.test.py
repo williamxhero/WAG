@@ -78,6 +78,20 @@ class IndexIngestTests(unittest.TestCase):
             self.assertIsNotNone(index.get("saved"))
             self.assertIsNone(index.get("new"))
 
+    def test_cluster_title_is_private_to_matching_and_can_be_removed_on_replay(self):
+        saved = self.document("saved", "<article>已有内容</article>")
+        self.run_batch([{**saved, "cluster_title": "转载专用引题"}], OBSERVED)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertEqual(index.get("saved")["cluster_title"], "转载专用引题")
+            self.assertEqual(index.get("saved")["title"], saved["title"])
+            self.assertEqual(index.candidates("转载专用引题", OBSERVED), [])
+        self.assertNotEqual(self.run_batch([{**saved, "cluster_title": []}], OBSERVED, check=False).returncode, 0)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertEqual(index.get("saved")["cluster_title"], "转载专用引题")
+        self.run_batch([saved], OBSERVED)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertNotIn("cluster_title", index.get("saved"))
+
     def test_website_root_retains_from_first_observation_instead_of_cms_creation(self):
         template = '<meta property="article:published_time" content="2025-05-01T01:00:00Z">'
         home = {**self.document("home", '<meta property="og:type" content="website">' + template),

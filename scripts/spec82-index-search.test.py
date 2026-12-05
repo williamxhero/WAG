@@ -93,6 +93,24 @@ class LocalSearchTests(unittest.TestCase):
             scoped_strict = json.loads(subprocess.check_output(synonym_query + ["--source", "copy", "--strict"],
                                                             timeout=30))["results"]
             self.assertEqual(scoped_strict, [], "out-of-scope original may constrain the copy without receiving rank credit")
+            fallback_query = [*query]
+            fallback_query[fallback_query.index("--query") + 1] = "城市大型艺术展览"
+            self.assertEqual(json.loads(subprocess.check_output(fallback_query, timeout=30))["results"], [])
+            recovered = json.loads(subprocess.check_output(fallback_query + ["--han-fallback", "--strict"], timeout=30))
+            self.assertEqual(recovered["recall_mode"], "han_fallback")
+            self.assertEqual([(row["url"], row["status"]) for row in recovered["results"]],
+                             [("https://fresh.example/article", "verified")])
+            wrong_source = json.loads(subprocess.check_output(fallback_query + ["--han-fallback", "--source", "old"],
+                                                              timeout=30))
+            self.assertEqual(wrong_source["results"], [])
+            self.assertEqual(wrong_source["recall_mode"], "empty")
+            exact = json.loads(subprocess.check_output(query + ["--han-fallback"], timeout=30))
+            self.assertEqual(exact["results"], all_rows)
+            self.assertEqual(exact["recall_mode"], "phrase")
+            fallback_query[fallback_query.index("--query") + 1] = "城市高端健康"
+            no_proof = json.loads(subprocess.check_output(fallback_query + ["--han-fallback", "--strict"], timeout=30))
+            self.assertEqual(no_proof["recall_mode"], "han_fallback")
+            self.assertEqual(no_proof["results"], [])
 
             plan = root / "acceptance.json"
             plan.write_text(json.dumps({"queries": [
@@ -106,13 +124,16 @@ class LocalSearchTests(unittest.TestCase):
                  "expected": [{"url": "https://fresh.example/article", "published_on": "2026-10-13"}]},
                 {"id": "negative", "query": "城市简报", "category": "strict_day", "language": "zh",
                  "expected": [], "source": "copy"},
+                {"id": "fallback", "query": "城市大型艺术展览", "category": "long_tail", "language": "zh",
+                 "expected": [{"url": "https://fresh.example/article"}]},
             ]}), encoding="utf-8")
             assessment = json.loads(subprocess.check_output([
                 sys.executable, str(SCRIPTS / "spec82-index-acceptance.py"), "--plan", str(plan),
                 "--database", str(database), "--publishers", str(registry), "--now", NOW,
-                "--expansion-config", str(expansion),
+                "--expansion-config", str(expansion), "--han-fallback",
             ], timeout=30))
             self.assertEqual(assessment["expansion_config_sha256"], hashlib.sha256(expansion.read_bytes()).hexdigest())
+            self.assertTrue(assessment["han_fallback"])
             summary = assessment["summary"]
             self.assertEqual(summary["mean_recall_at_10"], 1.0)
             self.assertEqual(summary["first_relevant_rate"], 1.0)

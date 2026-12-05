@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import { SCIENCENET_ARTICLE_PATH } from './spec82-page-identity.mjs';
 
 function text(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -123,6 +124,13 @@ export function normalizePagePublicationDate(value) {
   const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(raw);
   if (!match || !civilDate(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4] ?? 0) > 59) return null;
   return temporalValue(raw, PAGE_TEMPORAL_OPTIONS);
+}
+
+// Read the civil date as written by the publisher, before UTC conversion.
+export function matchingPublisherDay(day, instant) {
+  return day?.precision === 'day' && instant?.precision === 'instant'
+    && normalizePagePublicationDate(instant.raw)?.precision === 'instant'
+    && day.on === pagePublicationDateText(instant.raw).slice(0, 10);
 }
 
 const BEIJING_PUBLICATION_META = 'meta[property="bytedance:published_time" i]';
@@ -280,11 +288,16 @@ function declaredConflicts(candidates, allowMatchingDay) {
     ? candidates.find(candidate => candidate.precision === 'unknown-timezone' && candidate.on === primary.on)
     : null;
   const matchingTimeKey = matchingTime ? keyFor(matchingTime) : null;
+  const matchingInstant = allowMatchingDay && !matchingTime
+    ? candidates.find(candidate => matchingPublisherDay(primary, candidate))
+    : null;
   const conflicts = [];
   const seen = new Set();
   for (const candidate of candidates) {
     const key = keyFor(candidate);
     if (key === primaryKey || seen.has(key)) continue;
+    if (allowMatchingDay && ((matchingInstant && candidate.value === matchingInstant.value && matchingPublisherDay(primary, candidate))
+      || matchingPublisherDay(candidate, primary))) continue;
     if (allowMatchingDay && candidate.on === primary?.on && (
       (candidate.precision === 'unknown-timezone' && key === matchingTimeKey)
       || (candidate.precision === 'day' && primary.precision === 'unknown-timezone')
@@ -316,6 +329,7 @@ const PUBLICATION_BLOCKS = 'p, div, li, header, section, article, main';
 const CHINESE_DATE = String.raw`(?:\d{4}年\s*\d{1,2}月\s*\d{1,2}日|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})(?:[T\s]+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?(?![\dA-Za-z:+./-]|\s+\d)`;
 const EXACT_BYLINE_DATE = ['publication_label', new RegExp(`^(${CHINESE_DATE})$`, 'g')];
 const EXACT_LOCAL_DATE = ['publication_label', /^((?:\d{4}\/\d{1,2}\/\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}) \d{1,2}:\d{2}(?::\d{2})?)$/g];
+const HONG_KONG_DATELINE = /^(\d{4})年(\d{1,2})月(\d{1,2})日（星期[一二三四五六日]）\s*香港時間(\d{1,2})時(\d{2})分$/;
 const PUBLICATION_PATTERNS = [
   ['publication_label', new RegExp(`(?:发布时间|发布日期)\\s*[：:]\\s*(${CHINESE_DATE})`, 'g')],
   ['source_adjacent', new RegExp(`(${CHINESE_DATE})\\s*[|｜]?\\s*来源\\s*[：:]`, 'g')],
@@ -323,6 +337,11 @@ const PUBLICATION_PATTERNS = [
 ];
 
 const MOF_BYLINE = 'div.box_content > div.conbottom > div.docreltime > span';
+
+function hongKongDateline(raw) {
+  return raw.replace(HONG_KONG_DATELINE, (_, year, month, day, hour, minute) =>
+    `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}T${hour.padStart(2, '0')}:${minute}:00+08:00`);
+}
 
 // Publisher templates that place a labeled article byline outside main/article.
 const PUBLICATION_BYLINES = {
@@ -363,6 +382,29 @@ const PUBLICATION_BYLINES = {
   'https://www.shanghai.gov.cn': {
     path: /^\/nw31406\/\d{8}\/[a-f0-9]{32}\.html$/,
     selector: 'div.Article > h2#ivs_title > small#ivs_date.Article-time',
+    pattern: ['publication_label', new RegExp(`^(${CHINESE_DATE})(?:\\s+来源\\s*[：:].+)?$`, 'g')],
+  },
+  'https://news.sciencenet.cn': {
+    path: SCIENCENET_ARTICLE_PATH,
+    selector: 'table#content > tbody > tr > td > div',
+    pattern: ['publication_label', /(?:^|\s)发布时间\s*[：:]\s*(\d{4}\/\d{1,2}\/\d{1,2} \d{1,2}:\d{2}:\d{2})(?![\d:])/g],
+  },
+  'https://www.bjnews.com.cn': {
+    path: /^\/detail\/\d+\.html$/,
+    selector: 'div.employ-line > div.left-info > span.timer',
+    pattern: EXACT_BYLINE_DATE,
+  },
+  'https://www.thecover.cn': {
+    path: /^\/news\/[\w-]{18,}={0,2}$/,
+    selector: 'article.main-article > header > p.props-of-title > span',
+    pattern: EXACT_BYLINE_DATE,
+  },
+  'https://www.info.gov.hk': {
+    path: /^\/gia\/general\/\d{6}\/\d{2}\/P\d{13}\.htm$/,
+    selector: 'span#pressrelease > div.mB15.f15',
+    previousLabel: /^完$/,
+    pattern: ['publication_label', new RegExp(`(${HONG_KONG_DATELINE.source})`, 'g')],
+    normalize: hongKongDateline,
   },
   'https://www.ithome.com': {
     path: /^\/0\/\d{3}\/\d{3}\.htm$/,
@@ -409,7 +451,7 @@ const PUBLICATION_BYLINES = {
     pattern: ['source_adjacent', new RegExp(`^来源\\s*[：:]\\s*[^|｜]{1,40}[|｜]\\s*(${CHINESE_DATE})$`, 'g')],
   },
   'https://www.chinanews.com.cn': {
-    path: /^\/(?:cj|gj|sh)\/\d{4}\/\d{2}-\d{2}\/\d+\.shtml$/,
+    path: /^\/(?:cj|gj|sh|ydyl)\/\d{4}\/\d{2}-\d{2}\/\d+\.shtml$/,
     selector: 'div.content_maincontent_more > div.content_left_time',
     beforeNestedBlocks: true,
   },
@@ -477,7 +519,8 @@ function chinesePublicationCandidates(document, byline) {
     const patterns = siteByline && byline.pattern ? [byline.pattern] : PUBLICATION_PATTERNS;
     for (const [rule, pattern] of patterns) {
       for (const match of content.matchAll(pattern)) {
-        const raw = match[1].replace(/(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/, (_, year, month, day) => `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`).replace(/\s+(Z|[+-]\d{2}:?\d{2})$/i, '$1');
+        const value = siteByline && byline.normalize ? byline.normalize(match[1]) : match[1];
+        const raw = value.replace(/(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/, (_, year, month, day) => `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`).replace(/\s+(Z|[+-]\d{2}:?\d{2})$/i, '$1');
         const normalized = normalizePagePublicationDate(raw);
         if (normalized) candidates.push({ ...normalized, source: `html.chinese.${rule}`, raw });
       }

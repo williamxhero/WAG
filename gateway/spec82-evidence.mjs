@@ -1,6 +1,6 @@
 // SPEC82 offline page-only policy. No route integration, I/O, credentials or provider calls.
 // SPEC78's separate controlled-feed policy is intentionally unchanged.
-import { normalizePagePublicationDate, pagePublicationDateText, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
+import { matchingPublisherDay, normalizePagePublicationDate, pagePublicationDateText, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
 import { classifyVerifiedWindow } from './news-verified.mjs';
 
 function evidenceLevel(record, allowPage) {
@@ -21,14 +21,25 @@ export function evaluateSpec82Evidence(pageEvidence = {}, window = {}, { auxilia
     const valid = parsed && (parsed.precision === record.precision || (record.precision === 'unknown-timezone' && parsed.precision === 'day' && !record.value));
     return { ...record, evidence_level: evidenceLevel(record, index < pageRecords.length), valid_date: Boolean(valid), ...(valid ? { value: parsed.value, on: parsed.on } : {}) };
   });
-  const page = diagnostics.find(record => ['E1', 'E2'].includes(record.evidence_level) && record.valid_date);
+  const pageProofs = diagnostics.filter(record => ['E1', 'E2'].includes(record.evidence_level) && record.valid_date);
+  const page = pageProofs[0];
+  const matchingInstant = pageProofs.find(record => matchingPublisherDay(page, record));
   const claim = diagnostics.find(record => record.evidence_level === 'E4' && (record.value || record.on));
   const conflicts = [...(Array.isArray(pageEvidence.conflicts) ? pageEvidence.conflicts : [])];
   if (page) {
     for (const record of diagnostics.filter(record => ['E1', 'E2', 'E3'].includes(record.evidence_level))) {
-      const same = page.value && record.value ? page.value === record.value
-        : page.precision === 'unknown-timezone' && record.precision === 'unknown-timezone' ? pagePublicationDateText(page.raw) === pagePublicationDateText(record.raw)
-          : page.on && record.on ? page.on === record.on : true;
+      const pageRecord = record.evidence_level !== 'E3';
+      const anchor = pageRecord ? matchingInstant ?? page : page;
+      let same = anchor.on && record.on ? anchor.on === record.on : true;
+      if (anchor.value && record.value) {
+        same = anchor.value === record.value;
+      } else if (pageRecord && anchor.precision === 'instant' && record.precision === 'day') {
+        same = record.valid_date && matchingPublisherDay(record, anchor);
+      } else if (matchingInstant && pageRecord && record.precision === 'unknown-timezone') {
+        same = false;
+      } else if (anchor.precision === 'unknown-timezone' && record.precision === 'unknown-timezone') {
+        same = pagePublicationDateText(anchor.raw) === pagePublicationDateText(record.raw);
+      }
       if (!same && !conflicts.some(conflict => conflict.source === record.source && conflict.value === record.value && conflict.on === record.on && conflict.raw === record.raw)) conflicts.push(record);
     }
   }
@@ -36,10 +47,9 @@ export function evaluateSpec82Evidence(pageEvidence = {}, window = {}, { auxilia
   // A labeled civil day can establish the calendar window even if a higher-ranked field
   // reports only an unzoned time on that day. Keep the time in the diagnostics.
   const matchingDay = !conflict && window.window === 'calendar_today' && page?.precision === 'unknown-timezone'
-    ? diagnostics.find(record => record.valid_date && ['E1', 'E2'].includes(record.evidence_level)
-      && record.precision === 'day' && record.on === page.on)
+    ? pageProofs.find(record => record.precision === 'day' && record.on === page.on)
     : null;
-  const publication = matchingDay ?? page;
+  const publication = conflict ? page : matchingInstant ?? matchingDay ?? page;
   const verdict = publication && !conflict ? classifyVerifiedWindow({ ...publication, source_kind: 'page_publisher' }, window) : 'unknown';
   return {
     status: page ? (verdict === 'stale' ? 'out_of_window' : verdict) : claim ? 'claimed' : 'unknown',

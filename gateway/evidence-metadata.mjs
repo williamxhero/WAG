@@ -468,7 +468,7 @@ const PUBLICATION_BYLINES = {
   'https://www.stats.gov.cn': {
     path: /^\/sj\/zxfb\/\d{6}\/t\d{8}_\d+\.html$/,
     selector: 'div.detail-content > div.detail-text-content > div.txt-content > div.trs_editor_view > div > p:first-child',
-    publicationDaySelector: 'div.detail-content > div.detail-title > h1 + div.detail-title-des > h2 > p:first-child',
+    publicationDaySelector: 'div.detail-content > div.detail-title > h1 + div.detail-title-des > h2:first-child > p:first-child',
     nextLabel: /^国家统计局$/,
     pattern: ['publication_label', /^[（(]\s*(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)\s*[）)]$/g],
   },

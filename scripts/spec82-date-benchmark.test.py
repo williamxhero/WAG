@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,16 @@ import unittest
 
 
 SCRIPT = Path(__file__).with_name("spec82-date-benchmark.py")
+
+
+def publisher_result(**publication):
+    url = "https://publisher.example/report"
+    dates = {"published_on": "2026-10-13", "published_at": None, "precision": "day", **publication}
+    proof = {"status": "verified", "source": 'html.meta[name="pubdate"]', "evidence_url": url,
+             "conflict_count": 0, **dates}
+    return {"url": url, "state": "verified", "policy": "spec82_page_only", "time_range_status": "within", "date_level": "E1",
+            **dates, "spec82_evidence": {**proof, "evidence_level": "E1"},
+            "news_evidence": {**proof, "verified_eligible": True, "source_kind": "page_publisher"}}
 
 
 class DateBenchmarkTests(unittest.TestCase):
@@ -86,16 +97,12 @@ class DateBenchmarkTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)["strict_day"]
 
-        verified = {
-            "state": "verified", "policy": "spec82_page_only", "time_range_status": "within", "date_level": "E1",
-            "spec82_evidence": {"status": "verified", "evidence_level": "E1", "conflict_count": 0,
-                                "evidence_url": "https://publisher.example/report"},
-            "news_evidence": {"status": "verified", "verified_eligible": True, "source_kind": "page_publisher"},
-        }
+        verified = publisher_result()
         successes = [{**row, "response": {"structuredContent": {
             "query": row["arguments"]["query"], "time_range": "day", "time_window_strict": True,
             "time_range_applied": True, "evidence_policy": "spec82_page_only",
-            "news_verification": {"window": "calendar_today"}, "results": [verified],
+            "news_verification": {"window": "calendar_today", "evaluated_at": "2026-10-13T04:00:00.000Z"},
+            "results": [verified],
         }}} for row in queries[:4]]
         incomplete = score(successes)
         self.assertEqual(incomplete["verified_query_rate"], 0.8)
@@ -120,8 +127,36 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["outcomes"][0]["status"], "invalid_response")
         self.assertEqual(report["queries_with_verified"], 3)
         self.assertEqual(report["nonverified_results"], 2)
+
+        payload["time_range_applied"] = True
+        payload["results"] = [verified]
+        complete[0]["response"]["isError"] = True
+        report = score(complete)
+        self.assertEqual(report["outcomes"][0]["status"], "tool_error")
+        self.assertEqual(report["queries_with_verified"], 3)
+        self.assertEqual(report["nonverified_results"], 1)
         self.assertNotEqual(capture(complete, plan_sha="0" * 64).returncode, 0)
         self.assertNotEqual(capture([*complete, complete[0]]).returncode, 0)
+
+    def test_strict_query_requires_bound_publication_evidence_in_the_requested_window(self):
+        score_attempt = runpy.run_path(str(SCRIPT))["score_attempt"]
+        arguments = {"query": "published report", "news_window": "rolling_24h"}
+        verified = publisher_result(published_at="2026-10-13T02:00:00.000Z", precision="instant")
+        payload = {"query": arguments["query"], "time_range": "day", "time_window_strict": True,
+                   "time_range_applied": True, "evidence_policy": "spec82_page_only",
+                   "news_verification": {"window": "rolling_24h", "evaluated_at": "2026-10-13T04:00:00Z"},
+                   "results": [verified]}
+        attempt = {"arguments": arguments, "response": {"structuredContent": payload}}
+        self.assertEqual(score_attempt(arguments, attempt), ("returned", 1, 0))
+        payload["results"] = [
+            {**verified, "url": "https://publisher.example/unrelated"},
+            {**verified, "news_evidence": {**verified["news_evidence"], "published_on": "2026-10-12"}},
+            publisher_result(published_on="2026-10-12", published_at="2026-10-12T03:59:59Z", precision="instant"),
+            publisher_result(published_at="2026-10-13T04:00:01Z", precision="instant"),
+            publisher_result(published_at="2026-10-13T02:00:00", precision="instant"),
+            publisher_result(),
+        ]
+        self.assertEqual(score_attempt(arguments, attempt), ("returned", 0, 6))
 
 
 if __name__ == "__main__":

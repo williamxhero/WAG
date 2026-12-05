@@ -60,6 +60,63 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, b"")
 
+    def test_strict_query_scoring_keeps_denominator_and_detects_unverified_results(self):
+        plan = self.directory / "strict-plan.json"
+        captures = self.directory / "strict-captures.json"
+        queries = [{"id": str(index), "arguments": {
+            "query": f"publisher query {index}", "time_range": "day", "time_window_strict": True,
+            "news_mode": "verified", "news_window": "calendar_today",
+        }} for index in range(5)]
+        plan.write_text(json.dumps({"queries": queries}), encoding="utf-8")
+        digest = hashlib.sha256(plan.read_bytes()).hexdigest()
+
+        def capture(attempts, plan_sha=digest):
+            captures.write_text(json.dumps({"plan_sha256": plan_sha, "attempts": attempts}), encoding="utf-8")
+            return subprocess.run([sys.executable, str(SCRIPT), "--strict-plan", str(plan),
+                                   "--strict-captures", str(captures)], capture_output=True, timeout=30)
+
+        def score(attempts):
+            result = capture(attempts)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)["strict_day"]
+
+        verified = {
+            "state": "verified", "policy": "spec82_page_only", "time_range_status": "within", "date_level": "E1",
+            "spec82_evidence": {"status": "verified", "evidence_level": "E1", "conflict_count": 0,
+                                "evidence_url": "https://publisher.example/report"},
+            "news_evidence": {"status": "verified", "verified_eligible": True, "source_kind": "page_publisher"},
+        }
+        successes = [{**row, "response": {"structuredContent": {
+            "query": row["arguments"]["query"], "time_range": "day", "time_window_strict": True,
+            "time_range_applied": True, "evidence_policy": "spec82_page_only",
+            "news_verification": {"window": "calendar_today"}, "results": [verified],
+        }}} for row in queries[:4]]
+        incomplete = score(successes)
+        self.assertEqual(incomplete["verified_query_rate"], 0.8)
+        self.assertFalse(incomplete["capture_complete"])
+        self.assertFalse(incomplete["thresholds_met"])
+        self.assertEqual(incomplete["outcomes"][-1]["status"], "not_run")
+
+        complete = successes + [{**queries[4], "failure": "refused"}]
+        report = score(complete)
+        self.assertTrue(report["thresholds_met"])
+        self.assertEqual(report["outcomes"][-1]["status"], "refused")
+
+        payload = complete[0]["response"]["structuredContent"]
+        payload["results"] = [verified, {**verified, "spec82_evidence": {"status": "claimed", "evidence_level": "E4"}}]
+        report = score(complete)
+        self.assertEqual(report["verified_query_rate"], 0.8)
+        self.assertEqual(report["nonverified_results"], 1)
+        self.assertFalse(report["thresholds_met"])
+
+        payload["time_range_applied"] = False
+        report = score(complete)
+        self.assertEqual(report["outcomes"][0]["status"], "invalid_response")
+        self.assertEqual(report["queries_with_verified"], 3)
+        self.assertEqual(report["nonverified_results"], 2)
+        self.assertNotEqual(capture(complete, plan_sha="0" * 64).returncode, 0)
+        self.assertNotEqual(capture([*complete, complete[0]]).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

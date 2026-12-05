@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
-from spec82_index import OfflineIndex, SOURCE, clock, timestamp
+from spec82_index import GATEWAY, NODE, OfflineIndex, clock, timestamp
 from spec82_query_expansion import query_variants
 
 
@@ -73,7 +73,7 @@ def main():
         request = {"sources": ranked_sources(candidates, registry), "now": timestamp(now),
                    "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
         result = subprocess.run(
-            ["node", str(SOURCE / "gateway/spec82-index-search.mjs")],
+            [NODE, str(GATEWAY / "spec82-index-search.mjs")],
             input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True,
             timeout=60, check=True,
         )

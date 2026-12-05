@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extractPageEvidence } from './evidence-metadata.mjs';
+import { extractPageEvidence, normalizeUrlForDedup } from './evidence-metadata.mjs';
+import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
 import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
 import { evaluateResultEvidence, feedItemEvidence, resolveNewsWindow } from './news-verified.mjs';
 
@@ -34,6 +35,71 @@ test('a published day can coexist with one same-day unzoned time without proving
   const legacy = extractPageEvidence(day + wallTime, URL, {}, CLOCK);
   assert.equal(legacy.published_on, '2026-10-13');
   assert.equal(legacy.publication_candidates, undefined);
+});
+
+test('publisher day corroborates a zoned instant using the written local date', () => {
+  const day = '<meta name="publishdate" content="2026-10-13">';
+  const article = raw => `<script type="application/ld+json">{"@type":"NewsArticle","datePublished":"${raw}"}</script>`;
+  const raw = '2026-10-13T00:10:30+08:00';
+  const today = resolveNewsWindow({ window: 'calendar_today', now: CLOCK });
+  const rolling = resolveNewsWindow({ window: 'rolling_24h', now: CLOCK });
+  const page = extract(day + article(raw));
+  for (const window of [today, rolling]) {
+    const result = evaluateSpec82Evidence(page, window);
+    assert.equal(result.status, 'verified');
+    assert.equal(result.published_at, '2026-10-12T16:10:30.000Z');
+    assert.equal(result.precision, 'instant');
+    assert.equal(result.conflict_count, 0);
+  }
+  assert.equal(evaluateSpec82Evidence(extract(day + article('2026-10-13T17:00:00+08:00')), today).status, 'unknown');
+  for (const html of [
+    day + article('2026-10-14T00:10:30+08:00'),
+    day + article(raw) + article('2026-10-13T00:11:30+08:00'),
+    day + article(raw) + '<meta name="pubdate" content="2026-10-13 00:11">',
+  ]) {
+    const result = evaluateSpec82Evidence(extract(html), today);
+    assert.equal(result.status, 'unknown');
+    assert.equal(result.reason, 'conflicting_evidence');
+  }
+  const withUrlConflict = evaluateSpec82Evidence(page, today, {
+    auxiliary: [{ source: 'url.pattern', on: '2026-10-12', precision: 'day' }],
+  });
+  assert.equal(withUrlConflict.reason, 'conflicting_evidence');
+});
+
+test('official Hong Kong release dateline proves an instant only within the release template', () => {
+  const url = 'https://www.info.gov.hk/gia/general/202610/13/P2026101300123.htm';
+  const html = '<span id="pressrelease"><div class="mB15 f15">完</div>'
+    + '<div class="mB15 f15">2026年10月13日（星期二）<br>香港時間9時15分</div></span>';
+  const window = resolveNewsWindow({ window: 'rolling_24h', now: CLOCK });
+  const evaluate = (text, address = url) => evaluateSpec82Evidence(
+    extractPageEvidence(text, address, {}, CLOCK, { chinesePublicationDates: true }), window);
+  assert.equal(evaluate(html).published_at, '2026-10-13T01:15:00.000Z');
+  assert.equal(evaluate(html).status, 'verified');
+  assert.equal(evaluate(html, URL).status, 'unknown');
+  assert.equal(evaluate(html.replace('>完<', '>附件<')).status, 'unknown');
+  assert.equal(evaluate(html.replace('香港時間', '發布時間')).status, 'unknown');
+  assert.equal(evaluate(html.replace('9時15分', '25時15分')).status, 'unknown');
+});
+
+test('ScienceNet template placeholder requires independent article identity markers', () => {
+  const url = 'https://news.sciencenet.cn/htmlnews/2026/10/123.shtm';
+  const field = '<input id="myurl" name="myurl" type="hidden" value="123">';
+  const discussion = '<a href="/html/comment.aspx?id=123">讨论</a>';
+  const placeholder = '<meta property="og:url" content="[path]">';
+  const same = (html, address = url) => !mismatchedPageIdentity(html, address, normalizeUrlForDedup);
+  assert.equal(same(placeholder + field + discussion), true);
+  for (const html of [
+    placeholder + field,
+    placeholder + discussion,
+    placeholder + field.replace('123', '124') + discussion,
+    placeholder + field + discussion.replace('123', '124'),
+    placeholder + field + discussion + field,
+    placeholder + field + discussion + '<link rel="canonical" href="/other">',
+  ]) {
+    assert.equal(same(html), false);
+  }
+  assert.equal(same(placeholder + field + discussion, url.replace('news.sciencenet.cn', 'example.org')), false);
 });
 
 test('CSRC page generation metadata cannot replace a historical article date', () => {
@@ -94,6 +160,12 @@ test('publisher meta can use a year-first slash date without inventing a timezon
 
 test('SPEC82 recognizes publication bylines on the observed publisher article paths', () => {
   const cases = [
+    ['https://news.sciencenet.cn/htmlnews/2026/10/123.shtm',
+      '<table id="content"><tr><td><div>来源：测试来源 发布时间：2026/10/13 9:26:14</div></td></tr></table>', 'unknown-timezone'],
+    ['https://www.bjnews.com.cn/detail/1796436202129403.html',
+      '<div class="employ-line"><div class="left-info"><span class="timer">2026-10-13 10:48</span></div></div>', 'unknown-timezone'],
+    ['https://www.thecover.cn/news/I16nfEpA6I6H90qSdq8Jkw==',
+      '<article class="main-article"><header><p class="props-of-title"><span>测试来源</span><span>2026-10-13 10:48</span></p></header></article>', 'unknown-timezone'],
     ['https://www.mof.gov.cn/zhengwuxinxi/caizhengxinwen/202610/t20261013_123.htm',
       '<div class="box_content"><div class="laiyuan"><p>发布日期：2026年10月13日</p></div></div>', 'day'],
     ['https://sc.mof.gov.cn/caizhengjiancha/202610/t20261013_123.htm',

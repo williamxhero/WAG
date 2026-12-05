@@ -1,5 +1,19 @@
 import { JSDOM } from 'jsdom';
 
+export const SCIENCENET_ARTICLE_PATH = /^\/htmlnews\/\d{4}\/\d{1,2}\/(\d+)\.shtm$/;
+
+function boundScienceNetPlaceholder(document, finalUrl) {
+  const url = new URL(finalUrl);
+  if (url.origin !== 'https://news.sciencenet.cn') return false;
+  const article = SCIENCENET_ARTICLE_PATH.exec(url.pathname);
+  if (!article) return false;
+  const [, id] = article;
+  const fields = document.querySelectorAll('input#myurl[name="myurl"][type="hidden" i]');
+  const discussions = document.querySelectorAll('a[href^="/html/comment.aspx?id="]');
+  return fields.length === 1 && fields[0].getAttribute('value') === id
+    && discussions.length === 1 && discussions[0].getAttribute('href') === `/html/comment.aspx?id=${id}`;
+}
+
 // This is an identity gate, not another date extractor. A declaration for another article
 // cannot lend its proof to the acquired page; uncertainty fails closed for the whole sample.
 export function mismatchedPageIdentity(html, finalUrl, normalize) {
@@ -11,7 +25,12 @@ export function mismatchedPageIdentity(html, finalUrl, normalize) {
       return typeof value === 'string' && normalize(new URL(value, finalUrl).href) !== finalUrl;
     };
     for (const node of document.querySelectorAll('link[rel~="canonical"], meta[property="og:url"]')) {
-      if (compare(node.getAttribute('href') ?? node.getAttribute('content'))) return true;
+      const value = node.getAttribute('href') ?? node.getAttribute('content');
+      // The publisher's unexpanded OG placeholder is usable only with both
+      // article ID markers. Real canonical and JSON-LD URLs still have to agree.
+      if (value === '[path]' && node.matches('meta[property="og:url"]')
+        && boundScienceNetPlaceholder(document, finalUrl)) continue;
+      if (compare(value)) return true;
     }
     let count = 0;
     const visit = value => {

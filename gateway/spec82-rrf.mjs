@@ -8,6 +8,10 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function reciprocalRankScore(rank) {
+  return 1 / (60 + rank);
+}
+
 // Source IDs identify caller-supplied lists, not independently verified publishers.
 export function reciprocalRankFusion(sources, options = {}) {
   if (!isRecord(options)) throw new TypeError('options must be an object');
@@ -19,6 +23,10 @@ export function reciprocalRankFusion(sources, options = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 20) {
     throw new RangeError('limit must be an integer from 0 to 20');
   }
+  return rankFusionCandidates(sources).slice(0, limit);
+}
+
+export function rankFusionCandidates(sources) {
   if (!Array.isArray(sources)) throw new TypeError('sources must be an array');
 
   const sourceIds = new Set();
@@ -57,7 +65,7 @@ export function reciprocalRankFusion(sources, options = {}) {
       seenUrls.add(url);
       // Ranks belong to the original list, including positions occupied by duplicates.
       const rank = index + 1;
-      const contribution = { source, rank, score: 1 / (60 + rank), result };
+      const contribution = { source, rank, score: reciprocalRankScore(rank), result };
       if (!byUrl.has(url)) byUrl.set(url, []);
       byUrl.get(url).push(contribution);
     }
@@ -72,5 +80,5 @@ export function reciprocalRankFusion(sources, options = {}) {
     fused.push({ url, score, contributions });
   }
   fused.sort((left, right) => right.score - left.score || compareText(left.url, right.url));
-  return fused.slice(0, limit);
+  return fused;
 }

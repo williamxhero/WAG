@@ -77,11 +77,10 @@ export async function runProviderCanary(args, { runtimeFactory, initializeBudget
   try {
     const factory = runtimeFactory ?? (await loadRuntimeModule()).createSearchProviderRuntime;
     runtime = factory();
-    const before = safeBudget(runtime.snapshot());
     const response = await runtime.dispatch({ ...input, signal: AbortSignal.timeout(10000) });
     const status = STATUSES.has(response.attempts?.[0]?.status) ? response.attempts[0].status : 'invalid_response';
     const budget = safeBudget(response.provider_budget);
-    const spend = before && budget && before.month === budget.month ? budget.globalMonthlyCents - before.globalMonthlyCents : null;
+    const spend = response.reserved_cents;
     const items = response.results ?? [];
     const claimed = items.filter(item => typeof item.claimed_date === 'string' && item.claimed_date.trim()).length;
     const attempt = response.attempts?.[0];

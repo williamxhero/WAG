@@ -62,6 +62,29 @@ def reply(handler, body=b'<article>synthetic</article>', status=200, headers=Non
 
 
 class ProbeTests(unittest.TestCase):
+    def test_repository_feed_candidates_preserve_the_review_catalog_without_enabling_routes(self):
+        import yaml
+
+        path = ROOT / "sources/feeds.yaml"
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(config["status"], "pending_admission")
+        self.assertEqual(config["interval_unit"], "minutes")
+        self.assertEqual(ROOT / config["source_catalog"], CATALOG)
+        expected = probe.load_catalog(CATALOG)
+        feeds = config["feeds"]
+        self.assertEqual(len(feeds), len(expected))
+        for feed, original in zip(feeds, expected, strict=True):
+            with self.subTest(route=original["route"]):
+                self.assertEqual({field: feed.get(field, "") for field in probe.SOURCE_FIELDS}, original)
+                self.assertIs(feed["enabled"], False)
+                self.assertIs(feed["proxy"], original["note"] == "走代理")
+                self.assertIn(feed["interval"], (10, 30, 120, None))
+        by_route = {feed["route"]: feed for feed in feeds}
+        self.assertEqual(by_route["/cls/telegraph"]["interval"], 10)
+        self.assertEqual(by_route["/gov/zhengce/zuixin"]["interval"], 30)
+        self.assertEqual(by_route["/inewsweek/survey"]["interval"], 120)
+        self.assertIsNone(by_route["/nytimes/daily_briefing_chinese"]["interval"])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="wag99-synthetic-")
         self.addCleanup(self.temp.cleanup)
@@ -276,7 +299,7 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.Journal(path, binding)
 
-    def test_real_tls_trust_hostname_pinned_address_host_and_no_credentials(self):
+    def tls_fixture_contexts(self):
         key, cert = self.directory / 'synthetic-key.pem', self.directory / 'synthetic-cert.pem'
         openssl = shutil.which('openssl')
         self.assertIsNotNone(openssl, 'local TLS acceptance requires openssl, never silently skipped')
@@ -285,9 +308,12 @@ class ProbeTests(unittest.TestCase):
                        check=True, capture_output=True, timeout=30)
         server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_context.load_cert_chain(cert, key)
+        return server_context, ssl.create_default_context(cafile=str(cert))
+
+    def test_real_tls_trust_hostname_pinned_address_host_and_no_credentials(self):
+        server_context, client_context = self.tls_fixture_contexts()
         names = []
         server_context.set_servername_callback(lambda sock, name, context: names.append(name))
-        client_context = ssl.create_default_context(cafile=str(cert))
         with fixture(lambda handler: reply(handler), server_context) as (port, received):
             connects, resolves = [], []
             def resolve(host, timeout):
@@ -313,6 +339,147 @@ class ProbeTests(unittest.TestCase):
         insecure = ssl._create_unverified_context()
         with self.assertRaisesRegex(ValueError, 'unsafe_tls_context'):
             self.http(self.journal('tls-insecure'), 18081, context=insecure)
+
+    def test_translation_export_admits_text_without_borrowing_original_publication(self):
+        path = "/blog/2026/10/13/synthetic-project-update"
+        url = f"https://kubernetes.io/zh-cn{path}/"
+        upstream = f"https://www.kubernetes.dev{path}"
+        html = ('<html lang="zh-cn"><head>'
+                f'<link rel="canonical" href="{upstream}"><meta property="og:url" content="{url}">'
+                f'<link rel="alternate" hreflang="en" href="https://kubernetes.io{path}/">'
+                '<meta property="article:published_time" content="2026-10-13T03:30:00Z"></head>'
+                f'<body><main><h1>项目更新译文</h1><a href="{upstream}">原文</a><p>公开正文。</p></main></body></html>')
+        request = {"html": html, "now": CLOCK, "window": "rolling_24h"}
+        extract = probe.evidence_bridge({**request, "operation": "snapshot_article", "url": url, "selector": "main"})
+        self.assertEqual(extract, {"title": "项目更新译文", "body": "公开正文。"})
+        verdict = probe.evidence_bridge({**request, "operation": "evaluate", "page_url": url,
+                                         "validated_url": url, "retrieved_at": CLOCK})
+        self.assertEqual(verdict["evidence"]["status"], "unknown")
+        self.assertEqual(verdict["evidence"]["reason"], "mismatched_evidence_url")
+        self.assertIsNone(verdict["evidence"]["published_at"])
+
+    def test_snapshot_title_ignores_scripts_and_uses_homepage_title(self):
+        url = "https://synthetic.example"
+        html = ('<title>Publisher home</title><meta name="ArticleTitle" content="Publisher bulletin">'
+                '<h1><script>var title1 = "script-only heading"</script><span hidden>hidden heading</span></h1>'
+                '<main><p>Public bulletin content.</p><p aria-hidden="true">Hidden menu text.</p></main>')
+
+        def snapshot(content, path, title_selector=None, cluster_title_selector=None):
+            return probe.evidence_bridge({"operation": "snapshot_article", "html": content,
+                                          "url": url + path, "selector": "main", "title_selector": title_selector,
+                                          "cluster_title_selector": cluster_title_selector,
+                                          "now": CLOCK, "window": "rolling_24h"})
+
+        article = snapshot(html, "/article")
+        self.assertEqual(article, {"title": "Publisher bulletin", "body": "Public bulletin content."})
+        with_heading = html.replace('<main>', '<main><h1>Visible headline <script>noise</script></h1>')
+        self.assertEqual(snapshot(with_heading, "/article")["title"], "Visible headline")
+        self.assertEqual(snapshot(with_heading, "/")["title"], "Publisher home")
+        self.assertEqual(snapshot(with_heading, "/", 'meta[name="ArticleTitle"]')["title"], "Publisher bulletin")
+        with_lead = with_heading.replace('</h1>', '</h1><h2 id="lead">  Shared headline  </h2>', 1)
+        lead = snapshot(with_lead, "/article", cluster_title_selector="#lead")
+        self.assertEqual(lead, {"title": "Visible headline", "body": "Public bulletin content.",
+                                "cluster_title": "Shared headline"})
+        self.assertEqual(snapshot(with_lead, "/article", cluster_title_selector="#missing"),
+                         snapshot(with_lead, "/article"))
+        hidden = with_lead.replace('id="lead"', 'id="lead" hidden')
+        self.assertEqual(snapshot(hidden, "/article", cluster_title_selector="#lead"),
+                         snapshot(hidden, "/article"))
+        self.assertIsNone(snapshot(html, "/article", "h2.missing"))
+        self.assertIsNone(snapshot(html.replace('<main>', '<main hidden>'), "/article"))
+        mismatched = '<link rel="canonical" href="https://synthetic.example/different">' + html
+        self.assertIsNone(snapshot(mismatched, "/article"))
+
+    @unittest.skipUnless(os.name == "posix", "private publisher spool uses POSIX modes")
+    def test_admitted_https_snapshots_feed_the_existing_index_and_resume_offline(self):
+        source = probe.load_catalog(CATALOG)[0]
+        allowlist = self.directory / "admitted.json"
+        allowlist.write_text(json.dumps({"version": 1, "routes": {source["route"]: {
+            "source_id": "official-test", "publisher": "publisher-test", "tier": "T1",
+            "host": "synthetic.example", "body_selector": "article", "title_selector": "h2.heading",
+            "cluster_title_selector": "h3.lead",
+        }}}), encoding="utf-8")
+        routes, sources, policy_sha = probe.read_policy(allowlist, [source])
+        feed = '<rss><channel>' + ''.join(f'<item><link>https://{host}/{path}</link></item>' for host, path in (
+            ('outside.example', 'private'), ('synthetic.example', 'valid'),
+            ('synthetic.example', 'unrelated'), ('synthetic.example', 'redirect'),
+        )) + '</channel></rss>'
+        html = ('<title>站名</title><article><h2 class="heading">公共政策索引</h2><h3 class="lead">专题引题验证</h3>'
+                '<p>面向居民的正式政策原文。</p>'
+                '<aside>UNRELATED-MARKER</aside></article>'
+                '<meta name="pubdate" content="2026-10-13T03:30:00Z">').encode()
+
+        def publisher(handler):
+            if handler.path == '/redirect':
+                reply(handler, status=302, headers={'Location': 'https://outside.example/other'})
+            elif handler.path == '/unrelated':
+                reply(handler, b'<link rel="canonical" href="https://synthetic.example/valid">' + html)
+            else:
+                reply(handler, html)
+
+        def article(raw, url, entry):
+            return probe.evidence_bridge({"operation": "snapshot_article", "html": raw,
+                "url": url, "selector": entry["body_selector"], "title_selector": entry["title_selector"],
+                "cluster_title_selector": entry["cluster_title_selector"],
+                "now": CLOCK, "window": "rolling_24h"})
+
+        server_context, client_context = self.tls_fixture_contexts()
+        with fixture(lambda handler: reply(handler, feed.encode())) as (feed_port, feed_requests), \
+                fixture(publisher, server_context) as (publisher_port, publisher_requests):
+            window = probe.evidence_bridge({"operation": "window", "window": "rolling_24h", "now": CLOCK})
+            journal = self.journal("snapshot", now=CLOCK, window=window, snapshot_policy_sha256=policy_sha)
+            snapshots = probe.SnapshotBatch(journal.path, routes, sources)
+            dns = []
+
+            def resolve(host, timeout):
+                dns.append(host)
+                return ['8.8.8.8']
+
+            def connector(address, port, timeout):
+                endpoint = publisher_port if port == 443 else feed_port
+                return socket.create_connection(('127.0.0.1', endpoint), timeout)
+
+            http = probe.SafeHTTP(journal, f'http://127.0.0.1:{feed_port}', resolve=resolve, connect=connector,
+                                  context=client_context)
+            with patch.object(probe, 'iso_now', return_value=CLOCK):
+                report = probe.run_probe([source], journal, http, snapshots=snapshots)
+            self.assertEqual(report['sample_denominator'], 3)
+            self.assertEqual(len(feed_requests), 1)
+            self.assertEqual([row['path'] for row in publisher_requests], ['/valid', '/unrelated', '/redirect'])
+            self.assertNotIn('outside.example', dns)
+            self.assertNotIn('UNRELATED-MARKER', journal.path.read_text())
+            self.assertEqual(len(list(snapshots.paths.glob('*.html'))), 1)
+            output = snapshots.export(journal.events, article)
+            manifest = self.directory / output['manifest']
+            valid = json.loads(manifest.read_bytes())['documents']
+            self.assertEqual(output['documents'], 1)
+            self.assertEqual(valid[0]['title'], '公共政策索引')
+            self.assertEqual(valid[0]['cluster_title'], '专题引题验证')
+            self.assertEqual(valid[0]['body'], '面向居民的正式政策原文。')
+            self.assertEqual((manifest.parent / valid[0]['snapshot']).read_bytes(), html)
+
+            database = self.directory / 'handoff.sqlite'
+            ingest = [sys.executable, str(ROOT / 'scripts/spec82-index-ingest.py'), '--inbox', str(self.directory),
+                      '--database', str(database), '--now', CLOCK]
+            publication = json.loads(subprocess.check_output([*ingest, '--publish-batch', str(manifest)], timeout=30))
+            self.assertEqual(publication['manifest_sha256'], output['manifest_sha256'])
+            self.assertEqual(json.loads(subprocess.check_output(ingest, timeout=30))['processed'], 1)
+            search = [sys.executable, str(ROOT / 'scripts/spec82-index-search.py'), '--database', str(database),
+                      '--publishers', str(self.directory / output['publishers']), '--strict', '--now', CLOCK]
+            found = json.loads(subprocess.check_output([*search, '--query', '公共政策'], timeout=30))['results']
+            self.assertEqual([(row['url'], row['status']) for row in found], [('https://synthetic.example/valid', 'verified')])
+            alias_results = json.loads(subprocess.check_output([*search, '--query', '专题引题验证'], timeout=30))['results']
+            self.assertEqual(alias_results, [])
+            before = manifest.read_bytes()
+            binding, path = journal.events[0]['binding'], journal.path
+            journal.close()
+            with probe.Journal(path, binding) as resumed:
+                self.assertEqual(snapshots.export(resumed.events, article), output)
+                self.assertEqual(len(publisher_requests), 3)
+                (manifest.parent / valid[0]['snapshot']).write_bytes(b'tampered')
+                with self.assertRaisesRegex(ValueError, 'snapshot digest mismatch'):
+                    snapshots.export(resumed.events, article)
+            self.assertEqual(manifest.read_bytes(), before)
 
     def test_interrupted_attempts_and_requests_never_resend_and_origin_stop(self):
         rows = probe.load_catalog(CATALOG)

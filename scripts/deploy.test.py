@@ -2,10 +2,12 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -155,6 +157,22 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path(json.loads(result.stdout)["transaction"])
 
+    def test_prepare_binds_external_protection_manifest_without_copying_it(self):
+        import hashlib
+        manifest = self.base / "approved-protection.json"
+        value = {"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2", "mode": "production",
+                 "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
+        manifest.write_text(json.dumps(value))
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path = Path(json.loads(result.stdout)["transaction"])
+        state = json.loads((path / "state.json").read_bytes())
+        self.assertEqual(state["protection"], {"manifest": str(manifest),
+            "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+            **{key: value[key] for key in ("artifact_digest", "registry_digest", "config_digest")}})
+        self.assertFalse(list(path.rglob(manifest.name)))
+
     def overlay_fixture(self):
         self.settings = self.base / "searxng" / "settings.yml"
         self.settings.parent.mkdir()
@@ -176,16 +194,30 @@ engines:
 ''')
         self.settings.chmod(0o640)
         self.stub("ss", "printf 'LISTEN 0 128 127.0.0.1:8801 0.0.0.0:*\\n'")
-        self.stub("curl", '''while [[ "$1" != --output ]]; do shift; done
-if [[ "${FAIL_SEARCH_ONCE:-}" == 1 && ! -f "$TEST_EFFECTS.search-failed" ]]; then
-  touch "$TEST_EFFECTS.search-failed"
-  printf '%s\\n' '{"results":[],"authorization":"dummy-sensitive-output"}' > "$2"
+        self.stub("curl", '''out=""
+config=0
+while (($#)); do
+  case "$1" in
+    --output) out="$2"; shift 2;;
+    */config) config=1; shift;;
+    */search*) exit 19;;
+    *) shift;;
+  esac
+done
+[[ "$config" == 1 ]] || exit 20
+if [[ "${FAIL_CONFIG_ONCE:-}" == 1 && ! -f "$TEST_EFFECTS.config-failed" ]]; then
+  touch "$TEST_EFFECTS.config-failed"
+  printf '%s\\n' '{"categories":null,"authorization":"dummy-sensitive-output"}' > "$out"
 else
-  printf '%s\\n' '{"results":[{"url":"https://example.com/","title":"fixture"}],"unresponsive_engines":[]}' > "$2"
+  if [[ -n "${TEST_PROTECTED_CONFIG:-}" ]]; then
+    cp "$TEST_PROTECTED_CONFIG" "$out"
+  else
+    printf '%s\\n' '{"categories":["general"],"engines":[{"name":"bing"}]}' > "$out"
+  fi
 fi''')
         self.stub("systemctl", '''printf 'service %s\\n' "$*" >> "$TEST_EFFECTS"
 case "$1" in
-  is-active) if [[ "$2" == searxng.service && "${OVERLAY_INACTIVE:-}" != 1 ]]; then printf 'active\\n'; else printf 'inactive\\n'; exit 3; fi; exit 0;;
+  is-active) if [[ ( "$2" == searxng.service && "${OVERLAY_INACTIVE:-}" != 1 ) || "$2" == "${PRIOR_ACTIVE_UNIT:-}" ]]; then printf 'active\\n'; else printf 'inactive\\n'; exit 3; fi; exit 0;;
   is-enabled) printf 'disabled\\n'; exit 1;;
 esac
 if [[ "${FAIL_SERVICE:-}" == 1 && "$1" == restart && "$2" != searxng.service ]]; then exit 9; fi
@@ -200,6 +232,123 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path(json.loads(result.stdout)["transaction"])
 
+    def protected_overlay_fixture(self):
+        import yaml
+        self.overlay_fixture()
+        manifest = self.base / "rollback-manifest.json"
+        fingerprints = {"artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
+        manifest.write_text(json.dumps({"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2",
+                                        "mode": "production", **fingerprints}))
+        settings = yaml.safe_load(self.settings.read_text())
+        settings["outgoing"]["wag_protection"] = {
+            "enabled": True, "root": "/var/lib/wag-route-probe", "artifact_manifest": str(manifest),
+        }
+        self.settings.write_text(yaml.safe_dump(settings))
+        config = self.base / "protected-config.json"
+        config.write_text(json.dumps({"categories": ["general"], "engines": [{"name": "bing"}],
+                                      "outbound_protection": {"enabled": True, "version": 2, "admission": "available",
+                                                              "contract": "wag.outbound.v2", **fingerprints}}))
+        self.env["TEST_PROTECTED_CONFIG"] = str(config)
+        with (self.root / "secrets/gateway.env").open("a") as env:
+            env.write("WAG_PROTECTION_MANIFEST=" + str(manifest) + "\n")
+        check = self.source / "scripts/healthcheck.sh"
+        check.write_text('#!/bin/bash\nprintf "rollback core %s\\n" "$*" >> "$TEST_EFFECTS"\n'
+                         '[[ "$*" == --core-only && "${FAIL_ROLLBACK_CORE:-}" != 1 ]]\n')
+        subprocess.run(["git", "-C", str(self.source), "add", str(check)], check=True)
+        subprocess.run(["git", "-C", str(self.source), "-c", "user.name=Fixture", "-c",
+                        "user.email=fixture@example.invalid", "commit", "-qm", "Fixture rollback health gate"], check=True)
+        return manifest
+
+    def activate_protected(self, manifest):
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--searxng-settings", self.settings, "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tx = Path(json.loads(result.stdout)["transaction"])
+        for command in ("activate", "commit"):
+            result = self.command(command, tx)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if command == "activate":
+                self.assertEqual(json.loads(result.stdout)["public_readiness"], "degraded")
+                self.assertNotIn("health ", self.effects.read_text().splitlines())
+        return tx
+
+    def test_protected_rollback_holds_legacy_native_and_callers(self):
+        self.previous_runtime()
+        manifest = self.protected_overlay_fixture()
+        original = self.settings.read_bytes()
+        state = self.base / "external-ledger"
+        state.write_bytes(b"keep history and consumed claims")
+        tx = self.activate_protected(manifest)
+        self.effects.write_text("")
+        result = self.command("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["rollback_readiness"], "held")
+        self.assertEqual(payload["public_readiness"], "degraded")
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertEqual(state.read_bytes(), b"keep history and consumed claims")
+        effects = self.effects.read_text()
+        for unit in ("searxng.service", "web-access-gateway.service", "web-access-healthcheck.service",
+                     "web-access-healthcheck.timer"):
+            hold = self.units / (unit + ".d") / "90-wag-protection-rollback.conf"
+            self.assertIn("ConditionPathExists=!/", hold.read_text())
+            self.assertIn("service stop " + unit, effects)
+            self.assertNotIn("service start " + unit, effects)
+            self.assertNotIn("service restart " + unit, effects)
+        self.assertEqual(self.command("restore", tx).returncode, 0)
+        self.assertEqual(self.effects.read_text(), effects)
+
+    def test_verified_protected_rollback_resumes_native_and_prior_gateway(self):
+        manifest = self.protected_overlay_fixture()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        previous = self.activate_protected(manifest)
+        before = self.settings.read_bytes()
+        tx = self.activate_protected(manifest)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["rollback_target"]["transaction"], str(previous))
+        self.effects.write_text("")
+        result = self.command("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["rollback_readiness"], "compatible")
+        self.assertEqual(payload["public_readiness"], "degraded")
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertEqual((self.root / ".release-current").read_text().strip(), str(previous))
+        self.assertFalse(list(self.units.rglob("90-wag-protection-rollback.conf")))
+        effects = self.effects.read_text()
+        self.assertIn("service start searxng.service", effects)
+        self.assertIn("service start web-access-gateway.service", effects)
+        self.assertIn("rollback core --core-only", effects)
+
+    def test_manifest_drift_preserves_hold_without_starting_search(self):
+        manifest = self.protected_overlay_fixture()
+        self.activate_protected(manifest)
+        tx = self.activate_protected(manifest)
+        with manifest.open("a") as stream:
+            stream.write("\n")
+        self.effects.write_text("")
+        result = self.command("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        self.assertNotIn("service start searxng.service", self.effects.read_text())
+        self.assertNotIn("service start web-access-gateway.service", self.effects.read_text())
+
+    def test_failed_compatible_core_check_reinstates_the_search_hold(self):
+        manifest = self.protected_overlay_fixture()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        self.activate_protected(manifest)
+        tx = self.activate_protected(manifest)
+        self.effects.write_text("")
+        result = self.command("restore", tx, FAIL_ROLLBACK_CORE="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        effects = self.effects.read_text()
+        self.assertIn("rollback core --core-only", effects)
+        self.assertNotIn("service start web-access-healthcheck.timer", effects)
+        for unit in ("searxng.service", "web-access-gateway.service"):
+            self.assertGreater(effects.rindex("service stop " + unit), effects.index("service start " + unit))
+            self.assertTrue((self.units / (unit + ".d") / "90-wag-protection-rollback.conf").is_file())
+
     def test_coordinated_commit_preserves_backend_proxies_and_restores_exact_settings(self):
         import yaml
         self.previous_runtime()
@@ -207,6 +356,9 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         before, original = self.snapshot(), self.settings.read_bytes()
         metadata = self.settings.stat()
         tx = self.prepare_overlay()
+        attempt = json.loads((tx / "state.json").read_text())["release_id"]
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        self.assertEqual(json.loads((tx / "searxng/state.json").read_text())["release_id"], attempt)
         self.assertEqual(self.settings.read_bytes(), original, "prepare only snapshots")
         self.assertNotIn("service restart", self.effects.read_text())
         result = self.command("activate", tx)
@@ -243,12 +395,13 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
                          (metadata.st_uid, metadata.st_gid, metadata.st_mtime_ns))
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.command("restore", tx).returncode, 0)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["release_id"], attempt)
 
     def test_coordinated_failures_and_interruption_restore_both_sides(self):
         self.previous_runtime()
         self.overlay_fixture()
         before, original = self.snapshot(), self.settings.read_bytes()
-        for failure in ({"FAIL_OVERLAY": "1"}, {"FAIL_SEARCH_ONCE": "1"}, {"INTERRUPT_OVERLAY": "1"},
+        for failure in ({"FAIL_OVERLAY": "1"}, {"FAIL_CONFIG_ONCE": "1"}, {"INTERRUPT_OVERLAY": "1"},
                         {"FAIL_SERVICE": "1"}, {"FAIL_CORE": "1"}, {"INTERRUPT": "1"}, {"INTERRUPT_ONCE": "1"}):
             with self.subTest(failure=failure):
                 tx = self.prepare_overlay()
@@ -391,15 +544,18 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(self.command("commit", tx).returncode, 0)
         provenance = json.loads((tx / "provenance.json").read_text())
         import hashlib
+        installed = {module: self.root / "runtime/gateway" / (module + ".mjs")
+                     for module in ("search", "evidence-metadata")}
+        listener = (SOURCE / "gateway/fixtures/safe-listen.mjs").as_uri()
         tests = []
-        for module in ("search", "evidence-metadata"):
-            installed = self.root / "runtime/gateway" / (module + ".mjs")
-            self.assertEqual(hashlib.sha256(installed.read_bytes()).hexdigest(),
+        for module, implementation in installed.items():
+            self.assertEqual(hashlib.sha256(implementation.read_bytes()).hexdigest(),
                              provenance["inventory"]["runtime/gateway/" + module + ".mjs"]["sha256"])
             test = self.base / (module + ".test.mjs")
-            test.write_text((SOURCE / "gateway" / (module + ".test.mjs")).read_text()
-                            .replace("'./" + module + ".mjs'", "'" + installed.as_uri() + "'")
-                            .replace("'./fixtures/safe-listen.mjs'", "'" + (SOURCE / "gateway/fixtures/safe-listen.mjs").as_uri() + "'"))
+            source = (SOURCE / "gateway" / test.name).read_text()
+            for dependency, target in installed.items():
+                source = source.replace(f"'./{dependency}.mjs'", f"'{target.as_uri()}'")
+            test.write_text(source.replace("'./fixtures/safe-listen.mjs'", f"'{listener}'"))
             tests.append(str(test))
         result = subprocess.run([str(node), "--test", "--test-concurrency=1", *tests],
                                 capture_output=True, text=True, timeout=30)
@@ -1174,6 +1330,89 @@ EGRESS_PROXY=http://dummy-user:dummy-password@127.0.0.1:7895
         self.assertIn("scripts/future-helper.py", entries)
         self.assertNotIn("runtime/gateway/future-helper.test.mjs", entries)
         self.assertNotIn("runtime/gateway/fixtures/future-helper.mjs", entries)
+
+
+class ProtectedRollbackTests(unittest.TestCase):
+    def test_invalid_hold_after_failed_resume_preserves_retry_journal(self):
+        scope = runpy.run_path(str(SOURCE / "scripts/release.py"))["restore"].__globals__
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            tx = root / "releases/active"
+            tx.mkdir(parents=True)
+            (root / ".release-current").write_text(str(tx))
+            pending = root / ".release-pending"
+            units = root / "units"
+            units.mkdir()
+            senders = scope["PROTECTED_SENDERS"]
+            dropin = units / (senders[0] + ".d") / "90-wag-protection-rollback.conf"
+            state = {"status": "committed", "protection": {"artifact_digest": "fixture"},
+                     "rollback_native_verified": True}
+            run = Mock()
+            runtime = Mock()
+            other_dropins = [units / (unit + ".d") / dropin.name for unit in senders[1:]]
+
+            def fail_resume(*args):
+                dropin.write_bytes(b"\xff")
+                for file in other_dropins:
+                    file.unlink()
+                run.reset_mock()
+                raise scope["ReleaseError"]("incompatible fixture")
+
+            resume = Mock(side_effect=fail_resume)
+            with patch.dict(scope, {"rollback_target": Mock(return_value=({}, {})), "run": run,
+                                    "resume_compatible": resume, "restore_runtime": runtime}):
+                with self.assertRaisesRegex(scope["ReleaseError"], "unknown rollback hold file"):
+                    scope["restore"](tx, state, root, units)
+                record = json.loads((tx / "state.json").read_text())
+                self.assertEqual(record["status"], "restore_failed")
+                self.assertEqual(record["restore_errors"], ["compatibility_hold"])
+                self.assertEqual(pending.read_text().strip(), str(tx))
+                self.assertEqual(dropin.read_bytes(), b"\xff")
+                for file in other_dropins:
+                    self.assertEqual(file.read_text(), scope["ROLLBACK_HOLD"] + "\n")
+                self.assertEqual([call.args[0] for call in run.call_args_list],
+                                 [["systemctl", "daemon-reload"],
+                                  *[["systemctl", "stop", unit] for unit in senders]])
+
+                dropin.unlink()
+                resume.side_effect = None
+                scope["restore"](tx, record, root, units)
+                record = json.loads((tx / "state.json").read_text())
+                self.assertEqual(record["status"], "restored")
+                self.assertEqual(record["rollback_readiness"], "compatible")
+                self.assertNotIn("restore_errors", record)
+                self.assertFalse(pending.exists())
+
+    def test_timeout_reestablishing_hold_records_retryable_failure(self):
+        scope = runpy.run_path(str(SOURCE / "scripts/release.py"))["restore"].__globals__
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            tx = root / "releases/active"
+            tx.mkdir(parents=True)
+            current = root / ".release-current"
+            current.write_text(str(tx))
+            pending = root / ".release-pending"
+            state = {"status": "committed", "protection": {"artifact_digest": "fixture"}, "rollback_native_verified": True}
+            hold = Mock(side_effect=[None, subprocess.TimeoutExpired("systemctl", 5), None])
+            resume = Mock(side_effect=[scope["ReleaseError"]("incompatible fixture"), None])
+            runtime = Mock()
+            with patch.dict(scope, {"rollback_target": Mock(return_value=({}, {})), "establish_hold": hold,
+                                    "resume_compatible": resume, "restore_runtime": runtime}):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    scope["restore"](tx, state, root, root / "units")
+                record = json.loads((tx / "state.json").read_text())
+                self.assertEqual(record["status"], "restore_failed")
+                self.assertEqual(record["restore_errors"], ["compatibility_hold"])
+                self.assertEqual(record["rollback_readiness"], "held")
+                self.assertEqual(pending.read_text().strip(), str(tx))
+                scope["restore"](tx, record, root, root / "units")
+                record = json.loads((tx / "state.json").read_text())
+                self.assertEqual(record["status"], "restored")
+                self.assertEqual(record["rollback_readiness"], "compatible")
+                self.assertNotIn("restore_errors", record)
+                self.assertFalse(pending.exists())
+                self.assertEqual(hold.call_count, 3)
+                self.assertEqual(runtime.call_count, 2)
 
 
 if __name__ == "__main__":

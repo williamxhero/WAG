@@ -26,6 +26,7 @@ import { discoverGdeltCandidates, GDELT_ORIGIN } from './news-gdelt.mjs';
 import { enginePoolConfig, validateStrictPool } from './engine-health.mjs';
 import { createArtifactStore } from './artifact-store.mjs';
 import { createReadiness, DEFAULT_PROBE_TIMEOUT_MS } from './readiness.mjs';
+import { createOutboundProtectionState, isReleaseId, protectionRefusal } from './outbound-protection.mjs';
 import { isPublicAddress as classifyPublicAddress } from '../proxy/public-address.mjs';
 import { isEvaluationReportFileName, normalizeReport, publicRunSummary, safeArtifactId } from './eval-core.mjs';
 
@@ -87,16 +88,17 @@ const hostSlots = new Map();
 const tokenRequests = new Map();
 const artifactStore = createArtifactStore({ root: cfg.artifactDir,
   maxBytes: cfg.artifactMaxBytes, quotaBytes: cfg.artifactQuotaBytes });
+const protectionManifest = process.env.WAG_PROTECTION_MANIFEST ?? process.env.ARTIFACT_MANIFEST_PATH;
+const protectionState = protectionManifest ? createOutboundProtectionState({
+  root: process.env.SEARXNG_PROTECTION_STORE ?? '/var/lib/wag-route-probe',
+  manifestPath: protectionManifest,
+  pythonPath: process.env.SEARXNG_PYTHON,
+}) : undefined;
 const getReadiness = createReadiness({
   searxUrl: cfg.searxUrl, crawlUrl: cfg.crawlUrl, crawlToken: cfg.crawlToken, playwrightUrl: cfg.playwrightUrl,
   probeTimeoutMs: cfg.probeTimeoutMs,
+  protectionState,
   secrets: Object.entries(process.env).filter(([key]) => /token|secret|password|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key/i.test(key)).map(([, value]) => value),
-  egressProbe: async signal => {
-    const { url, records } = await resolvePublicUrl('https://example.com/');
-    signal.throwIfAborted();
-    const response = await requestOnce(url, records, signal);
-    return { http_status: response.status };
-  },
 });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const tokenEqual = value => {
@@ -377,6 +379,9 @@ function errorResult(traceId, error) {
     ...(error.bytes != null ? { bytes: error.bytes } : {}),
     ...(error.contentHash ? { content_hash: error.contentHash } : {}),
     ...(error.blockedReason ? { blocked_reason: error.blockedReason } : {}),
+    ...(error.kind === 'outbound_protection_refused' ? { retryable: false,
+      ...(isReleaseId(error.unsentReleaseId) ? { release_id: error.unsentReleaseId, backend_transactions: 0 } : {}),
+      ...(error.protection ? { outbound_protection: error.protection } : {}) } : {}),
     ...(error.host ? { target_host: error.host } : {}),
     ...(error.retryAfter ? { retry_after: error.retryAfter } : {}),
     ...(error.renderer ? { renderer: error.renderer } : {}),
@@ -793,16 +798,21 @@ const telemetrySchema = z.object({ first_valid_result_ms: z.number().optional(),
 const searchOutputSchema = z.object({ trace_id: z.string(), query: z.string(), number_of_results: z.number(), results: z.array(z.object({ title: z.string().nullable().optional(), url: z.string(), content: z.string(), engine: z.string().nullable().optional(), category: z.string().nullable().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string(), time_range_status: z.string().optional(), source: sourceSchema, temporal_evidence: z.array(temporalEvidenceSchema), news_evidence: newsEvidenceSchema.optional(), provider: z.string().optional(), providers: z.array(z.string()).optional(), requested_urls: z.array(z.string()).optional(), final_url: z.string().optional(), date_level: z.enum(['E1', 'E2', 'E3', 'E4', 'E5']).optional(), state: z.string().optional(), policy: z.string().optional(), spec82_evidence: z.record(z.string(), z.unknown()).optional() })), time_range: z.string().nullable().optional(), time_range_applied: z.boolean().optional(), time_range_enforced: z.boolean().optional(), time_range_note: z.string().nullable().optional(), time_window_strict: z.boolean().optional(), filtered_out: z.number().optional(), filtered_reasons: z.record(z.string(), z.number()).optional(), unresponsive_engines: z.unknown().optional(), engine_pool: z.object({ layer: z.string(), engines: z.array(z.string()), source: z.string() }).passthrough().optional(), failure_classes: z.record(z.string(), z.number()).optional(), cooldown_engines: z.array(z.object({ engine: z.string(), reason: z.string(), failure_class: z.string(), until_ms: z.number() }).passthrough()).optional(), news_mode: z.boolean().optional(), news_ranking: z.object({ applied: z.boolean(), total: z.number(), moved: z.number(), demoted: z.number(), promoted: z.number(), reasons: z.record(z.string(), z.number()) }).passthrough().optional(), news_verification: newsVerificationSchema.optional(), dedup: z.object({ raw_results: z.number(), unique_urls: z.number(), merged: z.number(), multi_source: z.number(), sources: z.array(z.object({ url: z.string(), engines: z.array(z.string()) })) }).passthrough().optional(), telemetry: telemetrySchema }).passthrough();
 const readOutputSchema = z.object({ trace_id: z.string(), url: z.string().optional(), renderer: z.string().optional(), title: z.string().optional(), markdown: z.string().optional(), http_status: z.number().optional(), content_type: z.string().nullable().optional(), bytes: z.number().optional(), content_hash: z.string().optional(), charset: z.string().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), artifact: z.record(z.string(), z.unknown()).optional(), expires_after_days: z.number().optional(), blocked_reason: z.string().nullable().optional(), telemetry: telemetrySchema.optional() }).passthrough();
 const browserOutputSchema = z.object({ trace_id: z.string(), session_id: z.string().optional(), expires_in_seconds: z.number().optional(), url: z.string().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), outputs: z.array(z.record(z.string(), z.unknown())).optional(), closed: z.boolean().optional(), telemetry: telemetrySchema }).passthrough();
-function getServer() {
+function getServer(releaseContext) {
   const server = new McpServer({ name: 'web-access-gateway', version: '1.0.0' });
   server.registerTool('web_search', { description: 'Search public web pages through the local SearXNG instance.', inputSchema: { query: z.string().min(1).max(500), categories: z.string().optional(), engines: z.string().optional(), language: z.string().optional(), time_range: z.enum(['day', 'month', 'year']).optional(), time_window_strict: z.boolean().optional(), news_mode: z.union([z.boolean(), z.literal('ranked'), z.literal('verified')]).optional(), news_source: z.enum(['searxng', 'feeds', 'gdelt', 'hybrid']).optional(), news_window: z.enum(['rolling_24h', 'calendar_today']).optional(), news_min_sources: z.number().int().min(1).max(4).optional(), news_max_reads: z.number().int().min(0).max(8).optional(), news_render: z.enum(['never', 'auto']).optional(), page: z.number().int().min(1).max(10).optional() }, outputSchema: searchOutputSchema }, async input => {
     const trace_id = crypto.randomUUID(); const started = Date.now();
     return executeTool('web_search', trace_id, async () => {
+      if (releaseContext?.error) throw protectionRefusal(releaseContext.error);
+      const releaseId = releaseContext?.id;
+      const searchTimeoutMs = releaseId ? 10000 : 30000;
+      const searchSignal = releaseId ? AbortSignal.any([releaseContext.signal, AbortSignal.timeout(searchTimeoutMs)])
+        : AbortSignal.timeout(searchTimeoutMs);
       // Opt-in news mode (SPEC #72): an explicit `news_mode` flag wins; otherwise the search module
       // auto-opts-in when `categories` contains `news`. Only the named control is forwarded (never
       // the raw input), so no extra caller field reaches the SearXNG query string.
       // Legacy auto stays unsupported; explicit page-only policy has a bounded, validated renderer.
-      const search = await searchSearxng({ baseUrl: cfg.searxUrl, input, signal: AbortSignal.timeout(30000), timeWindowStrict: input.time_window_strict, newsMode: input.news_mode, evidencePolicy, providerRouting, verifyPage: readPublisherPage, discoverGdelt: ({ query, window, signal }) => discoverGdeltCandidates({
+      const search = await searchSearxng({ baseUrl: cfg.searxUrl, input, signal: searchSignal, searchTimeoutMs, releaseId, timeWindowStrict: input.time_window_strict, newsMode: input.news_mode, evidencePolicy, providerRouting, protectionState, verifyPage: readPublisherPage, discoverGdelt: ({ query, window, signal }) => discoverGdeltCandidates({
         // SPEC #78 stage D: fixed-origin GDELT discovery, candidates only. The origin/path/params live
         // in news-gdelt.mjs and no caller can override them; the request goes through the same
         // SSRF-checked, address-pinned `fetchPublic` transport as every other public read.
@@ -817,7 +827,7 @@ function getServer() {
       // only when the module actually produced them so compatibility responses keep their previous
       // shape (a normal search never grows a `news_mode`/`news_ranking`/`dedup` key).
       const diagnostics = {};
-      for (const key of ['time_range', 'time_range_applied', 'time_range_enforced', 'time_range_note', 'time_window_strict', 'filtered_out', 'filtered_reasons', 'engine_pool', 'failure_classes', 'cooldown_engines', 'news_mode', 'news_ranking', 'news_verification', 'dedup', 'evidence_policy', 'provider_attempts', 'provider_budget', 'page_verification']) {
+      for (const key of ['time_range', 'time_range_applied', 'time_range_enforced', 'time_range_note', 'time_window_strict', 'filtered_out', 'filtered_reasons', 'engine_pool', 'failure_classes', 'cooldown_engines', 'news_mode', 'news_ranking', 'news_verification', 'dedup', 'evidence_policy', 'provider_attempts', 'provider_budget', 'page_verification', 'outbound_protection', 'degraded', 'retryable']) {
         if (Object.prototype.hasOwnProperty.call(search, key)) diagnostics[key] = search[key];
       }
       return textResult({
@@ -826,6 +836,7 @@ function getServer() {
         query: input.query,
         number_of_results: search.number_of_results,
         results: search.results,
+        ...(releaseId ? { release_id: releaseId, backend_transactions: 1 } : {}),
         ...diagnostics,
         ...(Object.prototype.hasOwnProperty.call(search, 'unresponsive_engines')
           ? { unresponsive_engines: search.unresponsive_engines }
@@ -1027,7 +1038,18 @@ app.get('/artifacts/*path', async (req, res) => {
   try { await fs.access(file); return res.sendFile(file); } catch { return res.status(404).end(); }
 });
 app.post('/mcp', async (req, res) => {
-  const server = getServer();
+  const releaseAttempt = req.get('X-WAG-Release-Attempt');
+  let releaseContext;
+  if (releaseAttempt !== undefined) {
+    if (!req.get('authorization') || cfg.token.length < 32) releaseContext = { error: 'capability_refused' };
+    else if (!isReleaseId(releaseAttempt)) releaseContext = { error: 'invalid_release_id' };
+    else {
+      const controller = new AbortController();
+      res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+      releaseContext = { id: releaseAttempt, signal: controller.signal };
+    }
+  }
+  const server = getServer(releaseContext);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   try { await server.connect(transport); await transport.handleRequest(req, res, req.body); res.on('close', () => { transport.close(); server.close(); }); }
   catch (error) { console.error(error); if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'internal server error' }, id: null }); }

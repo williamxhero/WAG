@@ -1,0 +1,678 @@
+"""Exercise one authenticated release with the installed fork in a loopback namespace."""
+
+from contextlib import ExitStack, contextmanager
+from copy import deepcopy
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import runpy
+import selectors
+import shlex
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+from threading import Event
+import time
+from types import SimpleNamespace
+
+
+SOURCE = Path(__file__).resolve().parent.parent
+RELEASE_ID = "d" * 32
+TIMEOUT_RELEASE_ID = "e" * 32
+CLAIM_RELEASE_ID = "f" * 32
+REPORT_RELEASE_ID = "b" * 32
+BODY_RELEASE_ID = "a" * 32
+PREFLIGHT_RELEASE_ID = "9" * 32
+QUERY = "offline synthetic query"
+DOMAIN = "fixture.invalid"
+
+
+def require_loopback():
+    if not sys.flags.isolated or {name for _, name in socket.if_nameindex()} != {"lo"}:
+        raise RuntimeError("native MCP acceptance requires isolated Python and loopback-only networking")
+
+
+def serve_backend(settings_file, upstream_port, observations, resume_search):
+    from werkzeug.serving import make_server
+
+    os.environ.update(SEARXNG_SETTINGS_PATH=str(settings_file), SEARXNG_DISABLE_ETC_SETTINGS="1")
+    address = ("127.0.0.1", upstream_port)
+    resolve = socket.getaddrinfo
+
+    def loopback_resolver(host, *args, **kwargs):
+        if host in {"www.bing.com", "quark.sm.cn"}:
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", address)]
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = host == "localhost"
+        if not is_loopback:
+            raise socket.gaierror(socket.EAI_NONAME, "external DNS disabled in native MCP fixture")
+        return resolve(host, *args, **kwargs)
+
+    def audit_connection(event, arguments):
+        if event == "socket.connect" and arguments[1] != address:
+            raise RuntimeError("unexpected connection destination in native MCP fixture")
+
+    socket.getaddrinfo = loopback_resolver
+    sys.addaudithook(audit_connection)
+    from searx import webapp
+
+    if not Path(webapp.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+        raise RuntimeError("native MCP backend was not loaded from the installed wheel")
+
+    def observe(environ, start_response):
+        if environ["PATH_INFO"] == "/search":
+            with observations.open("a", encoding="utf-8") as file:
+                file.write("search\n")
+            # The fixture can park a search beyond the coordinator's ten-second deadline.
+            deadline = time.monotonic() + 15
+            while not resume_search.exists():
+                if time.monotonic() >= deadline:
+                    resume_search.with_name("parked-search-expired").touch()
+                    raise RuntimeError("overlapping MCP calls did not finish before the fixture deadline")
+                time.sleep(0.01)
+        return webapp.app(environ, start_response)
+
+    with make_server("127.0.0.1", 0, observe) as server:
+        print(server.server_port, flush=True)
+        server.serve_forever()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+@contextmanager
+def running(command, **options):
+    with subprocess.Popen([str(argument) for argument in command], **options) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=5)
+
+
+def wait_for_gateway(child, log):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and child.poll() is None:
+        if "web-access-gateway listening" in log.read_text(encoding="utf-8"):
+            return
+        time.sleep(0.05)
+    raise RuntimeError(f"native MCP gateway did not listen: {log.read_text(encoding='utf-8')[-2000:]}")
+
+
+def stage_release(root, manifest_path, manifest, node):
+    modules = root / "runtime/gateway"
+    shutil.copytree(SOURCE / "gateway", modules,
+                    ignore=shutil.ignore_patterns("node_modules", "*.test.mjs", "fixtures", "test-fixtures"))
+    (modules / "node_modules").symlink_to((SOURCE / "gateway/node_modules").resolve(strict=True), target_is_directory=True)
+    proxy = root / "runtime/proxy/public-address.mjs"
+    proxy.parent.mkdir()
+    shutil.copyfile(SOURCE / "proxy/public-address.mjs", proxy)
+    node_bin = root / "runtime/node/bin"
+    node_bin.mkdir(parents=True)
+    (node_bin / "node").symlink_to(node)
+    (root / "scripts").mkdir()
+    paths = ["runtime/gateway/release-search-once.mjs", "runtime/gateway/server.mjs",
+             "runtime/gateway/outbound-protection.mjs", "runtime/gateway/release-search-evidence.mjs",
+             "runtime/proxy/public-address.mjs"]
+    for name in ("searxng-release-check.py", "searxng-protection-state.py", "release.py"):
+        shutil.copyfile(SOURCE / "scripts" / name, root / "scripts" / name)
+        paths.append(f"scripts/{name}")
+    (root / "eval").mkdir()
+    write_json(root / "eval/samples.json", {"search": {"query": QUERY, "expected_domain": DOMAIN}})
+    paths.append("eval/samples.json")
+    tx = root / "releases/runtime-fixture"
+    tx.mkdir(parents=True)
+    units = root / "units"
+    units.mkdir()
+    binding = {key: manifest[key] for key in ("artifact_digest", "registry_digest", "config_digest")}
+    binding.update(manifest=str(manifest_path), manifest_sha256=digest(manifest_path))
+    write_json(tx / "state.json", {"schema": 1, "status": "activated", "root": str(root), "release_id": RELEASE_ID,
+              "unit_dir": str(units), "inventory": {name: {"sha256": digest(root / name)} for name in paths},
+              "protection": binding})
+    (root / ".release-pending").write_text(f"{tx}\n", encoding="utf-8")
+    return tx
+
+
+def replay(node, root, tx, store, manifest_path, environment, *, release_id=RELEASE_ID, unavailable=False):
+    code = """
+import { readFileSync } from 'node:fs';
+import { createOutboundProtectionState } from './outbound-protection.mjs';
+import { replayReleaseSearch } from './release-search-evidence.mjs';
+const { store, manifestPath, pythonPath, unavailable, ...request } = JSON.parse(readFileSync(0, 'utf8'));
+const protectionState = createOutboundProtectionState({ root: store, manifestPath, pythonPath, synthetic: true });
+try {
+  const answer = await replayReleaseSearch({ ...request, protectionState });
+  if (unavailable || !answer.evidence_reused || answer.release_search_status !== 'passed') throw new Error('invalid replay');
+  process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_transactions, results: answer.payload.results.length }));
+} catch (error) {
+  if (!unavailable || error?.kind !== 'release_evidence_unavailable' || error.retryable !== false) throw error;
+  process.stdout.write(JSON.stringify({ reason: error.kind }));
+}
+"""
+    result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
+                            input=json.dumps({"store": str(store), "manifestPath": str(manifest_path),
+                                              "pythonPath": sys.executable, "root": str(root), "transaction": str(tx),
+                                              "releaseId": release_id, "unavailable": unavailable,
+                                              "query": QUERY, "expectedDomain": DOMAIN}),
+                            env=environment, capture_output=True, text=True, check=True, timeout=8)
+    return json.loads(result.stdout)
+
+
+def duplicate_mcp_checks(node, root, environment):
+    code = """
+import { readFileSync } from 'node:fs';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+const { releaseId, query } = JSON.parse(readFileSync(0, 'utf8'));
+const endpoint = new URL(process.env.GATEWAY_EVAL_URL);
+const clients = Array.from({ length: 2 }, (_, index) =>
+  new Client({ name: `native-duplicate-${index}`, version: '1.0.0' }));
+const signal = AbortSignal.timeout(4000);
+try {
+  await Promise.all(clients.map(client => client.connect(new StreamableHTTPClientTransport(endpoint, {
+    requestInit: { headers: { authorization: `Bearer ${process.env.GATEWAY_TOKEN}`, 'X-WAG-Release-Attempt': releaseId } }
+  }), { signal })));
+  const results = await Promise.all(clients.map(client =>
+    client.callTool({ name: 'web_search', arguments: { query } }, undefined, { signal })));
+  const reasons = results.map(({ isError, structuredContent: body }) => {
+    if (!isError || body?.error?.kind !== 'outbound_protection_refused' || body.retryable !== false
+        || !['release_consumed', 'lock_busy'].includes(body.blocked_reason)) {
+      throw new Error('expected non-retryable release admission refusal');
+    }
+    return body.blocked_reason;
+  });
+  if (!reasons.includes('release_consumed')) throw new Error('duplicate ingress was not observed');
+  process.stdout.write(JSON.stringify(reasons.sort()));
+} finally {
+  await Promise.allSettled(clients.map(client => client.close()));
+}
+"""
+    result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
+                            input=json.dumps({"releaseId": RELEASE_ID, "query": QUERY}), env=environment,
+                            stdout=subprocess.PIPE, text=True, check=True, timeout=5)
+    return json.loads(result.stdout)
+
+
+def wait_for_claim_boundary(child, ready):
+    deadline = time.monotonic() + 4
+    while child.poll() is None and time.monotonic() < deadline:
+        if ready.is_file():
+            return
+        time.sleep(0.01)
+    raise RuntimeError("native release did not reach the claim boundary")
+
+
+def simultaneous_check(commands, environment, observations, resume_search, duplicate_checks):
+    release_workers = observations.with_name("start-native-claim")
+    with ExitStack() as stack:
+        children = []
+        for index, command in enumerate(commands):
+            ready = observations.with_name(f"native-claim-ready-{index}")
+            process = [*command[:4], __file__, "--race-claim", ready, release_workers, *command[4:]]
+            child = stack.enter_context(running(process, env=environment, stdout=subprocess.PIPE,
+                                               stderr=subprocess.PIPE, text=True))
+            # Stagger setup so the contenders join the race after opening the native store.
+            wait_for_claim_boundary(child, ready)
+            children.append(child)
+        release_workers.touch()
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                exited = [index for index, child in enumerate(children) if child.poll() is not None]
+                if len(exited) == 2:
+                    raise RuntimeError("neither claimant stayed active in the native search")
+                if len(exited) == 1 and observations.exists() and observations.read_bytes() == b"search\n":
+                    break
+                time.sleep(0.01)
+            else:
+                raise RuntimeError("did not observe one admitted search and one refused claimant")
+            loser, = exited
+            winner = 1 - loser
+            refused = json.loads(children[loser].communicate(timeout=2)[0])
+            if (children[loser].returncode != 1 or refused.get("status") != "refused"
+                    or refused.get("reason") not in {"lock_busy", "release_consumed"}
+                    or refused.get("backend_transactions") != 0):
+                raise RuntimeError(f"competing native claim was not refused: {refused}")
+            same_root = subprocess.run(commands[winner], env=environment, capture_output=True, text=True, timeout=5)
+            concurrent = json.loads(same_root.stdout)
+            if same_root.returncode != 1 or concurrent.get("backend_transactions") != 0:
+                raise RuntimeError(f"same-root release lock did not exclude a second process: {concurrent}")
+            duplicate_reasons = duplicate_checks()
+            if children[winner].poll() is not None:
+                raise RuntimeError("the admitted release did not stay in flight")
+        finally:
+            resume_search.touch()
+        output, _ = children[winner].communicate(timeout=12)
+        if children[winner].returncode != 0:
+            raise RuntimeError(f"admitted native release did not finish: {output}")
+        return winner, json.loads(output), duplicate_reasons, refused["reason"]
+
+
+def stage_attempt(command, tx, name, release_id):
+    pending = tx.parent / name
+    pending.mkdir()
+    state = json.loads((tx / "state.json").read_text(encoding="utf-8"))
+    write_json(pending / "state.json", {**state, "release_id": release_id})
+    (tx.parent.parent / ".release-pending").write_text(f"{pending}\n", encoding="utf-8")
+    return pending, [str(pending) if argument == str(tx) else argument for argument in command]
+
+
+def timeout_check(command, env, tx, observations, resume_search, ledger, retained_attempts):
+    before = observations.read_bytes()
+    pending, command = stage_attempt(command, tx, "runtime-timeout", TIMEOUT_RELEASE_ID)
+    resume_search.unlink()
+
+    first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=14)
+    expired = json.loads(first.stdout)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    refused = json.loads(repeat.stdout)
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                         (TIMEOUT_RELEASE_ID,)).fetchone()
+        attempts = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    if (first.returncode != 1 or expired.get("reason") != "deadline_exceeded" or expired.get("status") != "unknown"
+            or expired.get("release_id") != TIMEOUT_RELEASE_ID or expired["backend_transactions"] is not None
+            or not 9000 <= expired["elapsed_ms"] <= 11500
+            or repeat.returncode != 1 or refused.get("reason") != "release_consumed"
+            or refused["backend_transactions"] != 0 or row != ("unknown", 1, None, None) or attempts != retained_attempts
+            or observations.read_bytes() != before + b"search\n"
+            or (pending / "search-evidence.json").exists()):
+        raise RuntimeError(f"native deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
+    return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
+            "backend_searches": 1, "same_id_repeat_transactions": refused["backend_transactions"]}
+
+
+def run_with_claim_hook(script, args, make_claim):
+    main = runpy.run_path(script)["main"]
+    adapter = main.__globals__["adapter"]
+    load_package = adapter["load_package"]
+
+    def load_for_fixture(*args, **kwargs):
+        loaded = load_package(*args, **kwargs)
+        from wag_protection.ledger import Store
+
+        Store.claim_release = make_claim(Store.claim_release, loaded[0].Refusal)
+        return loaded
+
+    adapter["load_package"] = load_for_fixture
+    sys.argv = [script, *args]
+    return main()
+
+
+def stall_after_claim(script, args):
+    def make_claim(claim, refusal):
+        def claim_then_wait(self, *args):
+            receipt = claim(self, *args)
+            if not isinstance(receipt, refusal):
+                # Exercise a real, already committed claim before the callback can send.
+                time.sleep(12)
+            return receipt
+        return claim_then_wait
+
+    return run_with_claim_hook(script, args, make_claim)
+
+
+def race_claim(ready, start, script, args):
+    def make_claim(claim, _refusal):
+        def wait_then_claim(self, *args):
+            ready.touch()
+            while not start.is_file():
+                time.sleep(0.005)
+            return claim(self, *args)
+        return wait_then_claim
+
+    return run_with_claim_hook(script, args, make_claim)
+
+
+def claim_timeout_check(command, env, tx, observations, ledger, retained_attempts):
+    before = observations.read_bytes()
+    pending, command = stage_attempt(command, tx, "runtime-claim-timeout", CLAIM_RELEASE_ID)
+    slowed = [*command[:4], __file__, "--stall-after-claim", *command[4:]]
+    first = subprocess.run(slowed, env=env, capture_output=True, text=True, timeout=14)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    expired, refused = json.loads(first.stdout), json.loads(repeat.stdout)
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                         (CLAIM_RELEASE_ID,)).fetchone()
+        attempts = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    if (first.returncode != 1 or expired.get("status") != "unknown" or expired.get("reason") != "deadline_exceeded"
+            or expired.get("release_id") != CLAIM_RELEASE_ID or expired["backend_transactions"] != 0
+            or not 9000 <= expired["elapsed_ms"] <= 11500
+            or repeat.returncode != 1 or refused.get("reason") != "release_consumed"
+            or refused["backend_transactions"] != 0 or row != ("claimed", 0, None, None) or attempts != retained_attempts
+            or observations.read_bytes() != before or (pending / "search-evidence.json").exists()):
+        raise RuntimeError(f"native claim deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
+    return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
+            "backend_searches": expired["backend_transactions"], "same_id_repeat_transactions": refused["backend_transactions"],
+            "ledger_state": row[0], "ingress_used": row[1]}
+
+
+def stall_after_report(script, args):
+    main = runpy.run_path(script)["main"]
+    write_evidence = main.__globals__["write_evidence"]
+
+    def write_then_wait(*args):
+        evidence_digest = write_evidence(*args)
+        # The file is durable, but the native callback has yet to publish the result.
+        time.sleep(12)
+        return evidence_digest
+
+    main.__globals__["write_evidence"] = write_then_wait
+    sys.argv = [script, *args]
+    return main()
+
+
+def lock_before_search(lock, script, args):
+    main = runpy.run_path(script)["main"]
+    search = main.__globals__["one_search"]
+
+    def search_while_locked(*args):
+        with lock.open("rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return search(*args)
+
+    main.__globals__["one_search"] = search_while_locked
+    sys.argv = [script, *args]
+    return main()
+
+
+def preflight_refusal_check(command, env, tx, observations, ledger):
+    before = observations.read_bytes()
+    pending, command = stage_attempt(command, tx, "runtime-preflight-refusal", PREFLIGHT_RELEASE_ID)
+    locked = [*command[:4], __file__, "--lock-before-search", str(ledger.with_name("lock")), *command[4:]]
+    first = subprocess.run(locked, env=env, capture_output=True, text=True, timeout=14)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    refused, repeated = json.loads(first.stdout), json.loads(repeat.stdout)
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        claim = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                           (PREFLIGHT_RELEASE_ID,)).fetchone()
+    if (first.returncode != 1 or refused.get("status") != "unknown" or refused.get("reason") != "evidence_unknown"
+            or refused.get("release_id") != PREFLIGHT_RELEASE_ID or refused.get("backend_transactions") != 0
+            or repeat.returncode != 1 or repeated.get("reason") != "release_consumed"
+            or repeated.get("backend_transactions") != 0 or claim != ("unknown", 0, None, None)
+            or observations.read_bytes() != before or (pending / "search-evidence.json").exists()):
+        raise RuntimeError(f"native refusal before search was misreported: {refused}, {repeated}, {claim is not None}")
+    return {"status": refused["status"], "backend_searches": refused["backend_transactions"],
+            "same_id_repeat_transactions": repeated["backend_transactions"], "ledger_state": claim[0],
+            "ingress_used": claim[1]}
+
+
+def report_timeout_check(command, env, tx, observations, ledger, replay_unavailable):
+    before = observations.read_bytes()
+    pending, command = stage_attempt(command, tx, "runtime-report-timeout", REPORT_RELEASE_ID)
+    slowed = [*command[:4], __file__, "--stall-after-report", *command[4:]]
+    first = subprocess.run(slowed, env=env, capture_output=True, text=True, timeout=14)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    expired, refused = json.loads(first.stdout), json.loads(repeat.stdout)
+    evidence_file = pending / "search-evidence.json"
+    evidence = json.loads(evidence_file.read_bytes())
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                         (REPORT_RELEASE_ID,)).fetchone()
+        attempts = db.execute("SELECT engine,outcome,http_attempted FROM attempts ORDER BY engine").fetchall()
+    replayed = replay_unavailable(pending)
+    if (first.returncode != 1 or expired.get("status") != "unknown" or expired.get("reason") != "deadline_exceeded"
+            or expired.get("release_id") != REPORT_RELEASE_ID or expired["backend_transactions"] != 1
+            or not 9000 <= expired["elapsed_ms"] <= 11500
+            or repeat.returncode != 1 or refused.get("reason") != "release_consumed" or refused["backend_transactions"] != 0
+            or row != ("unknown", 1, None, None) or attempts != [("bing", "ok", 1)] * 2 + [("quark", "ok", 1)] * 2
+            or evidence["release_id"] != REPORT_RELEASE_ID or len(evidence["payload"]["results"]) != 2
+            or observations.read_bytes() != before + b"search\n"):
+        raise RuntimeError(f"native report deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
+    return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
+            "backend_searches": expired["backend_transactions"], "same_id_repeat_transactions": refused["backend_transactions"],
+            "ledger_state": row[0], "ingress_used": row[1], "file_sha256": digest(evidence_file),
+            "replay_reason": replayed["reason"], "retained_ledger_attempts": len(attempts)}
+
+
+def body_timeout_check(command, env, tx, observations, ledger, wire, body):
+    before = observations.read_bytes()
+    initial_headers = wire.headers
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        last_attempt = db.execute("SELECT MAX(attempt_id) FROM attempts").fetchone()[0]
+    pending, command = stage_attempt(command, tx, "runtime-body-timeout", BODY_RELEASE_ID)
+    body.hold.set()
+    try:
+        first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=14)
+        active_repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    finally:
+        body.hold.clear()
+        body.release.set()
+    if not body.returned.wait(3):
+        raise RuntimeError("the upstream body fixture did not finish")
+    # The wire handler can return before the native worker releases the attempt lock.
+    # Observe the lock without making another release request until the worker settles.
+    lock_deadline = time.monotonic() + 3
+    with ledger.with_name("lock").open("rb") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= lock_deadline:
+                    raise RuntimeError("the upstream body fixture retained the native lock") from None
+                time.sleep(0.01)
+    stopped_repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    result = json.loads(first.stdout)
+    active, stopped = (json.loads(repeat.stdout) for repeat in (active_repeat, stopped_repeat))
+    pending_reasons = {"lock_busy", "unfinished_attempt"}
+    for repeat, refused, reasons in ((active_repeat, active, pending_reasons), (stopped_repeat, stopped, {"unfinished_attempt"})):
+        if (repeat.returncode != 1 or refused.get("reason") not in reasons
+                or refused["backend_transactions"] != 0):
+            raise RuntimeError(f"release with an unfinished native read was not refused: {refused}")
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        attempts = db.execute("SELECT outcome,connection_attempted,http_attempted FROM attempts WHERE attempt_id>? "
+                              "ORDER BY attempt_id", (last_attempt,)).fetchall()
+        claim = db.execute("SELECT state,ingress_used,evidence_json FROM release_checks WHERE release_id=?",
+                           (BODY_RELEASE_ID,)).fetchone()
+        retained = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    if (first.returncode != 1 or result.get("status") != "unknown" or result.get("reason") not in pending_reasons
+            or result.get("release_id") != BODY_RELEASE_ID or result["backend_transactions"] != 1
+            or not 0 < result["elapsed_ms"] <= 10500 or not body.sent.is_set()
+            or wire.headers - initial_headers != 1 or attempts != [(None, 1, 1)] or claim != ("unknown", 1, None)
+            or observations.read_bytes() != before + b"search\n" or (pending / "search-evidence.json").exists()):
+        raise RuntimeError(f"upstream body deadline disagreed: {result}, {attempts}, "
+                           f"{claim[:2] if claim else None}, {body.sent.is_set()}, {wire.headers - initial_headers}")
+    return {"status": result["status"], "reason": result["reason"], "elapsed_ms": result["elapsed_ms"],
+            "upstream_headers": wire.headers - initial_headers, "charged_attempts": len(attempts),
+            "ledger_outcome": attempts[0][0], "ledger_state": claim[0], "ingress_used": claim[1],
+            "same_id_refusals": 2, "same_id_repeat_transactions": 0,
+            "active_repeat_reason": active["reason"], "stopped_repeat_reason": stopped["reason"],
+            "retained_ledger_attempts": retained}
+
+
+def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError("the installed native gate requires Node")
+    node_version = subprocess.check_output([node, "--version"], text=True, timeout=3).strip()
+    root = scratch / "mcp-release"
+    transactions = [stage_release(directory, manifest_path, manifest, node)
+                    for directory in (root, scratch / "competing-mcp-release")]
+    interpreter = scratch / "synthetic-python"
+    interpreter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@" --synthetic\n', encoding="utf-8")
+    interpreter.chmod(0o700)
+    server_log, gateway_log = scratch / "native-backend.log", scratch / "native-gateway.log"
+    observations = scratch / "native-backend-events.txt"
+    resume_search = scratch / "resume-native-search"
+    worker = [sys.executable, "-I", "-B", __file__, "--serve-backend", settings_file,
+              fixture.tls_server.server_port, observations, resume_search]
+    with server_log.open("w", encoding="utf-8") as backend_output, running(
+        worker, stdout=subprocess.PIPE, stderr=backend_output, text=True,
+    ) as backend:
+        with selectors.DefaultSelector() as selector:
+            selector.register(backend.stdout, selectors.EVENT_READ)
+            if not selector.select(timeout=12):
+                raise RuntimeError("native MCP backend did not listen")
+        announced_port = backend.stdout.readline().strip()
+        if not announced_port.isdecimal():
+            raise RuntimeError(f"native MCP backend stopped before listening: {server_log.read_text(encoding='utf-8')[-2000:]}")
+        backend_port = int(announced_port)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        store = manifest["root"]
+        env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "HOME") if key in os.environ}
+        env.update(GATEWAY_HOST="127.0.0.1", GATEWAY_BIND_HOST="127.0.0.1", GATEWAY_ALLOWED_HOSTS="127.0.0.1",
+                   GATEWAY_PORT=str(port), GATEWAY_TOKEN="synthetic-native-mcp-acceptance-token",
+                   GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp", ARTIFACT_DIR=str(root / "artifacts"),
+                   WAG_PROTECTION_MANIFEST=str(manifest_path), SEARXNG_PYTHON=str(interpreter),
+                   SEARXNG_PROTECTION_STORE=store, SEARXNG_URL=f"http://127.0.0.1:{backend_port}")
+        commands = [[sys.executable, "-I", "-S", "-B", str(tx.parents[1] / "scripts/searxng-release-check.py"),
+                     str(tx), "--store", store, "--synthetic"] for tx in transactions]
+        with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
+            [node, root / "runtime/gateway/server.mjs"], env=env, stdout=gateway_output, stderr=gateway_output,
+        ) as gateway:
+            wait_for_gateway(gateway, gateway_log)
+            winner, first, duplicates, claim_refusal = simultaneous_check(
+                commands, env, observations, resume_search,
+                lambda: duplicate_mcp_checks(node, root, env))
+            tx, command = transactions[winner], commands[winner]
+            reused = replay(node, tx.parents[1], tx, store, manifest_path, env)
+            for worker_command in commands:
+                repeat = subprocess.run(worker_command, env=env, capture_output=True, text=True, timeout=8)
+                repeated = json.loads(repeat.stdout)
+                if (repeat.returncode != 1 or repeated.get("reason") != "release_consumed"
+                        or repeated.get("backend_transactions") != 0):
+                    raise RuntimeError(f"same-ID restart was not refused: {repeated}")
+            with sqlite3.connect((Path(store) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True) as db:
+                rows = db.execute("SELECT engine,outcome,http_attempted FROM attempts ORDER BY engine").fetchall()
+                claims = db.execute("SELECT state,ingress_used FROM release_checks WHERE release_id=?",
+                                    (RELEASE_ID,)).fetchall()
+            if (first["status"] != "recorded" or first["search_status"] != "passed"
+                    or first["backend_transactions"] != 1 or first["egress_status"] != "not_checked"
+                    or claims != [("complete", 1)] or (transactions[1 - winner] / "search-evidence.json").exists()
+                    or reused != {"backend_transactions": 0, "results": 2}
+                    or backend.poll() is not None or gateway.poll() is not None
+                    or observations.read_text(encoding="utf-8").splitlines() != ["search"]
+                    or fixture.tls_server.headers != 2 or rows != [("bing", "ok", 1), ("quark", "ok", 1)]):
+                raise RuntimeError("native MCP release search, wire, ledger, or reentry disagreed")
+            ledger = Path(store) / "ledger.sqlite"
+            report_expired = report_timeout_check(
+                command, env, tx, observations, ledger,
+                lambda pending: replay(node, tx.parents[1], pending, store, manifest_path, env,
+                                       release_id=REPORT_RELEASE_ID, unavailable=True))
+            if fixture.tls_server.headers != 4:
+                raise RuntimeError("the report timeout must preserve the native upstream charge")
+            retained = report_expired["retained_ledger_attempts"]
+            expired = timeout_check(command, env, tx, observations, resume_search, ledger, retained)
+            claim_expired = claim_timeout_check(command, env, tx, observations, ledger, retained)
+            preflight_refused = preflight_refusal_check(command, env, tx, observations, ledger)
+            if fixture.tls_server.headers != 4:
+                raise RuntimeError("a timeout before engine dispatch must not reach an upstream engine")
+            parked_expired = resume_search.with_name("parked-search-expired")
+            deadline = time.monotonic() + 6
+            while not parked_expired.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            if not parked_expired.exists():
+                raise RuntimeError("the preceding parked search did not expire")
+            resume_search.touch()
+            body_expired = body_timeout_check(command, env, tx, observations, ledger, fixture.tls_server, body)
+    return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
+            "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
+            "fresh_claim_fixture": {"processes": len(commands), "completed_claims": len(claims),
+                                    "winner_transactions": first["backend_transactions"], "loser_transactions": 0,
+                                    "loser_reason": claim_refusal, "same_id_refusals": len(commands)},
+            "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
+            "deadline_fixture": expired,
+            "claim_deadline_fixture": claim_expired,
+            "report_deadline_fixture": report_expired,
+            "body_deadline_fixture": body_expired,
+            "preflight_refusal_fixture": preflight_refused,
+            "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
+            "evidence_sha256": digest(tx / "search-evidence.json"), "node": node_version,
+            "node_sha256": digest(Path(node).resolve())}
+
+
+def run(fork, template_path, scratch):
+    import yaml
+    from wag_protection import contract
+
+    fixture_support = scratch / "fork-test-support"
+    shutil.copytree(fork / "tests", fixture_support / "tests", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    sys.path.insert(0, str(fixture_support))
+    os.environ["TMPDIR"] = str(scratch)
+    from tests.unit import test_wag_protection as support
+    from tests.unit.network import test_protected as native
+
+    body = SimpleNamespace(hold=Event(), sent=Event(), release=Event(), returned=Event())
+
+    class PartialBodyHandler(native.FixtureHandler):
+        def do_GET(self):
+            if not body.hold.is_set():
+                return super().do_GET()
+            self.server.headers += 1
+            self.send_response_only(200)
+            self.send_header("Content-Length", "64")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"<")
+            self.wfile.flush()
+            body.sent.set()
+            body.release.wait(14)
+            body.returned.set()
+
+    template = json.loads(template_path.read_text(encoding="utf-8"))
+    support.WORKSPACE = Path(template["module_root"])
+    native.WORKSPACE = fixture_support
+
+    def installed_manifest(root, registry):
+        manifest = {**template, "root": str(root), "registry": registry, "registry_digest": contract.json_digest(registry)}
+        manifest["artifact_digest"] = contract.json_digest({key: manifest[key] for key in contract.ARTIFACT_FIELDS})
+        return manifest
+
+    native.fixture_manifest = installed_manifest
+    fixture = native.ProtectedTransportTest()
+    try:
+        fixture.setUp()
+        _, _, manifest = fixture.native_search_fixture()
+        fixture.tls_server.RequestHandlerClass = PartialBodyHandler
+        from searx import settings
+
+        config = yaml.safe_load((fixture_support / "tests/unit/settings/test_settings.yml").read_text(encoding="utf-8"))
+        config["engines"] = deepcopy(settings["engines"])
+        config["outgoing"] = {name: deepcopy(settings["outgoing"][name]) for name in (
+            "verify", "proxies", "source_ips", "using_tor_proxy", "request_timeout", "max_request_timeout", "wag_protection",
+        )}
+        config["server"]["limiter"] = False
+        config["general"] = {"enable_metrics": False}
+        settings_file = scratch / "native-mcp-settings.yml"
+        settings_file.write_text(yaml.safe_dump(config), encoding="utf-8")
+        manifest_path = Path(settings["outgoing"]["wag_protection"]["artifact_manifest"])
+        return exercise(fixture, scratch, settings_file, manifest_path, manifest, body)
+    finally:
+        fixture.doCleanups()
+
+
+if __name__ == "__main__":
+    require_loopback()
+    if sys.argv[1] == "--serve-backend":
+        serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
+    elif sys.argv[1] == "--stall-after-claim":
+        sys.exit(stall_after_claim(sys.argv[2], sys.argv[3:]))
+    elif sys.argv[1] == "--race-claim":
+        sys.exit(race_claim(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5:]))
+    elif sys.argv[1] == "--stall-after-report":
+        sys.exit(stall_after_report(sys.argv[2], sys.argv[3:]))
+    elif sys.argv[1] == "--lock-before-search":
+        sys.exit(lock_before_search(Path(sys.argv[2]), sys.argv[3], sys.argv[4:]))
+    else:
+        print(json.dumps(run(*(Path(argument) for argument in sys.argv[1:]))))

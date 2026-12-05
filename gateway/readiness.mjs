@@ -136,16 +136,21 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
     const { descriptor, ...searxng } = config;
     const { evidence, duration_ms: snapshotDuration } = snapshot;
     const finished = now();
-    const identityMatches = !snapshot.identity || ['artifact_digest', 'registry_digest', 'config_digest']
-      .every(key => snapshot.identity[key] === descriptor?.[key]);
-    const remaining = snapshot.available && identityMatches && snapshot.identity
+    const localConfigured = protectionState?.configured || Boolean(snapshot.identity);
+    const nativeEnabled = descriptor?.enabled === true;
+    const identityMatches = nativeEnabled && snapshot.identity && ['artifact_digest', 'registry_digest', 'config_digest']
+      .every(key => snapshot.identity[key] === descriptor[key]);
+    const remaining = snapshot.available && identityMatches
       ? evidenceLifetime(evidence, descriptor, finished - started) : 0;
     const lookupStatus = snapshot.ok && evidence === undefined ? 'not_checked' : 'unknown';
     const search = publicDependency('searxng_search', remaining > 0 ? evidence.search : undefined,
       ['passed', 'degraded', 'refused', 'not_checked', 'unknown'], lookupStatus, snapshotDuration);
     const egress = publicDependency('egress_proxy', remaining > 0 ? evidence.egress : undefined,
       ['passed', 'degraded', 'not_checked'], lookupStatus, snapshotDuration);
-    if (descriptor?.enabled && !snapshot.available) {
+    if (searxng.ok && localConfigured && (!nativeEnabled || snapshot.identity && !identityMatches)) {
+      searxng.ok = false;
+      searxng.error = { kind: 'protection_identity_mismatch', message: 'SearXNG protection identity differs from WAG configuration' };
+    } else if (searxng.ok && (localConfigured || nativeEnabled) && !snapshot.available) {
       searxng.ok = false;
       searxng.error = { kind: 'protection_unavailable', message: 'SearXNG protection runtime could not be verified' };
     }

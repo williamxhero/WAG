@@ -64,8 +64,8 @@ def seed(root):
     return [(f"legacy:{i}", *data) for i, *data in rows], pause
 
 
-def as_uid(uid, script, *args):
-    result = subprocess.run(["setpriv", "--reuid", str(uid), "--regid", str(GROUP), "--clear-groups", "--no-new-privs",
+def as_uid(uid, script, *args, gid=GROUP):
+    result = subprocess.run(["setpriv", "--reuid", str(uid), "--regid", str(gid), "--clear-groups", "--no-new-privs",
                              sys.executable, "-I", "-B", str(script), *map(str, args)],
                             capture_output=True, check=False, text=True, timeout=10)
     if result.returncode != 0:
@@ -118,7 +118,9 @@ def run(fork, wheel):
         scratch.chmod(0o755)
         root = scratch / "ledger"
         before, pause = seed(root)
-        identity_inode, lock_inode = (root / "identity").stat().st_ino, (root / "lock").stat().st_ino
+        identity, anchor = root / "identity", root.with_suffix(".identity")
+        identity_bytes, anchor_bytes = identity.read_bytes(), anchor.read_bytes()
+        identity_inode, lock_inode = identity.stat().st_ino, (root / "lock").stat().st_ino
         support = runpy.run_path(str(fork / "tests/unit/test_wag_protection.py"))
         origin = Path(wag_protection.__file__).resolve().parent.parent
         if not origin.is_relative_to(Path(sys.prefix).resolve()) or origin.is_relative_to(fork):
@@ -144,7 +146,8 @@ def run(fork, wheel):
             require_loopback()
             boundaries.append("isolated")
 
-        coordinator = runpy.run_path(str(HERE / "searxng-ledger-maintenance.py"))["migrate"]
+        maintenance = runpy.run_path(str(HERE / "searxng-ledger-maintenance.py"))
+        coordinator = maintenance["migrate"]
         coordinator(wag_protection, manifest, root, "offline:cross-uid-migration", check_stopped)
         ledger = root / "ledger.sqlite"
         modes = {root: 0o2770, root / "lock": 0o660, ledger: 0o660, root / "identity": 0o640, root.with_suffix(".identity"): 0o640}
@@ -155,6 +158,7 @@ def run(fork, wheel):
         saved = digest(ledger)
         read = as_uid(READER, executable, "--worker", "read", manifest_path)
         denied = as_uid(DENIED, executable, "--worker", "write", manifest_path)
+        wrong_group = as_uid(WRITER, executable, "--worker", "write", manifest_path, gid=GROUP + 1)
         if digest(ledger) != saved:
             raise RuntimeError("read-only and denied workers must leave the ledger byte-identical")
         write = as_uid(WRITER, executable, "--worker", "write", manifest_path)
@@ -164,17 +168,34 @@ def run(fork, wheel):
             rows = db.execute("SELECT engine,caller,phase,outcome,http_attempted FROM attempts WHERE phase!='legacy'").fetchall()
             schema = db.execute("PRAGMA user_version").fetchone()[0]
         if (boundaries != ["isolated", "isolated"] or schema != 2 or actual_history != before or pauses != [pause]
-                or identity_inode != (root / "identity").stat().st_ino or lock_inode != (root / "lock").stat().st_ino
+                or identity_inode != identity.stat().st_ino or lock_inode != (root / "lock").stat().st_ino
+                or identity.read_bytes() != identity_bytes or anchor.read_bytes() != anchor_bytes
                 or read != {"uid": READER, "gid": GROUP, "status": "read", "public_snapshot": "evidence_unknown"}
                 or denied != {"uid": DENIED, "gid": GROUP, "status": "provenance_error"}
+                or wrong_group != {"uid": WRITER, "gid": GROUP + 1, "status": "storage_error"}
                 or write != {"uid": WRITER, "gid": GROUP, "status": "empty", "paused_status": "cooldown", "build_calls": ["bing"]}
                 or rows != [("bing", "probe", "engine_http", "empty", 0)]):
-            raise RuntimeError(f"migration native access or ledger rows disagreed: {read}, {denied}, {write}, {rows}")
+            raise RuntimeError(f"migration native access or ledger rows disagreed: {read}, {denied}, {wrong_group}, {write}, {rows}")
+
+        bad_root = scratch / "bad-anchor"
+        seed(bad_root)
+        bad_root.with_suffix(".identity").write_bytes(b"2" * 32)
+        bad_ledger = bad_root / "ledger.sqlite"
+        bad_digest = digest(bad_ledger)
+        try:
+            coordinator(wag_protection, {**manifest, "root": str(bad_root)}, bad_root,
+                        "offline:reject-cross-uid-migration", require_loopback)
+        except maintenance["MaintenanceError"] as error:
+            if str(error) != "identity_error" or digest(bad_ledger) != bad_digest:
+                raise RuntimeError("mismatched anchor changed the original legacy ledger") from error
+        else:
+            raise RuntimeError("migration accepted a mismatched legacy anchor")
         return {"scope": "offline-synthetic", "schema_version": schema,
                 "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"],
                 "wheel_sha256": digest(wheel), "legacy_rows": len(actual_history), "pause_preserved": True,
-                "snapshot_status": read["public_snapshot"], "authorized_reservations": len(rows),
-                "denied_status": denied["status"], "denied_ledger_unchanged": True, "http_attempts": 0}
+                "identity_preserved": True, "snapshot_status": read["public_snapshot"], "authorized_reservations": len(rows),
+                "denied_status": denied["status"], "wrong_group_status": wrong_group["status"], "denied_ledger_unchanged": True,
+                "mismatched_anchor_refused": True, "http_attempts": 0}
 
 
 if __name__ == "__main__":

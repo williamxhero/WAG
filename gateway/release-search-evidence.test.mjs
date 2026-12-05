@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { evaluateCase, searchQualityChecks } from './eval-case.mjs';
 import { replayReleaseSearch } from './release-search-evidence.mjs';
 
 const checkedAt = '2026-12-05T10:00:00Z';
@@ -12,17 +13,28 @@ const releaseId = 'd'.repeat(32);
 const descriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
   registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
 
-async function fixture(t) {
+async function fixture(t, url = 'https://publisher.test/story') {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'wag-release-replay-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const transaction = path.join(root, 'releases/runtime-fixture');
   await mkdir(transaction, { recursive: true });
-  const state = { schema: 1, status: 'activated', root, release_id: releaseId, protection: descriptor };
+  await mkdir(path.join(root, 'eval'));
+  const sample = path.join(root, 'eval/samples.json');
+  const search = { query: 'reviewed query', expected_domain: 'publisher.test' };
+  const samples = JSON.stringify({ search });
+  await writeFile(sample, samples);
+  const state = { schema: 1, status: 'activated', root, release_id: releaseId, protection: descriptor,
+    inventory: { 'eval/samples.json': { sha256: createHash('sha256').update(samples).digest('hex') } } };
   await writeFile(path.join(transaction, 'state.json'), JSON.stringify(state));
   await writeFile(path.join(root, '.release-pending'), transaction);
-  const payload = { query: 'reviewed query', release_id: releaseId, backend_transactions: 1, results: [
-    { title: 'Article', url: 'https://publisher.test/story', source: { url: 'https://publisher.test/story' } },
-  ], outbound_protection: { ...descriptor, enabled: true, status: 'complete', retryable: true, engines: [] },
+  const engines = [['bing', 'general', 'ok'], ['bing', 'news', 'ok'], ['yandex', 'general', 'empty']]
+    .map(([engine, category, outcome]) => ({ engine, category, outcome, status: 'admitted', reason: null,
+      reservations: 1, connection_attempts: 1, http_attempts: 1, result_count: outcome === 'ok' ? 1 : 0,
+      elapsed_s: 0.1, deadline_exceeded: false }));
+  const payload = { query: search.query, release_id: releaseId, backend_transactions: 1, results: [
+    { title: 'Article', url, source: { url, host: new URL(url).hostname }, retrieved_at: checkedAt,
+      temporal_evidence: [{ kind: 'retrieved_at', value: checkedAt, source: 'gateway.clock' }] },
+  ], outbound_protection: { ...descriptor, enabled: true, status: 'complete', retryable: true, engines },
   telemetry: { first_valid_result_ms: 790, stages_ms: { search_ms: 700 } } };
   const record = { schema: 1, release_id: releaseId, checked_at: checkedAt, total_ms: 850,
     artifact_digest: descriptor.artifact_digest, config_digest: descriptor.config_digest, payload };
@@ -31,10 +43,11 @@ async function fixture(t) {
   await writeFile(file, bytes);
   const public_snapshot = { release_id: releaseId, checked_at: checkedAt, age_s: 1,
     artifact_digest: descriptor.artifact_digest, config_digest: descriptor.config_digest,
-    search: { quality_evidence_digest: createHash('sha256').update(bytes).digest('hex'), protection_status: 'complete' } };
+    search: { quality_evidence_digest: createHash('sha256').update(bytes).digest('hex'), protection_status: 'complete',
+      result_count: 1, responsive_engine_count: 2 } };
   const protectionState = { snapshot: async () => ({ enabled: true, descriptor, public_snapshot }) };
-  return { args: { root, transaction, releaseId, query: payload.query, protectionState, now },
-    payload, public_snapshot, file, state };
+  return { args: { root, transaction, releaseId, query: search.query, expectedDomain: search.expected_domain, protectionState, now },
+    payload, public_snapshot, file, sample };
 }
 
 test('replay returns original results and elapsed time with zero new backend transactions', async t => {
@@ -51,18 +64,40 @@ test('replay returns original results and elapsed time with zero new backend tra
 });
 
 test('replay rejects stale, mismatched, tampered and superseded evidence', async t => {
-  for (const variant of ['stale', 'wrong-query', 'wrong-release', 'tamper', 'superseded', 'wrong-config']) {
+  for (const variant of ['stale', 'wrong-query', 'wrong-domain', 'changed-samples', 'wrong-release',
+    'tamper', 'superseded', 'wrong-config', 'wrong-results', 'wrong-responsive-engine-count']) {
     await t.test(variant, async t => {
-      const { args, file, public_snapshot } = await fixture(t);
+      const { args, file, sample, public_snapshot } = await fixture(t);
       if (variant === 'stale') args.now = () => Date.parse(checkedAt) + 61000;
       if (variant === 'wrong-query') args.query = 'different query';
+      if (variant === 'wrong-domain') args.expectedDomain = 'other.test';
+      if (variant === 'changed-samples') await writeFile(sample, JSON.stringify({ search: { query: args.query, expected_domain: 'other.test' } }));
       if (variant === 'wrong-release') args.releaseId = 'e'.repeat(32);
       if (variant === 'tamper') await writeFile(file, '{"results":[]}');
       if (variant === 'superseded') await writeFile(path.join(args.root, '.release-pending'), '/superseded');
       if (variant === 'wrong-config') public_snapshot.config_digest = 'e'.repeat(64);
+      if (variant === 'wrong-results') public_snapshot.search.result_count = 2;
+      if (variant === 'wrong-responsive-engine-count') public_snapshot.search.responsive_engine_count = 3;
       await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
     });
   }
+});
+
+test('replay rechecks source quality without trying another search', async t => {
+  const { args } = await fixture(t, 'https://another.test/report/publisher.test');
+  const result = await evaluateCase({
+    retry: false, retryQuality: false,
+    run: () => replayReleaseSearch(args),
+    quality: payload => {
+      const checks = searchQualityChecks(payload, args.expectedDomain);
+      return { passed: checks.every(check => check.passed), checks };
+    },
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.attempts, 1);
+  assert.equal(result.evidence_reused, true);
+  assert.equal(result.backend_transactions, 0);
+  assert.deepEqual(result.quality.checks.filter(check => !check.passed).map(check => check.name), ['expected-domain']);
 });
 
 test('replay rejects a symbolic evidence path', { skip: process.platform === 'win32' }, async t => {

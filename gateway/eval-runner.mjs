@@ -229,14 +229,14 @@ async function runCase(cases, artifacts, definition) {
   cases.push(record);
 }
 
-function releaseSearch(query) {
+function releaseSearch(search) {
   const manifestPath = process.env.WAG_PROTECTION_MANIFEST ?? process.env.ARTIFACT_MANIFEST_PATH;
   const protectionState = manifestPath ? createOutboundProtectionState({
     manifestPath, pythonPath: process.env.SEARXNG_PYTHON,
     root: process.env.SEARXNG_PROTECTION_STORE ?? '/var/lib/wag-route-probe',
   }) : undefined;
   return replayReleaseSearch({ root, transaction: process.env.WAG_RELEASE_TRANSACTION, releaseId: process.env.WAG_RELEASE_ID,
-    query, protectionState, signal: lifecycle.controller.signal });
+    query: search.query, expectedDomain: search.expected_domain, protectionState, signal: lifecycle.controller.signal });
 }
 async function main() {
   const cases = []; const artifacts = []; const resourceSamples = [];
@@ -279,7 +279,7 @@ async function main() {
       const { client } = await createClient();
     await runCase(cases, artifacts, { id: 'search-public', name: 'Public search returns results', category: 'search',
       dimension: 'connectivity', replaySearch, retry: !replaySearch, retryQuality: !replaySearch, tool: 'web_search',
-      run: () => replaySearch ? releaseSearch(samples.search.query) : callTool(client, 'web_search', { query: samples.search.query }),
+      run: () => replaySearch ? releaseSearch(samples.search) : callTool(client, 'web_search', { query: samples.search.query }),
       quality: payload => assertQuality(searchQualityChecks(payload, samples.search.expected_domain)) });
     await runCase(cases, artifacts, { id: 'read-static', name: 'Static page extraction', category: 'read', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.static.url, render: 'never', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-title', passed: String(payload.title ?? '').includes(samples.static.expected_text) }, { name: 'minimum-body', passed: String(payload.markdown ?? '').length >= 40 }, ...evidenceChecks(payload)]) });
     await runCase(cases, artifacts, { id: 'read-rendered', name: 'JavaScript-rendered page extraction', category: 'render', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.render.url, render: 'always', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-text', passed: String(payload.markdown ?? '').includes(samples.render.expected_text) }, ...evidenceChecks(payload)]) });

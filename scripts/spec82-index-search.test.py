@@ -1,5 +1,6 @@
 """Run the complete local snapshot-to-strict-search path with synthetic publishers."""
 
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -123,6 +124,7 @@ class LocalSearchTests(unittest.TestCase):
                     {"left": "https://old.example/article", "right": "https://absent.example/article", "together": False},
                  ]},
                 {"id": "strict", "query": "城市简报", "category": "strict_day", "language": "zh",
+                 "window": "calendar_today", "reference_clock": "2026-10-13T23:30:00+08:00",
                  "expected": [{"url": "https://fresh.example/article", "published_on": "2026-10-13"}]},
                 {"id": "negative", "query": "城市简报", "category": "strict_day", "language": "zh",
                  "expected": [], "source": "copy"},
@@ -131,7 +133,7 @@ class LocalSearchTests(unittest.TestCase):
             ]}), encoding="utf-8")
             assessment = json.loads(subprocess.check_output([
                 sys.executable, str(SCRIPTS / "spec82-index-acceptance.py"), "--plan", str(plan),
-                "--database", str(database), "--publishers", str(registry), "--now", NOW,
+                "--database", str(database), "--publishers", str(registry), "--now", "2026-10-12T04:00:00Z",
                 "--expansion-config", str(expansion), "--han-fallback",
             ], timeout=30))
             self.assertEqual(assessment["expansion_config_sha256"], hashlib.sha256(expansion.read_bytes()).hexdigest())
@@ -149,8 +151,48 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(summary["queries_with_labelled_reprints_in_top10"], 1)
             self.assertEqual(summary["queries_over_labelled_reprint_top10_cap"], 0)
             self.assertEqual(assessment["outcomes"][0]["top10_labelled_reprint_max"], 1)
+            self.assertEqual(assessment["outcomes"][0]["evaluated_at"], "2026-10-12T04:00:00.000Z")
+            self.assertEqual(assessment["outcomes"][1]["evaluated_at"], "2026-10-13T15:30:00.000Z")
             self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
             self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
+
+    def test_golden_plan_keeps_its_coverage_and_citable_labels(self):
+        scorer = runpy.run_path(str(SCRIPTS / "spec82-index-acceptance.py"))
+        root = SCRIPTS.parent
+        plan = json.loads((root / "eval/spec82-golden-v1.json").read_text(encoding="utf-8"))
+        self.assertEqual(plan["version"], 1)
+        rows = plan["queries"]
+        scorer["validate_plan"](rows)
+        self.assertEqual(Counter((row["category"], row["language"]) for row in rows), {
+            (category, language): count
+            for category in scorer["CATEGORIES"]
+            for language, count in [("zh", 21), ("en", 9)]
+        })
+        urls = set()
+        for row in rows:
+            with self.subTest(id=row["id"]):
+                self.assertEqual(len(row["expected"]), 1)
+                url = row["expected"][0]["url"]
+                self.assertNotIn(url, urls)
+                urls.add(url)
+                reference = row["reference"]
+                self.assertTrue(reference["title"].strip())
+                if reference["kind"] == "archived_attribution":
+                    self.assertIn(url, (root / reference["source"]).read_text(encoding="utf-8"))
+                elif reference["kind"] in {"publisher_listing", "release_feed"}:
+                    self.assertTrue(scorer["is_http_url"](reference["source"]))
+                else:
+                    self.assertEqual(reference["kind"], "publisher_page")
+                if row["category"] == "strict_day":
+                    evidence = reference["publication_evidence"]
+                    self.assertTrue(evidence["field"].strip())
+                    self.assertEqual(evidence["value"][:10].replace("/", "-"), row["expected"][0]["published_on"])
+                    self.assertTrue(row["reference_clock"])
+        strict = next(row for row in rows if row["category"] == "strict_day")
+        for changed in [{"window": "rolling_24h"}, {"reference_clock": "2026-01-01T23:59:59+08:00"},
+                        {"reference_clock": "2026-11-16T23:59:59"}]:
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                scorer["validate_plan"]([{**strict, **changed}])
 
     def test_expansion_deduplicates_bounds_and_matches_complete_ascii_tokens(self):
         with tempfile.TemporaryDirectory() as folder:

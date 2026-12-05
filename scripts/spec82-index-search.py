@@ -36,6 +36,7 @@ def main():
     parser.add_argument("--publishers", required=True, type=Path,
                         help="JSON mapping source IDs to independently registered publisher IDs and tiers.")
     parser.add_argument("--query", required=True)
+    parser.add_argument("--source", help="Restrict ranked candidates to one registered source ID.")
     parser.add_argument("--now", help="Override the UTC clock for an isolated replay.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--strict", action="store_true")
@@ -44,10 +45,14 @@ def main():
     try:
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
         registry = json.loads(args.publishers.read_text(encoding="utf-8"))
+        if args.source is not None and args.source not in registry:
+            raise ValueError("unknown source ID")
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
             # Query ranks and publication witnesses must use the same DB snapshot.
             index.db.execute("BEGIN")
             candidates = index.candidates(args.query, timestamp(now))
+            if args.source is not None:
+                candidates = [row for row in candidates if row["source_id"] == args.source]
             witnesses = []
             if args.strict and candidates:
                 matched = {row["document_id"] for row in candidates}

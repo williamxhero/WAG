@@ -1,0 +1,141 @@
+"""Private, content-addressed snapshots for an explicitly admitted discovery run."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+from urllib.parse import urlsplit
+
+
+MAX_HTML_BYTES = 1048576
+
+
+def read_policy(path, catalog):
+    content = Path(path).read_bytes()
+    data = json.loads(content)
+    routes = data["routes"]
+    if data.get("version") != 1 or not isinstance(routes, dict) or not routes or routes.keys() - {
+        row["route"] for row in catalog
+    }:
+        raise ValueError("invalid snapshot source policy")
+    sources = {}
+    publishers = {}
+    for entry in routes.values():
+        source = entry["source_id"]
+        publisher, tier = entry["publisher"], entry["tier"]
+        host, selector = entry["host"], entry.get("body_selector", "article, main")
+        if (not all(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,96}", value)
+                    for value in (source, publisher))
+                or tier not in {"T1", "T2", "T3", "T4", "T5"} or source in sources
+                or (publisher in publishers and publishers[publisher] != tier)
+                or not isinstance(host, str) or len(host) > 253
+                or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
+                or not isinstance(selector, str) or not 1 <= len(selector) <= 160):
+            raise ValueError("invalid snapshot source identity")
+        sources[source] = {"publisher": publisher, "tier": tier}
+        publishers[publisher] = tier
+    return routes, sources, hashlib.sha256(content).hexdigest()
+
+
+def permitted(url, entry):
+    parsed = urlsplit(url)
+    return parsed.scheme == "https" and parsed.hostname == entry["host"]
+
+
+def private_directory(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("snapshot handoff directory must be private")
+
+
+def publish(path, payload):
+    fd, temporary = tempfile.mkstemp(prefix=".snapshot-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+class SnapshotBatch:
+    def __init__(self, artifact, routes, sources):
+        if os.name != "posix":
+            raise ValueError("snapshot handoff requires a private POSIX spool")
+        private_directory(artifact.parent)
+        self.artifact = artifact
+        self.paths = artifact.parent / (artifact.stem + "-snapshots")
+        self.paths.mkdir(mode=0o700, exist_ok=True)
+        private_directory(self.paths)
+        self.routes = routes
+        self.sources = sources
+
+    def snapshot_path(self, sha256):
+        if not re.fullmatch(r"[a-f0-9]{64}", sha256):
+            raise ValueError("invalid snapshot digest")
+        return self.paths / (sha256 + ".html")
+
+    def save(self, response):
+        payload = response["body"]
+        path = self.snapshot_path(response["sha256"])
+        if len(payload) > MAX_HTML_BYTES or hashlib.sha256(payload).hexdigest() != response["sha256"]:
+            raise ValueError("snapshot digest mismatch")
+        if path.exists() or path.is_symlink():
+            self.read(response["sha256"])
+        else:
+            publish(path, payload)
+
+    def read(self, sha256):
+        path = self.snapshot_path(sha256)
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise ValueError("snapshot file must be private")
+            payload = stream.read(MAX_HTML_BYTES + 1)
+        if len(payload) > MAX_HTML_BYTES or hashlib.sha256(payload).hexdigest() != sha256:
+            raise ValueError("snapshot digest mismatch")
+        return payload.decode("utf-8-sig")
+
+    def export(self, events, article):
+        pages = {event["id"]: event for event in events if event["type"] == "page"}
+        documents = {}
+        for sample in events:
+            if sample["type"] != "sample":
+                continue
+            source = self.routes[sample["route"]]
+            page = pages[sample["page_id"]]
+            final = page.get("final_url")
+            evidence = page.get("evidence") or {}
+            canonical = evidence.get("evidence_url")
+            if (page["status"] != "ok" or evidence.get("reason") == "mismatched_evidence_url"
+                    or not final or not permitted(final, source) or not canonical or not permitted(canonical, source)
+                    or canonical in documents):
+                continue
+            sha256 = page["sha256"]
+            content = article(self.read(sha256), final, source.get("body_selector", "article, main"))
+            if content is None:
+                continue
+            documents[canonical] = {
+                "document_id": hashlib.sha256(canonical.encode()).hexdigest(),
+                "canonical_url": canonical, "page_url": final, "source_id": source["source_id"],
+                "source_tier": source["tier"], "route": sample["route"], "sha256": sha256,
+                "retrieved_at": page["retrieved_at"], "snapshot": self.snapshot_path(sha256).relative_to(self.artifact.parent).as_posix(),
+                "title": content["title"], "body": content["body"],
+            }
+        manifest = self.artifact.with_suffix(".batch.json")
+        registry = self.artifact.with_suffix(".publishers.json")
+        publish(registry, json.dumps(self.sources, ensure_ascii=False, sort_keys=True).encode())
+        payload = json.dumps({"version": 1, "documents": list(documents.values())}, ensure_ascii=False, sort_keys=True).encode()
+        publish(manifest, payload)
+        return {"manifest": manifest.name, "publishers": registry.name,
+                "manifest_sha256": hashlib.sha256(payload).hexdigest(), "documents": len(documents)}

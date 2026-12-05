@@ -41,7 +41,7 @@ start/download command in the probe. This writer did not start or download any D
 ## Invocation and durable resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies
-are required. The evidence bridge never fetches; HTML crosses stdin only, then is discarded.
+are required. The evidence bridge never fetches. The default coverage probe discards HTML after evaluation.
 
 Create an evidence directory **outside the checkout**. With a fixed, explicit UTC clock:
 
@@ -109,7 +109,7 @@ Failures emit fixed stderr tokens, never raw exceptions, response headers, crede
 JSONL contains exact `name/tier/group/route/source_line/note`, source URL, feed structure/count,
 selected item dates, page and final URL, body SHA256, retrieval time, fixed window, sanitized
 raw publication fields, classification and evidence provenance. Full XML/HTML, titles, authors,
-headers and arbitrary exception text are not retained. The SHA256 is a commitment, not enough
+headers and arbitrary exception text are not retained in the journal. The SHA256 is a commitment, not enough
 to reconstruct discarded HTML; independent content reproduction requires separately authorized retrieval.
 
 The offline Node bridge calls the existing
@@ -130,6 +130,31 @@ page counts deduplicate final URLs. Verified counts represent source sample slot
 independent fetches. `raw_event_counts` exposes actual attempts, socket reservations, responses,
 feed/page results, sample references and stops. Without independent human labels, `accuracy`
 is always `null`; this is coverage only, never the SPEC's real-page accuracy exit metric.
+
+## Private snapshot handoff to the index
+
+`run --snapshot-policy /outside/approved.json` enables a separate snapshot handoff for approved routes. Keep the journal and generated files together in a private POSIX directory owned by the job account with mode `0700`. The existing `--operator-approved` attestation and isolated RSSHub and upstream controls still apply. In the deployed directory pass `--catalog /outside/catalog.json` with the reviewed catalog corresponding to the policy.
+
+The policy is JSON with `version` set to `1` and a `routes` object keyed by catalog route. Each entry has a stable `source_id`, `publisher`, publisher `tier` (`T1`–`T5`) and an exact HTTPS publisher `host`. It may also supply `body_selector` for the article region. For example:
+
+```json
+{
+  "version": 1,
+  "routes": {
+    "/gov/zhengce/zuixin": {
+      "source_id": "gov-policy",
+      "publisher": "gov-cn",
+      "tier": "T1",
+      "host": "www.gov.cn",
+      "body_selector": "article, main"
+    }
+  }
+}
+```
+
+The example illustrates the schema. A run uses only the explicitly admitted routes and checks each publisher request and redirect against its approved host. Snapshots are saved by content hash. Canonical-identity mismatches do not enter the batch. The HTML stays out of the coverage journal. The report names a manifest and publisher registry in the private spool, and records the manifest SHA-256. A resume binds the same source policy and can build the batch again from the journal and saved bytes without repeating completed requests. A missing or altered snapshot fails the export.
+
+Pass the resulting `*.batch.json` to the index maintenance entry point. The importer rechecks the snapshot digest and independently evaluates the publication evidence. The batch does not update the scheduler’s `current.json` pointer. Move it through the separately approved spool handoff.
 
 ## Score page dates and strict day queries
 

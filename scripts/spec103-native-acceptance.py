@@ -225,9 +225,16 @@ def run_probe(manifest_path, origin_port, proxy_port):
     events = (scratch / "events.txt").read_text().splitlines()
     if rows != EXPECTED_ROWS or events != ["GET", "CONNECT", "GET"]:
         raise RuntimeError("ledger counts do not match the loopback wire")
+    saved = json.dumps(report, sort_keys=True, allow_nan=False)
+    score = runpy.run_path(str(HERE / "spec82-p0-baseline-score.py"))["score"]
+    baseline = score(saved.encode("utf-8"))
+    if (baseline["mode"] != "synthetic" or baseline["partial"] or baseline["pairs"]["both_nonempty"] != 1
+            or any(baseline["arms"][arm]["elapsed_samples"] != 1 for arm in ("direct", "proxy"))):
+        raise RuntimeError("protected direct/proxy baseline does not match the native fixture")
     verify_release_egress(manifest_path, manifest)
     print(json.dumps({"positive_arms": 2, "connection_attempts": 2, "http_headers": 3, "ledger_rows": len(rows),
-                      "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1}))
+                      "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1,
+                      "route_probe_report": saved, "route_probe_baseline": baseline}))
 
 
 def verify_release_egress(manifest_path, manifest):

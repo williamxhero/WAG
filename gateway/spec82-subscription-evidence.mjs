@@ -24,6 +24,26 @@ function dateRecord(record) {
   }).filter(([, value]) => value !== undefined));
 }
 
+const SNAPSHOT_NOISE = 'script, style, noscript, template, nav, aside, footer, iframe, form, [hidden], [aria-hidden="true"]';
+
+function headingText(node) {
+  if (!node || node.closest(SNAPSHOT_NOISE)) return '';
+  const clone = node.cloneNode(true);
+  for (const child of clone.querySelectorAll(SNAPSHOT_NOISE)) child.remove();
+  return clone.textContent.trim();
+}
+
+function articleTitle(document, scope, url, titleSelector) {
+  if (titleSelector) {
+    const selected = document.querySelector(titleSelector);
+    if (!selected || selected.closest(SNAPSHOT_NOISE)) return '';
+    return selected.getAttribute('content') ?? headingText(selected);
+  }
+  if (new URL(url).pathname === '/' && document.title.trim()) return document.title;
+  return headingText(scope.querySelector('h1')) || headingText(document.querySelector('h1'))
+    || document.querySelector('meta[name="ArticleTitle" i]')?.content.trim() || document.title;
+}
+
 function snapshotArticle(html, url, selector, titleSelector) {
   const finalUrl = safeUrl(url);
   if (mismatchedPageIdentity(html, finalUrl, safeUrl)) return null;
@@ -32,11 +52,9 @@ function snapshotArticle(html, url, selector, titleSelector) {
     const document = dom.window.document;
     const scope = document.querySelector(selector);
     if (!scope) return null;
-    for (const node of scope.querySelectorAll('script, style, noscript, nav, aside, footer, iframe, form, [hidden]')) node.remove();
-    const heading = titleSelector ? document.querySelector(titleSelector) : null;
-    const rawTitle = titleSelector ? heading?.getAttribute('content') ?? heading?.textContent
-      : scope.querySelector('h1')?.textContent.trim() || document.querySelector('h1')?.textContent.trim() || document.title;
-    const title = rawTitle?.replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (scope.closest(SNAPSHOT_NOISE)) return null;
+    for (const node of scope.querySelectorAll(SNAPSHOT_NOISE)) node.remove();
+    const title = articleTitle(document, scope, finalUrl, titleSelector).replace(/\s+/g, ' ').trim().slice(0, 300);
     const paragraphs = [...scope.querySelectorAll('p')].map(node => node.textContent);
     const body = (paragraphs.length ? paragraphs.join(' ') : scope.textContent).replace(/\s+/g, ' ').trim().slice(0, 12000);
     return title && body ? { title, body } : null;

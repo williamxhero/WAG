@@ -63,8 +63,13 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
     if (!summary || summary.status !== evidence.search.protection_status) throw unavailable();
     if ((await readBounded(pointer, 4096, signal)).toString('utf8').trim() !== transaction) throw unavailable();
     signal?.throwIfAborted();
-    return { payload, total_ms: record.total_ms, first_valid_result_ms: record.total_ms,
-      evidence_reused: true, release_id: releaseId, backend_transactions: 0 };
+    const first = payload.telemetry?.first_valid_result_ms;
+    const searchMs = payload.telemetry?.stages_ms?.search_ms;
+    return { payload, total_ms: record.total_ms,
+      first_valid_result_ms: Number.isFinite(first) && first >= 0 && first <= record.total_ms ? first : record.total_ms,
+      ...(Number.isFinite(searchMs) && searchMs >= 0 && searchMs <= record.total_ms ? { stages_ms: { search_ms: searchMs } } : {}),
+      evidence_reused: true, evidence_checked_at: evidence.checked_at, release_id: releaseId,
+      backend_transactions: 0, original_backend_transactions: 1 };
   } catch {
     throw unavailable();
   }

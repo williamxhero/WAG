@@ -22,7 +22,8 @@ async function fixture(t) {
   await writeFile(path.join(root, '.release-pending'), transaction);
   const payload = { query: 'reviewed query', release_id: releaseId, backend_transactions: 1, results: [
     { title: 'Article', url: 'https://publisher.test/story', source: { url: 'https://publisher.test/story' } },
-  ], outbound_protection: { ...descriptor, enabled: true, status: 'complete', retryable: true, engines: [] } };
+  ], outbound_protection: { ...descriptor, enabled: true, status: 'complete', retryable: true, engines: [] },
+  telemetry: { first_valid_result_ms: 790, stages_ms: { search_ms: 700 } } };
   const record = { schema: 1, release_id: releaseId, checked_at: checkedAt, total_ms: 850,
     artifact_digest: descriptor.artifact_digest, config_digest: descriptor.config_digest, payload };
   const bytes = JSON.stringify(record);
@@ -41,9 +42,12 @@ test('replay returns original results and elapsed time with zero new backend tra
   const result = await replayReleaseSearch(args);
   assert.deepEqual(result.payload, payload);
   assert.equal(result.total_ms, 850);
+  assert.equal(result.first_valid_result_ms, 790);
+  assert.equal(result.stages_ms.search_ms, 700);
   assert.equal(result.release_id, releaseId);
   assert.equal(result.evidence_reused, true);
   assert.equal(result.backend_transactions, 0);
+  assert.equal(result.original_backend_transactions, 1);
 });
 
 test('replay rejects stale, mismatched, tampered and superseded evidence', async t => {

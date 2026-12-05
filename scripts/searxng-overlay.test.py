@@ -271,7 +271,7 @@ class OverlayCliTests(unittest.TestCase):
                    "--backup", str(tx / "searxng"), "--transaction", str(tx)]
         result = subprocess.run(command, capture_output=True, text=True, env=self.env, timeout=10)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("valid attempt ID", result.stdout)
+        self.assertIn("valid attempt ID", result.stderr)
         self.assertFalse((tx / "searxng").exists())
 
 

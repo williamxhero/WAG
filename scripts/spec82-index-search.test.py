@@ -22,6 +22,31 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_strict_ascii_recall_omits_publication_boilerplate_and_filters_by_page_date(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            registry = root / "publishers.json"
+            database = root / "index.sqlite"
+            registry.write_text('{"science": {"publisher": "science", "tier": "T1"}}', encoding="utf-8")
+            title = "Riverside Observatory volunteers mapped Comet Sparrow"
+            url = "https://science.example/observatory/comet-sparrow"
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": label, "canonical_url": url + suffix, "title": title + suffix,
+                     "body": f"Comet Sparrow {label} observation notes", "source_id": "science", "source_tier": "T1",
+                     "html": f'<meta name="pubdate" content="{published}">'}
+                    for label, suffix, published in [("current", "", "2026-10-13T03:00Z"),
+                                                     ("old", "-archive", "2026-10-10T03:00Z"),
+                                                     ("unverified", "-preview", "2026-10-13 03:00")]
+                ], NOW)
+            cmd = [sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                   "--publishers", str(registry), "--now", NOW, "--ascii-fallback",
+                   "--query=Riverside Observatory bulletin update published today on how volunteers mapped Comet Sparrow"]
+            normal = json.loads(subprocess.check_output(cmd, timeout=30))
+            self.assertEqual(normal["results"], [])
+            strict = json.loads(subprocess.check_output(cmd + ["--strict"], timeout=30))
+            self.assertEqual([(x["url"], x["status"]) for x in strict["results"]], [(url, "verified")])
+
     def test_portal_ranking_keeps_news_candidates_and_checks_identity_and_scope(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

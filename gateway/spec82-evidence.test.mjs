@@ -288,6 +288,24 @@ test('CAS article title byline proves a calendar day without assigning a timezon
   assert.equal(conflict.reason, 'conflicting_evidence');
 });
 
+test('the NBS signed release day must precede the publisher signature in the article', () => {
+  const url = 'https://www.stats.gov.cn/sj/zxfb/202610/t20261013_123.html';
+  const meta = '<meta name="PubDate" content="2026/10/13 10:00">';
+  const visible = '<div class="detail-content"><div class="detail-text-content"><div class="txt-content">'
+    + '<div class="trs_editor_view"><div><p><span>（</span><span>2026</span>年10月13日）</p>'
+    + '<p>国家统计局</p><p>调查期为2026年9月1日。</p></div></div></div></div></div>';
+  const evaluate = (html, address = url, window = 'calendar_today') => evaluateSpec82Evidence(
+    extractPageEvidence(meta + html, address, {}, CLOCK, { chinesePublicationDates: true }),
+    resolveNewsWindow({ now: CLOCK, window }));
+  const day = evaluate(visible);
+  assert.deepEqual([day.status, day.precision, day.published_on, day.published_at], ['verified', 'day', '2026-10-13', null]);
+  assert.equal(evaluate(visible, url, 'rolling_24h').status, 'unknown');
+  assert.equal(evaluate(visible, URL).status, 'unknown');
+  assert.equal(evaluate(visible.replace('<p>国家统计局</p>', '<p>统计年份</p>')).status, 'unknown');
+  assert.equal(evaluate(visible.replace('<p><span>（', '<p>导语</p><p><span>（')).status, 'unknown');
+  assert.equal(evaluate(visible.replace('13日', '14日')).reason, 'conflicting_evidence');
+});
+
 test('the China News byline stops before nested widgets even inside an article', () => {
   const url = 'https://www.chinanews.com.cn/gj/2026/10-13/123.shtml';
   const html = '<main><div class="content_maincontent_more"><div class="content_left_time">'

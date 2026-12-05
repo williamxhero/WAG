@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 
@@ -47,6 +48,12 @@ def recall(index, args, queries, now):
         candidates = index.ascii_fallback(args.query, now, args.source)
         if candidates:
             return candidates, "ascii_fallback"
+        if args.strict:
+            topics = re.sub(r"\b(?:posted|published|released|updated)\s+today\b", " ", args.query, flags=re.I)
+            if topics != args.query:
+                candidates = index.ascii_fallback(topics, now, args.source)
+                if candidates:
+                    return candidates, "ascii_fallback"
     if args.han_fallback:
         candidates = index.han_fallback(args.query, now, args.source)
         if candidates:

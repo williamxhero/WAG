@@ -29,6 +29,8 @@ RELEASE_VERSION = re.compile(
 GITHUB_TAG_PATH = re.compile(r"/([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)/releases/tag/([^/]+)")
 GITHUB_TAG_URL = re.compile(r"https://github\.com(/[^\s?#<>()]+)", re.I)
 PORTAL_INTENT = re.compile(r"官方网站|官方入口|办事门户|网站首页|官网")
+PORTAL_SHORT_NAME = re.compile(r"^([㐀-鿿]{4,9}?)(?:官方网站|官方入口|官网)")
+PUBLICATION_CHANNEL = re.compile(r"(?:科研|学术|研究|政策)?(?:新闻|成果|公告|公报|文件)原始发布(?:在)?(?:哪里|哪裡|哪裏)[?？。]?$")
 PORTAL_ENGLISH_INTENT = re.compile(
     r"\bofficial (?:(?:[a-z]+ ){0,5}(?:web\s?site|homepage|portal)|data and releases)\b", re.I,
 )
@@ -122,6 +124,14 @@ def portal_identity_score(query, title, hostname):
                 if f" {' '.join(name)} " in f" {terms} ":
                     scores.append(3 * len(name) + 1)
     return max(scores, default=0)
+
+
+def shortened_publisher_name(name, title):
+    if not len(name) < len(title) <= 2 * len(name) or not re.fullmatch(r"[㐀-鿿]+", title):
+        return False
+    if not title.startswith(name[:2]) or not title.endswith(name[-1]):
+        return False
+    return bool(re.search(".*?".join(name), title))
 
 
 def github_release_request(text):
@@ -394,8 +404,13 @@ class OfflineIndex:
         if len(text) > 256:
             return None
         english = PORTAL_ENGLISH_INTENT.search(text)
-        if not english and not PORTAL_INTENT.search(text):
+        chinese = PORTAL_INTENT.search(text)
+        publication = PUBLICATION_CHANNEL.search(text)
+        if not english and not chinese and not publication:
             return None
+        shorthand = PORTAL_SHORT_NAME.match(text)
+        short_name = shorthand[1] if shorthand else ""
+        named_publisher = text[:publication.start()].strip() if publication else ""
         rows = self.db.execute("""
             SELECT canonical_url, document_id, json_extract(payload, '$.title') AS title,
                    json_extract(payload, '$.page.source.site_name') AS site_name
@@ -408,7 +423,14 @@ class OfflineIndex:
             url = urlsplit(row["canonical_url"])
             if url.query or not PORTAL_PATH.fullmatch(url.path):
                 continue
-            score = portal_identity_score(text, row["title"][:256], url.hostname)
+            title = row["title"][:256]
+            score = portal_identity_score(text, title, url.hostname) if chinese or english else 0
+            if url.path == "/":
+                if named_publisher == title and len(title) >= 4:
+                    score = max(score, len(title))
+                if short_name and shortened_publisher_name(short_name, title):
+                    if short_name in self.get(row["document_id"])["body"]:
+                        score = max(score, len(short_name))
             site = (row["site_name"] or "").lower()
             if english and re.fullmatch(r"[a-z]{2,6}", site) and site in url.hostname.split("."):
                 if site in ascii_words(text):

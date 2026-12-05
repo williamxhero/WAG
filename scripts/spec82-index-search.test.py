@@ -103,6 +103,8 @@ class LocalSearchTests(unittest.TestCase):
                 ("https://press.example/", "中国国家历史博物馆官方网站", "展出馆藏文物。", "press", None),
                 ("https://heritage.example/en/", "Northwind Heritage Center (NHC) | Welcome", "Exhibition hours.", "portal", None),
                 ("https://ocb.example/", "Homepage", "The Ocean Climate Bureau maintains temperature data.", "portal", None),
+                ("https://insurance.example/", "海湾医疗保险局", "海湾医保局发布参保指南。", "portal", None),
+                ("https://institute.example/", "江南地理研究院", "研究资料及公开新闻。", "portal", None),
                 ("https://mirror.example/", "Harbor Science Center", "Unofficial mirror.", "press", None),
                 ("https://science.example/", "Harbor Science Center", "Visitor hours.", "portal", None),
                 ("https://archive.example/", "Riverside Archive", "Reading room hours.", "portal", "2026-01-01T03:00Z"),
@@ -132,11 +134,16 @@ class LocalSearchTests(unittest.TestCase):
                            "Ocean Climate Bureau official data and releases"):
                 with self.subTest(phrase=phrase):
                     self.assertEqual(search(phrase, "--portal-ranking")["preferred_portal"], "https://ocb.example/")
+            for phrase, expected in [("海湾医保局官方网站和办事入口", "https://insurance.example/"),
+                                     ("江南地理研究院科研新闻原始发布在哪里", "https://institute.example/")]:
+                with self.subTest(phrase=phrase):
+                    self.assertEqual(search(phrase, "--portal-ranking")["preferred_portal"], expected)
             for phrase, options in [
                 (query, ("--source", "press")), (query, ("--strict",)),
                 ("中国国家图书馆官方网站", ()), ("星港公共图书馆新闻", ()),
                 ("Harbor Science Center official website", ()), ("Riverside Archive official portal", ()),
                 ("Ocean Commerce Bureau official portal", ()), ("OCB official press release on temperatures", ()),
+                ("海湾保局官网", ()), ("江南地理研究院某次会议讲话原始发布在哪里", ()),
             ]:
                 with self.subTest(phrase=phrase, options=options):
                     self.assertNotIn("preferred_portal", search(phrase, "--portal-ranking", *options))

@@ -15,7 +15,9 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from threading import Event
 import time
+from types import SimpleNamespace
 
 
 SOURCE = Path(__file__).resolve().parent.parent
@@ -23,6 +25,7 @@ RELEASE_ID = "d" * 32
 TIMEOUT_RELEASE_ID = "e" * 32
 CLAIM_RELEASE_ID = "f" * 32
 REPORT_RELEASE_ID = "b" * 32
+BODY_RELEASE_ID = "a" * 32
 QUERY = "offline synthetic query"
 DOMAIN = "fixture.invalid"
 
@@ -69,6 +72,7 @@ def serve_backend(settings_file, upstream_port, observations, resume_search):
             deadline = time.monotonic() + 15
             while not resume_search.exists():
                 if time.monotonic() >= deadline:
+                    resume_search.with_name("parked-search-expired").touch()
                     raise RuntimeError("overlapping MCP calls did not finish before the fixture deadline")
                 time.sleep(0.01)
         return webapp.app(environ, start_response)
@@ -402,7 +406,49 @@ def report_timeout_check(command, env, tx, observations, ledger, replay_unavaila
             "replay_reason": replayed["reason"], "retained_ledger_attempts": len(attempts)}
 
 
-def exercise(fixture, scratch, settings_file, manifest_path, manifest):
+def body_timeout_check(command, env, tx, observations, ledger, wire, body):
+    before = observations.read_bytes()
+    initial_headers = wire.headers
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        last_attempt = db.execute("SELECT MAX(attempt_id) FROM attempts").fetchone()[0]
+    pending, command = stage_attempt(command, tx, "runtime-body-timeout", BODY_RELEASE_ID)
+    body.hold.set()
+    try:
+        first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=14)
+        active_repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    finally:
+        body.hold.clear()
+        body.release.set()
+    if not body.returned.wait(3):
+        raise RuntimeError("the upstream body fixture did not finish")
+    stopped_repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    result = json.loads(first.stdout)
+    for repeat in (active_repeat, stopped_repeat):
+        refused = json.loads(repeat.stdout)
+        if (repeat.returncode != 1 or refused.get("reason") != "unfinished_attempt"
+                or refused["backend_transactions"] != 0):
+            raise RuntimeError(f"release with an unfinished native read was not refused: {refused}")
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        attempts = db.execute("SELECT outcome,connection_attempted,http_attempted FROM attempts WHERE attempt_id>? "
+                              "ORDER BY attempt_id", (last_attempt,)).fetchall()
+        claim = db.execute("SELECT state,ingress_used,evidence_json FROM release_checks WHERE release_id=?",
+                           (BODY_RELEASE_ID,)).fetchone()
+        retained = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    if (first.returncode != 1 or result.get("status") != "unknown" or result.get("reason") != "unfinished_attempt"
+            or result.get("release_id") != BODY_RELEASE_ID or result["backend_transactions"] != 1
+            or not 0 < result["elapsed_ms"] <= 10500 or not body.sent.is_set()
+            or wire.headers - initial_headers != 1 or attempts != [(None, 1, 1)] or claim != ("unknown", 1, None)
+            or observations.read_bytes() != before + b"search\n" or (pending / "search-evidence.json").exists()):
+        raise RuntimeError(f"upstream body deadline disagreed: {result}, {attempts}, "
+                           f"{claim[:2] if claim else None}, {body.sent.is_set()}, {wire.headers - initial_headers}")
+    return {"status": result["status"], "reason": result["reason"], "elapsed_ms": result["elapsed_ms"],
+            "upstream_headers": wire.headers - initial_headers, "charged_attempts": len(attempts),
+            "ledger_outcome": attempts[0][0], "ledger_state": claim[0], "ingress_used": claim[1],
+            "same_id_refusals": 2, "same_id_repeat_transactions": 0,
+            "retained_ledger_attempts": retained}
+
+
+def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
     node = shutil.which("node")
     if node is None:
         raise RuntimeError("the installed native gate requires Node")
@@ -480,6 +526,14 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
             claim_expired = claim_timeout_check(command, env, tx, observations, ledger, retained)
             if fixture.tls_server.headers != 4:
                 raise RuntimeError("a timeout before engine dispatch must not reach an upstream engine")
+            parked_expired = resume_search.with_name("parked-search-expired")
+            deadline = time.monotonic() + 6
+            while not parked_expired.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            if not parked_expired.exists():
+                raise RuntimeError("the preceding parked search did not expire")
+            resume_search.touch()
+            body_expired = body_timeout_check(command, env, tx, observations, ledger, fixture.tls_server, body)
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
             "fresh_claim_fixture": {"processes": len(commands), "completed_claims": len(claims),
@@ -489,6 +543,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,
             "report_deadline_fixture": report_expired,
+            "body_deadline_fixture": body_expired,
             "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
             "evidence_sha256": digest(tx / "search-evidence.json"), "node": node_version,
             "node_sha256": digest(Path(node).resolve())}
@@ -505,6 +560,23 @@ def run(fork, template_path, scratch):
     from tests.unit import test_wag_protection as support
     from tests.unit.network import test_protected as native
 
+    body = SimpleNamespace(hold=Event(), sent=Event(), release=Event(), returned=Event())
+
+    class PartialBodyHandler(native.FixtureHandler):
+        def do_GET(self):
+            if not body.hold.is_set():
+                return super().do_GET()
+            self.server.headers += 1
+            self.send_response_only(200)
+            self.send_header("Content-Length", "64")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"<")
+            self.wfile.flush()
+            body.sent.set()
+            body.release.wait(14)
+            body.returned.set()
+
     template = json.loads(template_path.read_text(encoding="utf-8"))
     support.WORKSPACE = Path(template["module_root"])
     native.WORKSPACE = fixture_support
@@ -519,6 +591,7 @@ def run(fork, template_path, scratch):
     try:
         fixture.setUp()
         _, _, manifest = fixture.native_search_fixture()
+        fixture.tls_server.RequestHandlerClass = PartialBodyHandler
         from searx import settings
 
         config = yaml.safe_load((fixture_support / "tests/unit/settings/test_settings.yml").read_text(encoding="utf-8"))
@@ -531,7 +604,7 @@ def run(fork, template_path, scratch):
         settings_file = scratch / "native-mcp-settings.yml"
         settings_file.write_text(yaml.safe_dump(config), encoding="utf-8")
         manifest_path = Path(settings["outgoing"]["wag_protection"]["artifact_manifest"])
-        return exercise(fixture, scratch, settings_file, manifest_path, manifest)
+        return exercise(fixture, scratch, settings_file, manifest_path, manifest, body)
     finally:
         fixture.doCleanups()
 

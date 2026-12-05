@@ -1333,6 +1333,56 @@ EGRESS_PROXY=http://dummy-user:dummy-password@127.0.0.1:7895
 
 
 class ProtectedRollbackTests(unittest.TestCase):
+    def test_invalid_hold_after_failed_resume_preserves_retry_journal(self):
+        scope = runpy.run_path(str(SOURCE / "scripts/release.py"))["restore"].__globals__
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            tx = root / "releases/active"
+            tx.mkdir(parents=True)
+            (root / ".release-current").write_text(str(tx))
+            pending = root / ".release-pending"
+            units = root / "units"
+            units.mkdir()
+            senders = scope["PROTECTED_SENDERS"]
+            dropin = units / (senders[0] + ".d") / "90-wag-protection-rollback.conf"
+            state = {"status": "committed", "protection": {"artifact_digest": "fixture"},
+                     "rollback_native_verified": True}
+            run = Mock()
+            runtime = Mock()
+            other_dropins = [units / (unit + ".d") / dropin.name for unit in senders[1:]]
+
+            def fail_resume(*args):
+                dropin.write_bytes(b"\xff")
+                for file in other_dropins:
+                    file.unlink()
+                run.reset_mock()
+                raise scope["ReleaseError"]("incompatible fixture")
+
+            resume = Mock(side_effect=fail_resume)
+            with patch.dict(scope, {"rollback_target": Mock(return_value=({}, {})), "run": run,
+                                    "resume_compatible": resume, "restore_runtime": runtime}):
+                with self.assertRaisesRegex(scope["ReleaseError"], "unknown rollback hold file"):
+                    scope["restore"](tx, state, root, units)
+                record = json.loads((tx / "state.json").read_text())
+                self.assertEqual(record["status"], "restore_failed")
+                self.assertEqual(record["restore_errors"], ["compatibility_hold"])
+                self.assertEqual(pending.read_text().strip(), str(tx))
+                self.assertEqual(dropin.read_bytes(), b"\xff")
+                for file in other_dropins:
+                    self.assertEqual(file.read_text(), scope["ROLLBACK_HOLD"] + "\n")
+                self.assertEqual([call.args[0] for call in run.call_args_list],
+                                 [["systemctl", "daemon-reload"],
+                                  *[["systemctl", "stop", unit] for unit in senders]])
+
+                dropin.unlink()
+                resume.side_effect = None
+                scope["restore"](tx, record, root, units)
+                record = json.loads((tx / "state.json").read_text())
+                self.assertEqual(record["status"], "restored")
+                self.assertEqual(record["rollback_readiness"], "compatible")
+                self.assertNotIn("restore_errors", record)
+                self.assertFalse(pending.exists())
+
     def test_timeout_reestablishing_hold_records_retryable_failure(self):
         scope = runpy.run_path(str(SOURCE / "scripts/release.py"))["restore"].__globals__
         with tempfile.TemporaryDirectory() as folder:

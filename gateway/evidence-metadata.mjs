@@ -544,11 +544,15 @@ function chinesePublicationCandidates(document, byline) {
 export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = new Date().toISOString(), { chinesePublicationDates = false } = {}) {
   const dom = new JSDOM(html, { url: finalUrl });
   const document = dom.window.document;
+  const url = new URL(finalUrl);
+  const websiteRoot = chinesePublicationDates && url.pathname === '/' && !url.search
+    && document.querySelector('meta[property="og:type" i][content="website" i]');
   const byline = chinesePublicationDates ? articlePublicationByline(document) : null;
   if (chinesePublicationDates) removePublicationNoise(document, byline);
   const jsonLd = jsonLdValues(document);
-  const publishedCandidates = declaredCandidates(document, jsonLd, 'published_at', { all: chinesePublicationDates });
-  if (chinesePublicationDates) publishedCandidates.push(...chinesePublicationCandidates(document, byline));
+  // Some site generators attach their homepage creation time as article metadata.
+  const publishedCandidates = websiteRoot ? [] : declaredCandidates(document, jsonLd, 'published_at', { all: chinesePublicationDates });
+  if (chinesePublicationDates && !websiteRoot) publishedCandidates.push(...chinesePublicationCandidates(document, byline));
   const published = publishedCandidates[0] ?? null;
   const conflicts = declaredConflicts(publishedCandidates, chinesePublicationDates);
   const declaredModified = declaredCandidates(document, jsonLd, 'modified_at')[0] ?? null;
@@ -576,7 +580,7 @@ export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = 
     retrieved_at: retrievedAt,
     source: {
       url: finalUrl,
-      host: new URL(finalUrl).hostname.toLowerCase(),
+      host: url.hostname.toLowerCase(),
       ...(canonicalUrl ? { canonical_url: canonicalUrl } : {}),
       site_name: site?.value ?? null,
       author: authorMeta?.value || jsonAuthor || null,

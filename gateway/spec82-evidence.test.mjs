@@ -337,6 +337,22 @@ test('SPEC82 never promotes an event time to publication; explicit publication h
   assert.equal(evaluateSpec82Evidence(spoof, window).status, 'unknown');
 });
 
+test('an explicit website root does not inherit the template article publication date', () => {
+  const root = 'https://synthetic.example/';
+  const template = '<meta property="og:type" content="website">'
+    + '<meta property="article:published_time" content="2026-10-13T03:00:00Z">'
+    + '<script type="application/ld+json">{"@type":"Article","datePublished":"2026-10-13T03:00:00Z"}</script>';
+  const window = resolveNewsWindow({ window: 'calendar_today', now: CLOCK });
+  const check = (html, url) => evaluateSpec82Evidence(
+    extractPageEvidence(html, url, {}, CLOCK, { chinesePublicationDates: true }), window);
+  const homepage = check(template, root);
+  assert.equal(homepage.status, 'unknown');
+  assert.equal(homepage.published_at, null);
+  assert.equal(check(template.replace('content="website"', 'content="article"'), root).status, 'verified');
+  assert.equal(check(template, URL).status, 'verified');
+  assert.equal(extractPageEvidence(template, root, {}, CLOCK).published_at, '2026-10-13T03:00:00.000Z');
+});
+
 test('JSON-LD explicitly non-article entities never provide publication proof, legacy extraction stays unchanged', () => {
   const window = resolveNewsWindow({ now: CLOCK });
   for (const type of ['Event', 'Product', 'Organization', 'WebSite', 'Person', ['Event', 'NewsArticle']]) {

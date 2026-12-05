@@ -49,6 +49,8 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
     const evidence = snapshot?.public_snapshot;
     if (snapshot?.enabled !== true || !snapshot.descriptor || evidence?.release_id !== releaseId
         || !Number.isFinite(evidence.age_s) || evidence.age_s < 0 || evidence.age_s >= 60) throw unavailable();
+    if (!state.protection || !['artifact_digest', 'registry_digest', 'config_digest'].every(key =>
+      state.protection[key] === snapshot.descriptor[key])) throw unavailable();
     const bytes = await readBounded(path.join(transaction, 'search-evidence.json'), 1024 * 1024, signal);
     if (createHash('sha256').update(bytes).digest('hex') !== evidence.search?.quality_evidence_digest) throw unavailable();
     const record = JSON.parse(bytes);

@@ -231,17 +231,26 @@ function declaredCandidates(document, jsonLd, kind, { all = false } = {}) {
   return candidates;
 }
 
-// Distinct dates other than the primary one that the page also declares. They are surfaced as
-// evidence, never merged into the primary date and never silently discarded.
-function declaredConflicts(candidates) {
+// Report incompatible declarations. SPEC82 retains compatible declarations in publication_candidates.
+function declaredConflicts(candidates, allowMatchingDay) {
   const primary = candidates[0] ?? null;
   const keyFor = candidate => candidate.value ?? (candidate.precision === 'unknown-timezone' && candidate.raw ? candidate.raw : candidate.on);
   const primaryKey = primary ? keyFor(primary) : null;
+  // A civil day and one unzoned wall time on that day can describe the same publication.
+  // Compare any additional wall times to the first so two differing times still conflict.
+  const matchingTime = allowMatchingDay && primary?.precision === 'day'
+    ? candidates.find(candidate => candidate.precision === 'unknown-timezone' && candidate.on === primary.on)
+    : null;
+  const matchingTimeKey = matchingTime ? keyFor(matchingTime) : null;
   const conflicts = [];
   const seen = new Set();
   for (const candidate of candidates) {
     const key = keyFor(candidate);
     if (key === primaryKey || seen.has(key)) continue;
+    if (allowMatchingDay && candidate.on === primary?.on && (
+      (candidate.precision === 'unknown-timezone' && key === matchingTimeKey)
+      || (candidate.precision === 'day' && primary.precision === 'unknown-timezone')
+    )) continue;
     seen.add(key);
     conflicts.push({ kind: 'published_at', ...candidate });
   }
@@ -319,7 +328,7 @@ export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = 
   const publishedCandidates = declaredCandidates(document, jsonLd, 'published_at', { all: chinesePublicationDates });
   if (chinesePublicationDates) publishedCandidates.push(...chinesePublicationCandidates(document));
   const published = publishedCandidates[0] ?? null;
-  const conflicts = declaredConflicts(publishedCandidates);
+  const conflicts = declaredConflicts(publishedCandidates, chinesePublicationDates);
   const declaredModified = declaredCandidates(document, jsonLd, 'modified_at')[0] ?? null;
   const headerModified = timestamp(headers['last-modified']);
   const modified = declaredModified ?? (headerModified ? { value: headerModified, source: 'http.header.last-modified' } : null);
@@ -339,7 +348,7 @@ export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = 
     published_on: published?.on ?? null,
     precision: published?.precision ?? null,
     modified_at: modified?.value ?? null,
-    // Other dates the page declares besides the primary one. Recorded, never silently overwritten.
+    // Incompatible dates the page declares besides the primary one.
     conflicts,
     ...(chinesePublicationDates ? { publication_candidates: publishedCandidates.map(candidate => ({ kind: 'published_at', ...candidate })) } : {}),
     retrieved_at: retrievedAt,

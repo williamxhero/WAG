@@ -9,6 +9,33 @@ const URL = 'https://synthetic.example/article';
 const CLOCK = '2026-10-13T04:00:00.000Z';
 const extract = html => extractPageEvidence(html, URL, {}, CLOCK, { chinesePublicationDates: true });
 
+test('a published day can coexist with one same-day unzoned time without proving an instant', () => {
+  const day = '<meta name="publishdate" content="2026-10-13">';
+  const wallTime = '<meta name="pubdate" content="2026-10-13 10:48">';
+  const today = resolveNewsWindow({ now: CLOCK, window: 'calendar_today' });
+  const rolling = resolveNewsWindow({ now: CLOCK, window: 'rolling_24h' });
+  const page = extract(day + wallTime);
+  assert.equal(page.publication_candidates.length, 2);
+  const result = evaluateSpec82Evidence(page, today);
+  assert.equal(result.status, 'verified');
+  assert.equal(result.precision, 'day');
+  assert.equal(result.published_at, null);
+  assert.equal(result.conflict_count, 0);
+  assert.equal(evaluateSpec82Evidence(page, rolling).status, 'unknown');
+  assert.equal(evaluateSpec82Evidence(extract(wallTime), today).status, 'unknown');
+
+  for (const other of ['2026-10-14 10:48', '2026-10-13 10:49']) {
+    const html = day + wallTime + `<meta name="pubdate" content="${other}">`;
+    const conflict = evaluateSpec82Evidence(extract(html), today);
+    assert.equal(conflict.status, 'unknown');
+    assert.equal(conflict.reason, 'conflicting_evidence');
+    assert.equal(conflict.conflicts.at(-1).raw, other);
+  }
+  const legacy = extractPageEvidence(day + wallTime, URL, {}, CLOCK);
+  assert.equal(legacy.published_on, '2026-10-13');
+  assert.equal(legacy.publication_candidates, undefined);
+});
+
 test('SPEC82 recognizes publication bylines on the observed publisher article paths', () => {
   const cases = [
     ['https://www.lxs.gov.cn/lxs/szyw/bsyw/art/2026/art_fixture.html',

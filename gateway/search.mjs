@@ -476,15 +476,17 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     : newsMode;
   const normalizedNewsMode = normalizeNewsMode(requestedNewsMode);
   const verifiedParams = normalizedNewsMode === 'verified' ? normalizeVerifiedParams(input) : null;
+  const pageOnly = evidencePolicy === 'spec82_page_only';
+  const strictPageEvidence = pageOnly && (strictWindow || verifiedParams !== null);
   const newsEnabled = normalizedNewsMode !== 'off';
   const ranked = newsEnabled ? rankNewsResults(results, input.query) : null;
   let verifiedResults = ranked ?? results;
   let newsVerification = null;
-  if (normalizedNewsMode === 'verified' && evidencePolicy !== 'spec82_page_only' && !partial) {
+  if (verifiedParams && !pageOnly) {
     const verifiedNow = typeof now === 'function' ? now() : now;
     const window = resolveNewsWindow({ window: verifiedParams.news_window, now: verifiedNow });
     const checkedAt = new Date(verifiedNow).toISOString();
-    const gdeltWired = typeof discoverGdelt === 'function';
+    const gdeltWired = !partial && typeof discoverGdelt === 'function';
     const sourceFailures = newsSourceFailures(verifiedParams.news_source, { gdeltWired });
     // `news_render=auto` asks for the crawler (Crawl4AI) render path. Stage C has no wired auto read
     // path, and answering from a lightweight fetch while echoing `auto` would misreport how the page
@@ -581,8 +583,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   let routeCandidates = ranked ?? filteredResults;
   let routeReader = verifyPage;
   let routeSourceFailures = [];
-  if (evidencePolicy === 'spec82_page_only' && verifiedParams && !partial) {
-    const gdeltWired = typeof discoverGdelt === 'function';
+  if (pageOnly && verifiedParams) {
+    const gdeltWired = !partial && typeof discoverGdelt === 'function';
     routeSourceFailures = newsSourceFailures(verifiedParams.news_source, { gdeltWired });
     if (!newsReadSourceReady(verifiedParams.news_source, { gdeltWired })) routeReader = undefined;
     if (!release && ['gdelt', 'hybrid'].includes(verifiedParams.news_source) && gdeltWired) {
@@ -593,12 +595,13 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
         discovered.candidates.map(item => ({ ...item, provider: 'gdelt' })));
     }
   }
-  const routed = !partial && (evidencePolicy === 'spec82_page_only' || !release && providerRouting?.active)
-    ? await ((release ? null : providerRouting) ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
-        results: evidencePolicy === 'spec82_page_only' ? routeCandidates : verifiedResults,
-        signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: evidencePolicy === 'spec82_page_only' && (strictWindow || normalizedNewsMode === 'verified') })
+  // A protected partial may verify pages from the original recall without dispatching providers.
+  const routed = strictPageEvidence || !partial && (pageOnly || !release && providerRouting?.active)
+    ? await ((partial || release ? null : providerRouting) ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
+        results: pageOnly ? routeCandidates : verifiedResults,
+        signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: strictPageEvidence })
     : null;
-  if (partial && evidencePolicy === 'spec82_page_only') {
+  if (partial && pageOnly && !strictPageEvidence) {
     const checkedAt = new Date(now()).toISOString();
     const window = resolveNewsWindow({ window: verifiedParams?.news_window, now: Date.parse(checkedAt) });
     verifiedResults = verifiedResults.map(item => {
@@ -620,6 +623,9 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     const before = routed.results;
     routed.results = rankNewsResults(before, input.query);
     routed.news_ranking = summarizeNewsRanking(before, routed.results, input.query);
+  }
+  if (partial && (routed?.results ?? verifiedResults).length === 0) {
+    throw protectionRefusal(protectionReason(protection), protection);
   }
   return {
     results: verifiedResults,

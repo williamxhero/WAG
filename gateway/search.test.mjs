@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { listenHttp } from './fixtures/safe-listen.mjs';
 import { buildSearchParams, searchSearxng } from './search.mjs';
+import { extractPageEvidence } from './evidence-metadata.mjs';
 
 const nativeDescriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
   registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
@@ -19,25 +20,48 @@ test('protected partial results never trigger empty retry, provider completion o
   let searches = 0;
   let providers = 0;
   let gdelt = 0;
+  const reads = [];
+  const now = Date.parse('2026-12-05T12:00:00Z');
   const partial = nativeStatus('partial', [{ status: 'admitted', outcome: 'ok', result_count: 1 },
     { status: 'refused', reason: 'storage_error', engine: 'yandex' }]);
-  const search = results => searchSearxng({ baseUrl: 'http://searxng.test', evidencePolicy: 'spec82_page_only',
-    input: { query: 'report', time_range: 'day', news_mode: 'verified', news_source: 'hybrid' },
+  const strictNews = { time_window_strict: true, news_mode: 'verified', news_source: 'hybrid' };
+  const search = (results, extra = {}) => searchSearxng({ baseUrl: 'http://searxng.test', evidencePolicy: 'spec82_page_only',
+    timeWindowStrict: extra.time_window_strict, now: () => now,
+    input: { query: 'report', time_range: 'day', ...extra },
     fetchImpl: async () => {
       searches++;
       return Response.json({ results, outbound_protection: partial });
     },
     providerRouting: { active: true, search: async () => { providers++; } },
     discoverGdelt: async () => { gdelt++; },
+    verifyPage: async candidate => {
+      reads.push(candidate.url);
+      const html = candidate.url.endsWith('/dated')
+        ? '<meta property="article:published_time" content="2026-12-05T10:00:00Z">'
+        : '<article>Undated report</article>';
+      return extractPageEvidence(html, candidate.url, {}, new Date(now).toISOString());
+    },
   });
-  const data = await search([{ title: 'Report', url: 'https://example.com/article', content: 'Text' }]);
+  const undated = { title: 'Report', url: 'https://example.com/article', content: 'Text' };
+  const dated = { ...undated, url: 'https://example.org/dated' };
+  const data = await search([undated]);
   assert.equal(data.degraded, true);
   assert.equal(data.evidence_policy, 'spec82_page_only');
   assert.equal(data.results[0].policy, 'spec82_page_only');
   assert.equal(data.time_range_enforced, false);
   assert.equal(data.results[0].time_range_status, 'unverified');
-  await assert.rejects(search([]), { kind: 'outbound_protection_refused', blockedReason: 'storage_error', retryable: false });
-  assert.deepEqual({ searches, providers, gdelt }, { searches: 2, providers: 0, gdelt: 0 });
+  assert.deepEqual(reads, []);
+  const verified = await search([dated, undated], strictNews);
+  assert.deepEqual(verified.results.map(item => [item.url, item.state]), [[dated.url, 'verified']]);
+  assert.deepEqual(verified.outbound_protection, partial);
+  assert.equal(verified.degraded, true);
+  assert.equal(verified.retryable, false);
+  assert.equal(verified.time_range_enforced, true);
+  const refusal = { kind: 'outbound_protection_refused', blockedReason: 'storage_error', retryable: false };
+  await assert.rejects(search([undated], strictNews), refusal);
+  await assert.rejects(search([]), refusal);
+  assert.deepEqual(reads.toSorted(), [dated.url, undated.url, undated.url].toSorted());
+  assert.deepEqual({ searches, providers, gdelt }, { searches: 4, providers: 0, gdelt: 0 });
 });
 
 test('required native identity rejects missing, malformed or drifted replies before fallback', async () => {

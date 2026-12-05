@@ -207,6 +207,20 @@ test('MCP preserves partial native results and keeps protected supply marked deg
   assert.equal(fixture.calls(), 1);
 });
 
+test('MCP refuses protected partial hits without strict publisher verification', async t => {
+  const native = summary('partial', [engine('admitted', { outcome: 'ok', reservations: 1, result_count: 1 }),
+    engine('refused', { engine: 'yandex', reason: 'clock_error' })]);
+  const fixture = await searchFixture(t, () => ({ ...SEARCH_BODY, outbound_protection: native }),
+    { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only' });
+  const result = await fixture.search({ query: 'report', time_range: 'day', time_window_strict: true,
+    news_mode: 'verified', news_source: 'feeds' });
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredContent.error.kind, 'outbound_protection_refused');
+  assert.equal(result.structuredContent.retryable, false);
+  assert.deepEqual(result.structuredContent.outbound_protection, native);
+  assert.equal(fixture.calls(), 1);
+});
+
 function assertNewsKeys(payload) {
   assert.equal(payload.news_mode, true, 'news_mode must be forwarded to the MCP caller');
   assert.equal(payload.news_ranking.applied, true);

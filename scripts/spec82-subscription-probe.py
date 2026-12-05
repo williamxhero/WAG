@@ -704,7 +704,8 @@ def main(argv=None):
                     report["snapshot_batch"] = snapshots.export(journal.events, lambda html, url, source: evidence_bridge({
                         "operation": "snapshot_article", "now": binding["now"], "window": args.window,
                         "html": html, "url": url, "selector": source.get("body_selector", "article, main"),
-                        "title_selector": source.get("title_selector")}))
+                        "title_selector": source.get("title_selector"),
+                        "cluster_title_selector": source.get("cluster_title_selector")}))
             else:
                 report = aggregate(journal.events, binding["catalog"])
         sys.stdout.buffer.write(canonical(report) + b"\n")

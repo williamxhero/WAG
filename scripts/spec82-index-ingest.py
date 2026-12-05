@@ -14,7 +14,7 @@ from spec82_index import OfflineIndex, clock, timestamp
 
 MAX_SNAPSHOT_BYTES = 1048576
 REQUIRED_DOCUMENT_FIELDS = ("document_id", "canonical_url", "title", "body", "source_id", "source_tier")
-OPTIONAL_DOCUMENT_FIELDS = ("page_url", "language", "source_name", "route")
+OPTIONAL_DOCUMENT_FIELDS = ("page_url", "language", "source_name", "route", "cluster_title")
 
 
 def read_batch(manifest, manifest_bytes, now):

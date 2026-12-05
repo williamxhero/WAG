@@ -66,6 +66,24 @@ test('uses the earliest supported publisher date in the cluster and applies stri
   assert.deepEqual(reprintRankFusion(daySources, window, { strict: true }).map(row => row.url), [other.url]);
 });
 
+test('accepts an alternate publisher headline only with a matching body', () => {
+  const primary = '市政年度规划审议通过并进入执行阶段';
+  const origin = article('https://official.test/original', '2026-10-13T00:00:00Z', { title: primary });
+  const copy = article('https://news.test/reprint', '2026-10-13T01:00:00Z');
+  const unrelated = article('https://news.test/unrelated', null, {
+    title: '高校公布新学年招生安排及注意事项', cluster_title: title,
+    body: '高校研究团队发布电池材料研究结果。课题关注储能器件的循环寿命、表面结构和实验误差。'
+  });
+  assert.equal(reprintRankFusion([source('origin', 'city', 'T1', origin),
+    source('copy', 'media', 'T3', copy, unrelated)], window).length, 3);
+  const results = reprintRankFusion([source('origin', 'city', 'T1', { ...origin, cluster_title: title }),
+    source('copy', 'media', 'T3', copy, unrelated)], window);
+  const cluster = results.find(row => row.url === origin.url);
+  assert.deepEqual(cluster.members.map(row => row.url).sort(), [copy.url, origin.url]);
+  assert.equal(cluster.members.find(row => row.url === origin.url).contributions[0].result.title, primary);
+  assert.ok(results.some(row => row.url === unrelated.url && row.reprint_count === 0));
+});
+
 test('does not promote non-page claims, mismatched page identities, or brief snippets to reprint proof', () => {
   const outside = article('https://feed.test/claimed', null, {
     body: '短摘要', published_at: '2026-10-13T03:00:00Z',

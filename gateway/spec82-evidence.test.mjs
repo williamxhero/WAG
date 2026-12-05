@@ -36,6 +36,43 @@ test('a published day can coexist with one same-day unzoned time without proving
   assert.equal(legacy.publication_candidates, undefined);
 });
 
+test('CSRC page generation metadata cannot replace a historical article date', () => {
+  const url = 'https://www.csrc.gov.cn/csrc/c100028/c123456/content.shtml';
+  const meta = '<meta name="PubDate" content="2026-10-13T03:00:00+08:00">';
+  const generated = '<meta name="others" content="页面生成时间 2026-10-13T03:00:00+08:00">';
+  const byline = '<div class="main"><div class="content"><div class="info"><p class="fl">日期：2021-12-10 来源：测试机构</p></div></div></div>';
+  const window = resolveNewsWindow({ window: 'calendar_today', now: CLOCK });
+  const evaluate = (html, articleUrl = url) => evaluateSpec82Evidence(extractPageEvidence(html, articleUrl, {}, CLOCK,
+    { chinesePublicationDates: true }), window);
+  const archived = evaluate(meta + generated + byline);
+  assert.equal(archived.status, 'out_of_window');
+  assert.equal(archived.published_on, '2021-12-10');
+  assert.equal(archived.diagnostics.filter(record => record.evidence_level === 'E1').length, 0);
+  assert.equal(evaluate(meta + generated).status, 'unknown');
+  assert.equal(evaluate(meta + byline).reason, 'conflicting_evidence');
+  assert.equal(evaluate(meta + generated.replace('03:00:00', '03:01:00') + byline).reason, 'conflicting_evidence');
+  assert.equal(evaluate(meta + generated, url.replace('c100028', 'unsampled')).status, 'verified');
+});
+
+test('Beijing publisher metadata can bind an explicit instant across midnight', () => {
+  const url = 'https://www.beijing.gov.cn/ywdt/gzdt/202610/t20261013_123.html';
+  const meta = '<meta name="PubDate" content="2026-10-13 00:15">';
+  const tagged = '<meta property="bytedance:published_time" content="2026-10-13T00:15:32+08:00">';
+  const window = resolveNewsWindow({ window: 'calendar_today', now: CLOCK });
+  const evaluate = (html, articleUrl = url) => evaluateSpec82Evidence(extractPageEvidence(html, articleUrl, {}, CLOCK,
+    { chinesePublicationDates: true }), window);
+  const result = evaluate(meta + tagged);
+  assert.equal(result.status, 'verified');
+  assert.equal(result.published_at, '2026-10-12T16:15:32.000Z');
+  assert.equal(result.published_on, '2026-10-12');
+  assert.equal(evaluate(meta + tagged + tagged).status, 'verified');
+  assert.equal(evaluate(meta + tagged.replace('00:15:32', '00:16:32')).reason, 'conflicting_evidence');
+  assert.equal(evaluate(meta + tagged + tagged.replace('00:15:32', '00:16:32')).reason, 'conflicting_evidence');
+  assert.equal(evaluate(meta + tagged.replace('+08:00', '')).status, 'unknown');
+  assert.equal(evaluate(meta + tagged.replace('published_time', 'updated_time')).status, 'unknown');
+  assert.equal(evaluate(meta + tagged, URL).status, 'unknown');
+});
+
 test('publisher meta can use a year-first slash date without inventing a timezone', () => {
   const meta = raw => `<meta name="PubDate" content="${raw}">`;
   const today = resolveNewsWindow({ now: CLOCK, window: 'calendar_today' });
@@ -50,13 +87,37 @@ test('publisher meta can use a year-first slash date without inventing a timezon
   assert.equal(evaluateSpec82Evidence(extract(meta('2026/10/13')), today).status, 'verified');
   assert.equal(evaluateSpec82Evidence(extract(meta('2026/10/13')), rolling).status, 'unknown');
   assert.equal(evaluateSpec82Evidence(extract(meta('2026/10/13T03:30:00Z')), rolling).status, 'verified');
-  for (const invalid of ['2026/02/30', '2026/10/13 24:00', '2026/10-13', '13/10/2026']) {
+  for (const invalid of ['2026/02/30', '2026/10/13 24:00', '2026/10-13', '13/10/2026', '2026.10/13']) {
     assert.equal(extract(meta(invalid)).published_on, null, invalid);
   }
 });
 
 test('SPEC82 recognizes publication bylines on the observed publisher article paths', () => {
   const cases = [
+    ['https://www.mof.gov.cn/zhengwuxinxi/caizhengxinwen/202610/t20261013_123.htm',
+      '<div class="box_content"><div class="laiyuan"><p>发布日期：2026年10月13日</p></div></div>', 'day'],
+    ['https://sc.mof.gov.cn/caizhengjiancha/202610/t20261013_123.htm',
+      '<div class="box_content"><div class="conbottom"><div class="docreltime"><span>发布日期：2026年10月13日</span></div></div></div>', 'day'],
+    ['https://www.gov.cn/yaowen/liebiao/202610/content_123.htm',
+      '<div class="article oneColumn"><div class="pages-date">2026-10-13 10:48 来源：<span>测试来源</span><div>字号</div></div></div>', 'unknown-timezone'],
+    ['https://www.gov.cn/zhengce/content/202610/content_123.htm',
+      '<div class="abstract mxxgkabstract"><h2>成文日期：</h2><p>2026年10月11日</p><h2>发布日期：</h2><p>2026年10月13日</p></div>', 'day'],
+    ['https://www.shanghai.gov.cn/nw31406/20261013/a1234567890000000000000000000000.html',
+      '<div class="Article"><h2 id="ivs_title"><small id="ivs_date" class="Article-time">2026-10-13 <span>来源：测试来源</span></small></h2></div>', 'day'],
+    ['https://www.ithome.com/0/655/926.htm',
+      '<div class="content"><div class="info"><div class="l"><span id="pubtime_baidu">2026/10/13 9:26:14</span></div></div></div>', 'unknown-timezone'],
+    ['https://www.tmtpost.com/1234567.html',
+      '<div class="post_part_title"><div class="post_author_infor"><div class="post_author"><p class="time">2026.10.13 10:48</p></div></div></div>', 'unknown-timezone'],
+    ['https://www.nbd.com.cn/articles/2026-10-13/123.html',
+      '<div class="g-article-top"><h1>政策今天发布</h1><p class="u-time"><span class="time">2026-10-13 10:48:30</span></p></div>', 'unknown-timezone'],
+    ['https://www.yicai.com/news/123.html',
+      '<div class="m-text"><div class="title"><p class="f-cb"><em class="f-fl">2026-10-13 10:48:30</em></p></div></div>', 'unknown-timezone'],
+    ['https://www.stcn.com/article/detail/123.html',
+      '<div class="column-863"><div class="detail-info"><span>来源：测试来源 2026-10-13 A001版</span><span>2026-10-13 10:48</span></div></div>', 'unknown-timezone'],
+    ['https://www.jiemian.com/article/123.html',
+      '<div class="article-info"><p class="info-s"><span>2026/10/13 10:48</span><span class="hit"></span></p></div>', 'unknown-timezone'],
+    ['https://www.cac.gov.cn/2026-10/13/c_123.htm',
+      '<div class="main-title"><div class="info"><span id="pubtime">2026年10月13日 10:48</span></div></div>', 'unknown-timezone'],
     ['https://www.ndrc.gov.cn/xwdt/wszb/example/',
       '<p class="article_time">发布时间：2026/10/13 来源：测试来源</p>', 'day'],
     ['https://www.ndrc.gov.cn/xwdt/xwfb/202610/t20261013_123.html',

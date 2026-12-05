@@ -9,6 +9,41 @@ const URL = 'https://synthetic.example/article';
 const CLOCK = '2026-10-13T04:00:00.000Z';
 const extract = html => extractPageEvidence(html, URL, {}, CLOCK, { chinesePublicationDates: true });
 
+test('SPEC82 recognizes publication bylines on the observed publisher article paths', () => {
+  const cases = [
+    ['https://www.lxs.gov.cn/lxs/szyw/bsyw/art/2026/art_fixture.html',
+      '<div class="wzs_title"><p class="sjly"><span class="time">发布时间：2026-10-13</span></p></div>', 'day'],
+    ['https://www.yizhou.gov.cn/xjhm/jryz/202610/fixture.shtml',
+      '<div class="detail"><div class="inform"><div class="publishedTime">发布时间：2026-10-13</div></div></div>', 'day'],
+    ['https://www.shcm.gov.cn/govxxgk/qczj/2026-10-13/fixture.html',
+      '<div class="detail-top"><div class="detail-top-left"><p class="time">发布时间：<span>2026-10-13 10:48</span></p></div></div>', 'unknown-timezone'],
+    ['https://www.yczf.gov.cn/xwdt/ycxw/202610/t20261013_123.shtml',
+      '<div class="main-wrap"><h3><div class="mainwrap-time"><b>发布时间：</b><span>2026-10-13 20:10:54</span></div></h3></div>', 'unknown-timezone'],
+  ];
+  const today = resolveNewsWindow({ window: 'calendar_today', now: CLOCK });
+  const options = { chinesePublicationDates: true };
+  for (const [url, html, precision] of cases) {
+    const page = extractPageEvidence(html, url, {}, CLOCK, options);
+    assert.equal(page.published_on, '2026-10-13', url);
+    assert.equal(page.precision, precision, url);
+    assert.equal(page.published_at, null, url);
+    const evaluated = evaluateSpec82Evidence(page, today);
+    assert.equal(evaluated.evidence_level, 'E2', url);
+    assert.equal(evaluated.status, precision === 'day' ? 'verified' : 'unknown', url);
+    assert.equal(extractPageEvidence(html, url, {}, CLOCK).published_on, null, url);
+    for (const wrongUrl of [URL, new globalThis.URL('/archive/index.html', url).href]) {
+      assert.equal(extractPageEvidence(html, wrongUrl, {}, CLOCK, options).published_on, null, wrongUrl);
+    }
+    const sidebar = `<aside>${html}</aside>`;
+    assert.equal(extractPageEvidence(sidebar, url, {}, CLOCK, options).published_on, null, url);
+    const conflicting = `<meta name="pubdate" content="2026-10-14 10:55">${html}`;
+    const conflict = evaluateSpec82Evidence(extractPageEvidence(conflicting, url, {}, CLOCK, options), today);
+    assert.equal(conflict.status, 'unknown', url);
+    assert.equal(conflict.reason, 'conflicting_evidence', url);
+    assert.ok(conflict.conflicts.some(record => record.on === '2026-10-13'), url);
+  }
+});
+
 test('SPEC82 never promotes an event time to publication; explicit publication hooks and context still work', () => {
   const window = resolveNewsWindow({ now: CLOCK });
   const event = '<article><p>活动开始于<time datetime="2026-10-13T03:30Z">10月13日</time>，发布日期不详。</p></article>';

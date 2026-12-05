@@ -1,0 +1,173 @@
+import { createHash } from 'node:crypto';
+import { normalizeUrlForDedup } from './evidence-metadata.mjs';
+import { resolveNewsWindow } from './news-verified.mjs';
+import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { rankFusionCandidates } from './spec82-rrf.mjs';
+
+// Initial offline weights. Production selection still requires a labeled corpus.
+const TIER_WEIGHT = Object.freeze({ T1: 1.10, T2: 1.05, T3: 1, T4: 0.95, T5: 0.85 });
+
+function compareText(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function publicationTime(evidence) {
+  if (evidence?.published_at) return Date.parse(evidence.published_at);
+  if (evidence?.published_on) return Date.parse(`${evidence.published_on}T00:00:00+08:00`);
+  return Infinity;
+}
+
+function simhash(text, minimum) {
+  if (typeof text !== 'string') return null;
+  const characters = Array.from(text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''));
+  if (characters.length < minimum) return null;
+  const shingles = new Set();
+  for (let index = 0; index <= characters.length - 3; index++) {
+    shingles.add(characters.slice(index, index + 3).join(''));
+  }
+  const counts = Array(64).fill(0);
+  for (const shingle of shingles) {
+    const hash = createHash('sha256').update(shingle).digest();
+    for (let bit = 0; bit < counts.length; bit++) {
+      counts[bit] += hash[bit >> 3] & (1 << (bit % 8)) ? 1 : -1;
+    }
+  }
+  return counts.reduce((value, count, bit) => count > 0 ? value | (1n << BigInt(bit)) : value, 0n);
+}
+
+function similar(left, right, maximum) {
+  if (left === null || right === null) return false;
+  let difference = left ^ right;
+  while (difference && maximum-- > 0) difference &= difference - 1n;
+  return difference === 0n;
+}
+
+function publisherMetadata(sources) {
+  const bySource = new Map();
+  const byPublisher = new Map();
+  for (const { source, publisher, tier } of sources) {
+    if (typeof publisher !== 'string' || !publisher || publisher !== publisher.trim() || !Object.hasOwn(TIER_WEIGHT, tier)) {
+      throw new TypeError('each source needs a registered publisher and tier');
+    }
+    if (byPublisher.has(publisher) && byPublisher.get(publisher) !== tier) {
+      throw new TypeError('one publisher cannot have multiple tiers');
+    }
+    if (bySource.has(source) && bySource.get(source).publisher !== publisher) {
+      throw new TypeError('one source cannot have multiple publishers');
+    }
+    byPublisher.set(publisher, tier);
+    bySource.set(source, { publisher, tier, weight: TIER_WEIGHT[tier] });
+  }
+  return bySource;
+}
+
+function matchingGroup(groups, member) {
+  return groups.find(items => items.every(item =>
+    similar(member.title, item.title, 10) && similar(member.body, item.body, 8)));
+}
+
+function articleMember(url, article, contributions, witness = null) {
+  return { url, title: simhash(article?.title, 6), body: simhash(article?.body, 32), contributions, witness };
+}
+
+function publicationFor(contribution, url, window, calendar) {
+  // Only the trusted page reader supplies pageEvidence. Feed and provider dates
+  // stay on the contribution as diagnostics and never determine the cluster date.
+  const page = contribution.result.pageEvidence;
+  const source = page?.source;
+  if (!source?.url || normalizeUrlForDedup(source.url) !== url ||
+      (source.canonical_url && normalizeUrlForDedup(source.canonical_url) !== url) ||
+      page.publication_identity_validated === false) return null;
+  const calendarEvidence = evaluateSpec82Evidence(page, calendar);
+  const knownDate = ['verified', 'out_of_window'].includes(calendarEvidence.status);
+  const jsonLd = /^html\.jsonld\[\d+\]\./.test(calendarEvidence.source ?? '');
+  if (!knownDate || (jsonLd && page.publication_identity_validated !== true)) return null;
+  return { orderedAt: publicationTime(calendarEvidence), contribution, evidence: evaluateSpec82Evidence(page, window) };
+}
+
+// Sources are ranked lists with a registered publisher ID and tier. Results
+// carry canonicalizable URLs, article text and optional trusted page evidence.
+export function reprintRankFusion(sources, window, { limit = 20, strict = false, witnesses = [] } = {}) {
+  if (!Number.isInteger(limit) || limit < 0 || limit > 20 || typeof strict !== 'boolean') {
+    throw new TypeError('expected an integer limit from 0 through 20 and a boolean strict flag');
+  }
+  const candidates = rankFusionCandidates(sources);
+  const metadata = publisherMetadata([...sources, ...witnesses]);
+  const calendar = resolveNewsWindow({ now: window.evaluated_at, window: 'calendar_today' });
+  const groups = [];
+
+  for (const candidate of candidates.sort((left, right) => compareText(left.url, right.url))) {
+    const contributions = candidate.contributions.map(item => ({ ...item, ...metadata.get(item.source) }));
+    const article = contributions.find(({ result }) => result.title && result.body)?.result;
+    const member = articleMember(candidate.url, article, contributions);
+    // Require agreement with every existing member so two weakly related endpoint
+    // articles cannot be joined by a chain of pairwise matches.
+    const group = matchingGroup(groups, member);
+    if (group) group.push(member);
+    else groups.push([member]);
+  }
+
+  const seen = new Set(candidates.map(candidate => candidate.url));
+  const retained = witnesses.map(witness => {
+    const parsed = new URL(witness.result.url);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw new TypeError('invalid witness URL');
+    }
+    return { url: normalizeUrlForDedup(parsed.href), witness };
+  }).sort((left, right) => compareText(left.url, right.url) || compareText(left.witness.source, right.witness.source));
+  for (const { url, witness } of retained) {
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const contribution = { ...witness, ...metadata.get(witness.source) };
+    // A retained witness can constrain the publication date, but cannot start
+    // a result cluster or earn reciprocal-rank credit.
+    const member = articleMember(url, witness.result, [], contribution);
+    matchingGroup(groups, member)?.push(member);
+  }
+
+  const ranked = groups.map(members => {
+    const credits = new Map();
+    const publications = [];
+    for (const member of members) {
+      for (const contribution of member.contributions) {
+        const { publisher, weight, score } = contribution;
+        const weightedScore = weight * score;
+        if (weightedScore > (credits.get(publisher)?.score ?? 0)) credits.set(publisher, { ...contribution, score: weightedScore });
+        const publication = publicationFor(contribution, member.url, window, calendar);
+        if (publication) publications.push({ ...publication, url: member.url });
+      }
+      if (member.witness) {
+        const publication = publicationFor(member.witness, member.url, window, calendar);
+        if (publication) publications.push({ ...publication, url: member.url });
+      }
+    }
+    const publishers = [...credits.values()].sort((left, right) => compareText(left.publisher, right.publisher));
+    const byDate = (left, right) => left.orderedAt - right.orderedAt ||
+      right.contribution.weight - left.contribution.weight || compareText(left.url, right.url);
+    const oldest = publications.sort(byDate)[0];
+    const representative = oldest ?? members.flatMap(member => member.contributions.map(contribution => ({
+      url: member.url, contribution,
+    }))).sort((left, right) => right.contribution.weight - left.contribution.weight ||
+      left.contribution.rank - right.contribution.rank || compareText(left.url, right.url))[0];
+    return {
+      url: representative.url,
+      score: publishers.reduce((sum, item) => sum + item.score, 0),
+      contributors: publishers,
+      representative_publisher: representative.contribution.publisher,
+      representative_tier: representative.contribution.tier,
+      publication: oldest?.evidence ?? null,
+      status: oldest?.evidence.status ?? 'unknown',
+      reprint_count: members.length - 1,
+      members: members.map(({ url, contributions, witness }) => ({
+        url, contributions,
+        ...(witness ? { witness: { source: witness.source, publisher: witness.publisher, document_id: witness.result.document_id } } : {}),
+      })),
+    };
+  });
+  return ranked.filter(item => !strict || item.status === 'verified')
+    .sort((left, right) => right.score - left.score ||
+      TIER_WEIGHT[right.representative_tier] - TIER_WEIGHT[left.representative_tier] ||
+      publicationTime(left.publication) - publicationTime(right.publication) ||
+      compareText(left.url, right.url))
+    .slice(0, limit);
+}

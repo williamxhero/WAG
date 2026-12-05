@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { extractPageEvidence } from './evidence-metadata.mjs';
+import { resolveNewsWindow } from './news-verified.mjs';
+import { reprintRankFusion } from './spec82-reprint-fusion.mjs';
+
+const now = '2026-10-13T04:00:00.000Z';
+const window = resolveNewsWindow({ now });
+const title = '城市轨道交通建设计划正式发布';
+const body = '市交通部门公布城际铁路项目的首轮站点安排，建设范围包括老城与新区之间的通勤走廊。项目说明同时列出了施工阶段、换乘方案以及后续公开征求意见的时间。';
+
+function article(url, date, fields = {}) {
+  const html = date ? `<meta name="pubdate" content="${date}">` : '';
+  return {
+    url, title, body,
+    pageEvidence: extractPageEvidence(html, url, {}, now, { chinesePublicationDates: true }),
+    ...fields,
+  };
+}
+
+function source(source, publisher, tier, ...results) {
+  return { source, publisher, tier, results };
+}
+
+test('groups matched headlines and bodies, preserves ranks, and credits each registered publisher once', () => {
+  const origin = article('https://official.test/notice?utm_source=archive', '2026-10-13T00:00:00Z');
+  const copy = article('https://news.test/reprint', '2026-10-13T01:00:00Z', { body: body + '附录。' });
+  const independent = article('https://news.test/unrelated', '2026-10-13T02:00:00Z', {
+    body: '高校研究团队发布电池材料研究结果。课题关注储能器件的循环寿命、表面结构和实验误差，工作报告同时回顾了不同实验室的复现过程。'
+  });
+  const sources = [
+    source('official', 'city', 'T1', origin),
+    source('archive', 'city', 'T1', article('https://official.test/notice#backup', '2026-10-13T00:00:00Z')),
+    source('media', 'publisher', 'T3', independent, copy),
+  ];
+  const [cluster, other] = reprintRankFusion(sources, window, { strict: true });
+  assert.equal(cluster.url, 'https://official.test/notice');
+  assert.equal(cluster.representative_publisher, 'city');
+  assert.equal(cluster.reprint_count, 1);
+  assert.equal(cluster.score, 1.10 / 61 + 1 / 62);
+  assert.deepEqual(cluster.contributors.map(({ publisher, rank }) => [publisher, rank]),
+    [['city', 1], ['publisher', 2]]);
+  assert.equal(cluster.members.find(member => member.url === cluster.url).contributions.length, 2);
+  assert.equal(other.url, independent.url);
+  assert.deepEqual(reprintRankFusion([...sources].reverse(), window, { strict: true }), [cluster, other]);
+});
+
+test('uses the earliest supported publisher date in the cluster and applies strict filtering before limit', () => {
+  const old = article('https://news.test/old', '2026-10-10T03:00:00Z');
+  const fresh = article('https://official.test/fresh-copy', '2026-10-13T03:00:00Z');
+  const other = article('https://city.test/unrelated', '2026-10-13T02:00:00Z', {
+    title: '高校公布新学年招生安排及注意事项',
+  });
+  const sources = [source('old', 'one', 'T1', old), source('copy', 'two', 'T2', fresh, other)];
+  const [first] = reprintRankFusion(sources, window);
+  assert.equal(first.url, old.url);
+  assert.equal(first.status, 'out_of_window');
+  assert.equal(first.publication.published_at, '2026-10-10T03:00:00.000Z');
+  assert.deepEqual(reprintRankFusion(sources, window, { strict: true, limit: 1 }).map(row => row.url), [other.url]);
+  const dayOnly = article(old.url, '2026-10-10');
+  const daySources = [source('old', 'one', 'T1', dayOnly), sources[1]];
+  const [dayCluster] = reprintRankFusion(daySources, window);
+  assert.equal(dayCluster.publication.published_at, null);
+  assert.equal(dayCluster.publication.published_on, '2026-10-10');
+  assert.equal(dayCluster.status, 'unknown');
+  assert.deepEqual(reprintRankFusion(daySources, window, { strict: true }).map(row => row.url), [other.url]);
+});
+
+test('does not promote non-page claims, mismatched page identities, or brief snippets to reprint proof', () => {
+  const outside = article('https://feed.test/claimed', null, {
+    body: '短摘要', published_at: '2026-10-13T03:00:00Z',
+  });
+  const wrong = article('https://feed.test/mismatch', '2026-10-13T03:00:00Z', {
+    body: '短摘要', pageEvidence: article('https://other.test/actual', '2026-10-13T03:00:00Z').pageEvidence,
+  });
+  const input = [source('ordinary', 'one', 'T3', outside, wrong)];
+  assert.equal(reprintRankFusion(input, window).length, 2);
+  assert.deepEqual(reprintRankFusion(input, window, { strict: true }), []);
+});
+
+test('source tier changes ranking credit while leaving a lower tier eligible', () => {
+  const low = article('https://a.test/aggregator', null, { body: '' });
+  const official = article('https://z.test/official', null, { body: '' });
+  const sources = [source('aggregator', 'one', 'T5', low), source('official', 'two', 'T1', official)];
+  assert.deepEqual(reprintRankFusion(sources, window).map(row => row.url), [official.url, low.url]);
+  assert.throws(() => reprintRankFusion([sources[0], source('duplicate', 'one', 'T1', official)], window),
+    /multiple tiers/);
+});
+
+test('a matching witness can identify the original without adding rank credit or independent results', () => {
+  const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z');
+  const original = article('https://official.test/original', '2026-10-13T01:00:00Z');
+  const unrelated = article('https://official.test/unrelated', '2026-10-13T01:00:00Z', { body: '' });
+  const ranked = [source('news', 'news-publisher', 'T3', copy)];
+  const witnesses = [
+    { source: 'official', publisher: 'official-publisher', tier: 'T1', result: original },
+    { source: 'official', publisher: 'official-publisher', tier: 'T1', result: unrelated },
+  ];
+  const results = reprintRankFusion(ranked, window, { strict: true, witnesses });
+  assert.deepEqual(results.map(item => item.url), [original.url]);
+  assert.equal(results[0].score, 1 / 61);
+  assert.deepEqual(results[0].contributors.map(item => item.publisher), ['news-publisher']);
+  assert.equal(results[0].members.find(item => item.url === original.url).witness.publisher, 'official-publisher');
+});

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
-import { rankFusionCandidates } from './spec82-rrf.mjs';
+import { rankFusionCandidates, reciprocalRankScore } from './spec82-rrf.mjs';
 
 // Initial offline weights. Production selection still requires a labeled corpus.
 const TIER_WEIGHT = Object.freeze({ T1: 1.10, T2: 1.05, T3: 1, T4: 0.95, T5: 0.85 });
@@ -87,11 +87,12 @@ function publicationFor(contribution, url, window, calendar) {
 
 // Sources are ranked lists with a registered publisher ID and tier. Results
 // carry canonicalizable URLs, article text and optional trusted page evidence.
-export function reprintRankFusion(sources, window, { limit = 20, strict = false, witnesses = [] } = {}) {
+export function reprintRankFusion(sources, window, { limit = 20, strict = false, witnesses = [], corpusOrder = [] } = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 20 || typeof strict !== 'boolean') {
     throw new TypeError('expected an integer limit from 0 through 20 and a boolean strict flag');
   }
   const candidates = rankFusionCandidates(sources);
+  const corpusRanks = new Map(corpusOrder.map((url, index) => [normalizeUrlForDedup(url), index + 1]));
   const metadata = publisherMetadata([...sources, ...witnesses]);
   const calendar = resolveNewsWindow({ now: window.evaluated_at, window: 'calendar_today' });
   const groups = [];
@@ -128,7 +129,9 @@ export function reprintRankFusion(sources, window, { limit = 20, strict = false,
   const ranked = groups.map(members => {
     const credits = new Map();
     const publications = [];
+    let corpusRank = Infinity;
     for (const member of members) {
+      if (member.contributions.length) corpusRank = Math.min(corpusRank, corpusRanks.get(member.url) ?? Infinity);
       for (const contribution of member.contributions) {
         const { publisher, weight, score } = contribution;
         const weightedScore = weight * score;
@@ -151,7 +154,7 @@ export function reprintRankFusion(sources, window, { limit = 20, strict = false,
       left.contribution.rank - right.contribution.rank || compareText(left.url, right.url))[0];
     return {
       url: representative.url,
-      score: publishers.reduce((sum, item) => sum + item.score, 0),
+      score: publishers.reduce((sum, item) => sum + item.score, 0) + reciprocalRankScore(corpusRank),
       contributors: publishers,
       representative_publisher: representative.contribution.publisher,
       representative_tier: representative.contribution.tier,

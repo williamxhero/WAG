@@ -73,6 +73,8 @@ def main():
                         help="Add the shared SQLite candidate rank to publisher-based rank fusion.")
     parser.add_argument("--release-lookup", action="store_true",
                         help="Resolve explicit GitHub release queries by repository and exact version.")
+    parser.add_argument("--portal-ranking", action="store_true",
+                        help="Promote a uniquely identified retained homepage for explicitly navigational queries.")
     parser.add_argument("--now", help="Override the UTC clock for an isolated replay.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--strict", action="store_true")
@@ -88,6 +90,11 @@ def main():
             # Query ranks and publication witnesses must use the same DB snapshot.
             index.db.execute("BEGIN")
             candidates, recall_mode = recall(index, args, queries, timestamp(now))
+            portal = None
+            if args.portal_ranking and not args.strict and not recall_mode.startswith("github_release"):
+                portal = index.official_portal(args.query, timestamp(now), args.source)
+                if portal and all(row["document_id"] != portal["document_id"] for row in candidates):
+                    candidates.append(portal)
             witnesses = []
             if args.strict and candidates:
                 matched = {row["document_id"] for row in candidates}
@@ -99,14 +106,18 @@ def main():
                    "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
         if args.corpus_rank:
             request["corpusOrder"] = [row["canonical_url"] for row in candidates]
+        if portal:
+            request["preferredUrl"] = portal["canonical_url"]
         result = subprocess.run(
             [NODE, str(GATEWAY / "spec82-index-search.mjs")],
             input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True,
             timeout=60, check=True,
         )
         report = json.loads(result.stdout)
-        if args.ascii_fallback or args.han_fallback or args.release_lookup:
+        if args.ascii_fallback or args.han_fallback or args.release_lookup or args.portal_ranking:
             report["recall_mode"] = recall_mode
+        if portal and report["results"] and report["results"][0]["url"] == portal["canonical_url"]:
+            report["preferred_portal"] = portal["canonical_url"]
     except ImportError:
         parser.exit(1, "Chinese conversion requires the OpenCC Python package.\n")
     except (OSError, TypeError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:

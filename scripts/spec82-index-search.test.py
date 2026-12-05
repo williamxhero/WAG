@@ -22,6 +22,56 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_portal_ranking_keeps_news_candidates_and_checks_identity_and_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            registry = root / "publishers.json"
+            database = root / "index.sqlite"
+            registry.write_text(json.dumps({"portal": {"publisher": "portal", "tier": "T3"},
+                                            "press": {"publisher": "press", "tier": "T1"}}), encoding="utf-8")
+            query = "星港公共图书馆藏书查询官方网站"
+            english = "Northwind Heritage Center official visitor portal"
+            home = "https://library.example/web/index.shtml"
+            dated_news = "https://press.example/reports/library"
+            records = [
+                (home, "星港公共图书馆官网", "开放时间与馆藏借阅服务。", "portal", None),
+                (dated_news, f"{query}报道", "图书馆发布了年度报告。", "press", "2026-10-13T03:00Z"),
+                ("https://press.example/", "中国国家历史博物馆官方网站", "展出馆藏文物。", "press", None),
+                ("https://heritage.example/en/", "Northwind Heritage Center | Welcome", "Exhibition hours.", "portal", None),
+                ("https://mirror.example/", "Harbor Science Center", "Unofficial mirror.", "press", None),
+                ("https://science.example/", "Harbor Science Center", "Visitor hours.", "portal", None),
+                ("https://archive.example/", "Riverside Archive", "Reading room hours.", "portal", "2026-01-01T03:00Z"),
+            ]
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": str(number), "canonical_url": url, "title": title, "body": body,
+                     "source_id": source, "source_tier": "T3" if source == "portal" else "T1",
+                     "html": f'<meta name="pubdate" content="{published}">' if published else ""}
+                    for number, (url, title, body, source, published) in enumerate(records)
+                ], NOW)
+
+            def search(phrase, *options):
+                return json.loads(subprocess.check_output([
+                    sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                    "--publishers", str(registry), "--now", NOW, "--query", phrase, *options,
+                ], timeout=30))
+
+            self.assertEqual([x["url"] for x in search(query)["results"]], [dated_news])
+            ranked = search(query, "--portal-ranking")
+            self.assertEqual(ranked["preferred_portal"], home)
+            self.assertEqual([x["url"] for x in ranked["results"]], [home, dated_news])
+            self.assertEqual(search(english, "--portal-ranking", "--limit", "1")["preferred_portal"],
+                             "https://heritage.example/en/")
+            for phrase, options in [
+                (query, ("--source", "press")), (query, ("--strict",)),
+                ("中国国家图书馆官方网站", ()), ("星港公共图书馆新闻", ()),
+                ("Harbor Science Center official website", ()), ("Riverside Archive official portal", ()),
+            ]:
+                with self.subTest(phrase=phrase, options=options):
+                    self.assertNotIn("preferred_portal", search(phrase, "--portal-ranking", *options))
+            strict = search(query, "--portal-ranking", "--strict", "--limit", "1")
+            self.assertEqual([(x["url"], x["status"]) for x in strict["results"]], [(dated_news, "verified")])
+
     def test_exact_release_lookup_respects_tags_repository_source_and_retention(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

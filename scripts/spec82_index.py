@@ -3,6 +3,7 @@ import json
 import re
 import sqlite3
 import subprocess
+from difflib import SequenceMatcher
 from time import perf_counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -27,6 +28,12 @@ RELEASE_VERSION = re.compile(
 )
 GITHUB_TAG_PATH = re.compile(r"/([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)/releases/tag/([^/]+)")
 GITHUB_TAG_URL = re.compile(r"https://github\.com(/[^\s?#<>()]+)", re.I)
+PORTAL_INTENT = re.compile(
+    r"官方网站|官方入口|办事门户|网站首页|官网|\bofficial (?:[a-z]+ ){0,5}(?:website|portal)\b", re.I,
+)
+PORTAL_LABEL = re.compile(r"官方网站|政府门户网站|政府网站|官方入口|网站首页|办事门户|官网|官方|门户|首页|中国国家")
+PORTAL_PATH = re.compile(r"/(?:(?:[a-z]{2}(?:-[a-z]{2})?|web)/)?(?:index\.[a-z]+)?$", re.I)
+PORTAL_WORDS = ASCII_STOP_WORDS | {"official", "website", "homepage", "home", "portal", "welcome"}
 
 
 def bridge(operation, records, now, window="rolling_24h"):
@@ -75,6 +82,21 @@ def mentions_project(text, slug):
         return False
     phrase = r"[-_.\s]+".join(words)
     return bool(re.search(rf"(?<![a-z0-9]){phrase}(?![a-z0-9])", text, re.I))
+
+
+def portal_identity_score(query, title, hostname):
+    query_han = re.findall(r"[㐀-鿿]{4,}", PORTAL_LABEL.sub(" ", query))
+    title_han = re.findall(r"[㐀-鿿]{4,}", PORTAL_LABEL.sub(" ", title))
+    han_score = max((SequenceMatcher(None, left, right, autojunk=False).find_longest_match().size
+                     for left in query_han for right in title_han), default=0)
+    terms = " ".join(word for word in re.findall(r"[a-z0-9]+", query.lower()) if word not in PORTAL_WORDS)
+    scores = [han_score] if han_score >= 4 else []
+    for part in re.split(r"[|·—:<>]", title):
+        name = [word for word in re.findall(r"[a-z0-9]+", part.lower()) if word not in PORTAL_WORDS]
+        if len(name) >= 2 or (len(name) == 1 and len(name[0]) >= 4 and name[0] in hostname.split(".")):
+            if f" {' '.join(name)} " in f" {terms} ":
+                scores.append(3 * len(name) + 1)
+    return max(scores, default=0)
 
 
 def github_release_request(text):
@@ -320,6 +342,27 @@ class OfflineIndex:
             if len(candidates) == 20:
                 break
         return candidates
+
+    def official_portal(self, text, now, source_id=None):
+        if len(text) > 256 or not PORTAL_INTENT.search(text):
+            return None
+        rows = self.db.execute("""
+            SELECT canonical_url, document_id, json_extract(payload, '$.title') AS title
+            FROM documents WHERE expires_at >= ?
+              AND (? IS NULL OR json_extract(payload, '$.source_id') = ?)
+        """, (timestamp(clock(now)), source_id, source_id))
+        best_id = None
+        best_score = 0
+        for row in rows:
+            url = urlsplit(row["canonical_url"])
+            if url.query or not PORTAL_PATH.fullmatch(url.path):
+                continue
+            score = portal_identity_score(text, row["title"][:256], url.hostname)
+            if score > best_score:
+                best_id, best_score = row["document_id"], score
+            elif score and score == best_score:
+                best_id = None
+        return self.get(best_id) if best_id is not None else None
 
     def retained_documents(self, now):
         cutoff = timestamp(clock(now))

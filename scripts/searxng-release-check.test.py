@@ -1,6 +1,7 @@
 """Focused checks for the transport and egress phases of a one-shot release check."""
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,67 @@ CHECK = Path(__file__).with_name("searxng-release-check.py")
 class ReleaseCheckTests(unittest.TestCase):
     def setUp(self):
         self.scope = runpy.run_path(str(CHECK))["check"].__globals__
+
+    def release_fixture(self, root):
+        (root / "eval").mkdir()
+        (root / "eval/samples.json").write_text('{"search":{"query":"fixture","expected_domain":"example.invalid"}}')
+        node = root / "runtime/node/bin/node"
+        node.parent.mkdir(parents=True)
+        node.touch()
+        binding = {"artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64,
+                   "manifest": str(root / "manifest.json"), "manifest_sha256": "d" * 64}
+        state = {"release_id": "1" * 32, "status": "activated", "protection": binding,
+                 "inventory": {"eval/samples.json": {}, "runtime/gateway/release-search-once.mjs": {}}}
+        release = {**self.scope["release"],
+                   "transaction": lambda _: (root, state, root, None), "root_lock": lambda _: nullcontext(),
+                   "pending": Mock(), "verify": Mock(), "protection_binding": lambda _: binding}
+        refusal = type("Refusal", (), {"reason": "release_consumed"})
+        store = SimpleNamespace(claim_release=Mock(return_value=object()),
+                                run_release_check=Mock(side_effect=lambda receipt, operation: operation()))
+        package = SimpleNamespace(open_store=lambda *args, **kwargs: store, Refusal=refusal)
+        patches = {"release": release, "adapter": {**self.scope["adapter"],
+                   "load_package": lambda *args, **kwargs: (package, binding, root, "synthetic")},
+                   "endpoint_for": lambda _: "http://127.0.0.1:8930/mcp",
+                   "write_evidence": Mock(return_value="a" * 64),
+                   "egress_diagnostic": Mock(return_value={"status": "passed", "reason": None})}
+        return state, store, patches, refusal
+
+    def test_deadline_reports_search_count_at_each_native_boundary(self):
+        expired = self.scope["DeadlineExceeded"]
+        for phase, expected_status, expected_count in (
+            ("before_claim", "not_checked", 0),
+            ("claim", "unknown", 0),
+            ("before_callback", "unknown", 0),
+            ("search", "unknown", None),
+            ("report", "unknown", 1),
+        ):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                state, store, patches, _ = self.release_fixture(root)
+                search = Mock(return_value={"search": {"status": "passed"}, "payload": {}, "total_ms": 1})
+                patches["one_search"] = search
+                if phase == "before_claim":
+                    patches["endpoint_for"] = Mock(side_effect=expired)
+                elif phase == "claim":
+                    store.claim_release.side_effect = expired
+                elif phase == "before_callback":
+                    store.run_release_check.side_effect = expired
+                elif phase == "search":
+                    search.side_effect = expired
+                else:
+                    patches["write_evidence"].side_effect = expired
+
+                output = StringIO()
+                with (patch.dict(self.scope, patches), patch("sys.argv", [str(CHECK), str(root), "--synthetic"]),
+                      patch("signal.signal"), patch("signal.setitimer"), redirect_stdout(output)):
+                    self.assertEqual(self.scope["main"](), 1)
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["status"], expected_status)
+                self.assertEqual(result["reason"], "deadline_exceeded")
+                self.assertEqual(result["backend_transactions"], expected_count)
+                self.assertEqual(result.get("release_id"), state["release_id"] if expected_status == "unknown" else None)
+                self.assertGreaterEqual(result["elapsed_ms"], 0)
+                self.assertEqual(search.call_count, int(phase in ("search", "report")))
 
     def test_mcp_timeout_escapes_the_native_callback_exception_handler(self):
         expired = self.scope["DeadlineExceeded"]
@@ -99,26 +161,7 @@ class ReleaseCheckTests(unittest.TestCase):
     def test_egress_is_opt_in_and_a_consumed_receipt_cannot_repeat_it(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / "eval").mkdir()
-            (root / "eval/samples.json").write_text('{"search":{"query":"fixture","expected_domain":"example.invalid"}}')
-            node = root / "runtime/node/bin/node"
-            node.parent.mkdir(parents=True)
-            node.touch()
-            binding = {"artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64,
-                       "manifest": str(root / "manifest.json"), "manifest_sha256": "d" * 64}
-            state = {"release_id": "1" * 32, "status": "activated", "protection": binding,
-                     "inventory": {"eval/samples.json": {}, "runtime/gateway/release-search-once.mjs": {}}}
-            release = {"transaction": lambda _: (root, state, root, None), "root_lock": lambda _: nullcontext(),
-                       "valid_release_id": lambda _: True, "pending": Mock(), "verify": Mock(),
-                       "protection_binding": lambda _: binding}
-            refusal = type("Refusal", (), {"reason": "release_consumed"})
-            store = SimpleNamespace(claim_release=Mock(return_value=object()),
-                                    run_release_check=Mock(side_effect=lambda receipt, operation: operation()))
-            package = SimpleNamespace(open_store=lambda *args, **kwargs: store, Refusal=refusal)
-            patches = {"release": release, "adapter": {"load_package": lambda *args, **kwargs: (package, binding, root, "synthetic")},
-                       "endpoint_for": lambda _: "http://127.0.0.1:8930/mcp",
-                       "write_evidence": Mock(return_value="a" * 64),
-                       "egress_diagnostic": Mock(return_value={"status": "passed", "reason": None})}
+            _, store, patches, refusal = self.release_fixture(root)
             outcomes = ((False, "passed", {}, "not_checked"), (True, "degraded", {}, "not_checked"),
                         (True, "passed", None, "not_checked"), (True, "passed", {}, "passed"))
             with patch.dict(self.scope, patches):

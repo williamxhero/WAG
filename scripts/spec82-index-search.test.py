@@ -129,7 +129,7 @@ class LocalSearchTests(unittest.TestCase):
                 {"id": "negative", "query": "城市简报", "category": "strict_day", "language": "zh",
                  "expected": [], "source": "copy"},
                 {"id": "fallback", "query": "城市大型艺术展览", "category": "long_tail", "language": "zh",
-                 "expected": [{"url": "https://fresh.example/article"}]},
+                 "expected": [{"url": "https://fresh.example/article"}, {"url": "https://missing.example/article"}]},
             ]}), encoding="utf-8")
             assessment = json.loads(subprocess.check_output([
                 sys.executable, str(SCRIPTS / "spec82-index-acceptance.py"), "--plan", str(plan),
@@ -139,7 +139,10 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(assessment["expansion_config_sha256"], hashlib.sha256(expansion.read_bytes()).hexdigest())
             self.assertTrue(assessment["han_fallback"])
             summary = assessment["summary"]
-            self.assertEqual(summary["mean_recall_at_10"], 1.0)
+            self.assertAlmostEqual(summary["mean_recall_at_10"], 5 / 6)
+            self.assertEqual(summary["mean_recall_at_10_when_retained"], 1.0)
+            self.assertEqual(summary["queries_with_retained_expected"], 3)
+            self.assertEqual(summary["expected_retained_urls"], 3)
             self.assertEqual(summary["first_relevant_rate"], 1.0)
             self.assertEqual(summary["strict_with_verified"], 1)
             self.assertEqual(summary["strict_reference_dates_correct"], 1)
@@ -153,6 +156,8 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(assessment["outcomes"][0]["top10_labelled_reprint_max"], 1)
             self.assertEqual(assessment["outcomes"][0]["evaluated_at"], "2026-10-12T04:00:00.000Z")
             self.assertEqual(assessment["outcomes"][1]["evaluated_at"], "2026-10-13T15:30:00.000Z")
+            self.assertEqual(assessment["outcomes"][3]["expected_indexed_count"], 1)
+            self.assertEqual(assessment["outcomes"][3]["expected_retained_count"], 1)
             self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
             self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
 

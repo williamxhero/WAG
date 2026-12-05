@@ -12,6 +12,7 @@ import re
 ARMS = ("direct", "proxy")
 ENGINES = {"quark", "chinaso news", "yandex", "bing"}
 CASES = {"general", "news", "day", "news-day"}
+WIRE_COUNTERS = ("reservations", "connection_attempts", "http_attempts")
 PARSED = {"ok", "empty"}
 RECOGNIZED = PARSED | {"captcha", "challenge_unknown", "access_denied", "rate_limited", "timeout", "error",
                        "parser_error", "response_limit", "unfinished_attempt", "disabled", "aborted", "cooldown",
@@ -25,6 +26,27 @@ def p95_seconds(values):
     return round(sorted(values)[math.ceil(0.95 * len(values)) - 1] * 1000, 3)
 
 
+def wire_counts(row):
+    defaults = (row["reserved"], row["attempted"], row["reserved"])
+    counts = tuple(row.get(name, 0 if flag is False else None) for name, flag in zip(WIRE_COUNTERS, defaults))
+    if any(value is not None and (type(value) is not int or value < 0) for value in counts):
+        raise ValueError("invalid wire count")
+    reserved, connections, http = counts
+    for flag, count in ((row["reserved"], reserved), (row["attempted"], connections)):
+        if count is not None and flag is not bool(count):
+            raise ValueError("wire count disagrees with arm state")
+    if reserved is not None and any(value is not None and value > reserved for value in (connections, http)):
+        raise ValueError("attempts exceed reservations")
+    return counts
+
+
+def wire_metrics(rows):
+    columns = zip(*(wire_counts(row) for row in rows))
+    return {name: {"confirmed": sum(value for value in values if value is not None),
+                   "unknown_arms": values.count(None)}
+            for name, values in zip(WIRE_COUNTERS, columns)}
+
+
 def arm_metrics(rows):
     attempted = [row for row in rows if row["attempted"] is True]
     measured = [row for row in attempted if row.get("elapsed") is not None]
@@ -34,6 +56,7 @@ def arm_metrics(rows):
     unknown = sum(row["attempted"] is None for row in rows)
     return {"planned": len(rows), "actual_attempted": len(attempted), "not_attempted": len(rows) - len(attempted) - unknown,
             "attempt_unknown": unknown, "parsed": sum(row["status"] in PARSED for row in attempted),
+            "wire": wire_metrics(rows),
             "nonempty": len(nonempty), "captcha": captcha,
             "nonempty_rate": len(nonempty) / len(attempted) if attempted else None,
             "captcha_rate": captcha / len(attempted) if attempted else None,

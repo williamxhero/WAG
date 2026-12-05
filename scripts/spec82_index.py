@@ -88,6 +88,13 @@ def field_terms(text):
     return terms
 
 
+def supports_field_query(terms, ascii_terms, title, body):
+    minimum = max(2, (len(terms) + 1) // 2) if all(term.isascii() for term in terms) else 2
+    positions = [position for term, position in terms.items()
+                 if (term in ascii_terms if term.isascii() else term in title or term in body)]
+    return len(positions) >= minimum and min(end for _, end in positions) <= max(start for start, _ in positions)
+
+
 def release_version(value):
     return value[1:] if value[:1].lower() == "v" else value
 
@@ -316,20 +323,25 @@ class OfflineIndex:
         candidates.sort(key=lambda item: (-item[0], -item[1], item[2]["raw_score"], item[2]["document_id"]))
         return [row for _, _, row in candidates[:20]]
 
-    def field_fallback(self, text, now, source_id=None):
+    def field_fallback(self, text, now, source_id=None, *, variants=()):
         if self.arm != "pretokenized" or len(text) > 256:
             return []
-        terms = field_terms(text)
-        if not 2 <= len(terms) <= 120:
+        forms = []
+        terms = {}
+        for form in (text, *variants):
+            if len(form) > 256:
+                continue
+            spans = field_terms(form)
+            if 2 <= len(spans) <= 120 and len(terms.keys() | spans.keys()) <= 240:
+                forms.append(spans)
+                terms.update(spans)
+        if not forms:
             return []
-        minimum = max(2, (len(terms) + 1) // 2) if all(term.isascii() for term in terms) else 2
         match = " OR ".join(f'"{pretokenize(term)}"' for term in terms)
         candidates = []
         for row in self._match_candidates(match, now, source_id, scan_limit=80, title_weight=3):
             words = ascii_words(row["title"]) | ascii_words(row["body"])
-            positions = [position for term, position in terms.items()
-                         if (term in words if term.isascii() else term in row["title"] or term in row["body"])]
-            if len(positions) >= minimum and min(end for _, end in positions) <= max(start for start, _ in positions):
+            if any(supports_field_query(form, words, row["title"], row["body"]) for form in forms):
                 candidates.append(row)
         return candidates[:20]
 

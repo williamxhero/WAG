@@ -61,10 +61,10 @@ def recall(index, args, queries, now):
     return [], "empty"
 
 
-def refine_field_recall(index, args, candidates, mode, now):
+def refine_field_recall(index, args, queries, candidates, mode, now):
     if not args.field_fallback or mode == "phrase" or mode.startswith("github_release") or (args.strict and candidates):
         return candidates, mode, None
-    fields = index.field_fallback(args.query, now, args.source)
+    fields = index.field_fallback(args.query, now, args.source, variants=queries[1:])
     if not fields:
         return candidates, mode, None
     # FTS5 scores are negative, with lower values indicating better matches.
@@ -116,7 +116,7 @@ def main():
             # Query ranks and publication witnesses must use the same DB snapshot.
             index.db.execute("BEGIN")
             candidates, recall_mode = recall(index, args, queries, timestamp(now))
-            candidates, recall_mode, preferred = refine_field_recall(index, args, candidates, recall_mode, timestamp(now))
+            candidates, recall_mode, preferred = refine_field_recall(index, args, queries, candidates, recall_mode, timestamp(now))
             portal = None
             if args.portal_ranking and not args.strict and not recall_mode.startswith("github_release"):
                 portal = index.official_portal(args.query, timestamp(now), args.source)

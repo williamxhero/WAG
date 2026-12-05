@@ -9,6 +9,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -411,6 +412,25 @@ class LocalSearchTests(unittest.TestCase):
             path.write_text('{"aliases":[["CAT", "猫"], ["cat", "狗"]]}', encoding="utf-8")
             with self.assertRaises(ValueError):
                 query_variants("CAT", path)
+
+    def test_converted_forms_preserve_phrase_spans_for_field_recall(self):
+        original = "查询观测 月蚀怎样预测"
+        converted = "查詢觀測 月蝕怎樣預測"
+        fake_opencc = SimpleNamespace(OpenCC=lambda name: SimpleNamespace(
+            convert=lambda text: converted if name == "s2t.json" else text))
+        with patch.dict(sys.modules, {"opencc": fake_opencc}):
+            forms = query_variants(original, convert_chinese=True)
+        self.assertEqual(forms, [original, converted])
+        with tempfile.TemporaryDirectory() as folder, closing(OfflineIndex(Path(folder) / "index.sqlite", "pretokenized")) as index:
+            index.ingest([
+                {"document_id": key, "canonical_url": f"https://{key}.example/", "title": title, "body": body,
+                 "source_id": "sky", "source_tier": "T1", "html": ""}
+                for key, title, body in [("full", "觀測日誌", "觀測月蝕的資料。"),
+                                          ("one", "觀測日誌", "只有星象。"),
+                                          ("mixed", "观测日誌", "只有月蝕。")]
+            ], NOW)
+            self.assertEqual(index.field_fallback(original, NOW), [])
+            self.assertEqual([x["document_id"] for x in index.field_fallback(original, NOW, variants=forms[1:])], ["full"])
 
 
     def test_acceptance_keeps_real_ranks_and_counts_labelled_reprints_as_one_source(self):

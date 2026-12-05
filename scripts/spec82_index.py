@@ -415,23 +415,26 @@ class OfflineIndex:
               AND (? IS NULL OR json_extract(payload, '$.source_id') = ?)
         """, (timestamp(clock(now)), source_id, source_id))
         best_id = None
-        best_score = 0
+        best_rank = (False, 0)
         for row in rows:
             url = urlsplit(row["canonical_url"])
             if url.query or not PORTAL_PATH.fullmatch(url.path):
                 continue
             title = row["title"][:256]
             score = portal_identity_score(text, title, url.hostname) if chinese or english else 0
+            registered_alias = False
             if url.path == "/":
                 if named_publisher == title and len(title) >= 4:
                     score = max(score, len(title))
                 if short_name:
                     registered_portal = registry.get(row["source_id"], {}).get("portal")
-                    if (isinstance(registered_portal, dict) and registered_portal.get("url") == row["canonical_url"]
-                            and registered_portal.get("title") == row["title"]
-                            and isinstance(registered_portal.get("aliases"), list)
-                            and short_name in registered_portal["aliases"]):
-                        score = max(score, len(short_name))
+                    registered_alias = (
+                        isinstance(registered_portal, dict)
+                        and registered_portal.get("url") == row["canonical_url"]
+                        and registered_portal.get("title") == row["title"]
+                        and isinstance(registered_portal.get("aliases"), list)
+                        and short_name in registered_portal["aliases"]
+                    )
             site = (row["site_name"] or "").lower()
             if english and re.fullmatch(r"[a-z]{2,6}", site) and site in url.hostname.split("."):
                 if site in ascii_words(text):
@@ -442,9 +445,10 @@ class OfflineIndex:
                     body = self.get(row["document_id"])["body"]
                     if mentions_project(body, " ".join(name)):
                         score = max(score, 3 * len(name) + 1)
-            if score > best_score:
-                best_id, best_score = row["document_id"], score
-            elif score and score == best_score:
+            rank = (True, 0) if registered_alias else (False, score)
+            if rank > best_rank:
+                best_id, best_rank = row["document_id"], rank
+            elif rank == best_rank:
                 best_id = None
         return self.get(best_id) if best_id is not None else None
 

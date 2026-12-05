@@ -113,6 +113,7 @@ class LocalSearchTests(unittest.TestCase):
                 (insurance_home, "海湾医疗保险局", "参保缴费与办事指南。", "portal", None),
                 (insurance_article, insurance_query, insurance_query, "portal", None),
                 ("https://other.example/", "海湾医疗保险局", "东海湾医保局发布年度汇总。", "press", None),
+                ("https://service.example/", "东河市政务服务入口", "办事指南。", "press", None),
                 ("https://mirror-insurance.example/", "海湾医疗保险局", "海湾医保局发布参保指南。", "portal", None),
                 ("https://institute.example/", "江南地理研究院", "研究资料及公开新闻。", "portal", None),
                 ("https://mirror.example/", "Harbor Science Center", "Unofficial mirror.", "press", None),
@@ -145,6 +146,7 @@ class LocalSearchTests(unittest.TestCase):
                 with self.subTest(phrase=phrase):
                     self.assertEqual(search(phrase, "--portal-ranking")["preferred_portal"], "https://ocb.example/")
             for phrase, expected in [("海湾医保局官方网站和办事入口", insurance_home),
+                                     ("海湾医保局官方网站和政务服务入口", insurance_home),
                                      ("海湾医保局官网在哪里？", insurance_home),
                                      ("江南地理研究院科研新闻原始发布在哪里", "https://institute.example/")]:
                 with self.subTest(phrase=phrase):
@@ -164,6 +166,12 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(article["results"][0]["url"], insurance_article)
             strict = search(query, "--portal-ranking", "--strict", "--limit", "1")
             self.assertEqual([(x["url"], x["status"]) for x in strict["results"]], [(dated_news, "verified")])
+            publishers = json.loads(registry.read_text(encoding="utf-8"))
+            publishers["press"]["portal"] = {
+                "url": "https://other.example/", "title": "海湾医疗保险局", "aliases": ["海湾医保局"],
+            }
+            registry.write_text(json.dumps(publishers), encoding="utf-8")
+            self.assertNotIn("preferred_portal", search("海湾医保局官网", "--portal-ranking"))
 
     def test_exact_release_lookup_respects_tags_repository_source_and_retention(self):
         with tempfile.TemporaryDirectory() as folder:

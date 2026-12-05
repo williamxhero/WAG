@@ -177,6 +177,29 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 使用 `--expansion-config` 或 `--convert-chinese` 可评测开启扩展的同一计划。报告同时记录词表快照的摘要和繁简选项，用于与关闭扩展的回放比较。
 
+### 6.8 Task Center 定时入库
+
+`scripts/spec82-index-maintenance.sh ABSOLUTE_MANIFEST ABSOLUTE_DATABASE` 是 Task Center 的 `shell_file` 入口。它按数据库路径取得互斥锁，调用已有的快照入库和 90 天保留事务。同一数据库发生调度重叠时，后一次返回 75。脚本使用发布目录自带的 Node 运行时和页面证据模块。
+
+下列 JSON 按 Task Center 的任务请求结构填写，路径用于说明部署布局。任务启用前由部署验收确认实际工作目录、执行账号、快照生产者和已准入来源。 [Task Center API](https://github.com/williamxhero/task_center/blob/84074f987fd2913bf75b532925d053f7da226b20/docs/README_agent_api.md)
+
+```json
+{
+  "task_id": "wag-spec82-index-maintenance",
+  "name": "WAG 本地索引入库与保留",
+  "enabled": false,
+  "schedule_type": "cron",
+  "schedule_value": "*/15 * * * *",
+  "executor_type": "shell_file",
+  "script_path": "/data/web-access-gateway/scripts/spec82-index-maintenance.sh",
+  "working_directory": "/data/web-access-gateway",
+  "argument_text": "/data/web-access-gateway/data/local-index/inbox/current.json /data/web-access-gateway/data/local-index/index.sqlite",
+  "timeout_seconds": 120
+}
+```
+
+快照生产者先写入本批 HTML 并计算摘要，再原子替换 `current.json`。未被成功回执确认的文档须留在待处理批次，并保持其 HTML 引用可读。成功输出中的 `manifest_sha256` 绑定本次实际读取的 manifest 字节。没有待入库文档时，可发布 `{"version":1,"documents":[]}` 来执行保留期清理。无效或缺失输入会报告失败。入库端只读取本地快照。
+
 ## 7. 选择、回滚与停止条件
 
 选择规则（仅适用于实验结束后的候选结论）：

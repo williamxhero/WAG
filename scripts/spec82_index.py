@@ -10,11 +10,15 @@ from urllib.parse import urlsplit
 
 
 SOURCE = Path(__file__).resolve().parents[1]
-BRIDGE = SOURCE / "gateway/spec82-index-evidence.mjs"
+SOURCE_GATEWAY = SOURCE / "gateway"
+SOURCE_LAYOUT = (SOURCE_GATEWAY / "spec82-index-evidence.mjs").is_file()
+GATEWAY = SOURCE_GATEWAY if SOURCE_LAYOUT else SOURCE / "runtime/gateway"
+NODE = "node" if SOURCE_LAYOUT else str(SOURCE / "runtime/node/bin/node")
+BRIDGE = GATEWAY / "spec82-index-evidence.mjs"
 
 
 def bridge(operation, records, now, window="rolling_24h"):
-    result = subprocess.run(["node", str(BRIDGE)], input=json.dumps({
+    result = subprocess.run([NODE, str(BRIDGE)], input=json.dumps({
         "operation": operation, "records": records, "now": now, "window": window,
     }, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", check=True, timeout=60)
     return json.loads(result.stdout)

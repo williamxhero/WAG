@@ -1,9 +1,11 @@
 """Exercise the scheduler-facing command without a network or scheduler."""
 
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -75,6 +77,48 @@ class IndexIngestTests(unittest.TestCase):
         with closing(OfflineIndex(self.database, "pretokenized")) as index:
             self.assertIsNotNone(index.get("saved"))
             self.assertIsNone(index.get("new"))
+
+    @unittest.skipUnless(sys.platform == "linux", "Task Center shell_file runs on Linux")
+    def test_scheduled_command_uses_deployed_runtime_and_refuses_overlapping_runs(self):
+        import fcntl
+
+        release = self.directory / "release"
+        scripts = release / "scripts"
+        scripts.mkdir(parents=True)
+        for name in ("spec82-index-maintenance.sh", "spec82-index-ingest.py", "spec82_index.py"):
+            shutil.copyfile(SCRIPT.with_name(name), scripts / name)
+        runtime = release / "runtime"
+        node_bin = runtime / "node/bin"
+        node_bin.mkdir(parents=True)
+        (node_bin / "node").symlink_to(shutil.which("node"))
+        (runtime / "gateway").symlink_to(SCRIPT.parents[1] / "gateway", target_is_directory=True)
+
+        now = datetime.now(timezone.utc)
+        fresh_at = (now - timedelta(hours=1)).isoformat()
+        old_at = (now - timedelta(days=91)).isoformat()
+        fresh = {**self.document("fresh", f'<meta name="pubdate" content="{fresh_at}">'), "retrieved_at": fresh_at}
+        old = {**self.document("old", f'<meta name="pubdate" content="{old_at}">'), "retrieved_at": old_at}
+        manifest = self.directory / "batch.json"
+        manifest.write_text(json.dumps({"version": 1, "documents": [fresh, old]}), encoding="utf-8")
+        command = ["/bin/bash", str(scripts / "spec82-index-maintenance.sh"), str(manifest), str(self.database)]
+        result = json.loads(subprocess.check_output(command, cwd=self.directory, timeout=30))
+        self.assertEqual(result["manifest_sha256"], hashlib.sha256(manifest.read_bytes()).hexdigest())
+        self.assertEqual(result["processed"], 2)
+        self.assertEqual(result["removed"], ["old"])
+        before = self.database.read_bytes()
+        lock_path = self.database.with_name(self.database.name + ".schedule.lock")
+        with lock_path.open("ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            alias = self.directory / "index-alias.sqlite"
+            alias.symlink_to(self.database)
+            blocked = subprocess.run([*command[:-1], str(alias)], cwd=self.directory, capture_output=True, timeout=30)
+            self.assertEqual(blocked.returncode, 75)
+            self.assertIn(b"already running", blocked.stderr)
+            self.assertEqual(self.database.read_bytes(), before)
+        self.assertEqual(json.loads(subprocess.check_output(command, cwd=self.directory, timeout=30))["processed"], 2)
+        with closing(OfflineIndex(self.database, "pretokenized")) as index:
+            self.assertIsNotNone(index.get("fresh"))
+            self.assertIsNone(index.get("old"))
 
 
 if __name__ == "__main__":

@@ -17,8 +17,8 @@ REQUIRED_DOCUMENT_FIELDS = ("document_id", "canonical_url", "title", "body", "so
 OPTIONAL_DOCUMENT_FIELDS = ("page_url", "language", "source_name", "route")
 
 
-def read_batch(manifest, now):
-    batch = json.loads(manifest.read_text(encoding="utf-8"))
+def read_batch(manifest, manifest_bytes, now):
+    batch = json.loads(manifest_bytes)
     if batch["version"] != 1 or not isinstance(batch["documents"], list):
         raise ValueError("invalid snapshot manifest")
     for row in batch["documents"]:
@@ -51,12 +51,15 @@ def main():
     args = parser.parse_args()
     try:
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
-        documents = list(read_batch(args.manifest.resolve(), now))
+        manifest = args.manifest.resolve()
+        manifest_bytes = manifest.read_bytes()
+        documents = list(read_batch(manifest, manifest_bytes, now))
         with closing(OfflineIndex(args.database, "pretokenized")) as index:
             removed = index.ingest(documents, timestamp(now), prune=True)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError) as error:
         parser.exit(1, f"Index batch failed ({type(error).__name__}).\n")
-    print(json.dumps({"run_at": timestamp(now), "processed": len(documents), "removed": removed}))
+    print(json.dumps({"run_at": timestamp(now), "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                      "processed": len(documents), "removed": removed}))
 
 
 if __name__ == "__main__":

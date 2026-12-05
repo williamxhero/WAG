@@ -4,9 +4,9 @@ import re
 import sqlite3
 import subprocess
 from time import perf_counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -20,6 +20,13 @@ ASCII_STOP_WORDS = frozenset(
     "in into is it its may of on or our should than that the their them then there these this those to "
     "was were what when where which who will with would you your".split()
 )
+RELEASE_VERSION = re.compile(
+    r"(?<![a-z0-9.+])(?:v?\d+\.\d+(?:\.\d+)?(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?"
+    r"(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?|\d{8})(?![a-z0-9.+-])",
+    re.I,
+)
+GITHUB_TAG_PATH = re.compile(r"/([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)/releases/tag/([^/]+)")
+GITHUB_TAG_URL = re.compile(r"https://github\.com(/[^\s?#<>()]+)", re.I)
 
 
 def bridge(operation, records, now, window="rolling_24h"):
@@ -56,6 +63,38 @@ def han_bigrams(text):
 
 def ascii_words(text):
     return set(re.findall(r"[A-Za-z0-9]+", text.lower()))
+
+
+def release_version(value):
+    return value[1:] if value[:1].lower() == "v" else value
+
+
+def github_release_request(text):
+    """Return an exact version lookup only for an explicit GitHub release query."""
+    if len(text) > 256 or "github" not in ascii_words(text):
+        return None
+    linked_tags = {tag.groups() for path in GITHUB_TAG_URL.findall(text)
+                   if (tag := GITHUB_TAG_PATH.fullmatch(unquote(path)))}
+    if linked_tags:
+        if len(linked_tags) != 1:
+            return None
+        (owner, repo, tag), = linked_tags
+        return tag, (owner.lower(), repo.lower()), True
+    if not re.search(r"(?<![a-z])(?:releases?|changelog|tags?|version)(?![a-z])|发版|发布|版本|更新|预编译", text, re.I):
+        return None
+    versions = set(RELEASE_VERSION.findall(text))
+    if len(versions) != 1:
+        return None
+    version, = versions
+    if version.isdigit():
+        try:
+            date.fromisoformat(version)
+        except ValueError:
+            return None
+    repo = re.search(r"github\.com/([a-z0-9_.-]+)/([a-z0-9_.-]+)", text, re.I) or re.search(
+        r"(?<![a-z0-9_./-])([a-z0-9_.-]+)/([a-z0-9_.-]+)(?![a-z0-9_./-])", text, re.I,
+    )
+    return version, tuple(part.lower() for part in repo.groups()) if repo else None, False
 
 
 class OfflineIndex:
@@ -228,6 +267,53 @@ class OfflineIndex:
                 candidates.append((len(title_matches), len(matches), row))
         candidates.sort(key=lambda item: (-item[0], -item[1], item[2]["raw_score"], item[2]["document_id"]))
         return [row for _, _, row in candidates[:20]]
+
+    def github_release(self, text, now, source_id=None):
+        request = github_release_request(text)
+        if request is None:
+            return None
+        version, explicit_repo, exact_tag = request
+        candidates = []
+        rows = self.db.execute("""
+            SELECT canonical_url, document_id FROM documents
+            WHERE canonical_url GLOB 'https://github.com/*/releases/tag/*'
+              AND expires_at >= ?
+              AND (? IS NULL OR json_extract(payload, '$.source_id') = ?)
+            ORDER BY canonical_url
+        """, (timestamp(clock(now)), source_id, source_id))
+        for row in rows:
+            matched = GITHUB_TAG_PATH.fullmatch(unquote(urlsplit(row["canonical_url"]).path))
+            if not matched:
+                continue
+            owner, repo, tag = matched.groups()
+            repo = repo.lower()
+            if explicit_repo:
+                if (owner.lower(), repo) != explicit_repo:
+                    continue
+            else:
+                words = re.findall(r"[a-z0-9]+", repo)
+                if not words:
+                    continue
+                phrase = r"[-_.\s]+".join(words)
+                if not re.search(rf"(?<![a-z0-9]){phrase}(?![a-z0-9])", text, re.I):
+                    continue
+            if exact_tag:
+                if tag != version:
+                    continue
+            else:
+                prefixed = re.search(rf"(?<![a-z0-9_.-]){re.escape(repo)}-{re.escape(version)}"
+                                     rf"(?![a-z0-9_.+-])", text, re.I)
+                if prefixed:
+                    if tag != prefixed.group():
+                        continue
+                else:
+                    tag_version = tag[len(repo) + 1:] if tag.lower().startswith(repo + "-") else tag
+                    if release_version(tag_version) != release_version(version):
+                        continue
+            candidates.append(self.get(row["document_id"]))
+            if len(candidates) == 20:
+                break
+        return candidates
 
     def retained_documents(self, now):
         cutoff = timestamp(clock(now))

@@ -31,6 +31,29 @@ def ranked_sources(candidates, registry):
     return list(groups.values())
 
 
+def recall(index, args, queries, now):
+    if args.release_lookup:
+        releases = index.github_release(args.query, now, args.source)
+        if releases is not None:
+            return releases, "github_release" if releases else "github_release_missing"
+    by_document = {}
+    for query in queries:
+        for row in index.candidates(query, now):
+            by_document.setdefault(row["document_id"], row)
+    candidates = [row for row in by_document.values() if args.source is None or row["source_id"] == args.source]
+    if candidates:
+        return candidates, "phrase"
+    if args.ascii_fallback:
+        candidates = index.ascii_fallback(args.query, now, args.source)
+        if candidates:
+            return candidates, "ascii_fallback"
+    if args.han_fallback:
+        candidates = index.han_fallback(args.query, now, args.source)
+        if candidates:
+            return candidates, "han_fallback"
+    return [], "empty"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, type=Path)
@@ -48,6 +71,8 @@ def main():
                         help="Try distinctive ASCII query words when exact and configured variant recall is empty.")
     parser.add_argument("--corpus-rank", action="store_true",
                         help="Add the shared SQLite candidate rank to publisher-based rank fusion.")
+    parser.add_argument("--release-lookup", action="store_true",
+                        help="Resolve explicit GitHub release queries by repository and exact version.")
     parser.add_argument("--now", help="Override the UTC clock for an isolated replay.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--strict", action="store_true")
@@ -62,22 +87,7 @@ def main():
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
             # Query ranks and publication witnesses must use the same DB snapshot.
             index.db.execute("BEGIN")
-            by_document = {}
-            for query in queries:
-                for row in index.candidates(query, timestamp(now)):
-                    by_document.setdefault(row["document_id"], row)
-            candidates = list(by_document.values())
-            if args.source is not None:
-                candidates = [row for row in candidates if row["source_id"] == args.source]
-            recall_mode = "phrase" if candidates else "empty"
-            if args.ascii_fallback and not candidates:
-                candidates = index.ascii_fallback(args.query, timestamp(now), args.source)
-                if candidates:
-                    recall_mode = "ascii_fallback"
-            if args.han_fallback and not candidates:
-                candidates = index.han_fallback(args.query, timestamp(now), args.source)
-                if candidates:
-                    recall_mode = "han_fallback"
+            candidates, recall_mode = recall(index, args, queries, timestamp(now))
             witnesses = []
             if args.strict and candidates:
                 matched = {row["document_id"] for row in candidates}
@@ -95,7 +105,7 @@ def main():
             timeout=60, check=True,
         )
         report = json.loads(result.stdout)
-        if args.ascii_fallback or args.han_fallback:
+        if args.ascii_fallback or args.han_fallback or args.release_lookup:
             report["recall_mode"] = recall_mode
     except ImportError:
         parser.exit(1, "Chinese conversion requires the OpenCC Python package.\n")

@@ -37,13 +37,19 @@ def pretokenize(text):
 
 
 class OfflineIndex:
-    def __init__(self, path, arm="raw"):
+    def __init__(self, path, arm="raw", *, read_only=False):
         if arm not in {"raw", "pretokenized"}:
             raise ValueError("unknown arm")
         self.arm = arm
-        self.db = sqlite3.connect(path)
+        location = Path(path).resolve().as_uri() + "?mode=ro" if read_only else path
+        self.db = sqlite3.connect(location, uri=read_only)
         self.db.row_factory = sqlite3.Row
         try:
+            if read_only:
+                stored = self.db.execute("SELECT arm FROM metadata").fetchone()
+                if not stored or stored[0] != arm:
+                    raise ValueError("database arm mismatch")
+                return
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS metadata (arm TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS documents (
@@ -146,10 +152,8 @@ class OfflineIndex:
             if prune:
                 return self._delete_expired(now)
 
-    def query(self, text, now, window="rolling_24h", strict=False, limit=10, source_id=None):
+    def candidates(self, text, now):
         now = timestamp(clock(now))
-        if type(limit) is not int or limit < 1:
-            raise ValueError("positive integer limit required")
         text = pretokenize(text) if self.arm == "pretokenized" else text
         if not text.strip():
             return []
@@ -161,10 +165,15 @@ class OfflineIndex:
             WHERE documents_fts MATCH ? AND d.expires_at >= ? ORDER BY score, document_id
         """, (match, now)).fetchall()
         self.last_sqlite_query_ms = (perf_counter() - started) * 1000
-        records = [json.loads(row["payload"]) for row in rows]
+        return [{**json.loads(row["payload"]), "raw_score": row["score"]} for row in rows]
+
+    def query(self, text, now, window="rolling_24h", strict=False, limit=10, source_id=None):
+        if type(limit) is not int or limit < 1:
+            raise ValueError("positive integer limit required")
+        records = self.candidates(text, now)
+        now = timestamp(clock(now))
         evaluated = bridge("evaluate", records, now, window) if records else []
-        results = [{**record, "evidence": proof["evidence"], "raw_score": row["score"]}
-                   for record, proof, row in zip(records, evaluated, rows)]
+        results = [{**record, "evidence": proof["evidence"]} for record, proof in zip(records, evaluated, strict=True)]
         if strict:
             results = [row for row in results if row["evidence"]["status"] == "verified"]
         if source_id is not None:

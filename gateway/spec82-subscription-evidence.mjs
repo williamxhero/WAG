@@ -1,6 +1,6 @@
 // Offline only: reuse the accepted extractor/evaluator; never fetch or persist HTML.
 import { readFileSync } from 'node:fs';
-import { JSDOM } from 'jsdom';
+import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
 import { extractPageEvidence, normalizePagePublicationDate, normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
@@ -23,36 +23,6 @@ function dateRecord(record) {
   }).filter(([, value]) => value !== undefined));
 }
 
-// This is an identity gate, not another date extractor. A declaration for another article
-// cannot lend its proof to the acquired page; uncertainty fails closed for the whole sample.
-function mismatchedIdentity(html, finalUrl) {
-  const dom = new JSDOM(html, { url: finalUrl });
-  try {
-    const document = dom.window.document;
-    const compare = value => {
-      if (value && typeof value === 'object') value = value['@id'] ?? value.url;
-      return typeof value === 'string' && safeUrl(new URL(value, finalUrl).href) !== finalUrl;
-    };
-    for (const node of document.querySelectorAll('link[rel~="canonical"], meta[property="og:url"]')) {
-      if (compare(node.getAttribute('href') ?? node.getAttribute('content'))) return true;
-    }
-    let count = 0;
-    const visit = value => {
-      if (++count > 1000) throw new Error();
-      if (Array.isArray(value)) return value.some(visit);
-      if (!value || typeof value !== 'object') return false;
-      if (value.datePublished && [value.url, value['@id'], value.mainEntityOfPage].some(compare)) return true;
-      return value['@graph'] ? visit(value['@graph']) : false;
-    };
-    for (const node of document.querySelectorAll('script[type="application/ld+json"]')) {
-      let value;
-      try { value = JSON.parse(node.textContent); } catch { continue; }
-      if (visit(value)) return true;
-    }
-    return false;
-  } finally { dom.window.close(); }
-}
-
 try {
   const input = readFileSync(0);
   if (input.length > 1100000) throw new Error();
@@ -63,7 +33,7 @@ try {
     if (request.operation !== 'evaluate' || typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
       || !Number.isFinite(Date.parse(request.retrieved_at))) throw new Error();
     const finalUrl = safeUrl(request.validated_url);
-    const matched = safeUrl(request.page_url) === finalUrl && !mismatchedIdentity(request.html, finalUrl);
+    const matched = safeUrl(request.page_url) === finalUrl && !mismatchedPageIdentity(request.html, finalUrl, safeUrl);
     const page = extractPageEvidence(request.html, finalUrl, {}, request.retrieved_at, { chinesePublicationDates: true });
     if (!Array.isArray(request.feed_dates ?? []) || (request.feed_dates ?? []).length > 3) throw new Error();
     const auxiliary = (request.feed_dates ?? []).map(record => {

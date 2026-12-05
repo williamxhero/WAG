@@ -644,6 +644,7 @@ def make_binding(catalog_path, origin, now, window):
     rows = load_catalog(catalog_path)
     resolved = evidence_bridge({"operation": "window", "now": now, "window": window})
     implementation = ["scripts/spec82-subscription-probe.py", "gateway/spec82-subscription-evidence.mjs",
+                      "gateway/spec82-page-identity.mjs",
                       "gateway/evidence-metadata.mjs", "gateway/spec82-evidence.mjs", "gateway/news-verified.mjs"]
     return {"version": 1, "synthetic": False, "catalog_sha256": digest(Path(catalog_path).read_bytes()),
             "catalog": rows, "origin": isolated_origin(origin), "now": resolved["evaluated_at"], "window": resolved,

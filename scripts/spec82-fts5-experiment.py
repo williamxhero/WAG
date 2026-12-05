@@ -49,7 +49,8 @@ def run_experiment():
                              "platform": platform.platform()},
                 "fixture_sha256": hashlib.sha256(fixture_path.read_bytes()).hexdigest(),
                 "source_sha256": {str(file.relative_to(SOURCE)).replace("\\", "/"): hashlib.sha256(file.read_bytes()).hexdigest()
-                                  for file in [Path(__file__), Path(__file__).with_name("spec82_index.py"), BRIDGE, SOURCE / "gateway/evidence-metadata.mjs",
+                                  for file in [Path(__file__), Path(__file__).with_name("spec82_index.py"), BRIDGE,
+                                               SOURCE / "gateway/spec82-page-identity.mjs", SOURCE / "gateway/evidence-metadata.mjs",
                                                SOURCE / "gateway/spec82-evidence.mjs", SOURCE / "gateway/news-verified.mjs"]},
                 "scale": {"documents": len(fixture["documents"]), "queries": len(fixture["queries"]),
                           "arms": 2, "repetitions_per_arm": 3},

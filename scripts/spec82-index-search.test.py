@@ -1,0 +1,70 @@
+"""Run the complete local snapshot-to-strict-search path with synthetic publishers."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parent
+NOW = "2026-10-13T04:00:00Z"
+CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建设范围包括老城与新区之间的通勤走廊。项目说明同时列出了施工阶段、换乘方案以及后续公开征求意见的时间。"
+
+
+class LocalSearchTests(unittest.TestCase):
+    def test_full_index_search_applies_cluster_publication_before_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sources = {}
+            documents = []
+
+            def snapshot(doc_id, title, body, html):
+                url = f"https://{doc_id}.example/article"
+                content = html.encode()
+                filename = f"{doc_id}.html"
+                (root / filename).write_bytes(content)
+                documents.append({
+                    "document_id": doc_id, "canonical_url": url, "title": title, "body": body,
+                    "source_id": doc_id, "source_tier": "T1", "snapshot": filename,
+                    "sha256": hashlib.sha256(content).hexdigest(), "retrieved_at": NOW,
+                })
+                sources[doc_id] = {"publisher": doc_id, "tier": "T1"}
+
+            name = "城市轨道交通建设计划"
+            snapshot("old", name, CIRCULATED, '<meta name="pubdate" content="2026-10-10T04:00Z">')
+            snapshot("copy", name, CIRCULATED, '<meta name="pubdate" content="2026-10-13T03:00Z">')
+            fresh_body = "市区公园公布美术展览计划。展览包括雕塑、绘画和建筑模型，共四个展厅，活动期间面向公众开放，并安排定时导览。"
+            snapshot("fresh", "城市展览计划", fresh_body,
+                     '<script type="application/ld+json">{"@type":"NewsArticle",'
+                     '"mainEntityOfPage":"https://fresh.example/article","datePublished":"2026-10-13T03:00Z"}</script>')
+            snapshot("foreign", "城市健康服务升级", "医疗机构公开义诊预约细则。",
+                     '<script type="application/ld+json">{"@type":"NewsArticle",'
+                     '"mainEntityOfPage":"https://unrelated.example/article","datePublished":"2026-10-13T03:00Z"}</script>')
+            manifest = root / "batch.json"
+            registry = root / "publishers.json"
+            database = root / "index.sqlite"
+            manifest.write_text(json.dumps({"version": 1, "documents": documents}), encoding="utf-8")
+            registry.write_text(json.dumps(sources), encoding="utf-8")
+            subprocess.run([sys.executable, str(SCRIPTS / "spec82-index-ingest.py"), "--manifest", str(manifest),
+                            "--database", str(database), "--now", NOW], capture_output=True, check=True, timeout=30)
+            digest = hashlib.sha256(database.read_bytes()).hexdigest()
+            query = [sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                     "--publishers", str(registry), "--query", "城市", "--now", NOW]
+            all_rows = json.loads(subprocess.check_output(query, timeout=30))["results"]
+            cluster = next(row for row in all_rows if row["reprint_count"])
+            self.assertEqual(cluster["url"], "https://old.example/article")
+            self.assertEqual(cluster["status"], "out_of_window")
+            self.assertEqual({member["url"] for member in cluster["members"]},
+                             {"https://old.example/article", "https://copy.example/article"})
+            strict = json.loads(subprocess.check_output(query + ["--strict", "--limit", "1"], timeout=30))["results"]
+            self.assertEqual([row["url"] for row in strict], ["https://fresh.example/article"])
+            self.assertEqual(strict[0]["status"], "verified")
+            self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
+            self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
+
+
+if __name__ == "__main__":
+    unittest.main()

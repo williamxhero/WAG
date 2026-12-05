@@ -231,6 +231,11 @@ def run_probe(manifest_path, origin_port, proxy_port):
     if (baseline["mode"] != "synthetic" or baseline["partial"] or baseline["pairs"]["both_nonempty"] != 1
             or any(baseline["arms"][arm]["elapsed_samples"] != 1 for arm in ("direct", "proxy"))):
         raise RuntimeError("protected direct/proxy baseline does not match the native fixture")
+    for arm, http_count in (("direct", 1), ("proxy", 2)):
+        expected = {key: {"confirmed": count, "unknown_arms": 0} for key, count in
+                    (("reservations", http_count), ("connection_attempts", 1), ("http_attempts", http_count))}
+        if baseline["arms"][arm]["wire"] != expected:
+            raise RuntimeError("protected baseline accounting does not match the ledger and wire")
     verify_release_egress(manifest_path, manifest)
     print(json.dumps({"positive_arms": 2, "connection_attempts": 2, "http_headers": 3, "ledger_rows": len(rows),
                       "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1,

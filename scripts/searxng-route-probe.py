@@ -337,7 +337,8 @@ def attempt_arm(store, runtime, transport, request, arm, deadline):
         unknown = value.reason in ("unfinished_attempt", "storage_error", "clock_error")
         return {"status": value.reason, "reserved": None if unknown else False,
                 "attempted": None if unknown else False}
-    return {"status": value.outcome, "reserved": bool(value.reservations), "attempted": bool(value.connection_attempts),
+    attempted = None if value.connection_attempts is None else bool(value.connection_attempts)
+    return {"status": value.outcome, "reserved": bool(value.reservations), "attempted": attempted,
             "reservations": value.reservations, "connection_attempts": value.connection_attempts,
             "http_attempts": value.http_attempts, "elapsed": value.elapsed_s,
             "deadline_exceeded": value.deadline_exceeded, "result_count": value.result_count}
@@ -373,7 +374,7 @@ def run_probe(plan, runtimes, store, transport, report):
                     stopped.add(name)
                 if result["status"] in ("interrupted", "runtime_error", "unfinished_attempt", "storage_error", "clock_error"):
                     abort = True
-                abort = abort or result.get("deadline_exceeded", False)
+                abort = abort or result.get("deadline_exceeded", False) or result["attempted"] is None
             report("result", sample_record(item, arm, result.pop("status"), **result))
 
 

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createOutboundProtectionState, ProtectionError } from './outbound-protection.mjs';
 
 const root = '/var/lib/wag-route-probe';
@@ -39,6 +40,24 @@ test('snapshot command has isolated flags and parses the approved descriptor', {
   const value = { enabled: true, descriptor };
   const state = await fixture(t, "const assert = require('node:assert/strict'); assert.deepEqual(process.argv.slice(2,5), ['-I', '-S', '-B']); console.log(" + JSON.stringify(JSON.stringify(value)) + ");");
   assert.deepEqual(await state.snapshot(), value);
+});
+
+test('staged gateway resolves the protection CLI under the release scripts inventory', { skip: process.platform === 'win32' }, async t => {
+  const installation = await mkdtemp(path.join(tmpdir(), 'wag-installed-protection-'));
+  t.after(() => rm(installation, { recursive: true, force: true }));
+  const gateway = path.join(installation, 'runtime', 'gateway');
+  const module = path.join(gateway, 'outbound-protection.mjs');
+  const cli = path.join(installation, 'scripts', 'searxng-protection-state.py');
+  await mkdir(gateway, { recursive: true });
+  await copyFile(new URL('./outbound-protection.mjs', import.meta.url), module);
+  const pythonPath = path.join(installation, 'verify-argv');
+  await writeFile(pythonPath, `#!${process.execPath}
+require('node:assert/strict').equal(process.argv[5], ${JSON.stringify(cli)});
+console.log(${JSON.stringify(JSON.stringify({ enabled: true, descriptor }))});
+`, { mode: 0o700 });
+  const staged = await import(pathToFileURL(module));
+  const state = staged.createOutboundProtectionState({ root, manifestPath, pythonPath });
+  assert.deepEqual(await state.snapshot(), { enabled: true, descriptor });
 });
 
 test('subprocess failures omit child details and enforce parsing, size and timeout', { skip: process.platform === 'win32' }, async t => {

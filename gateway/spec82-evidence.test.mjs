@@ -36,6 +36,25 @@ test('a published day can coexist with one same-day unzoned time without proving
   assert.equal(legacy.publication_candidates, undefined);
 });
 
+test('publisher meta can use a year-first slash date without inventing a timezone', () => {
+  const meta = raw => `<meta name="PubDate" content="${raw}">`;
+  const today = resolveNewsWindow({ now: CLOCK, window: 'calendar_today' });
+  const rolling = resolveNewsWindow({ now: CLOCK, window: 'rolling_24h' });
+  const unzoned = evaluateSpec82Evidence(extract(meta('2026/10/13 10:48') + meta('2026-10-13 10:48')), today);
+  assert.equal(unzoned.published_on, '2026-10-13');
+  assert.equal(unzoned.published_at, null);
+  assert.equal(unzoned.precision, 'unknown-timezone');
+  assert.equal(unzoned.status, 'unknown');
+  assert.equal(unzoned.conflict_count, 0);
+  assert.equal(unzoned.diagnostics[0].raw, '2026/10/13 10:48');
+  assert.equal(evaluateSpec82Evidence(extract(meta('2026/10/13')), today).status, 'verified');
+  assert.equal(evaluateSpec82Evidence(extract(meta('2026/10/13')), rolling).status, 'unknown');
+  assert.equal(evaluateSpec82Evidence(extract(meta('2026/10/13T03:30:00Z')), rolling).status, 'verified');
+  for (const invalid of ['2026/02/30', '2026/10/13 24:00', '2026/10-13', '13/10/2026']) {
+    assert.equal(extract(meta(invalid)).published_on, null, invalid);
+  }
+});
+
 test('SPEC82 recognizes publication bylines on the observed publisher article paths', () => {
   const cases = [
     ['https://www.lxs.gov.cn/lxs/szyw/bsyw/art/2026/art_fixture.html',

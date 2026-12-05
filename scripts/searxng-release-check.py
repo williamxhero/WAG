@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Use the approved A package to run and record one protected release search."""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import signal
+import socket
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+
+HERE = Path(__file__).resolve().parent
+release = runpy.run_path(str(HERE / 'release.py'))
+adapter = runpy.run_path(str(HERE / 'searxng-protection-state.py'))
+LIMIT = 1024 * 1024
+TOTAL_S = 10
+
+
+class DeadlineExceeded(BaseException):
+    """Never let the A callback translate an expired process into success."""
+
+
+def expire(_number, _frame):
+    raise DeadlineExceeded()
+
+
+def remaining(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise DeadlineExceeded()
+    return seconds
+
+
+def endpoint_for(args):
+    endpoint = os.environ.get('GATEWAY_EVAL_URL', f"http://yosef-server:{os.environ.get('GATEWAY_PORT', '8930')}/mcp")
+    parsed = urlsplit(endpoint)
+    if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None
+            or parsed.path != '/mcp' or parsed.query or parsed.fragment):
+        raise ValueError
+    if args.synthetic and (parsed.hostname not in ('127.0.0.1', '::1')
+                           or {name for _, name in socket.if_nameindex()} != {'lo'}):
+        raise ValueError
+    if len(os.environ.get('GATEWAY_TOKEN', '')) < 32:
+        raise ValueError
+    return endpoint
+
+
+def one_search(node, script, request, deadline):
+    request['budgetMs'] = max(1, int(remaining(deadline) * 1000))
+    child = subprocess.Popen([node, script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, start_new_session=True,
+                             env={'GATEWAY_TOKEN': os.environ['GATEWAY_TOKEN']})
+    try:
+        output, _ = child.communicate(json.dumps(request).encode(), timeout=remaining(deadline))
+    except BaseException:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait()
+        raise
+    if child.returncode != 0 or len(output) > LIMIT:
+        raise ValueError
+    return json.loads(output)
+
+
+def write_evidence(file, value, deadline):
+    remaining(deadline)
+    data = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
+    if len(data) > LIMIT:
+        raise ValueError
+    fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'wb') as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    fd = os.open(file.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    remaining(deadline)
+    return hashlib.sha256(data).hexdigest()
+
+
+def check(args, deadline, observed):
+    tx, state, root, _ = release['transaction'](args.transaction)
+    with release['root_lock'](root):
+        tx, state, _, _ = release['transaction'](args.transaction)
+        attempt = state.get('release_id')
+        if state['status'] != 'activated' or not release['valid_release_id'](attempt):
+            raise ValueError
+        release['pending'](root, tx)
+        if not args.synthetic and HERE != root / 'scripts':
+            raise ValueError
+        binding = state['protection']
+        if binding != release['protection_binding'](binding['manifest']):
+            raise ValueError
+        endpoint = endpoint_for(args)
+        release['verify'](root, state['inventory'])
+        node = root / 'runtime/node/bin/node'
+        script = root / 'runtime/gateway/release-search-once.mjs'
+        samples = root / 'eval/samples.json'
+        if not {'eval/samples.json', 'runtime/gateway/release-search-once.mjs'}.issubset(state['inventory']):
+            raise ValueError
+        if not node.is_file():
+            raise ValueError
+        with samples.open('rb') as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            raise ValueError
+        search = json.loads(raw)['search']
+        if (not isinstance(search.get('query'), str) or not search['query'].strip() or len(search['query']) > 500
+                or not isinstance(search.get('expected_domain'), str) or not search['expected_domain'].strip()):
+            raise ValueError
+
+        package, manifest, store_root, mode = adapter['load_package'](SimpleNamespace(
+            manifest=binding['manifest'], root=args.store, synthetic=args.synthetic))
+        if any(manifest[key] != binding[key] for key in ('artifact_digest', 'registry_digest', 'config_digest')):
+            raise ValueError
+        store = package.open_store(store_root, manifest=manifest, mode=mode)
+        if isinstance(store, package.Refusal):
+            return {'status': 'refused', 'reason': store.reason}
+        remaining(deadline)
+        artifact, config = manifest['artifact_digest'], manifest['config_digest']
+        receipt = store.claim_release(attempt, artifact, config, deadline)
+        if isinstance(receipt, package.Refusal):
+            return {'status': 'refused', 'reason': receipt.reason}
+        observed.update(release_id=attempt, backend_transactions=None)
+
+        def operation():
+            result = one_search(node, script, {'endpoint': endpoint, 'releaseId': attempt, 'search': search,
+                'expected': {key: binding[key] for key in ('artifact_digest', 'registry_digest', 'config_digest')}},
+                deadline)
+            checked_at = datetime.now(timezone.utc).isoformat()
+            evidence = result['search']
+            payload = result.get('payload')
+            evidence['quality_evidence_digest'] = None
+            # A typed search summary is present only after a native response.
+            observed['backend_transactions'] = 1
+            if payload is not None:
+                evidence['quality_evidence_digest'] = write_evidence(tx / 'search-evidence.json', {
+                    'schema': 1, 'release_id': attempt, 'artifact_digest': artifact, 'config_digest': config,
+                    'checked_at': checked_at, 'payload': payload, 'total_ms': result['total_ms'],
+                }, deadline)
+            remaining(deadline)
+            return {'version': 2, 'release_id': attempt, 'artifact_digest': artifact, 'config_digest': config,
+                    'checked_at': checked_at, 'age_s': 0, 'search': evidence,
+                    'egress': {'status': 'not_checked', 'reason': 'not_checked'}}
+
+        result = store.run_release_check(receipt, operation)
+        if isinstance(result, package.Refusal):
+            return {'status': 'unknown', 'reason': result.reason}
+        return {'status': 'recorded', 'search_status': result['search']['status'], 'egress_status': result['egress']['status']}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('transaction')
+    parser.add_argument('--store', default=str(adapter['PRODUCTION_ROOT']))
+    parser.add_argument('--synthetic', action='store_true')
+    args = parser.parse_args()
+    started = time.monotonic()
+    observed = {'backend_transactions': 0}
+    for event in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(event, expire)
+    signal.setitimer(signal.ITIMER_REAL, TOTAL_S)
+    try:
+        result = check(args, started + TOTAL_S, observed)
+    except (DeadlineExceeded, subprocess.TimeoutExpired):
+        result = {'status': 'unknown' if 'release_id' in observed else 'not_checked', 'reason': 'deadline_exceeded'}
+    except adapter['AdapterError'] as error:
+        result = {'status': 'refused', 'reason': error.reason}
+    except (OSError, ValueError, KeyError, TypeError, ImportError, release['ReleaseError']):
+        result = {'status': 'unknown' if 'release_id' in observed else 'not_checked', 'reason': 'provenance_error'}
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    print(json.dumps({**result, **observed, 'elapsed_ms': round((time.monotonic() - started) * 1000)}))
+    return 0 if result.get('search_status') == 'passed' else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

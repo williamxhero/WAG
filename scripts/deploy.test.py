@@ -155,6 +155,22 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path(json.loads(result.stdout)["transaction"])
 
+    def test_prepare_binds_external_protection_manifest_without_copying_it(self):
+        import hashlib
+        manifest = self.base / "approved-protection.json"
+        value = {"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2", "mode": "production",
+                 "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
+        manifest.write_text(json.dumps(value))
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path = Path(json.loads(result.stdout)["transaction"])
+        state = json.loads((path / "state.json").read_bytes())
+        self.assertEqual(state["protection"], {"manifest": str(manifest),
+            "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+            **{key: value[key] for key in ("artifact_digest", "registry_digest", "config_digest")}})
+        self.assertFalse(list(path.rglob(manifest.name)))
+
     def overlay_fixture(self):
         self.settings = self.base / "searxng" / "settings.yml"
         self.settings.parent.mkdir()

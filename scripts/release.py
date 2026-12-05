@@ -48,6 +48,7 @@ REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/gateway/provider-contract.mjs", "runtime/gateway/spec82-evidence.mjs", "scripts/provider-canary.mjs",
             "runtime/gateway/eval-runner.mjs", "runtime/gateway/eval-case.mjs", "runtime/gateway/eval-core.mjs",
             "runtime/gateway/release-search-evidence.mjs", "runtime/gateway/outbound-protection.mjs",
+            "runtime/gateway/release-search-once.mjs", "scripts/searxng-release-check.py",
             "scripts/searxng-protection-state.py",
             "scripts/eval-release.sh",
             "runtime/gateway/artifact-store.mjs", "runtime/gateway/readiness.mjs",
@@ -107,6 +108,25 @@ def load(file):
 
 def valid_release_id(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
+
+
+def protection_binding(value, mode=None):
+    file = Path(value)
+    if not file.is_absolute() or file.resolve() != file or not file.is_file():
+        raise ReleaseError("protection manifest requires a canonical regular file")
+    with file.open("rb") as stream:
+        raw = stream.read(128 * 1024 + 1)
+    if len(raw) > 128 * 1024:
+        raise ReleaseError("protection manifest exceeds the size limit")
+    manifest = json.loads(raw)
+    if (not isinstance(manifest, dict) or manifest.get("schema") != "wag.protection-artifact.v2"
+            or manifest.get("contract") != "wag.outbound.v2" or mode is not None and manifest.get("mode") != mode):
+        raise ReleaseError("invalid protection manifest contract")
+    fields = ("artifact_digest", "registry_digest", "config_digest")
+    if not all(isinstance(manifest.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", manifest[key])
+               for key in fields):
+        raise ReleaseError("invalid protection manifest fingerprints")
+    return {"manifest": str(file), "manifest_sha256": digest(raw), **{key: manifest[key] for key in fields}}
 
 
 def record_diagnostics(out, error, records):
@@ -461,6 +481,10 @@ def prepare(args):
             or root.is_relative_to(source) or source.is_relative_to(root)
             or source.is_relative_to(unit_dir) or unit_dir.is_relative_to(source)):
         raise ReleaseError("release roots must not overlap")
+    protection = protection_binding(args.protection_manifest, mode="production") if args.protection_manifest else None
+    if protection is not None and any(Path(protection["manifest"]).is_relative_to(directory)
+                                      for directory in (root, source, unit_dir)):
+        raise ReleaseError("protection manifest must be external to the release trees")
     revision, entries = inventory(source)
     releases = root / "releases"
     check_parents(releases / "transaction", root)
@@ -492,6 +516,7 @@ def prepare(args):
         save(tx / "provenance.json", provenance)
         save(tx / "state.json", {"schema": 1, "status": "prepared", "root": str(root),
                                   "release_id": uuid.uuid4().hex,
+                                  **({"protection": protection} if protection else {}),
                                   "unit_dir": str(unit_dir), "inventory": entries})
         return tx
     except BaseException:
@@ -863,6 +888,7 @@ def main():
     stage.add_argument("--target", required=True)
     stage.add_argument("--units", required=True)
     stage.add_argument("--searxng-settings", help="opt in to coordinated reviewed overlay and runtime release")
+    stage.add_argument("--protection-manifest", help="bind an externally approved A artifact to this release")
     for name in ("activate", "commit", "abort", "restore", "status"):
         sub.add_parser(name).add_argument("transaction")
     args = parser.parse_args()

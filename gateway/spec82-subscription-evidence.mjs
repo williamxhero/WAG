@@ -46,7 +46,7 @@ function articleTitle(document, scope, url, titleSelector) {
 
 function snapshotArticle(html, url, selector, titleSelector) {
   const finalUrl = safeUrl(url);
-  if (mismatchedPageIdentity(html, finalUrl, safeUrl)) return null;
+  if (mismatchedPageIdentity(html, finalUrl, safeUrl, { allowTranslatedCanonical: true })) return null;
   const dom = new JSDOM(html, { url: finalUrl });
   try {
     const document = dom.window.document;

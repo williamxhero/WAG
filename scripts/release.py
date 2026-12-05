@@ -110,7 +110,7 @@ def valid_release_id(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
 
 
-def protection_binding(value):
+def protection_binding(value, mode=None):
     file = Path(value)
     if not file.is_absolute() or file.resolve() != file or not file.is_file():
         raise ReleaseError("protection manifest requires a canonical regular file")
@@ -120,7 +120,7 @@ def protection_binding(value):
         raise ReleaseError("protection manifest exceeds the size limit")
     manifest = json.loads(raw)
     if (not isinstance(manifest, dict) or manifest.get("schema") != "wag.protection-artifact.v2"
-            or manifest.get("contract") != "wag.outbound.v2"):
+            or manifest.get("contract") != "wag.outbound.v2" or mode is not None and manifest.get("mode") != mode):
         raise ReleaseError("invalid protection manifest contract")
     fields = ("artifact_digest", "registry_digest", "config_digest")
     if not all(isinstance(manifest.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", manifest[key])
@@ -481,7 +481,7 @@ def prepare(args):
             or root.is_relative_to(source) or source.is_relative_to(root)
             or source.is_relative_to(unit_dir) or unit_dir.is_relative_to(source)):
         raise ReleaseError("release roots must not overlap")
-    protection = protection_binding(args.protection_manifest) if args.protection_manifest else None
+    protection = protection_binding(args.protection_manifest, mode="production") if args.protection_manifest else None
     if protection is not None and any(Path(protection["manifest"]).is_relative_to(directory)
                                       for directory in (root, source, unit_dir)):
         raise ReleaseError("protection manifest must be external to the release trees")

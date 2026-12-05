@@ -2,7 +2,10 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI = fileURLToPath(new URL('../scripts/searxng-protection-state.py', import.meta.url));
+const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
+const parent = path.dirname(moduleDirectory);
+const installationRoot = path.basename(parent) === 'runtime' ? path.dirname(parent) : parent;
+const CLI = path.join(installationRoot, 'scripts', 'searxng-protection-state.py');
 const CONTRACT = 'wag.outbound.v2';
 const VERSION = 2;
 const MAX_OUTPUT = 16 * 1024;

@@ -56,7 +56,8 @@ def endpoint_for(args):
 def one_search(node, script, request, deadline):
     request['budgetMs'] = max(1, int(remaining(deadline) * 1000))
     child = subprocess.Popen([node, script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+                             stderr=subprocess.DEVNULL, start_new_session=True,
+                             env={'GATEWAY_TOKEN': os.environ['GATEWAY_TOKEN']})
     try:
         output, _ = child.communicate(json.dumps(request).encode(), timeout=remaining(deadline))
     except BaseException:

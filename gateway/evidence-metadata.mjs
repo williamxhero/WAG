@@ -263,10 +263,35 @@ function removePublicationNoise(document) {
 const PUBLICATION_BLOCKS = 'p, div, li, header, section, article, main';
 const CHINESE_DATE = String.raw`(?:\d{4}年\s*\d{1,2}月\s*\d{1,2}日|\d{4}-\d{2}-\d{2})(?:[T\s]+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?(?![\dA-Za-z:+.\-]|\s+\d)`;
 
+// Publisher templates that place a labeled article byline outside main/article.
+const PUBLICATION_BYLINES = {
+  'https://www.lxs.gov.cn': {
+    path: /^\/lxs\/szyw\/bsyw\/art\/\d{4}\/art_[a-z0-9]+\.html$/,
+    selector: '.wzs_title > p.sjly > span.time',
+  },
+  'https://www.yizhou.gov.cn': {
+    path: /^\/xjhm\/jryz\/\d{6}\/[a-z0-9]+\.shtml$/,
+    selector: '.detail > .inform > .publishedTime',
+  },
+  'https://www.shcm.gov.cn': {
+    path: /^\/govxxgk\/qczj\/\d{4}-\d{2}-\d{2}\/[a-z0-9-]+\.html$/,
+    selector: '.detail-top > .detail-top-left > p.time',
+  },
+  'https://www.yczf.gov.cn': {
+    path: /^\/xwdt\/ycxw\/\d{6}\/t\d{8}_\d+\.shtml$/,
+    selector: '.main-wrap > h3 > .mainwrap-time',
+  },
+};
+
 function chinesePublicationCandidates(document) {
+  const url = new URL(document.URL);
+  const byline = PUBLICATION_BYLINES[url.origin];
+  const siteSelector = byline?.path.test(url.pathname) ? byline.selector : null;
+  const blocks = siteSelector ? PUBLICATION_BLOCKS + ', ' + siteSelector : PUBLICATION_BLOCKS;
   const candidates = [];
-  for (const node of document.querySelectorAll(PUBLICATION_BLOCKS)) {
-    if (!node.closest('article, main') || node.querySelector(PUBLICATION_BLOCKS)) continue;
+  for (const node of document.querySelectorAll(blocks)) {
+    if (node.querySelector(blocks)) continue;
+    if (!node.closest('article, main') && !(siteSelector && node.matches(siteSelector))) continue;
     // Inline markup is transparent; block boundaries are not, so another column's source label
     // cannot lend provenance to an unrelated date. Broad date-only body scans are deliberately absent.
     const content = text(node.textContent).replace(/\s+/g, ' ');

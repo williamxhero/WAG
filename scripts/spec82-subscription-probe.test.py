@@ -323,14 +323,14 @@ class ProbeTests(unittest.TestCase):
         allowlist = self.directory / "admitted.json"
         allowlist.write_text(json.dumps({"version": 1, "routes": {source["route"]: {
             "source_id": "official-test", "publisher": "publisher-test", "tier": "T1",
-            "host": "synthetic.example", "body_selector": "article",
+            "host": "synthetic.example", "body_selector": "article", "title_selector": "h2.heading",
         }}}), encoding="utf-8")
         routes, sources, policy_sha = probe.read_policy(allowlist, [source])
         feed = '<rss><channel>' + ''.join(f'<item><link>https://{host}/{path}</link></item>' for host, path in (
             ('outside.example', 'private'), ('synthetic.example', 'valid'),
             ('synthetic.example', 'unrelated'), ('synthetic.example', 'redirect'),
         )) + '</channel></rss>'
-        html = ('<article><h1>公共政策索引</h1><p>面向居民的正式政策原文。</p>'
+        html = ('<title>站名</title><article><h2 class="heading">公共政策索引</h2><p>面向居民的正式政策原文。</p>'
                 '<aside>UNRELATED-MARKER</aside></article>'
                 '<meta name="pubdate" content="2026-10-13T03:30:00Z">').encode()
 
@@ -342,9 +342,10 @@ class ProbeTests(unittest.TestCase):
             else:
                 reply(handler, html)
 
-        def article(raw, url, selector):
+        def article(raw, url, entry):
             return probe.evidence_bridge({"operation": "snapshot_article", "html": raw,
-                "url": url, "selector": selector, "now": CLOCK, "window": "rolling_24h"})
+                "url": url, "selector": entry["body_selector"], "title_selector": entry["title_selector"],
+                "now": CLOCK, "window": "rolling_24h"})
 
         server_context, client_context = self.tls_fixture_contexts()
         with fixture(lambda handler: reply(handler, feed.encode())) as (feed_port, feed_requests), \
@@ -376,6 +377,7 @@ class ProbeTests(unittest.TestCase):
             manifest = self.directory / output['manifest']
             valid = json.loads(manifest.read_bytes())['documents']
             self.assertEqual(output['documents'], 1)
+            self.assertEqual(valid[0]['title'], '公共政策索引')
             self.assertEqual(valid[0]['body'], '面向居民的正式政策原文。')
             self.assertEqual((manifest.parent / valid[0]['snapshot']).read_bytes(), html)
 

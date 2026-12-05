@@ -701,9 +701,10 @@ def main(argv=None):
                     snapshots = SnapshotBatch(path, routes, sources)
                 report = run_probe(binding["catalog"], journal, SafeHTTP(journal, binding["origin"]), snapshots=snapshots)
                 if snapshots is not None:
-                    report["snapshot_batch"] = snapshots.export(journal.events, lambda html, url, selector: evidence_bridge({
+                    report["snapshot_batch"] = snapshots.export(journal.events, lambda html, url, source: evidence_bridge({
                         "operation": "snapshot_article", "now": binding["now"], "window": args.window,
-                        "html": html, "url": url, "selector": selector}))
+                        "html": html, "url": url, "selector": source.get("body_selector", "article, main"),
+                        "title_selector": source.get("title_selector")}))
             else:
                 report = aggregate(journal.events, binding["catalog"])
         sys.stdout.buffer.write(canonical(report) + b"\n")

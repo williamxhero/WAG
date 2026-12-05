@@ -26,14 +26,17 @@ def read_policy(path, catalog):
     for entry in routes.values():
         source = entry["source_id"]
         publisher, tier = entry["publisher"], entry["tier"]
-        host, selector = entry["host"], entry.get("body_selector", "article, main")
+        host = entry["host"]
+        selectors = [entry.get("body_selector", "article, main")]
+        if "title_selector" in entry:
+            selectors.append(entry["title_selector"])
         if (not all(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,96}", value)
                     for value in (source, publisher))
                 or tier not in {"T1", "T2", "T3", "T4", "T5"} or source in sources
                 or (publisher in publishers and publishers[publisher] != tier)
                 or not isinstance(host, str) or len(host) > 253
                 or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
-                or not isinstance(selector, str) or not 1 <= len(selector) <= 160):
+                or any(not isinstance(selector, str) or not 1 <= len(selector) <= 160 for selector in selectors)):
             raise ValueError("invalid snapshot source identity")
         sources[source] = {"publisher": publisher, "tier": tier}
         publishers[publisher] = tier
@@ -122,7 +125,7 @@ class SnapshotBatch:
                     or canonical in documents):
                 continue
             sha256 = page["sha256"]
-            content = article(self.read(sha256), final, source.get("body_selector", "article, main"))
+            content = article(self.read(sha256), final, source)
             if content is None:
                 continue
             documents[canonical] = {

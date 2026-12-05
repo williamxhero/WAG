@@ -135,7 +135,7 @@ is always `null`; this is coverage only, never the SPEC's real-page accuracy exi
 
 `run --snapshot-policy /outside/approved.json` enables a separate snapshot handoff for approved routes. Keep the journal and generated files together in a private POSIX directory owned by the job account with mode `0700`. The existing `--operator-approved` attestation and isolated RSSHub and upstream controls still apply. In the deployed directory pass `--catalog /outside/catalog.json` with the reviewed catalog corresponding to the policy.
 
-The policy is JSON with `version` set to `1` and a `routes` object keyed by catalog route. Each entry has a stable `source_id`, `publisher`, publisher `tier` (`T1`–`T5`) and an exact HTTPS publisher `host`. It may also supply `body_selector` for the article region. For example:
+The policy is JSON with `version` set to `1` and a `routes` object keyed by catalog route. Each entry has a stable `source_id`, `publisher`, publisher `tier` (`T1`–`T5`) and an exact HTTPS publisher `host`. It may also supply `body_selector` for the article region and `title_selector` for the article heading or title metadata. A page with a missing configured heading stays out of the batch. For example:
 
 ```json
 {

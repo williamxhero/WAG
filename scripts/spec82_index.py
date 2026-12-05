@@ -69,6 +69,14 @@ def release_version(value):
     return value[1:] if value[:1].lower() == "v" else value
 
 
+def mentions_project(text, slug):
+    words = re.findall(r"[a-z0-9]+", slug.lower())
+    if not words:
+        return False
+    phrase = r"[-_.\s]+".join(words)
+    return bool(re.search(rf"(?<![a-z0-9]){phrase}(?![a-z0-9])", text, re.I))
+
+
 def github_release_request(text):
     """Return an exact version lookup only for an explicit GitHub release query."""
     if len(text) > 256 or "github" not in ascii_words(text):
@@ -287,16 +295,8 @@ class OfflineIndex:
                 continue
             owner, repo, tag = matched.groups()
             repo = repo.lower()
-            if explicit_repo:
-                if (owner.lower(), repo) != explicit_repo:
-                    continue
-            else:
-                words = re.findall(r"[a-z0-9]+", repo)
-                if not words:
-                    continue
-                phrase = r"[-_.\s]+".join(words)
-                if not re.search(rf"(?<![a-z0-9]){phrase}(?![a-z0-9])", text, re.I):
-                    continue
+            if explicit_repo and (owner.lower(), repo) != explicit_repo:
+                continue
             if exact_tag:
                 if tag != version:
                     continue
@@ -310,7 +310,13 @@ class OfflineIndex:
                     tag_version = tag[len(repo) + 1:] if tag.lower().startswith(repo + "-") else tag
                     if release_version(tag_version) != release_version(version):
                         continue
-            candidates.append(self.get(row["document_id"]))
+            candidate = self.get(row["document_id"])
+            if not explicit_repo and not mentions_project(text, repo):
+                # The GitHub title suffix repeats the owner for every repository.
+                headline = candidate["title"].split("·", 1)[0]
+                if not (mentions_project(text, owner) and mentions_project(headline, owner)):
+                    continue
+            candidates.append(candidate)
             if len(candidates) == 20:
                 break
         return candidates

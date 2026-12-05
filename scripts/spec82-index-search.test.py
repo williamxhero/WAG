@@ -36,14 +36,19 @@ class LocalSearchTests(unittest.TestCase):
                 ("acme/tool-kit", "v1.2.3-rc.1", "upstream", "2026-10-13T03:00Z"),
                 ("acme/tool-kit", "v1.2.2", "upstream", "2026-01-01T03:00Z"),
                 ("elsewhere/tool-kit", "v1.2.3", "other", "2026-10-13T03:00Z"),
+                ("northwind/core", "v1.2.3", "upstream", "2026-10-13T03:00Z"),
+                ("northwind/side-project", "v1.2.3", "upstream", "2026-10-13T03:00Z"),
             ]
             urls = [f"https://github.com/{repo}/releases/tag/{tag}" for repo, tag, _, _ in releases]
+            titles = {"northwind/core": "Northwind release notes · northwind/core",
+                      "northwind/side-project": "Side Project release notes · northwind/side-project"}
             with closing(OfflineIndex(database, "pretokenized")) as index:
                 index.ingest([
-                    {"document_id": str(number), "canonical_url": url, "title": "Tool Kit release notes",
+                    {"document_id": str(number), "canonical_url": url,
+                     "title": titles.get(repo, "Tool Kit release notes"),
                      "body": f"Details for release number {number}", "source_id": source, "source_tier": "T1",
                      "html": f'<meta name="pubdate" content="{published}">'}
-                    for number, (url, (_, _, source, published)) in enumerate(zip(urls, releases, strict=True))
+                    for number, (url, (repo, _, source, published)) in enumerate(zip(urls, releases, strict=True))
                 ], NOW)
 
             def search(query, *options):
@@ -65,6 +70,7 @@ class LocalSearchTests(unittest.TestCase):
                 ("GitHub wrong/tool-kit release v1.2.3", (), set()),
                 ("tool kit GitHub release 1.2.4", (), set()),
                 ("tool kit GitHub release 1.2.3+arm64", (), set()),
+                ("Northwind GitHub release 1.2.3", (), {urls[6]}),
             ]:
                 with self.subTest(query=query, options=options):
                     mode, found = search(query, *options)

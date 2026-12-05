@@ -160,7 +160,7 @@ Use the optional `cluster_title_selector` for a publisher's alternate heading, s
 
 The Kubernetes Simplified Chinese blog can use the contributor-site URL for its original article as the canonical link. The exporter admits a translation only when the localized page, its own Open Graph URL, the English alternate and the article's link to the contributor site agree on the same dated article path. This permits text indexing. Publication verification still requires evidence bound to the exact page.
 
-Pass the resulting `*.batch.json` to the index maintenance entry point. The importer rechecks the snapshot digest and independently evaluates the publication evidence. The batch does not update the scheduler’s `current.json` pointer. Move it through the separately approved spool handoff.
+Export to the approved private inbox and pass the resulting `*.batch.json` to `spec82-index-maintenance.sh --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE`. This publishes the original manifest bytes to `current.json` only after the index has acknowledged the previous batch. The scheduler uses `--inbox ABSOLUTE_INBOX ABSOLUTE_DATABASE`. The importer rechecks snapshot digests and independently evaluates publication evidence before committing the batch acknowledgment.
 
 ## Score page dates and strict day queries
 

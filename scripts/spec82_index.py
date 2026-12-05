@@ -214,7 +214,12 @@ class OfflineIndex:
             self.db.execute("DELETE FROM documents WHERE document_id=?", (document_id,))
         return ids
 
-    def ingest(self, documents, now, *, prune=False):
+    def acknowledged_inbox(self, inbox, digest):
+        table = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox_receipts'").fetchone()
+        return bool(table and self.db.execute(
+            "SELECT 1 FROM inbox_receipts WHERE inbox=? AND manifest_sha256=?", (inbox, digest)).fetchone())
+
+    def ingest(self, documents, now, *, prune=False, inbox_receipt=None):
         now = timestamp(clock(now))
         documents = list(documents)
         for document in documents:
@@ -275,6 +280,12 @@ class OfflineIndex:
                 transform = pretokenize if self.arm == "pretokenized" else str
                 self.db.execute("INSERT INTO documents_fts VALUES (?,?,?)",
                                 (document_id, transform(document["title"]), transform(document["body"])))
+            if inbox_receipt is not None:
+                self.db.execute("""CREATE TABLE IF NOT EXISTS inbox_receipts (
+                    inbox TEXT NOT NULL, manifest_sha256 TEXT NOT NULL,
+                    PRIMARY KEY (inbox, manifest_sha256)
+                )""")
+                self.db.execute("INSERT OR IGNORE INTO inbox_receipts VALUES (?,?)", inbox_receipt)
             if prune:
                 return self._delete_expired(now)
 

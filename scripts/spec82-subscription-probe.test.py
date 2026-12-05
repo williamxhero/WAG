@@ -436,8 +436,11 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual((manifest.parent / valid[0]['snapshot']).read_bytes(), html)
 
             database = self.directory / 'handoff.sqlite'
-            subprocess.run([sys.executable, str(ROOT / 'scripts/spec82-index-ingest.py'), '--manifest', str(manifest),
-                            '--database', str(database), '--now', CLOCK], check=True, capture_output=True, timeout=30)
+            ingest = [sys.executable, str(ROOT / 'scripts/spec82-index-ingest.py'), '--inbox', str(self.directory),
+                      '--database', str(database), '--now', CLOCK]
+            publication = json.loads(subprocess.check_output([*ingest, '--publish-batch', str(manifest)], timeout=30))
+            self.assertEqual(publication['manifest_sha256'], output['manifest_sha256'])
+            self.assertEqual(json.loads(subprocess.check_output(ingest, timeout=30))['processed'], 1)
             search = [sys.executable, str(ROOT / 'scripts/spec82-index-search.py'), '--database', str(database),
                       '--publishers', str(self.directory / output['publishers']), '--strict', '--now', CLOCK]
             found = json.loads(subprocess.check_output([*search, '--query', '公共政策'], timeout=30))['results']

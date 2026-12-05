@@ -130,7 +130,7 @@ def file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def evaluate(plan, database, publishers, now, expansion_config=None, convert_chinese=False):
+def evaluate(plan, database, publishers, now, expansion_config=None, convert_chinese=False, han_fallback=False):
     plan_bytes = plan.read_bytes()
     queries = json.loads(plan_bytes)["queries"]
     validate_plan(queries)
@@ -143,6 +143,8 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
         registry_snapshot = Path(directory) / "publishers.json"
         registry_snapshot.write_bytes(registry_bytes)
         expansion_options = ["--convert-chinese"] if convert_chinese else []
+        if han_fallback:
+            expansion_options.append("--han-fallback")
         expansion_digest = None
         if expansion_config is not None:
             config_snapshot = Path(directory) / "expansion.json"
@@ -162,6 +164,7 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
     return {"plan_sha256": hashlib.sha256(plan_bytes).hexdigest(), "index_snapshot_sha256": digest,
             "publishers_sha256": hashlib.sha256(registry_bytes).hexdigest(), "now": now,
             "expansion_config_sha256": expansion_digest, "convert_chinese": convert_chinese,
+            "han_fallback": han_fallback,
             "summary": summarize(outcomes), "outcomes": outcomes}
 
 
@@ -173,10 +176,11 @@ def main():
     parser.add_argument("--now", required=True, help="Fixed time with an explicit timezone.")
     parser.add_argument("--expansion-config", type=Path)
     parser.add_argument("--convert-chinese", action="store_true")
+    parser.add_argument("--han-fallback", action="store_true")
     args = parser.parse_args()
     try:
         report = evaluate(args.plan, args.database, args.publishers, timestamp(clock(args.now)),
-                          args.expansion_config, args.convert_chinese)
+                          args.expansion_config, args.convert_chinese, args.han_fallback)
     except (AttributeError, KeyError, OSError, TypeError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"Local index assessment failed ({type(error).__name__}).\n")
     print(json.dumps(report, indent=2))

@@ -40,6 +40,15 @@ def pretokenize(text):
     return " ".join(re.findall(r"[㐀-鿿]|[A-Za-z0-9]+", text))
 
 
+def han_bigrams(text):
+    phrases = {}
+    for span in re.finditer(r"[㐀-鿿]+", text):
+        run = span.group()
+        for index in range(len(run) - 1):
+            phrases.setdefault(run[index:index + 2], span.start() + index)
+    return phrases
+
+
 class OfflineIndex:
     def __init__(self, path, arm="raw", *, read_only=False):
         if arm not in {"raw", "pretokenized"}:
@@ -157,19 +166,42 @@ class OfflineIndex:
                 return self._delete_expired(now)
 
     def candidates(self, text, now):
-        now = timestamp(clock(now))
         text = pretokenize(text) if self.arm == "pretokenized" else text
         if not text.strip():
             return []
         match = '"' + text.replace('"', '""') + '"'
+        return self._match_candidates(match, now)
+
+    def _match_candidates(self, match, now, source_id=None, scan_limit=-1):
+        now = timestamp(clock(now))
         started = perf_counter()
         rows = self.db.execute("""
             SELECT d.payload, bm25(documents_fts) AS score
             FROM documents_fts JOIN documents d USING (document_id)
-            WHERE documents_fts MATCH ? AND d.expires_at >= ? ORDER BY score, document_id
-        """, (match, now)).fetchall()
+            WHERE documents_fts MATCH ? AND d.expires_at >= ?
+              AND (? IS NULL OR json_extract(d.payload, '$.source_id') = ?)
+            ORDER BY score, document_id LIMIT ?
+        """, (match, now, source_id, source_id, scan_limit)).fetchall()
         self.last_sqlite_query_ms = (perf_counter() - started) * 1000
         return [{**json.loads(row["payload"]), "raw_score": row["score"]} for row in rows]
+
+    def han_fallback(self, text, now, source_id=None):
+        if self.arm != "pretokenized" or len(text) > 256:
+            return []
+        phrases = han_bigrams(text)
+        if not 2 <= len(phrases) <= 24:
+            return []
+        # Only Han pairs derived from the query enter MATCH. Each pair is a quoted FTS5 phrase.
+        match = " OR ".join(f'"{phrase[0]} {phrase[1]}"' for phrase in phrases)
+        candidates = []
+        for row in self._match_candidates(match, now, source_id, scan_limit=80):
+            positions = [position for phrase, position in phrases.items()
+                         if phrase in row["title"] or phrase in row["body"]]
+            # A single term's overlapping bigrams do not establish two independent query spans.
+            if len(positions) >= 2 and max(positions) - min(positions) >= 2:
+                candidates.append((len(positions), row))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return [row for _, row in candidates[:20]]
 
     def retained_documents(self, now):
         cutoff = timestamp(clock(now))

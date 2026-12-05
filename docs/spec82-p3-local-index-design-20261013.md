@@ -177,6 +177,8 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 使用 `--expansion-config` 或 `--convert-chinese` 可评测开启扩展的同一计划。报告同时记录词表快照的摘要和繁简选项，用于与关闭扩展的回放比较。
 
+查询或评测命令可用 `--han-fallback` 验证中文片段补充召回。原查询和已配置变体都没有候选时，SQLite FTS5 才查询双字片段。结果须至少匹配查询中两个不相交的片段，每次最多检查 80 个候选并保留 20 个进入既有融合。来源限制、转载聚类和 strict 日期判定继续应用。默认关闭，真实语料的增益和误召回仍需独立评测。 [SQLite FTS5 词组规则](https://www.sqlite.org/fts5.html#fts5_phrases)
+
 ### 6.8 Task Center 定时入库
 
 `scripts/spec82-index-maintenance.sh ABSOLUTE_MANIFEST ABSOLUTE_DATABASE` 是 Task Center 的 `shell_file` 入口。它按数据库路径取得互斥锁，调用已有的快照入库和 90 天保留事务。同一数据库发生调度重叠时，后一次返回 75。脚本使用发布目录自带的 Node 运行时和页面证据模块。

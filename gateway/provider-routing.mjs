@@ -230,7 +230,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
   }
   return Object.freeze({
     dispatch: dispatchOne,
-    async search({ input, results, signal: callerSignal, deadlineAt = performance.now() + 30000, verifyPage, strict = false, evidencePolicy = 'spec82_page_only', sourceFailures = [] }) {
+    async search({ input, results, signal: callerSignal, deadlineAt = performance.now() + 30000, verifyPage, strict = false, evidencePolicy = 'spec82_page_only', sourceFailures = [], candidateOnly = false }) {
       const signal = callerSignal ?? AbortSignal.timeout(30000);
       const checkedAt = new Date(now()).toISOString();
       const window = resolveNewsWindow({ window: input.news_window ?? 'rolling_24h', now: now() });
@@ -414,12 +414,14 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         merge(filterLowQualityResults(items).results, name, share);
         await evaluate();
       }
-      // Leave verification capacity for paid candidates before reserving their quota.
-      merge(results, 'searxng', strict || wechat ? Math.floor(pageLimit / 2) : pageLimit);
+      // Leave verification capacity for paid candidates only when they can participate.
+      merge(results, 'searxng', !candidateOnly && (strict || wechat) ? Math.floor(pageLimit / 2) : pageLimit);
       await evaluate();
-      if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');
-      if (strict && verifiedCount() < 3) await dispatch('aliyun');
-      if (wechat) await dispatch('tencent');
+      if (!candidateOnly) {
+        if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');
+        if (strict && verifiedCount() < 3) await dispatch('aliyun');
+        if (wechat) await dispatch('tencent');
+      }
       const all = fusedResults();
       let providerBudget = null;
       try { providerBudget = budget?.snapshot() ?? null; } catch { /* Unknown is not zero. */ }

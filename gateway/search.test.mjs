@@ -51,17 +51,22 @@ test('protected partial results never trigger empty retry, provider completion o
   assert.equal(data.time_range_enforced, false);
   assert.equal(data.results[0].time_range_status, 'unverified');
   assert.deepEqual(reads, []);
-  const verified = await search([dated, undated], strictNews);
+  const singleRead = await search([dated], { ...strictNews, news_max_reads: 1 });
+  assert.equal(singleRead.results[0].url, dated.url);
+  assert.equal(singleRead.page_verification.read_attempts, 1);
+  const verified = await search([dated, undated], { ...strictNews, news_max_reads: 2 });
   assert.deepEqual(verified.results.map(item => [item.url, item.state]), [[dated.url, 'verified']]);
   assert.deepEqual(verified.outbound_protection, partial);
   assert.equal(verified.degraded, true);
   assert.equal(verified.retryable, false);
   assert.equal(verified.time_range_enforced, true);
+  assert.equal(verified.page_verification.read_attempts, 2);
+  assert.deepEqual(verified.provider_attempts, []);
   const refusal = { kind: 'outbound_protection_refused', blockedReason: 'storage_error', retryable: false };
   await assert.rejects(search([undated], strictNews), refusal);
   await assert.rejects(search([]), refusal);
-  assert.deepEqual(reads.toSorted(), [dated.url, undated.url, undated.url].toSorted());
-  assert.deepEqual({ searches, providers, gdelt }, { searches: 4, providers: 0, gdelt: 0 });
+  assert.deepEqual(reads.toSorted(), [dated.url, dated.url, undated.url, undated.url].toSorted());
+  assert.deepEqual({ searches, providers, gdelt }, { searches: 5, providers: 0, gdelt: 0 });
 });
 
 test('required native identity rejects missing, malformed or drifted replies before fallback', async () => {

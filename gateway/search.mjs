@@ -599,7 +599,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const routed = strictPageEvidence || !partial && (pageOnly || !release && providerRouting?.active)
     ? await ((partial || release ? null : providerRouting) ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
         results: pageOnly ? routeCandidates : verifiedResults,
-        signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: strictPageEvidence })
+        signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: strictPageEvidence, candidateOnly: partial })
     : null;
   if (partial && pageOnly && !strictPageEvidence) {
     const checkedAt = new Date(now()).toISOString();

@@ -102,6 +102,11 @@ export async function evaluateCase(definition) {
       let quality = negative ? expectedQuality(definition.expected_outcome, error)
         : definition.quality ? definition.quality(outcome.payload, outcome)
           : qualityResult([{ name: 'request-completed', passed: true }]);
+      if (!negative && outcome.evidence_reused === true) {
+        const passed = outcome.release_search_status === 'passed';
+        quality = { ...quality, passed: quality.passed && passed,
+          checks: [...(quality.checks ?? []), { name: 'recorded-release-supply', passed }] };
+      }
       if (!negative && outcome.payload?.outbound_protection?.status === 'partial') {
         quality = { ...quality, passed: false,
           checks: [...(quality.checks ?? []), { name: 'protected-supply-complete', passed: false }] };
@@ -116,7 +121,8 @@ export async function evaluateCase(definition) {
     const status = quality.passed ? 'passed' : 'failed';
     return {
       ...base, status, attempts: attempted.attempts,
-      degraded: attempted.degraded || outcome.payload?.outbound_protection?.status === 'partial',
+      degraded: attempted.degraded || outcome.payload?.outbound_protection?.status === 'partial'
+        || outcome.release_search_status === 'degraded',
       attempt_outcomes: attempted.attempt_outcomes,
       ...(attempted.first_error ? { first_error: attempted.first_error } : {}),
       total_ms: outcome.total_ms ?? elapsed(),
@@ -124,7 +130,7 @@ export async function evaluateCase(definition) {
       stages_ms: outcome.stages_ms ?? {}, quality,
       ...(outcome.evidence_reused === true ? { evidence_reused: true, release_id: outcome.release_id,
         evidence_checked_at: outcome.evidence_checked_at, backend_transactions: outcome.backend_transactions,
-        original_backend_transactions: outcome.original_backend_transactions } : {}),
+        original_backend_transactions: outcome.original_backend_transactions, release_search_status: outcome.release_search_status } : {}),
       ...(outcome.metrics ? { metrics: outcome.metrics } : {}),
       ...(outcome.artifact ? { artifact: outcome.artifact } : {}),
       ...(error ? { error } : status === 'failed' ? { error: { kind: negative ? 'unexpected_outcome' : 'quality', message: negative ? 'expected outcome was not observed' : 'quality assertion failed' } } : {}),

@@ -13,7 +13,7 @@ const releaseId = 'd'.repeat(32);
 const descriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
   registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
 
-async function fixture(t, url = 'https://publisher.test/story') {
+async function fixture(t, url = 'https://publisher.test/story', { secondaryEngine = true } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'wag-release-replay-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const transaction = path.join(root, 'releases/runtime-fixture');
@@ -27,7 +27,7 @@ async function fixture(t, url = 'https://publisher.test/story') {
     inventory: { 'eval/samples.json': { sha256: createHash('sha256').update(samples).digest('hex') } } };
   await writeFile(path.join(transaction, 'state.json'), JSON.stringify(state));
   await writeFile(path.join(root, '.release-pending'), transaction);
-  const engines = [['bing', 'general', 'ok'], ['bing', 'news', 'ok'], ['yandex', 'general', 'empty']]
+  const engines = [['bing', 'general', 'ok'], ['bing', 'news', 'ok'], ...(secondaryEngine ? [['yandex', 'general', 'empty']] : [])]
     .map(([engine, category, outcome]) => ({ engine, category, outcome, status: 'admitted', reason: null,
       reservations: 1, connection_attempts: 1, http_attempts: 1, result_count: outcome === 'ok' ? 1 : 0,
       elapsed_s: 0.1, deadline_exceeded: false }));
@@ -44,7 +44,7 @@ async function fixture(t, url = 'https://publisher.test/story') {
   const public_snapshot = { release_id: releaseId, checked_at: checkedAt, age_s: 1,
     artifact_digest: descriptor.artifact_digest, config_digest: descriptor.config_digest,
     search: { quality_evidence_digest: createHash('sha256').update(bytes).digest('hex'), protection_status: 'complete',
-      result_count: 1, responsive_engine_count: 2 } };
+      status: secondaryEngine ? 'passed' : 'degraded', result_count: 1, responsive_engine_count: secondaryEngine ? 2 : 1 } };
   const protectionState = { snapshot: async () => ({ enabled: true, descriptor, public_snapshot }) };
   return { args: { root, transaction, releaseId, query: search.query, expectedDomain: search.expected_domain, protectionState, now },
     payload, public_snapshot, file, sample };
@@ -61,6 +61,7 @@ test('replay returns original results and elapsed time with zero new backend tra
   assert.equal(result.evidence_reused, true);
   assert.equal(result.backend_transactions, 0);
   assert.equal(result.original_backend_transactions, 1);
+  assert.equal(result.release_search_status, 'passed');
 });
 
 test('replay rejects stale, mismatched, tampered and superseded evidence', async t => {
@@ -98,6 +99,26 @@ test('replay rechecks source quality without trying another search', async t => 
   assert.equal(result.evidence_reused, true);
   assert.equal(result.backend_transactions, 0);
   assert.deepEqual(result.quality.checks.filter(check => !check.passed).map(check => check.name), ['expected-domain']);
+});
+
+test('replay preserves degraded recorded supply when every result quality assertion passes', async t => {
+  const { args, public_snapshot } = await fixture(t, undefined, { secondaryEngine: false });
+  const result = await evaluateCase({
+    retry: false, retryQuality: false,
+    run: () => replayReleaseSearch(args),
+    quality: payload => {
+      const checks = searchQualityChecks(payload, args.expectedDomain);
+      return { passed: checks.every(check => check.passed), checks };
+    },
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.degraded, true);
+  assert.equal(result.release_search_status, 'degraded');
+  assert.equal(result.attempts, 1);
+  assert.equal(result.backend_transactions, 0);
+  assert.deepEqual(result.quality.checks.filter(check => !check.passed).map(check => check.name), ['recorded-release-supply']);
+  public_snapshot.search.status = 'passed';
+  await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
 });
 
 test('replay rejects a symbolic evidence path', { skip: process.platform === 'win32' }, async t => {

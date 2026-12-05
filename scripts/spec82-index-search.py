@@ -44,6 +44,8 @@ def main():
     parser.add_argument("--source", help="Restrict ranked candidates to one registered source ID.")
     parser.add_argument("--han-fallback", action="store_true",
                         help="Try nonoverlapping Han phrases if exact and configured variant recall is empty.")
+    parser.add_argument("--ascii-fallback", action="store_true",
+                        help="Try distinctive ASCII query words when exact and configured variant recall is empty.")
     parser.add_argument("--now", help="Override the UTC clock for an isolated replay.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--strict", action="store_true")
@@ -66,6 +68,10 @@ def main():
             if args.source is not None:
                 candidates = [row for row in candidates if row["source_id"] == args.source]
             recall_mode = "phrase" if candidates else "empty"
+            if args.ascii_fallback and not candidates:
+                candidates = index.ascii_fallback(args.query, timestamp(now), args.source)
+                if candidates:
+                    recall_mode = "ascii_fallback"
             if args.han_fallback and not candidates:
                 candidates = index.han_fallback(args.query, timestamp(now), args.source)
                 if candidates:
@@ -85,7 +91,7 @@ def main():
             timeout=60, check=True,
         )
         report = json.loads(result.stdout)
-        if args.han_fallback:
+        if args.ascii_fallback or args.han_fallback:
             report["recall_mode"] = recall_mode
     except ImportError:
         parser.exit(1, "Chinese conversion requires the OpenCC Python package.\n")

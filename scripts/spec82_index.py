@@ -15,6 +15,11 @@ SOURCE_LAYOUT = (SOURCE_GATEWAY / "spec82-index-evidence.mjs").is_file()
 GATEWAY = SOURCE_GATEWAY if SOURCE_LAYOUT else SOURCE / "runtime/gateway"
 NODE = "node" if SOURCE_LAYOUT else str(SOURCE / "runtime/node/bin/node")
 BRIDGE = GATEWAY / "spec82-index-evidence.mjs"
+ASCII_STOP_WORDS = frozenset(
+    "about after all also an and are as at be been by can could did do does for from had has have how "
+    "in into is it its may of on or our should than that the their them then there these this those to "
+    "was were what when where which who will with would you your".split()
+)
 
 
 def bridge(operation, records, now, window="rolling_24h"):
@@ -47,6 +52,10 @@ def han_bigrams(text):
         for index in range(len(run) - 1):
             phrases.setdefault(run[index:index + 2], span.start() + index)
     return phrases
+
+
+def ascii_words(text):
+    return set(re.findall(r"[A-Za-z0-9]+", text.lower()))
 
 
 class OfflineIndex:
@@ -202,6 +211,22 @@ class OfflineIndex:
                 candidates.append((len(positions), row))
         candidates.sort(key=lambda item: item[0], reverse=True)
         return [row for _, row in candidates[:20]]
+
+    def ascii_fallback(self, text, now, source_id=None):
+        if self.arm != "pretokenized" or len(text) > 256:
+            return []
+        terms = {term for term in ascii_words(text) - ASCII_STOP_WORDS if len(term) >= 2 and not term.isdigit()}
+        if not 2 <= len(terms) <= 24:
+            return []
+        match = " OR ".join(f'"{term}"' for term in sorted(terms))
+        candidates = []
+        for row in self._match_candidates(match, now, source_id, scan_limit=80):
+            title_matches = terms & ascii_words(row["title"])
+            matches = title_matches | (terms & ascii_words(row["body"]))
+            if len(matches) >= 2:
+                candidates.append((len(title_matches), len(matches), row))
+        candidates.sort(key=lambda item: (-item[0], -item[1], item[2]["raw_score"], item[2]["document_id"]))
+        return [row for _, _, row in candidates[:20]]
 
     def retained_documents(self, now):
         cutoff = timestamp(clock(now))

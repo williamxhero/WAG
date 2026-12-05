@@ -110,6 +110,19 @@ class LocalSearchTests(unittest.TestCase):
             exact = json.loads(subprocess.check_output(query + ["--han-fallback"], timeout=30))
             self.assertEqual(exact["results"], all_rows)
             self.assertEqual(exact["recall_mode"], "phrase")
+            english = [*query]
+            english[english.index("--query") + 1] = "where can I see exhibition of art"
+            self.assertEqual(json.loads(subprocess.check_output(english, timeout=30))["results"], [])
+            recovered = json.loads(subprocess.check_output(english + ["--ascii-fallback", "--strict"], timeout=30))
+            self.assertEqual(recovered["recall_mode"], "ascii_fallback")
+            self.assertEqual([(row["url"], row["status"]) for row in recovered["results"]],
+                             [("https://fresh.example/article", "verified")])
+            scoped_ascii = json.loads(subprocess.check_output(english + ["--ascii-fallback", "--source", "copy"],
+                                                              timeout=30))
+            self.assertEqual(scoped_ascii["results"], [])
+            english[english.index("--query") + 1] = "art artificial"
+            single_match = json.loads(subprocess.check_output(english + ["--ascii-fallback"], timeout=30))
+            self.assertEqual(single_match["recall_mode"], "empty")
             fallback_query[fallback_query.index("--query") + 1] = "城市高端健康"
             no_proof = json.loads(subprocess.check_output(fallback_query + ["--han-fallback", "--strict"], timeout=30))
             self.assertEqual(no_proof["recall_mode"], "han_fallback")
@@ -134,10 +147,11 @@ class LocalSearchTests(unittest.TestCase):
             assessment = json.loads(subprocess.check_output([
                 sys.executable, str(SCRIPTS / "spec82-index-acceptance.py"), "--plan", str(plan),
                 "--database", str(database), "--publishers", str(registry), "--now", "2026-10-12T04:00:00Z",
-                "--expansion-config", str(expansion), "--han-fallback",
+                "--expansion-config", str(expansion), "--han-fallback", "--ascii-fallback",
             ], timeout=30))
             self.assertEqual(assessment["expansion_config_sha256"], hashlib.sha256(expansion.read_bytes()).hexdigest())
             self.assertTrue(assessment["han_fallback"])
+            self.assertTrue(assessment["ascii_fallback"])
             summary = assessment["summary"]
             self.assertAlmostEqual(summary["mean_recall_at_10"], 5 / 6)
             self.assertEqual(summary["mean_recall_at_10_when_retained"], 1.0)

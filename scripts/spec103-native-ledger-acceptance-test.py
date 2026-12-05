@@ -38,7 +38,7 @@ def git_head(repo, revision="HEAD"):
 
 
 def history(db):
-    return db.execute("SELECT reservation_id,engine,domestic,stamp,outcome FROM attempts WHERE phase='legacy' ORDER BY attempt_id").fetchall()
+    return db.execute("SELECT dispatch_id,engine,domestic,stamp,outcome FROM attempts WHERE phase='legacy' ORDER BY attempt_id").fetchall()
 
 
 def seed(root):
@@ -51,10 +51,11 @@ def seed(root):
         path.write_bytes(body)
         path.chmod(0o600)
     clock = _clock()
-    stamp = clock["mono"] - 90
-    rows = [(7, "chinaso news", 1, stamp, "ok"), (19, "chinaso news", 1, stamp + 1, "ok"),
-            (41, "quark", 1, stamp + 2, "captcha")]
-    pause = ("quark", 1, stamp + 1800)
+    stamp = max(0, clock["mono"] - 90)
+    spacing = min(1, (clock["mono"] - stamp) / 3)
+    rows = [(7, "chinaso news", 1, stamp, "ok"), (19, "chinaso news", 1, stamp + spacing, "ok"),
+            (41, "quark", 1, stamp + 2 * spacing, "captcha")]
+    pause = ("quark", 1, clock["mono"] + 1800)
     with sqlite3.connect(root / "ledger.sqlite") as db:
         db.executescript(LEGACY_SCHEMA)
         db.execute("INSERT INTO state VALUES (?,?,?)", (identity.decode(), str(root), json.dumps(clock)))

@@ -70,7 +70,8 @@ def serve_backend(settings_file, upstream_port, observations):
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def write_json(path, value):
@@ -98,7 +99,7 @@ def wait_for_gateway(child, log):
         if "web-access-gateway listening" in log.read_text(encoding="utf-8"):
             return
         time.sleep(0.05)
-    raise RuntimeError("native MCP gateway did not listen")
+    raise RuntimeError(f"native MCP gateway did not listen: {log.read_text(encoding='utf-8')[-2000:]}")
 
 
 def stage_release(root, manifest_path, manifest, node):
@@ -106,12 +107,16 @@ def stage_release(root, manifest_path, manifest, node):
     shutil.copytree(SOURCE / "gateway", modules,
                     ignore=shutil.ignore_patterns("node_modules", "*.test.mjs", "fixtures", "test-fixtures"))
     (modules / "node_modules").symlink_to((SOURCE / "gateway/node_modules").resolve(strict=True), target_is_directory=True)
+    proxy = root / "runtime/proxy/public-address.mjs"
+    proxy.parent.mkdir()
+    shutil.copyfile(SOURCE / "proxy/public-address.mjs", proxy)
     node_bin = root / "runtime/node/bin"
     node_bin.mkdir(parents=True)
     (node_bin / "node").symlink_to(node)
     (root / "scripts").mkdir()
     paths = ["runtime/gateway/release-search-once.mjs", "runtime/gateway/server.mjs",
-             "runtime/gateway/outbound-protection.mjs", "runtime/gateway/release-search-evidence.mjs"]
+             "runtime/gateway/outbound-protection.mjs", "runtime/gateway/release-search-evidence.mjs",
+             "runtime/proxy/public-address.mjs"]
     for name in ("searxng-release-check.py", "searxng-protection-state.py", "release.py"):
         shutil.copyfile(SOURCE / "scripts" / name, root / "scripts" / name)
         paths.append(f"scripts/{name}")
@@ -174,6 +179,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
     node = shutil.which("node")
     if node is None:
         raise RuntimeError("the installed native gate requires Node")
+    node_version = subprocess.check_output([node, "--version"], text=True, timeout=3).strip()
     root = scratch / "mcp-release"
     tx = stage_release(root, manifest_path, manifest, node)
     interpreter = scratch / "synthetic-python"
@@ -190,7 +196,10 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
             selector.register(backend.stdout, selectors.EVENT_READ)
             if not selector.select(timeout=12):
                 raise RuntimeError("native MCP backend did not listen")
-        backend_port = int(backend.stdout.readline())
+        announced_port = backend.stdout.readline().strip()
+        if not announced_port.isdecimal():
+            raise RuntimeError(f"native MCP backend stopped before listening: {server_log.read_text(encoding='utf-8')[-2000:]}")
+        backend_port = int(announced_port)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -225,7 +234,8 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
             "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
-            "evidence_sha256": digest(tx / "search-evidence.json"), "node_sha256": digest(Path(node).resolve())}
+            "evidence_sha256": digest(tx / "search-evidence.json"), "node": node_version,
+            "node_sha256": digest(Path(node).resolve())}
 
 
 def run(fork, template_path, scratch):

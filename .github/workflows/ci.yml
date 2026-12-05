@@ -155,10 +155,10 @@ jobs:
           sudo -n unshare --net --fork -- bash -c '
             set -euo pipefail
             ip link set lo up
-            uid="$1"; gid="$2"; libraries="$3"; home="$4"; shift 4
+            uid="$1"; gid="$2"; libraries="$3"; home="$4"; runtime_path="$5"; shift 5
             exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
-              env LD_LIBRARY_PATH="$libraries" HOME="$home" "$@"
-          ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" \
+              env PATH="$runtime_path" LD_LIBRARY_PATH="$libraries" HOME="$home" "$@"
+          ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" "$PATH" \
             "$stage/runtime/bin/python" -B scripts/spec103-native-acceptance.py \
             --fork-source .native-fork --wheel "$stage"/wheels/*.whl --evidence "$stage/native-evidence.json"
       - name: Retain real native offline evidence

@@ -1,0 +1,168 @@
+"""Run the complete local snapshot-to-strict-search path with synthetic publishers."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from spec82_query_expansion import query_variants
+
+
+SCRIPTS = Path(__file__).resolve().parent
+NOW = "2026-10-13T04:00:00Z"
+CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建设范围包括老城与新区之间的通勤走廊。项目说明同时列出了施工阶段、换乘方案以及后续公开征求意见的时间。"
+
+
+class LocalSearchTests(unittest.TestCase):
+    def test_full_index_search_applies_cluster_publication_before_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sources = {}
+            documents = []
+
+            def snapshot(doc_id, title, body, html):
+                url = f"https://{doc_id}.example/article"
+                content = html.encode()
+                filename = f"{doc_id}.html"
+                (root / filename).write_bytes(content)
+                documents.append({
+                    "document_id": doc_id, "canonical_url": url, "title": title, "body": body,
+                    "source_id": doc_id, "source_tier": "T1", "snapshot": filename,
+                    "sha256": hashlib.sha256(content).hexdigest(), "retrieved_at": NOW,
+                })
+                sources[doc_id] = {"publisher": doc_id, "tier": "T1"}
+
+            name = "城市轨道交通建设计划"
+            snapshot("old", name, CIRCULATED, '<meta name="pubdate" content="2026-10-10T04:00Z">')
+            snapshot("copy", name, CIRCULATED + "快讯", '<meta name="pubdate" content="2026-10-13T03:00Z">')
+            fresh_body = "市区公园公布美术展览计划。展览包括雕塑、绘画和建筑模型，共四个展厅，活动期间面向公众开放，并安排定时导览。"
+            snapshot("fresh", "城市展览计划", fresh_body + "快讯 art exhibition",
+                     '<script type="application/ld+json">{"@type":"NewsArticle",'
+                     '"mainEntityOfPage":"https://fresh.example/article","datePublished":"2026-10-13T03:00Z"}</script>')
+            snapshot("foreign", "城市健康服务升级", "医疗机构公开义诊预约细则。",
+                     '<script type="application/ld+json">{"@type":"NewsArticle",'
+                     '"mainEntityOfPage":"https://unrelated.example/article","datePublished":"2026-10-13T03:00Z"}</script>')
+            manifest = root / "batch.json"
+            registry = root / "publishers.json"
+            database = root / "index.sqlite"
+            manifest.write_text(json.dumps({"version": 1, "documents": documents}), encoding="utf-8")
+            registry.write_text(json.dumps(sources), encoding="utf-8")
+            subprocess.run([sys.executable, str(SCRIPTS / "spec82-index-ingest.py"), "--manifest", str(manifest),
+                            "--database", str(database), "--now", NOW], capture_output=True, check=True, timeout=30)
+            digest = hashlib.sha256(database.read_bytes()).hexdigest()
+            query = [sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                     "--publishers", str(registry), "--query", "城市", "--now", NOW]
+            all_rows = json.loads(subprocess.check_output(query, timeout=30))["results"]
+            cluster = next(row for row in all_rows if row["reprint_count"])
+            self.assertEqual(cluster["url"], "https://old.example/article")
+            self.assertEqual(cluster["status"], "out_of_window")
+            self.assertEqual({member["url"] for member in cluster["members"]},
+                             {"https://old.example/article", "https://copy.example/article"})
+            strict = json.loads(subprocess.check_output(query + ["--strict", "--limit", "1"], timeout=30))["results"]
+            self.assertEqual([row["url"] for row in strict], ["https://fresh.example/article"])
+            self.assertEqual(strict[0]["status"], "verified")
+            synonym_query = [*query]
+            synonym_query[synonym_query.index("--query") + 1] = "快讯"
+            matching_only = json.loads(subprocess.check_output(synonym_query, timeout=30))["results"]
+            self.assertIn("https://copy.example/article", [row["url"] for row in matching_only])
+            self.assertNotIn("https://old.example/article", [row["url"] for row in matching_only])
+            strict_synonym = json.loads(subprocess.check_output(synonym_query + ["--strict"], timeout=30))["results"]
+            self.assertEqual([row["url"] for row in strict_synonym], ["https://fresh.example/article"])
+
+            expansion = root / "expansion.json"
+            expansion.write_text(json.dumps({
+                "aliases": [["城市简报", "快讯"], ["城展", "城市展览"]],
+                "technology": {"科技展讯": "art exhibition"},
+            }), encoding="utf-8")
+            for expression in ("城市简报", "城展计划", "科技展讯"):
+                with self.subTest(query=expression):
+                    expanded_query = [*query]
+                    expanded_query[expanded_query.index("--query") + 1] = expression
+                    original_only = json.loads(subprocess.check_output(expanded_query, timeout=30))["results"]
+                    self.assertEqual(original_only, [])
+                    expanded = json.loads(subprocess.check_output(expanded_query + [
+                        "--expansion-config", str(expansion), "--strict",
+                    ], timeout=30))["results"]
+                    self.assertEqual([(row["url"], row["status"]) for row in expanded],
+                                     [("https://fresh.example/article", "verified")])
+            scoped = json.loads(subprocess.check_output(synonym_query + ["--source", "copy"], timeout=30))["results"]
+            self.assertEqual([row["url"] for row in scoped], ["https://copy.example/article"])
+            scoped_strict = json.loads(subprocess.check_output(synonym_query + ["--source", "copy", "--strict"],
+                                                            timeout=30))["results"]
+            self.assertEqual(scoped_strict, [], "out-of-scope original may constrain the copy without receiving rank credit")
+            fallback_query = [*query]
+            fallback_query[fallback_query.index("--query") + 1] = "城市大型艺术展览"
+            self.assertEqual(json.loads(subprocess.check_output(fallback_query, timeout=30))["results"], [])
+            recovered = json.loads(subprocess.check_output(fallback_query + ["--han-fallback", "--strict"], timeout=30))
+            self.assertEqual(recovered["recall_mode"], "han_fallback")
+            self.assertEqual([(row["url"], row["status"]) for row in recovered["results"]],
+                             [("https://fresh.example/article", "verified")])
+            wrong_source = json.loads(subprocess.check_output(fallback_query + ["--han-fallback", "--source", "old"],
+                                                              timeout=30))
+            self.assertEqual(wrong_source["results"], [])
+            self.assertEqual(wrong_source["recall_mode"], "empty")
+            exact = json.loads(subprocess.check_output(query + ["--han-fallback"], timeout=30))
+            self.assertEqual(exact["results"], all_rows)
+            self.assertEqual(exact["recall_mode"], "phrase")
+            fallback_query[fallback_query.index("--query") + 1] = "城市高端健康"
+            no_proof = json.loads(subprocess.check_output(fallback_query + ["--han-fallback", "--strict"], timeout=30))
+            self.assertEqual(no_proof["recall_mode"], "han_fallback")
+            self.assertEqual(no_proof["results"], [])
+
+            plan = root / "acceptance.json"
+            plan.write_text(json.dumps({"queries": [
+                {"id": "general", "query": "城市", "category": "general", "language": "zh",
+                 "expected": [{"url": "https://old.example/article"}], "reprints": [
+                    {"left": "https://old.example/article", "right": "https://copy.example/article", "together": True},
+                    {"left": "https://old.example/article", "right": "https://fresh.example/article", "together": False},
+                    {"left": "https://old.example/article", "right": "https://absent.example/article", "together": False},
+                 ]},
+                {"id": "strict", "query": "城市简报", "category": "strict_day", "language": "zh",
+                 "expected": [{"url": "https://fresh.example/article", "published_on": "2026-10-13"}]},
+                {"id": "negative", "query": "城市简报", "category": "strict_day", "language": "zh",
+                 "expected": [], "source": "copy"},
+                {"id": "fallback", "query": "城市大型艺术展览", "category": "long_tail", "language": "zh",
+                 "expected": [{"url": "https://fresh.example/article"}]},
+            ]}), encoding="utf-8")
+            assessment = json.loads(subprocess.check_output([
+                sys.executable, str(SCRIPTS / "spec82-index-acceptance.py"), "--plan", str(plan),
+                "--database", str(database), "--publishers", str(registry), "--now", NOW,
+                "--expansion-config", str(expansion), "--han-fallback",
+            ], timeout=30))
+            self.assertEqual(assessment["expansion_config_sha256"], hashlib.sha256(expansion.read_bytes()).hexdigest())
+            self.assertTrue(assessment["han_fallback"])
+            summary = assessment["summary"]
+            self.assertEqual(summary["mean_recall_at_10"], 1.0)
+            self.assertEqual(summary["first_relevant_rate"], 1.0)
+            self.assertEqual(summary["strict_with_verified"], 1)
+            self.assertEqual(summary["strict_reference_dates_correct"], 1)
+            self.assertEqual(summary["strict_nonverified_results"], 0)
+            self.assertEqual(summary["negative_queries_with_results"], 0)
+            self.assertEqual(summary["reprint_correct"], 2)
+            self.assertEqual(summary["reprint_unobserved"], 1)
+            self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
+            self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
+
+    def test_expansion_deduplicates_bounds_and_matches_complete_ascii_tokens(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "expansion.json"
+            path.write_text(json.dumps({
+                "aliases": [["CAT", "Cat Ltd", "CAT-A", "CAT-B", "CAT-C", "CAT-D", "CAT-E"]],
+                "technology": {"电池 CAT": "battery guide"},
+            }), encoding="utf-8")
+            self.assertEqual(query_variants("CATL", path), ["CATL"])
+            variants = query_variants("电池 CAT", path)
+            self.assertEqual(variants[:3], ["电池 CAT", "battery guide", "电 池 cat ltd"])
+            self.assertEqual(len(variants), 7)
+            with self.assertRaises(ValueError):
+                query_variants("x" * 257, path)
+            path.write_text('{"aliases":[["CAT", "猫"], ["cat", "狗"]]}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                query_variants("CAT", path)
+
+
+if __name__ == "__main__":
+    unittest.main()

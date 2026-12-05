@@ -18,6 +18,9 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from spec82_index import GATEWAY, NODE
+from spec82_snapshot_batch import SnapshotBatch, permitted, private_directory, read_policy
+
 
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
@@ -31,11 +34,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def evidence_bridge(request, node=None):
-    executable = node or shutil.which("node")
+    executable = node or shutil.which(NODE)
     if not executable:
         raise ValueError("evidence_unavailable")
     try:
-        result = subprocess.run([executable, str(ROOT / "gateway/spec82-subscription-evidence.mjs")], input=canonical(request), capture_output=True, timeout=15, check=True)
+        result = subprocess.run([executable, str(GATEWAY / "spec82-subscription-evidence.mjs")], input=canonical(request), capture_output=True, timeout=15, check=True)
         if len(result.stdout) > 65536:
             raise ValueError("evidence_unavailable")
         return json.loads(result.stdout)
@@ -246,7 +249,7 @@ class SafeHTTP:
                 return now
             self.sleep(max(waits) + 0.001)
 
-    def fetch(self, value, kind, attempt_id):
+    def fetch(self, value, kind, attempt_id, *, publisher=None):
         if kind not in {"feed", "page"} or any(event.get("id") == attempt_id and event["type"] == "attempt" for event in self.journal.events):
             raise ValueError("already_attempted")
         if kind == "feed":
@@ -256,6 +259,8 @@ class SafeHTTP:
             url = value
         else:
             url = publisher_url(value)
+            if publisher is not None and not permitted(url, publisher):
+                raise ValueError("publisher_not_admitted")
         self.journal.append({"type": "attempt", "id": attempt_id, "kind": kind, "url": url})
         visited = {event["url"] for event in self.journal.events if event["type"] == "request" and event["kind"] == "page"}
         hops = 0
@@ -344,6 +349,8 @@ class SafeHTTP:
                     target = urljoin(url, location)
                     if kind == "page":
                         target = publisher_url(target)
+                        if publisher is not None and not permitted(target, publisher):
+                            raise ValueError("publisher_not_admitted")
                     elif not target.startswith(self.origin + "/") or urlsplit(target).netloc != urlsplit(self.origin).netloc or urlsplit(target).query or urlsplit(target).fragment:
                         raise ValueError("unsafe_feed_redirect")
                     url, hops = target, hops + 1
@@ -373,14 +380,14 @@ SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "r
                "timeout", "dns_failed", "non_public_address", "unsafe_publisher_url", "unsafe_feed_redirect",
                "header_cap", "byte_cap", "unsupported_encoding", "transport_error", "tls_failed", "http_403", "http_429",
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
-               "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding"}
+               "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted"}
 
 
 def safe_cause(error):
     return str(error) if type(error) is ValueError and str(error) in SAFE_CAUSES else "probe_error"
 
 
-def run_probe(catalog, journal, http, *, node=None):
+def run_probe(catalog, journal, http, *, node=None, snapshots=None):
     feeds = {event["source"]["route"]: event for event in journal.events if event["type"] == "feed"}
     pages = {event["page_url"]: event for event in journal.events if event["type"] == "page"}
     for page in list(pages.values()):
@@ -389,6 +396,7 @@ def run_probe(catalog, journal, http, *, node=None):
     samples = {(event["route"], event["page_url"]) for event in journal.events if event["type"] == "sample"}
     binding = journal.events[0]["binding"]
     for row in catalog:
+        publisher = snapshots.routes[row["route"]] if snapshots is not None else None
         source_url = http.origin + quote(row["route"], safe="/")
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
@@ -403,6 +411,8 @@ def run_probe(catalog, journal, http, *, node=None):
                 for item in parsed["items"]:
                     try:
                         url = publisher_url(item["page_url"])
+                        if publisher is not None and not permitted(url, publisher):
+                            raise ValueError("publisher_not_admitted")
                     except ValueError:
                         rejected += 1
                         continue
@@ -428,7 +438,7 @@ def run_probe(catalog, journal, http, *, node=None):
                 try:
                     if attempted:
                         raise ValueError("interrupted_attempt")
-                    response = http.fetch(url, "page", page_id)
+                    response = http.fetch(url, "page", page_id, publisher=publisher)
                     try:
                         html = response["body"].decode("utf-8-sig")
                     except UnicodeError:
@@ -441,6 +451,8 @@ def run_probe(catalog, journal, http, *, node=None):
                 except ValueError as error:
                     page = {"type": "page", "id": page_id, "page_url": url, "status": "blocked", "cause": safe_cause(error),
                             "classification": "unknown", "no_request": not any(event.get("attempt_id") == page_id for event in journal.events)}
+                if snapshots is not None and page["status"] == "ok" and evidence["evidence"].get("reason") != "mismatched_evidence_url":
+                    snapshots.save(response)
                 journal.append(page)
                 pages[url] = page
                 if page.get("final_url"):
@@ -643,11 +655,15 @@ class Journal:
 def make_binding(catalog_path, origin, now, window):
     rows = load_catalog(catalog_path)
     resolved = evidence_bridge({"operation": "window", "now": now, "window": window})
-    implementation = ["scripts/spec82-subscription-probe.py", "gateway/spec82-subscription-evidence.mjs",
+    implementation = ["scripts/spec82-subscription-probe.py", "scripts/spec82_snapshot_batch.py", "scripts/spec82_index.py",
+                      "gateway/spec82-subscription-evidence.mjs",
+                      "gateway/spec82-page-identity.mjs",
                       "gateway/evidence-metadata.mjs", "gateway/spec82-evidence.mjs", "gateway/news-verified.mjs"]
     return {"version": 1, "synthetic": False, "catalog_sha256": digest(Path(catalog_path).read_bytes()),
             "catalog": rows, "origin": isolated_origin(origin), "now": resolved["evaluated_at"], "window": resolved,
-            "policy": POLICY, "implementation": {path: digest((ROOT / path).read_bytes()) for path in implementation},
+            "policy": POLICY, "implementation": {
+                path: digest((GATEWAY / Path(path).name if path.startswith("gateway/") else ROOT / path).read_bytes())
+                for path in implementation},
             "operator_robots_terms_approved": True}
 
 
@@ -659,6 +675,8 @@ def main(argv=None):
     parser.add_argument("--now", required=True, help="Fixed ISO clock; reuse exactly on resume.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--operator-approved", action="store_true", help="Explicit isolated-origin ownership and robots/terms approval.")
+    parser.add_argument("--catalog", type=Path, default=ROOT / "docs/subscription-validation-20261013.json")
+    parser.add_argument("--snapshot-policy", type=Path, help="Admitted routes and publishers for a private index batch.")
     args = parser.parse_args(argv)
     try:
         path = Path(args.artifact).absolute()
@@ -668,9 +686,27 @@ def main(argv=None):
             raise ValueError("operator_approval_required")
         if args.operation == "aggregate" and not path.is_file():
             raise ValueError("missing_artifact")
-        binding = make_binding(ROOT / "docs/subscription-validation-20261013.json", args.origin, args.now, args.window)
+        binding = make_binding(args.catalog, args.origin, args.now, args.window)
+        snapshots = None
+        if args.snapshot_policy:
+            if os.name != "posix":
+                raise ValueError("snapshot handoff requires a private POSIX spool")
+            private_directory(path.parent)
+            routes, sources, approval_sha = read_policy(args.snapshot_policy, binding["catalog"])
+            binding["snapshot_policy_sha256"] = approval_sha
+            binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
         with Journal(path, binding) as journal:
-            report = run_probe(binding["catalog"], journal, SafeHTTP(journal, binding["origin"])) if args.operation == "run" else aggregate(journal.events, binding["catalog"])
+            if args.operation == "run":
+                if args.snapshot_policy:
+                    snapshots = SnapshotBatch(path, routes, sources)
+                report = run_probe(binding["catalog"], journal, SafeHTTP(journal, binding["origin"]), snapshots=snapshots)
+                if snapshots is not None:
+                    report["snapshot_batch"] = snapshots.export(journal.events, lambda html, url, source: evidence_bridge({
+                        "operation": "snapshot_article", "now": binding["now"], "window": args.window,
+                        "html": html, "url": url, "selector": source.get("body_selector", "article, main"),
+                        "title_selector": source.get("title_selector")}))
+            else:
+                report = aggregate(journal.events, binding["catalog"])
         sys.stdout.buffer.write(canonical(report) + b"\n")
         return 0
     except KeyboardInterrupt:

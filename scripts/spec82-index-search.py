@@ -1,0 +1,98 @@
+"""Read the local SPEC82 index, fuse ranked publishers, and apply the strict window."""
+
+import argparse
+from contextlib import closing
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+
+from spec82_index import GATEWAY, NODE, OfflineIndex, clock, timestamp
+from spec82_query_expansion import query_variants
+
+
+def source_article(row, registry):
+    source = row["source_id"]
+    publisher = registry[source]
+    if publisher["tier"] != row["source_tier"]:
+        raise ValueError("index row disagrees with registered source tier")
+    return {"source": source, "publisher": publisher["publisher"], "tier": publisher["tier"]}, {
+        "document_id": row["document_id"], "url": row["canonical_url"],
+        "title": row["title"], "body": row["body"], "pageEvidence": row["page"],
+    }
+
+
+def ranked_sources(candidates, registry):
+    groups = {}
+    for row in candidates:
+        metadata, article = source_article(row, registry)
+        groups.setdefault(metadata["source"], {**metadata, "results": []})["results"].append(article)
+    return list(groups.values())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database", required=True, type=Path)
+    parser.add_argument("--publishers", required=True, type=Path,
+                        help="JSON mapping source IDs to independently registered publisher IDs and tiers.")
+    parser.add_argument("--query", required=True)
+    parser.add_argument("--expansion-config", type=Path,
+                        help="Optional JSON with entity alias groups and curated English technology queries.")
+    parser.add_argument("--convert-chinese", action="store_true",
+                        help="Include simplified and traditional forms using the optional OpenCC Python package.")
+    parser.add_argument("--source", help="Restrict ranked candidates to one registered source ID.")
+    parser.add_argument("--han-fallback", action="store_true",
+                        help="Try nonoverlapping Han phrases if exact and configured variant recall is empty.")
+    parser.add_argument("--now", help="Override the UTC clock for an isolated replay.")
+    parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
+    parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--limit", type=int, choices=range(1, 21), default=10)
+    args = parser.parse_args()
+    try:
+        now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
+        registry = json.loads(args.publishers.read_text(encoding="utf-8"))
+        if args.source is not None and args.source not in registry:
+            raise ValueError("unknown source ID")
+        queries = query_variants(args.query, args.expansion_config, convert_chinese=args.convert_chinese)
+        with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
+            # Query ranks and publication witnesses must use the same DB snapshot.
+            index.db.execute("BEGIN")
+            by_document = {}
+            for query in queries:
+                for row in index.candidates(query, timestamp(now)):
+                    by_document.setdefault(row["document_id"], row)
+            candidates = list(by_document.values())
+            if args.source is not None:
+                candidates = [row for row in candidates if row["source_id"] == args.source]
+            recall_mode = "phrase" if candidates else "empty"
+            if args.han_fallback and not candidates:
+                candidates = index.han_fallback(args.query, timestamp(now), args.source)
+                if candidates:
+                    recall_mode = "han_fallback"
+            witnesses = []
+            if args.strict and candidates:
+                matched = {row["document_id"] for row in candidates}
+                for row in index.retained_documents(timestamp(now)):
+                    if row["document_id"] not in matched:
+                        metadata, article = source_article(row, registry)
+                        witnesses.append({**metadata, "result": article})
+        request = {"sources": ranked_sources(candidates, registry), "now": timestamp(now),
+                   "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
+        result = subprocess.run(
+            [NODE, str(GATEWAY / "spec82-index-search.mjs")],
+            input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True,
+            timeout=60, check=True,
+        )
+        report = json.loads(result.stdout)
+        if args.han_fallback:
+            report["recall_mode"] = recall_mode
+    except ImportError:
+        parser.exit(1, "Chinese conversion requires the OpenCC Python package.\n")
+    except (OSError, TypeError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
+        parser.exit(1, f"Local index query failed ({type(error).__name__}).\n")
+    print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    main()

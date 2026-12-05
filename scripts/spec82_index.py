@@ -1,0 +1,222 @@
+"""Shared SPEC82 SQLite index and page-evidence bridge."""
+import json
+import re
+import sqlite3
+import subprocess
+from time import perf_counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+SOURCE = Path(__file__).resolve().parents[1]
+SOURCE_GATEWAY = SOURCE / "gateway"
+SOURCE_LAYOUT = (SOURCE_GATEWAY / "spec82-index-evidence.mjs").is_file()
+GATEWAY = SOURCE_GATEWAY if SOURCE_LAYOUT else SOURCE / "runtime/gateway"
+NODE = "node" if SOURCE_LAYOUT else str(SOURCE / "runtime/node/bin/node")
+BRIDGE = GATEWAY / "spec82-index-evidence.mjs"
+
+
+def bridge(operation, records, now, window="rolling_24h"):
+    result = subprocess.run([NODE, str(BRIDGE)], input=json.dumps({
+        "operation": operation, "records": records, "now": now, "window": window,
+    }, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", check=True, timeout=60)
+    return json.loads(result.stdout)
+
+
+def clock(value):
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("clock requires timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def timestamp(value):
+    return value.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def pretokenize(text):
+    # Demonstration only: Han codepoints and contiguous ASCII words, no linguistic segmentation.
+    return " ".join(re.findall(r"[㐀-鿿]|[A-Za-z0-9]+", text))
+
+
+def han_bigrams(text):
+    phrases = {}
+    for span in re.finditer(r"[㐀-鿿]+", text):
+        run = span.group()
+        for index in range(len(run) - 1):
+            phrases.setdefault(run[index:index + 2], span.start() + index)
+    return phrases
+
+
+class OfflineIndex:
+    def __init__(self, path, arm="raw", *, read_only=False):
+        if arm not in {"raw", "pretokenized"}:
+            raise ValueError("unknown arm")
+        self.arm = arm
+        location = Path(path).resolve().as_uri() + "?mode=ro" if read_only else path
+        self.db = sqlite3.connect(location, uri=read_only)
+        self.db.row_factory = sqlite3.Row
+        try:
+            if read_only:
+                stored = self.db.execute("SELECT arm FROM metadata").fetchone()
+                if not stored or stored[0] != arm:
+                    raise ValueError("database arm mismatch")
+                return
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS metadata (arm TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS documents (
+                    document_id TEXT PRIMARY KEY, canonical_url TEXT UNIQUE NOT NULL,
+                    payload TEXT NOT NULL, expires_at TEXT NOT NULL
+                );
+                CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+                    document_id UNINDEXED, title, body, tokenize='unicode61'
+                );
+            """)
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                stored = self.db.execute("SELECT arm FROM metadata").fetchone()
+                if stored and stored[0] != arm:
+                    raise ValueError("database arm mismatch")
+                if not stored:
+                    self.db.execute("INSERT INTO metadata VALUES (?)", (arm,))
+        except Exception:
+            self.db.close()
+            raise
+
+    def close(self):
+        self.db.close()
+
+    def get(self, document_id):
+        row = self.db.execute("SELECT payload FROM documents WHERE document_id=?", (document_id,)).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def retention(self, now):
+        now = timestamp(clock(now))
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            return self._delete_expired(now)
+
+    def _delete_expired(self, now):
+        ids = [row[0] for row in self.db.execute(
+            "SELECT document_id FROM documents WHERE expires_at < ? ORDER BY document_id", (now,))]
+        for document_id in ids:
+            self.db.execute("DELETE FROM documents_fts WHERE document_id=?", (document_id,))
+            self.db.execute("DELETE FROM documents WHERE document_id=?", (document_id,))
+        return ids
+
+    def ingest(self, documents, now, *, prune=False):
+        now = timestamp(clock(now))
+        documents = list(documents)
+        for document in documents:
+            for field in ["canonical_url", "page_url"]:
+                if field not in document:
+                    continue
+                url = urlsplit(document[field])
+                if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
+                    raise ValueError("invalid document URL")
+            if not isinstance(document.get("html"), str):
+                raise ValueError("synthetic HTML required")
+        extracted = bridge("extract", documents, now, "calendar_today") if documents else []
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for document, proof in zip(documents, extracted, strict=True):
+                if any(not isinstance(document.get(field), str) or not document[field].strip()
+                       for field in ["document_id", "title", "source_id", "source_tier"]):
+                    raise ValueError("invalid document fields")
+                if not isinstance(document.get("body"), str):
+                    raise ValueError("invalid document body")
+                document_id = document["document_id"]
+                owner = self.db.execute("SELECT document_id FROM documents WHERE canonical_url=?",
+                                        (proof["canonical_url"],)).fetchone()
+                if owner and owner[0] != document_id:
+                    if self.get(document_id):
+                        raise ValueError("document ID and URL belong to different records")
+                    document_id = owner[0]
+                previous = self.get(document_id)
+                indexed_at = previous["indexed_at"] if previous else now
+                first_observed = previous.get("first_observed_at") if previous else None
+                observed = document.get("observed_at")
+                if observed is not None:
+                    observed = timestamp(clock(observed))
+                    if observed > now:
+                        raise ValueError("snapshot observation is after the indexing clock")
+                    first_observed = min(first_observed or indexed_at, observed)
+                fallback = first_observed or indexed_at
+                basis = proof["publication"] or fallback
+                expires_at = timestamp(clock(basis) + timedelta(days=90))
+                fields = ["title", "body", "html", "source_id", "source_name", "source_tier", "route",
+                          "language", "cluster_id", "cluster_role", "auxiliary", "date_case", "expected_date_status",
+                          "snapshot_sha256"]
+                payload = {**{field: document[field] for field in fields if field in document}, **proof,
+                           "document_id": document_id, "published_at": proof["evidence"]["published_at"],
+                           "published_on": proof["evidence"]["published_on"], "precision": proof["evidence"]["precision"],
+                           "indexed_at": indexed_at, "expires_at": expires_at,
+                           "retention_basis": "page_publication" if proof["publication"] else
+                           "first_observed_at" if first_observed else "first_indexed_at"}
+                if first_observed:
+                    payload["first_observed_at"] = first_observed
+                self.db.execute("DELETE FROM documents_fts WHERE document_id=?", (document_id,))
+                self.db.execute("INSERT OR REPLACE INTO documents VALUES (?,?,?,?)",
+                                (document_id, proof["canonical_url"], json.dumps(payload, ensure_ascii=False), expires_at))
+                transform = pretokenize if self.arm == "pretokenized" else str
+                self.db.execute("INSERT INTO documents_fts VALUES (?,?,?)",
+                                (document_id, transform(document["title"]), transform(document["body"])))
+            if prune:
+                return self._delete_expired(now)
+
+    def candidates(self, text, now):
+        text = pretokenize(text) if self.arm == "pretokenized" else text
+        if not text.strip():
+            return []
+        match = '"' + text.replace('"', '""') + '"'
+        return self._match_candidates(match, now)
+
+    def _match_candidates(self, match, now, source_id=None, scan_limit=-1):
+        now = timestamp(clock(now))
+        started = perf_counter()
+        rows = self.db.execute("""
+            SELECT d.payload, bm25(documents_fts) AS score
+            FROM documents_fts JOIN documents d USING (document_id)
+            WHERE documents_fts MATCH ? AND d.expires_at >= ?
+              AND (? IS NULL OR json_extract(d.payload, '$.source_id') = ?)
+            ORDER BY score, document_id LIMIT ?
+        """, (match, now, source_id, source_id, scan_limit)).fetchall()
+        self.last_sqlite_query_ms = (perf_counter() - started) * 1000
+        return [{**json.loads(row["payload"]), "raw_score": row["score"]} for row in rows]
+
+    def han_fallback(self, text, now, source_id=None):
+        if self.arm != "pretokenized" or len(text) > 256:
+            return []
+        phrases = han_bigrams(text)
+        if not 2 <= len(phrases) <= 24:
+            return []
+        # Only Han pairs derived from the query enter MATCH. Each pair is a quoted FTS5 phrase.
+        match = " OR ".join(f'"{phrase[0]} {phrase[1]}"' for phrase in phrases)
+        candidates = []
+        for row in self._match_candidates(match, now, source_id, scan_limit=80):
+            positions = [position for phrase, position in phrases.items()
+                         if phrase in row["title"] or phrase in row["body"]]
+            # A single term's overlapping bigrams do not establish two independent query spans.
+            if len(positions) >= 2 and max(positions) - min(positions) >= 2:
+                candidates.append((len(positions), row))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return [row for _, row in candidates[:20]]
+
+    def retained_documents(self, now):
+        cutoff = timestamp(clock(now))
+        for row in self.db.execute("SELECT payload FROM documents WHERE expires_at >= ? ORDER BY document_id", (cutoff,)):
+            yield json.loads(row["payload"])
+
+    def query(self, text, now, window="rolling_24h", strict=False, limit=10, source_id=None):
+        if type(limit) is not int or limit < 1:
+            raise ValueError("positive integer limit required")
+        records = self.candidates(text, now)
+        now = timestamp(clock(now))
+        evaluated = bridge("evaluate", records, now, window) if records else []
+        results = [{**record, "evidence": proof["evidence"]} for record, proof in zip(records, evaluated, strict=True)]
+        if strict:
+            results = [row for row in results if row["evidence"]["status"] == "verified"]
+        if source_id is not None:
+            results = [row for row in results if row["source_id"] == source_id]
+        return results[:limit]

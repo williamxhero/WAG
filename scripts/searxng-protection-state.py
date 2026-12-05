@@ -80,7 +80,7 @@ class ManifestImports:
         return spec
 
 
-def load_package(args):
+def load_package(args, *, manifest_digest=None):
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         raise AdapterError('unsafe_interpreter')
     if not args.manifest:
@@ -94,6 +94,8 @@ def load_package(args):
     with canonical(args.manifest).open('rb') as stream:
         raw = stream.read(MAX_MANIFEST + 1)
     if len(raw) > MAX_MANIFEST:
+        raise AdapterError('provenance_error')
+    if manifest_digest is not None and hashlib.sha256(raw).hexdigest() != manifest_digest:
         raise AdapterError('provenance_error')
     manifest = json.loads(raw, object_pairs_hook=pairs)
     if (manifest['schema'] != 'wag.protection-artifact.v2' or manifest['contract'] != CONTRACT

@@ -1,0 +1,145 @@
+"""Summarize saved protected direct/proxy reports without sending requests."""
+
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+
+
+ARMS = ("direct", "proxy")
+ENGINES = {"quark", "chinaso news", "yandex", "bing"}
+CASES = {"general", "news", "day", "news-day"}
+PARSED = {"ok", "empty"}
+RECOGNIZED = PARSED | {"captcha", "challenge_unknown", "access_denied", "rate_limited", "timeout", "error",
+                       "parser_error", "response_limit", "unfinished_attempt", "disabled", "aborted", "cooldown",
+                       "unsupported_category", "unsupported_time_range", "engine_rate", "domestic_rate", "operator_hold",
+                       "lock_busy", "storage_error", "clock_error", "deadline_exceeded", "runtime_error"}
+
+
+def p95_seconds(values):
+    if not values:
+        return None
+    return round(sorted(values)[math.ceil(0.95 * len(values)) - 1] * 1000, 3)
+
+
+def arm_metrics(rows):
+    attempted = [row for row in rows if row["attempted"] is True]
+    measured = [row for row in attempted if row.get("elapsed") is not None]
+    nonempty = [row for row in attempted if row["status"] == "ok"]
+    nonempty_times = [row["elapsed"] for row in nonempty if row.get("elapsed") is not None]
+    captcha = sum(row["status"] == "captcha" for row in attempted)
+    unknown = sum(row["attempted"] is None for row in rows)
+    return {"planned": len(rows), "actual_attempted": len(attempted), "not_attempted": len(rows) - len(attempted) - unknown,
+            "attempt_unknown": unknown, "parsed": sum(row["status"] in PARSED for row in attempted),
+            "nonempty": len(nonempty), "captcha": captcha,
+            "nonempty_rate": len(nonempty) / len(attempted) if attempted else None,
+            "captcha_rate": captcha / len(attempted) if attempted else None,
+            "elapsed_samples": len(measured), "p95_ms": p95_seconds([row["elapsed"] for row in measured]),
+            "nonempty_elapsed_samples": len(nonempty_times), "nonempty_p95_ms": p95_seconds(nonempty_times),
+            "observed_elapsed_over_3s": sum(row["elapsed"] > 3 for row in measured),
+            "outcomes": dict(sorted(Counter(row["status"] if row["status"] in RECOGNIZED else "other" for row in rows).items()))}
+
+
+def paired_metrics(pairs):
+    complete = [pair for pair in pairs if all(pair[arm]["attempted"] is True for arm in ARMS)]
+    outcomes = Counter(tuple(pair[arm]["status"] == "ok" for arm in ARMS) for pair in complete)
+    return {"planned_pairs": len(pairs), "both_attempted": len(complete), "not_comparable": len(pairs) - len(complete),
+            "both_nonempty": outcomes[True, True], "only_direct_nonempty": outcomes[True, False],
+            "only_proxy_nonempty": outcomes[False, True], "neither_nonempty": outcomes[False, False]}
+
+
+def group_metrics(pairs):
+    return {"arms": {arm: arm_metrics([pair[arm] for pair in pairs]) for arm in ARMS}, "pairs": paired_metrics(pairs)}
+
+
+def paired_rows(samples):
+    pairs = defaultdict(dict)
+    for row in samples:
+        engine, case, sample, arm = (row[key] for key in ("engine", "case", "sample", "arm"))
+        if engine not in ENGINES or case not in CASES or type(sample) is not int or not 1 <= sample <= 3 or arm not in ARMS:
+            raise ValueError("invalid arm identity")
+        pair = pairs[engine, case, sample]
+        if arm in pair:
+            raise ValueError("duplicate arm")
+        for flag in ("attempted", "reserved"):
+            if row[flag] is not None and type(row[flag]) is not bool:
+                raise ValueError("invalid arm state")
+        if row["attempted"] is True and row["reserved"] is not True:
+            raise ValueError("attempt has no confirmed reservation")
+        status, elapsed, count = row["status"], row.get("elapsed"), row.get("result_count")
+        if not isinstance(status, str) or not status:
+            raise ValueError("invalid arm outcome")
+        if elapsed is not None and (type(elapsed) not in (int, float) or not 0 <= elapsed <= 3600):
+            raise ValueError("invalid elapsed seconds")
+        if status in PARSED and (row["attempted"] is not True or type(count) is not int
+                                or count < 0 or (status == "ok") != (count > 0)):
+            raise ValueError("inconsistent parser result")
+        pair[arm] = row
+    if not pairs or any(pair.keys() != set(ARMS) for pair in pairs.values()):
+        raise ValueError("each planned pair must contain both arms")
+    return pairs
+
+
+def provenance_fields(report):
+    result = {}
+    for engine, identity in report.get("provenance", {}).items():
+        if engine not in ENGINES:
+            raise ValueError("unknown provenance engine")
+        projected = {key: identity[key] for key in ("revision", "artifact_digest", "parser_sha256")}
+        for key, value in projected.items():
+            size = 40 if key == "revision" else 64
+            if not isinstance(value, str) or len(value) != size or not re.fullmatch("[a-f0-9]+", value):
+                raise ValueError("invalid provenance digest")
+        result[engine] = projected
+    return result
+
+
+def score(raw):
+    report = json.loads(raw)
+    if report.get("schema") != "wag.route-probe.v1" or report.get("mode") not in {"live", "synthetic"}:
+        raise ValueError("unsupported report schema or mode")
+    samples = report["samples"]
+    pairs = paired_rows(samples)
+    counts = {"planned": len(samples), "reserved": sum(row["reserved"] is True for row in samples),
+              "actual_attempted": sum(row["attempted"] is True for row in samples),
+              "skipped": sum(row["attempted"] is False for row in samples),
+              "unknown": sum(row["attempted"] is None for row in samples)}
+    if (report["counts"] != counts or any(type(value) is not int for value in report["counts"].values())
+            or type(report["partial"]) is not bool):
+        raise ValueError("report counts or partial flag disagree")
+    provenance = provenance_fields(report)
+    artifacts = {(item["revision"], item["artifact_digest"]) for item in provenance.values()}
+    if len(artifacts) > 1 or (report["mode"] == "live" and any(
+            row["attempted"] is True and row["engine"] not in provenance for row in samples)):
+        raise ValueError("attempted live arms require consistent artifact provenance")
+    grouped = defaultdict(list)
+    for (engine, case, _), pair in pairs.items():
+        grouped[engine, case].append(pair)
+    limits = ["fixed query per case; repeats do not expand query coverage", "single-parser, no publisher date proof"]
+    return {"source_sha256": hashlib.sha256(raw).hexdigest(), "mode": report["mode"], "counts": counts,
+            "partial": report["partial"] or bool(report.get("status")) or any(row["status"] not in PARSED for row in samples),
+            "provenance": provenance, "limitations": limits,
+            **group_metrics(list(pairs.values())),
+            "strata": [{"engine": engine, "case": case, **group_metrics(items)}
+                       for (engine, case), items in sorted(grouped.items())]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    args = parser.parse_args()
+    try:
+        with args.report.open("rb") as stream:
+            raw = stream.read(1048577)
+        if len(raw) > 1048576:
+            raise ValueError("saved report exceeds 1 MiB")
+        print(json.dumps(score(raw), indent=2))
+    except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
+        parser.exit(1, f"Protected probe report could not be scored ({type(error).__name__}).\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -320,7 +320,8 @@ function removePublicationNoise(document, byline) {
     const region = heading.closest('section, aside, div');
     // Article headlines can contain these words. A scoped byline in the same header
     // distinguishes that headline from a section heading such as 今日栏目.
-    if (heading.matches('h1') && byline && region?.querySelector(byline.selector)) continue;
+    if (heading.matches('h1') && byline && (region?.querySelector(byline.selector) ||
+      (byline.publicationDaySelector && region?.querySelector(byline.publicationDaySelector)))) continue;
     region?.remove();
   }
 }
@@ -467,6 +468,7 @@ const PUBLICATION_BYLINES = {
   'https://www.stats.gov.cn': {
     path: /^\/sj\/zxfb\/\d{6}\/t\d{8}_\d+\.html$/,
     selector: 'div.detail-content > div.detail-text-content > div.txt-content > div.trs_editor_view > div > p:first-child',
+    publicationDaySelector: 'div.detail-content > div.detail-title > h1 + div.detail-title-des > h2:first-child > p:first-child',
     nextLabel: /^国家统计局$/,
     pattern: ['publication_label', /^[（(]\s*(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)\s*[）)]$/g],
   },
@@ -506,10 +508,26 @@ function articlePublicationByline(document) {
   return [].concat(PUBLICATION_BYLINES[url.origin] ?? []).find(rule => rule.path.test(url.pathname));
 }
 
+function corroboratedPublicationDay(document, selector) {
+  const header = document.querySelectorAll(selector);
+  const metadata = document.head.querySelectorAll('meta[name="pubdate" i]');
+  if (header.length !== 1 || metadata.length !== 1) return null;
+  const visible = pagePublicationDateText(header[0].textContent);
+  if (visible !== pagePublicationDateText(metadata[0].getAttribute('content'))) return null;
+  const publication = normalizePagePublicationDate(visible);
+  if (publication?.precision !== 'unknown-timezone') return null;
+  // The two publication fields corroborate the civil day without assigning a timezone.
+  return { ...normalizePagePublicationDate(publication.on), source: 'html.chinese.publication_label', raw: publication.on };
+}
+
 function chinesePublicationCandidates(document, byline) {
   const siteSelector = byline?.selector;
   const blocks = siteSelector ? PUBLICATION_BLOCKS + ', ' + siteSelector : PUBLICATION_BLOCKS;
   const candidates = [];
+  if (byline?.publicationDaySelector) {
+    const day = corroboratedPublicationDay(document, byline.publicationDaySelector);
+    if (day) candidates.push(day);
+  }
   for (const node of document.querySelectorAll(blocks)) {
     const siteByline = siteSelector && node.matches(siteSelector)
       && (!byline.previousLabel || byline.previousLabel.test(text(node.previousElementSibling?.textContent)))

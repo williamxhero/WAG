@@ -1,0 +1,278 @@
+"""Exercise one authenticated release with the installed fork in a loopback namespace."""
+
+from contextlib import contextmanager
+from copy import deepcopy
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import selectors
+import shlex
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+
+
+SOURCE = Path(__file__).resolve().parent.parent
+RELEASE_ID = "d" * 32
+QUERY = "offline synthetic query"
+DOMAIN = "fixture.invalid"
+
+
+def require_loopback():
+    if not sys.flags.isolated or {name for _, name in socket.if_nameindex()} != {"lo"}:
+        raise RuntimeError("native MCP acceptance requires isolated Python and loopback-only networking")
+
+
+def serve_backend(settings_file, upstream_port, observations):
+    from werkzeug.serving import make_server
+
+    os.environ.update(SEARXNG_SETTINGS_PATH=str(settings_file), SEARXNG_DISABLE_ETC_SETTINGS="1")
+    address = ("127.0.0.1", upstream_port)
+    resolve = socket.getaddrinfo
+
+    def loopback_resolver(host, *args, **kwargs):
+        if host in {"www.bing.com", "quark.sm.cn"}:
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", address)]
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = host == "localhost"
+        if not is_loopback:
+            raise socket.gaierror(socket.EAI_NONAME, "external DNS disabled in native MCP fixture")
+        return resolve(host, *args, **kwargs)
+
+    def audit_connection(event, arguments):
+        if event == "socket.connect" and arguments[1] != address:
+            raise RuntimeError("unexpected connection destination in native MCP fixture")
+
+    socket.getaddrinfo = loopback_resolver
+    sys.addaudithook(audit_connection)
+    from searx import webapp
+
+    if not Path(webapp.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+        raise RuntimeError("native MCP backend was not loaded from the installed wheel")
+
+    def observe(environ, start_response):
+        if environ["PATH_INFO"] == "/search":
+            with observations.open("a", encoding="utf-8") as file:
+                file.write("search\n")
+        return webapp.app(environ, start_response)
+
+    with make_server("127.0.0.1", 0, observe) as server:
+        print(server.server_port, flush=True)
+        server.serve_forever()
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+@contextmanager
+def running(command, **options):
+    with subprocess.Popen([str(argument) for argument in command], **options) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=5)
+
+
+def wait_for_gateway(child, log):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and child.poll() is None:
+        if "web-access-gateway listening" in log.read_text(encoding="utf-8"):
+            return
+        time.sleep(0.05)
+    raise RuntimeError("native MCP gateway did not listen")
+
+
+def stage_release(root, manifest_path, manifest, node):
+    modules = root / "runtime/gateway"
+    shutil.copytree(SOURCE / "gateway", modules,
+                    ignore=shutil.ignore_patterns("node_modules", "*.test.mjs", "fixtures", "test-fixtures"))
+    (modules / "node_modules").symlink_to((SOURCE / "gateway/node_modules").resolve(strict=True), target_is_directory=True)
+    node_bin = root / "runtime/node/bin"
+    node_bin.mkdir(parents=True)
+    (node_bin / "node").symlink_to(node)
+    (root / "scripts").mkdir()
+    paths = ["runtime/gateway/release-search-once.mjs", "runtime/gateway/server.mjs",
+             "runtime/gateway/outbound-protection.mjs", "runtime/gateway/release-search-evidence.mjs"]
+    for name in ("searxng-release-check.py", "searxng-protection-state.py", "release.py"):
+        shutil.copyfile(SOURCE / "scripts" / name, root / "scripts" / name)
+        paths.append(f"scripts/{name}")
+    (root / "eval").mkdir()
+    write_json(root / "eval/samples.json", {"search": {"query": QUERY, "expected_domain": DOMAIN}})
+    paths.append("eval/samples.json")
+    tx = root / "releases/runtime-fixture"
+    tx.mkdir(parents=True)
+    units = root / "units"
+    units.mkdir()
+    binding = {key: manifest[key] for key in ("artifact_digest", "registry_digest", "config_digest")}
+    binding.update(manifest=str(manifest_path), manifest_sha256=digest(manifest_path))
+    write_json(tx / "state.json", {"schema": 1, "status": "activated", "root": str(root), "release_id": RELEASE_ID,
+              "unit_dir": str(units), "inventory": {name: {"sha256": digest(root / name)} for name in paths},
+              "protection": binding})
+    (root / ".release-pending").write_text(f"{tx}\n", encoding="utf-8")
+    return tx
+
+
+def replay(node, root, tx, store, manifest_path, environment):
+    code = """
+import { readFileSync } from 'node:fs';
+import { createOutboundProtectionState } from './outbound-protection.mjs';
+import { replayReleaseSearch } from './release-search-evidence.mjs';
+const { store, manifestPath, pythonPath, ...request } = JSON.parse(readFileSync(0, 'utf8'));
+const protectionState = createOutboundProtectionState({ root: store, manifestPath, pythonPath, synthetic: true });
+const answer = await replayReleaseSearch({ ...request, protectionState });
+if (!answer.evidence_reused || answer.release_search_status !== 'passed') throw new Error('invalid replay');
+process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_transactions, results: answer.payload.results.length }));
+"""
+    result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
+                            input=json.dumps({"store": str(store), "manifestPath": str(manifest_path),
+                                              "pythonPath": sys.executable, "root": str(root), "transaction": str(tx),
+                                              "releaseId": RELEASE_ID, "query": QUERY, "expectedDomain": DOMAIN}),
+                            env=environment, capture_output=True, text=True, check=True, timeout=8)
+    return json.loads(result.stdout)
+
+
+def simultaneous_check(command, environment, lock):
+    with running(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+        deadline = time.monotonic() + 5
+        while first.poll() is None and time.monotonic() < deadline:
+            if lock.exists():
+                with lock.open("rb") as handle:
+                    try:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        break
+            time.sleep(0.01)
+        else:
+            raise RuntimeError("did not observe the first native release acquiring its lock")
+        second = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=8)
+        output, _ = first.communicate(timeout=12)
+        if first.returncode != 0 or second.returncode != 1:
+            raise RuntimeError(f"native release concurrency check failed: {output} {second.stdout}")
+        return json.loads(output), json.loads(second.stdout)
+
+
+def exercise(fixture, scratch, settings_file, manifest_path, manifest):
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError("the installed native gate requires Node")
+    root = scratch / "mcp-release"
+    tx = stage_release(root, manifest_path, manifest, node)
+    interpreter = scratch / "synthetic-python"
+    interpreter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@" --synthetic\n', encoding="utf-8")
+    interpreter.chmod(0o700)
+    server_log, gateway_log = scratch / "native-backend.log", scratch / "native-gateway.log"
+    observations = scratch / "native-backend-events.txt"
+    worker = [sys.executable, "-I", "-B", __file__, "--serve-backend", settings_file,
+              fixture.tls_server.server_port, observations]
+    with server_log.open("w", encoding="utf-8") as backend_output, running(
+        worker, stdout=subprocess.PIPE, stderr=backend_output, text=True,
+    ) as backend:
+        with selectors.DefaultSelector() as selector:
+            selector.register(backend.stdout, selectors.EVENT_READ)
+            if not selector.select(timeout=12):
+                raise RuntimeError("native MCP backend did not listen")
+        backend_port = int(backend.stdout.readline())
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        store = manifest["root"]
+        env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "HOME") if key in os.environ}
+        env.update(GATEWAY_HOST="127.0.0.1", GATEWAY_BIND_HOST="127.0.0.1", GATEWAY_ALLOWED_HOSTS="127.0.0.1",
+                   GATEWAY_PORT=str(port), GATEWAY_TOKEN="synthetic-native-mcp-acceptance-token",
+                   GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp", ARTIFACT_DIR=str(root / "artifacts"),
+                   WAG_PROTECTION_MANIFEST=str(manifest_path), SEARXNG_PYTHON=str(interpreter),
+                   SEARXNG_PROTECTION_STORE=store, SEARXNG_URL=f"http://127.0.0.1:{backend_port}")
+        command = [sys.executable, "-I", "-S", "-B", str(root / "scripts/searxng-release-check.py"),
+                   str(tx), "--store", store, "--synthetic"]
+        with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
+            [node, root / "runtime/gateway/server.mjs"], env=env, stdout=gateway_output, stderr=gateway_output,
+        ) as gateway:
+            wait_for_gateway(gateway, gateway_log)
+            first, concurrent = simultaneous_check(command, env, root / ".release-lock")
+            reused = replay(node, root, tx, store, manifest_path, env)
+            repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=8)
+            repeated = json.loads(repeat.stdout)
+            with sqlite3.connect((Path(store) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True) as db:
+                rows = db.execute("SELECT engine,outcome,http_attempted FROM attempts ORDER BY engine").fetchall()
+            if (first["status"] != "recorded" or first["search_status"] != "passed"
+                    or first["backend_transactions"] != 1 or first["egress_status"] != "not_checked"
+                    or concurrent["backend_transactions"] != 0 or repeated["backend_transactions"] != 0
+                    or repeat.returncode != 1 or repeated["reason"] != "release_consumed"
+                    or reused != {"backend_transactions": 0, "results": 2}
+                    or backend.poll() is not None or gateway.poll() is not None
+                    or observations.read_text(encoding="utf-8").splitlines() != ["search"]
+                    or fixture.tls_server.headers != 2 or rows != [("bing", "ok", 1), ("quark", "ok", 1)]):
+                raise RuntimeError("native MCP release search, wire, ledger, or reentry disagreed")
+    return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
+            "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
+            "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
+            "evidence_sha256": digest(tx / "search-evidence.json"), "node_sha256": digest(Path(node).resolve())}
+
+
+def run(fork, template_path, scratch):
+    import yaml
+    from wag_protection import contract
+
+    fixture_support = scratch / "fork-test-support"
+    shutil.copytree(fork / "tests", fixture_support / "tests", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    sys.path.insert(0, str(fixture_support))
+    os.environ["TMPDIR"] = str(scratch)
+    from tests.unit import test_wag_protection as support
+    from tests.unit.network import test_protected as native
+
+    template = json.loads(template_path.read_text(encoding="utf-8"))
+    support.WORKSPACE = Path(template["module_root"])
+    native.WORKSPACE = fixture_support
+
+    def installed_manifest(root, registry):
+        manifest = {**template, "root": str(root), "registry": registry, "registry_digest": contract.json_digest(registry)}
+        manifest["artifact_digest"] = contract.json_digest({key: manifest[key] for key in contract.ARTIFACT_FIELDS})
+        return manifest
+
+    native.fixture_manifest = installed_manifest
+    fixture = native.ProtectedTransportTest()
+    try:
+        fixture.setUp()
+        _, _, manifest = fixture.native_search_fixture()
+        from searx import settings
+
+        config = yaml.safe_load((fixture_support / "tests/unit/settings/test_settings.yml").read_text(encoding="utf-8"))
+        config["engines"] = deepcopy(settings["engines"])
+        config["outgoing"] = {name: deepcopy(settings["outgoing"][name]) for name in (
+            "verify", "proxies", "source_ips", "using_tor_proxy", "request_timeout", "max_request_timeout", "wag_protection",
+        )}
+        config["server"]["limiter"] = False
+        config["general"] = {"enable_metrics": False}
+        settings_file = scratch / "native-mcp-settings.yml"
+        settings_file.write_text(yaml.safe_dump(config), encoding="utf-8")
+        manifest_path = Path(settings["outgoing"]["wag_protection"]["artifact_manifest"])
+        return exercise(fixture, scratch, settings_file, manifest_path, manifest)
+    finally:
+        fixture.doCleanups()
+
+
+if __name__ == "__main__":
+    require_loopback()
+    if sys.argv[1] == "--serve-backend":
+        serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]))
+    else:
+        print(json.dumps(run(*(Path(argument) for argument in sys.argv[1:]))))

@@ -88,22 +88,17 @@ const hostSlots = new Map();
 const tokenRequests = new Map();
 const artifactStore = createArtifactStore({ root: cfg.artifactDir,
   maxBytes: cfg.artifactMaxBytes, quotaBytes: cfg.artifactQuotaBytes });
-const protectionState = createOutboundProtectionState({
+const protectionManifest = process.env.WAG_PROTECTION_MANIFEST ?? process.env.ARTIFACT_MANIFEST_PATH;
+const protectionState = protectionManifest ? createOutboundProtectionState({
   root: process.env.SEARXNG_PROTECTION_STORE ?? '/data/searxng-protection',
-  manifestPath: process.env.WAG_PROTECTION_MANIFEST ?? process.env.ARTIFACT_MANIFEST_PATH ?? undefined,
+  manifestPath: protectionManifest,
   pythonPath: process.env.SEARXNG_PYTHON ?? 'python3',
-});
+}) : undefined;
 const getReadiness = createReadiness({
   searxUrl: cfg.searxUrl, crawlUrl: cfg.crawlUrl, crawlToken: cfg.crawlToken, playwrightUrl: cfg.playwrightUrl,
   probeTimeoutMs: cfg.probeTimeoutMs,
   protectionState,
   secrets: Object.entries(process.env).filter(([key]) => /token|secret|password|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key/i.test(key)).map(([, value]) => value),
-  egressProbe: async signal => {
-    const { url, records } = await resolvePublicUrl('https://example.com/');
-    signal.throwIfAborted();
-    const response = await requestOnce(url, records, signal);
-    return { http_status: response.status };
-  },
 });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const tokenEqual = value => {

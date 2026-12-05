@@ -1,6 +1,8 @@
-import { normalizeSearchResults } from './evidence-metadata.mjs';
-
 export const DEFAULT_PROBE_TIMEOUT_MS = 10000;
+const PUBLIC_EVIDENCE_LIFETIME_MS = 60000;
+const SHA256 = /^[0-9a-f]{64}$/;
+const PUBLIC_SNAPSHOT_REFUSALS = new Set(['lock_busy', 'operator_hold', 'evidence_unknown', 'cooldown',
+  'engine_rate', 'domestic_rate', 'clock_error', 'unfinished_attempt', 'deadline_exceeded']);
 
 function failure(kind, message, extra = {}) {
   return Object.assign(new Error(message), { kind, ...extra });
@@ -21,11 +23,20 @@ export function sanitizeDiagnostic(value, secrets = []) {
     .slice(0, 240);
 }
 
-function engineDetails(value, secrets) {
-  if (!Array.isArray(value)) return undefined;
-  return value.slice(0, 20).map(item => Array.isArray(item)
-    ? item.slice(0, 2).map(part => sanitizeDiagnostic(part, secrets))
-    : sanitizeDiagnostic(item, secrets));
+function publicDependency(name, evidence, supportedStatuses, lookupStatus, durationMs) {
+  const status = supportedStatuses.includes(evidence?.status) ? evidence.status : lookupStatus;
+  const ok = status === 'passed';
+  return { name, scope: 'public_connectivity', ok, status, duration_ms: durationMs,
+    ...(status === 'unknown' || status === 'not_checked' ? { public_unknown: true } : {}) };
+}
+
+function evidenceLifetime(evidence, descriptor, elapsed) {
+  if (descriptor?.enabled !== true || descriptor.admission !== 'available'
+      || !SHA256.test(descriptor.artifact_digest) || !SHA256.test(descriptor.config_digest)
+      || evidence?.version !== descriptor.version || evidence.artifact_digest !== descriptor.artifact_digest
+      || evidence.config_digest !== descriptor.config_digest
+      || !Number.isFinite(evidence.age_s) || evidence.age_s < 0 || elapsed < 0) return 0;
+  return PUBLIC_EVIDENCE_LIFETIME_MS - evidence.age_s * 1000 - elapsed;
 }
 
 async function responseText(response) {
@@ -48,7 +59,7 @@ async function responseText(response) {
 }
 
 async function probeJson(url, options, label) {
-  const response = await fetch(url, options);
+  const response = await fetch(url, { ...options, redirect: 'error' });
   const text = await responseText(response);
   let body;
   try { body = JSON.parse(text); } catch { /* Non-JSON error bodies still carry a useful HTTP diagnostic. */ }
@@ -57,11 +68,10 @@ async function probeJson(url, options, label) {
   return { body, http_status: response.status, server_timing: response.headers.get('server-timing') };
 }
 
-// The only injected operation is the existing public-egress transport boundary.
 // Deadlines include DNS, connection establishment and response-body consumption.
-export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl, egressProbe, protectionState, secrets = [], cacheMs = 10000, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS, now = Date.now }) {
+export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl, protectionState, secrets = [], cacheMs = 10000, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS, now = Date.now }) {
   let cached;
-  let checkedAt = 0;
+  let cacheExpiresAt = 0;
   let inFlight;
   const redact = value => sanitizeDiagnostic(value, [crawlToken, ...secrets]);
   async function probe(name, scope, operation) {
@@ -84,15 +94,22 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
     } finally { clearTimeout(timer); }
   }
   async function check() {
-    const dependencies = await Promise.all([
-      // B2: Changed from /search?q=readyz to /config - zero engine sends
+    const started = now();
+    const [config, crawler, playwright, snapshot] = await Promise.all([
       probe('searxng_config', 'core', async signal => {
         const { body, http_status } = await probeJson(`${searxUrl.replace(/\/+$/, '')}/config`, { signal }, 'SearXNG config');
-        if (!body || typeof body !== 'object') throw failure('dependency_invalid_data', 'SearXNG config response must be an object', { httpStatus: http_status });
-        // Verify categories and engines structure exists
-        if (!body.categories || typeof body.categories !== 'object') throw failure('dependency_invalid_data', 'SearXNG config missing categories', { httpStatus: http_status });
-        if (!Array.isArray(body.engines)) throw failure('dependency_invalid_data', 'SearXNG config missing engines array', { httpStatus: http_status });
-        return { http_status, categories_count: Object.keys(body.categories).length, engines_count: body.engines.length };
+        const nonemptyString = value => typeof value === 'string' && value.trim().length > 0;
+        if (!Array.isArray(body?.categories) || !body.categories.every(nonemptyString)
+            || !Array.isArray(body?.engines) || !body.engines.every(engine =>
+              nonemptyString(engine?.name) && Array.isArray(engine.categories) && engine.categories.every(nonemptyString))) {
+          throw failure('dependency_invalid_data', 'SearXNG config has invalid categories or engines', { httpStatus: http_status });
+        }
+        const descriptor = body.outbound_protection;
+        if (descriptor !== undefined && (descriptor?.version !== 2 || descriptor.contract !== 'wag.outbound.v2'
+            || typeof descriptor.enabled !== 'boolean')) {
+          throw failure('dependency_invalid_data', 'SearXNG protection descriptor is invalid', { httpStatus: http_status });
+        }
+        return { http_status, categories_count: body.categories.length, engines_count: body.engines.length, descriptor };
       }),
       probe('crawl4ai', 'core', async signal => {
         const { body, http_status } = await probeJson(`${crawlUrl.replace(/\/+$/, '')}/readyz`, { headers: { authorization: `Bearer ${crawlToken}` }, signal }, 'Crawl4AI');
@@ -100,40 +117,46 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
         return { http_status, initialized: true, lifecycle: 'ready' };
       }),
       probe('playwright', 'core', async signal => {
-        const response = await fetch(playwrightUrl, { signal });
+        const response = await fetch(playwrightUrl, { signal, redirect: 'error' });
         await response.body?.cancel();
         if (![200, 400, 405, 406].includes(response.status)) throw failure('dependency_http_status', `Playwright returned HTTP ${response.status}`, { httpStatus: response.status });
         return { http_status: response.status };
       }),
-      // B2: Public evidence from protection snapshot, not new egress
       probe('protection_snapshot', 'public_connectivity', async signal => {
-        if (!protectionState) {
-          return { status: 'not_checked', public_unknown: true };
-        }
+        if (!protectionState) return {};
         try {
-          const snapshot = await protectionState.snapshot();
-          if (!snapshot.public_snapshot) {
-            return { status: 'not_checked', public_unknown: true };
-          }
-          return {
-            status: snapshot.public_snapshot.searxng_search === 'passed' && snapshot.public_snapshot.egress_proxy === 'passed' ? 'passed' : 'unknown',
-            searxng_search: snapshot.public_snapshot.searxng_search,
-            egress_proxy: snapshot.public_snapshot.egress_proxy,
-          };
+          const result = await protectionState.snapshot({ signal });
+          return { available: result?.enabled === true, evidence: result?.public_snapshot };
         } catch (error) {
-          return { status: 'unknown', error: redact(error.message ?? error) };
+          if (!PUBLIC_SNAPSHOT_REFUSALS.has(error?.reason)) throw error;
+          return { available: true, evidence: null };
         }
       }),
-      probe('egress_proxy', 'public_connectivity', egressProbe),
     ]);
-    const core_ok = dependencies.filter(item => item.scope === 'core').every(item => item.ok);
-    const public_connectivity_ok = dependencies.filter(item => item.scope === 'public_connectivity').every(item => item.ok);
-    return { checked_at: new Date(now()).toISOString(), ok: core_ok && public_connectivity_ok, core_ok, public_connectivity_ok, status: !core_ok ? 'failed' : public_connectivity_ok ? 'passed' : 'degraded', dependencies };
+    const { descriptor, ...searxng } = config;
+    const { evidence, duration_ms: snapshotDuration } = snapshot;
+    const finished = now();
+    const remaining = snapshot.available ? evidenceLifetime(evidence, descriptor, finished - started) : 0;
+    const lookupStatus = snapshot.ok && evidence === undefined ? 'not_checked' : 'unknown';
+    const search = publicDependency('searxng_search', remaining > 0 ? evidence.search : undefined,
+      ['passed', 'degraded', 'refused', 'not_checked', 'unknown'], lookupStatus, snapshotDuration);
+    const egress = publicDependency('egress_proxy', remaining > 0 ? evidence.egress : undefined,
+      ['passed', 'degraded', 'not_checked'], lookupStatus, snapshotDuration);
+    if (descriptor?.enabled && !snapshot.available) {
+      searxng.ok = false;
+      searxng.error = { kind: 'protection_unavailable', message: 'SearXNG protection runtime could not be verified' };
+    }
+    const core_ok = searxng.ok && crawler.ok && playwright.ok;
+    const public_connectivity_ok = search.ok && egress.ok;
+    cacheExpiresAt = finished + (remaining > 0 ? Math.min(cacheMs, remaining) : cacheMs);
+    return { checked_at: new Date(finished).toISOString(), ok: core_ok && public_connectivity_ok, core_ok, public_connectivity_ok,
+      status: !core_ok ? 'failed' : public_connectivity_ok ? 'passed' : 'degraded',
+      dependencies: [searxng, crawler, playwright, search, egress] };
   }
   return async function getReadiness() {
     if (inFlight) return inFlight;
-    if (cached && now() - checkedAt < cacheMs) return cached;
-    inFlight = check().then(value => { cached = value; checkedAt = now(); return value; }).finally(() => { inFlight = undefined; });
+    if (cached && now() < cacheExpiresAt) return cached;
+    inFlight = check().then(value => { cached = value; return value; }).finally(() => { inFlight = undefined; });
     return inFlight;
   };
 }

@@ -35,12 +35,15 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function searchFixture(t) {
+async function searchFixture(t, getBody = () => SEARCH_BODY) {
+  let calls = 0;
   const upstream = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://searxng.test');
     if (url.pathname !== '/search') { res.writeHead(404).end('unexpected fixture path'); return; }
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify(SEARCH_BODY));
+    const fixture = getBody(++calls);
+    res.statusCode = fixture.status ?? 200;
+    res.end(JSON.stringify(fixture.body ?? fixture));
   });
   const upstreamPort = await listen(upstream);
   t.after(() => new Promise(resolve => { upstream.closeAllConnections(); upstream.close(resolve); }));
@@ -87,8 +90,49 @@ async function searchFixture(t) {
     requestInit: { headers: { authorization: `Bearer ${token}` } },
   }));
   const search = args => client.callTool({ name: 'web_search', arguments: args });
-  return { client, search };
+  return { client, search, calls: () => calls };
 }
+
+function engine(status, changes = {}) {
+  return { engine: 'bing', category: 'general', status, reason: null, outcome: null, reservations: 0,
+    connection_attempts: null, http_attempts: null, result_count: null, elapsed_s: null,
+    deadline_exceeded: false, ...changes };
+}
+
+function summary(status, engines) {
+  return { version: 2, contract: 'wag.outbound.v2', enabled: true, artifact_digest: 'b'.repeat(64),
+    registry_digest: 'a'.repeat(64), config_digest: 'c'.repeat(64), status, retryable: status === 'complete', engines };
+}
+
+test('MCP projects a native refusal on a non-2xx response without retrying or leaking raw text', async t => {
+  const native = summary('refused', [engine('refused', { reason: 'engine_rate' })]);
+  const fixture = await searchFixture(t, () => ({ status: 503, body: {
+    results: [], outbound_protection: native, unresponsive_engines: [['bing', 'private-backend-note']],
+  } }));
+  const result = await fixture.search({ query: 'private-query-marker', time_range: 'day' });
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredContent.error.kind, 'outbound_protection_refused');
+  assert.equal(result.structuredContent.blocked_reason, 'engine_rate');
+  assert.equal(result.structuredContent.retryable, false);
+  assert.deepEqual(result.structuredContent.outbound_protection, native);
+  assert.doesNotMatch(JSON.stringify(result), /private-backend-note|private-query-marker/);
+  assert.equal(fixture.calls(), 1);
+});
+
+test('MCP preserves partial native results and keeps protected supply marked degraded', async t => {
+  const native = summary('partial', [engine('admitted', { outcome: 'ok', reservations: 1, result_count: 1 }),
+    engine('refused', { engine: 'yandex', reason: 'clock_error' })]);
+  const fixture = await searchFixture(t, () => ({ ...SEARCH_BODY, outbound_protection: native }));
+  const result = await fixture.search({ query: 'report', time_range: 'day' });
+  assert.notEqual(result.isError, true);
+  const response = result.structuredContent;
+  assert.equal(response.degraded, true);
+  assert.equal(response.retryable, false);
+  assert.equal(response.time_range_applied, true);
+  assert.equal(response.results.length, 2);
+  assert.deepEqual(response.outbound_protection, native);
+  assert.equal(fixture.calls(), 1);
+});
 
 function assertNewsKeys(payload) {
   assert.equal(payload.news_mode, true, 'news_mode must be forwarded to the MCP caller');

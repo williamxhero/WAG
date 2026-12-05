@@ -21,7 +21,16 @@ export function latestSnapshotText(outputs) {
     .join('\n');
 }
 
+export function noProtectionRetry(value, seen = new Set()) {
+  if (!value || typeof value !== 'object' || seen.has(value)) return false;
+  seen.add(value);
+  return value.kind === 'outbound_protection_refused' || value.retryable === false
+    || value.outbound_protection?.retryable === false
+    || [value.error, value.cause, value.payload, value.outcome].some(item => noProtectionRetry(item, seen));
+}
+
 export function classifyTransientFailure(error) {
+  if (noProtectionRetry(error)) return false;
   return /ECONNRESET|ERR_CONNECTION_(?:CLOSED|RESET)|\b50[234]\b|temporar(?:y|ily)|timed?\s*out/i.test(String(error?.message ?? error ?? ''));
 }
 
@@ -38,7 +47,7 @@ export async function runWithRetries(operation, options = {}) {
       const result = await operation(attempts);
       attemptOutcomes.push({ attempt: attempts, status: result.quality?.passed === false ? 'failed' : 'passed',
         ...(result.error ? { error: errorOutcome(result.error) } : {}) });
-      if (attempts < maximumAttempts && shouldRetryResult(result)) {
+      if (attempts < maximumAttempts && !noProtectionRetry(result) && shouldRetryResult(result)) {
         firstError ??= options.resultError?.(result) ?? 'transient result failure';
       } else {
         return { ...result, attempts, degraded: attempts > 1, attempt_outcomes: attemptOutcomes,
@@ -47,7 +56,7 @@ export async function runWithRetries(operation, options = {}) {
     } catch (error) {
       attemptOutcomes.push({ attempt: attempts, status: 'failed', error: errorOutcome(error) });
       firstError ??= String(error?.message ?? error);
-      if (attempts === maximumAttempts || !shouldRetryError(error)) {
+      if (attempts === maximumAttempts || noProtectionRetry(error) || !shouldRetryError(error)) {
         error.attempt_outcomes = attemptOutcomes;
         error.attempts = attempts;
         error.first_error = firstError;

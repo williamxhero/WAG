@@ -379,6 +379,8 @@ function errorResult(traceId, error) {
     ...(error.bytes != null ? { bytes: error.bytes } : {}),
     ...(error.contentHash ? { content_hash: error.contentHash } : {}),
     ...(error.blockedReason ? { blocked_reason: error.blockedReason } : {}),
+    ...(error.kind === 'outbound_protection_refused' ? { retryable: false,
+      ...(error.protection ? { outbound_protection: error.protection } : {}) } : {}),
     ...(error.host ? { target_host: error.host } : {}),
     ...(error.retryAfter ? { retry_after: error.retryAfter } : {}),
     ...(error.renderer ? { renderer: error.renderer } : {}),
@@ -804,7 +806,7 @@ function getServer() {
       // auto-opts-in when `categories` contains `news`. Only the named control is forwarded (never
       // the raw input), so no extra caller field reaches the SearXNG query string.
       // Legacy auto stays unsupported; explicit page-only policy has a bounded, validated renderer.
-      const search = await searchSearxng({ baseUrl: cfg.searxUrl, input, signal: AbortSignal.timeout(30000), timeWindowStrict: input.time_window_strict, newsMode: input.news_mode, evidencePolicy, providerRouting, verifyPage: readPublisherPage, discoverGdelt: ({ query, window, signal }) => discoverGdeltCandidates({
+      const search = await searchSearxng({ baseUrl: cfg.searxUrl, input, signal: AbortSignal.timeout(30000), timeWindowStrict: input.time_window_strict, newsMode: input.news_mode, evidencePolicy, providerRouting, protectionState, verifyPage: readPublisherPage, discoverGdelt: ({ query, window, signal }) => discoverGdeltCandidates({
         // SPEC #78 stage D: fixed-origin GDELT discovery, candidates only. The origin/path/params live
         // in news-gdelt.mjs and no caller can override them; the request goes through the same
         // SSRF-checked, address-pinned `fetchPublic` transport as every other public read.
@@ -819,7 +821,7 @@ function getServer() {
       // only when the module actually produced them so compatibility responses keep their previous
       // shape (a normal search never grows a `news_mode`/`news_ranking`/`dedup` key).
       const diagnostics = {};
-      for (const key of ['time_range', 'time_range_applied', 'time_range_enforced', 'time_range_note', 'time_window_strict', 'filtered_out', 'filtered_reasons', 'engine_pool', 'failure_classes', 'cooldown_engines', 'news_mode', 'news_ranking', 'news_verification', 'dedup', 'evidence_policy', 'provider_attempts', 'provider_budget', 'page_verification']) {
+      for (const key of ['time_range', 'time_range_applied', 'time_range_enforced', 'time_range_note', 'time_window_strict', 'filtered_out', 'filtered_reasons', 'engine_pool', 'failure_classes', 'cooldown_engines', 'news_mode', 'news_ranking', 'news_verification', 'dedup', 'evidence_policy', 'provider_attempts', 'provider_budget', 'page_verification', 'outbound_protection', 'degraded', 'retryable']) {
         if (Object.prototype.hasOwnProperty.call(search, key)) diagnostics[key] = search[key];
       }
       return textResult({

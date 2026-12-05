@@ -154,6 +154,29 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 仅测离线导入、查询、批量删除的 wall time、数据库/索引大小、峰值内存和失败可恢复性。这里不先设未经用户确认的硬资源承诺；若任一 arm 需要常驻服务、额外外部网络、未授权凭证或无法在隔离环境清理，直接标记为本阶段不适用。
 
+### 6.6 本地查询扩展
+
+`scripts/spec82-index-search.py` 的 `--convert-chinese` 使用所选 Python 环境中的 OpenCC 提供双向繁简转换。使用 `--expansion-config <JSON 文件>` 传入维护者核对过的实体别名和科技英文查询。 [OpenCC Python API](https://github.com/BYVoid/OpenCC#python)
+
+```json
+{
+  "aliases": [["宁德时代", "CATL", "300750"]],
+  "technology": {"固态电池": "solid-state battery"}
+}
+```
+
+别名按完整索引词元匹配，科技英文映射按完整查询匹配，每次最多追加一个英文查询。检索先处理原查询，再追加最多六个不重复的变体。候选按文档去重，经过同一来源融合、转载聚类和 strict 日期判定。两个选项默认关闭。模型重排待目标机器资源和独立评测确认。
+
+### 6.7 对最终索引结果计分
+
+`python scripts/spec82-index-acceptance.py --plan <labels.json> --database <index.sqlite> --publishers <publishers.json> --now <ISO 时间>` 将现有 SQLite 索引复制为只读评测快照，逐条调用本地索引的正式查询 CLI。快照、来源注册表和计划都记录 SHA-256。
+
+计划的 `queries` 数组为每条查询指定 `id`、`query`、`language`、`category` 和 `expected`。类别使用 `general`、`news`、`strict_day`、`long_tail` 或 `platform`。`expected` 逐条列出期望的规范 URL，strict 查询须另写人工标注的 `published_on`。可选的 `window` 指定日期口径，`source` 限制参与排名的来源。其他来源的留存原文仍可约束同簇的 strict 发布日期。
+
+`reprints` 可为同一查询声明多个 `left`、`right` URL 对，以及它们是否应 `together`。报告分别记录合并正确、误合并、误拆分和未观察。Recall@10、MRR@10 和首条相关率按返回给用户的代表 URL 计分。正例查询出错或无结果会保留在分母，负例和 strict 日期另计。报告使用冻结计划作为输入，真实样本覆盖仍需独立审核。
+
+使用 `--expansion-config` 或 `--convert-chinese` 可评测开启扩展的同一计划。报告同时记录词表快照的摘要和繁简选项，用于与关闭扩展的回放比较。
+
 ## 7. 选择、回滚与停止条件
 
 选择规则（仅适用于实验结束后的候选结论）：

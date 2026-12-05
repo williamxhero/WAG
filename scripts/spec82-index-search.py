@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 
 from spec82_index import OfflineIndex, SOURCE, clock, timestamp
+from spec82_query_expansion import query_variants
 
 
 def source_article(row, registry):
@@ -36,6 +37,11 @@ def main():
     parser.add_argument("--publishers", required=True, type=Path,
                         help="JSON mapping source IDs to independently registered publisher IDs and tiers.")
     parser.add_argument("--query", required=True)
+    parser.add_argument("--expansion-config", type=Path,
+                        help="Optional JSON with entity alias groups and curated English technology queries.")
+    parser.add_argument("--convert-chinese", action="store_true",
+                        help="Include simplified and traditional forms using the optional OpenCC Python package.")
+    parser.add_argument("--source", help="Restrict ranked candidates to one registered source ID.")
     parser.add_argument("--now", help="Override the UTC clock for an isolated replay.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--strict", action="store_true")
@@ -44,10 +50,19 @@ def main():
     try:
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
         registry = json.loads(args.publishers.read_text(encoding="utf-8"))
+        if args.source is not None and args.source not in registry:
+            raise ValueError("unknown source ID")
+        queries = query_variants(args.query, args.expansion_config, convert_chinese=args.convert_chinese)
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
             # Query ranks and publication witnesses must use the same DB snapshot.
             index.db.execute("BEGIN")
-            candidates = index.candidates(args.query, timestamp(now))
+            by_document = {}
+            for query in queries:
+                for row in index.candidates(query, timestamp(now)):
+                    by_document.setdefault(row["document_id"], row)
+            candidates = list(by_document.values())
+            if args.source is not None:
+                candidates = [row for row in candidates if row["source_id"] == args.source]
             witnesses = []
             if args.strict and candidates:
                 matched = {row["document_id"] for row in candidates}
@@ -63,7 +78,9 @@ def main():
             timeout=60, check=True,
         )
         report = json.loads(result.stdout)
-    except (OSError, TypeError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+    except ImportError:
+        parser.exit(1, "Chinese conversion requires the OpenCC Python package.\n")
+    except (OSError, TypeError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
         parser.exit(1, f"Local index query failed ({type(error).__name__}).\n")
     print(json.dumps(report))
 

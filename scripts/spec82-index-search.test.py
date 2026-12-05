@@ -88,6 +88,40 @@ class LocalSearchTests(unittest.TestCase):
                     ], timeout=30))["results"]
                     self.assertEqual([(row["url"], row["status"]) for row in expanded],
                                      [("https://fresh.example/article", "verified")])
+            scoped = json.loads(subprocess.check_output(synonym_query + ["--source", "copy"], timeout=30))["results"]
+            self.assertEqual([row["url"] for row in scoped], ["https://copy.example/article"])
+            scoped_strict = json.loads(subprocess.check_output(synonym_query + ["--source", "copy", "--strict"],
+                                                            timeout=30))["results"]
+            self.assertEqual(scoped_strict, [], "out-of-scope original may constrain the copy without receiving rank credit")
+
+            plan = root / "acceptance.json"
+            plan.write_text(json.dumps({"queries": [
+                {"id": "general", "query": "城市", "category": "general", "language": "zh",
+                 "expected": [{"url": "https://old.example/article"}], "reprints": [
+                    {"left": "https://old.example/article", "right": "https://copy.example/article", "together": True},
+                    {"left": "https://old.example/article", "right": "https://fresh.example/article", "together": False},
+                    {"left": "https://old.example/article", "right": "https://absent.example/article", "together": False},
+                 ]},
+                {"id": "strict", "query": "城市简报", "category": "strict_day", "language": "zh",
+                 "expected": [{"url": "https://fresh.example/article", "published_on": "2026-10-13"}]},
+                {"id": "negative", "query": "城市简报", "category": "strict_day", "language": "zh",
+                 "expected": [], "source": "copy"},
+            ]}), encoding="utf-8")
+            assessment = json.loads(subprocess.check_output([
+                sys.executable, str(SCRIPTS / "spec82-index-acceptance.py"), "--plan", str(plan),
+                "--database", str(database), "--publishers", str(registry), "--now", NOW,
+                "--expansion-config", str(expansion),
+            ], timeout=30))
+            self.assertEqual(assessment["expansion_config_sha256"], hashlib.sha256(expansion.read_bytes()).hexdigest())
+            summary = assessment["summary"]
+            self.assertEqual(summary["mean_recall_at_10"], 1.0)
+            self.assertEqual(summary["first_relevant_rate"], 1.0)
+            self.assertEqual(summary["strict_with_verified"], 1)
+            self.assertEqual(summary["strict_reference_dates_correct"], 1)
+            self.assertEqual(summary["strict_nonverified_results"], 0)
+            self.assertEqual(summary["negative_queries_with_results"], 0)
+            self.assertEqual(summary["reprint_correct"], 2)
+            self.assertEqual(summary["reprint_unobserved"], 1)
             self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
             self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
 

@@ -19,6 +19,10 @@ export function reciprocalRankFusion(sources, options = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 20) {
     throw new RangeError('limit must be an integer from 0 to 20');
   }
+  return rankFusionCandidates(sources).slice(0, limit);
+}
+
+export function rankFusionCandidates(sources) {
   if (!Array.isArray(sources)) throw new TypeError('sources must be an array');
 
   const sourceIds = new Set();
@@ -72,5 +76,5 @@ export function reciprocalRankFusion(sources, options = {}) {
     fused.push({ url, score, contributions });
   }
   fused.sort((left, right) => right.score - left.score || compareText(left.url, right.url));
-  return fused.slice(0, limit);
+  return fused;
 }

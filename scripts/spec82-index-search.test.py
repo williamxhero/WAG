@@ -22,6 +22,44 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_field_fallback_combines_languages_and_keeps_source_and_date_filters(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            registry = root / "publishers.json"
+            database = root / "index.sqlite"
+            registry.write_text(json.dumps({key: {"publisher": key, "tier": "T1"} for key in ["docs", "news"]}),
+                                encoding="utf-8")
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": name, "canonical_url": f"https://{name}.example/reference", "title": title,
+                     "body": body, "source_id": source, "source_tier": "T1",
+                     "html": f'<meta name="pubdate" content="{date}">'}
+                    for name, title, body, source, date in [
+                        ("manual", "Sable 演算手冊", "完整的參數參考。", "docs", "2026-10-13T03:00Z"),
+                        ("story", "框架更新紀要", "其他框架更新與 Sable 的演算兼容狀況。", "news", "2026-10-13 03:00"),
+                        ("obsolete", "Sable 演算手冊附錄", "舊版的參數。", "docs", "2026-01-01T03:00Z"),
+                        ("single", "Sable 工作室", "遊戲開發團隊介紹。", "news", "2026-10-13T03:00Z"),
+                    ]
+                ], NOW)
+
+            def search(query, *options):
+                report = json.loads(subprocess.check_output([
+                    sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                    "--publishers", str(registry), "--now", NOW, "--query", query,
+                    "--ascii-fallback", "--han-fallback", *options,
+                ], timeout=30))
+                return report["recall_mode"], [x["url"] for x in report["results"]]
+
+            query = "在哪查 Sable 演算的文件"
+            manual = "https://manual.example/reference"
+            story = "https://story.example/reference"
+            self.assertEqual(search(query), ("empty", []))
+            self.assertEqual(search(query, "--field-fallback"), ("field_fallback", [manual, story]))
+            self.assertEqual(search(query, "--field-fallback", "--strict"), ("field_fallback", [manual]))
+            self.assertEqual(search(query, "--field-fallback", "--source", "news"), ("field_fallback", [story]))
+            self.assertEqual(search("Sable 罕見病原史", "--field-fallback"), ("empty", []))
+            self.assertEqual(search("Sable 演算手冊", "--field-fallback")[0], "phrase")
+
     def test_strict_ascii_recall_omits_publication_boilerplate_and_filters_by_page_date(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

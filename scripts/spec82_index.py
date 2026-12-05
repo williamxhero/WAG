@@ -218,12 +218,13 @@ class OfflineIndex:
         terms = {term for term in ascii_words(text) - ASCII_STOP_WORDS if len(term) >= 2 and not term.isdigit()}
         if not 2 <= len(terms) <= 24:
             return []
+        minimum_match = (2 * len(terms) + 2) // 3
         match = " OR ".join(f'"{term}"' for term in sorted(terms))
         candidates = []
         for row in self._match_candidates(match, now, source_id, scan_limit=80):
             title_matches = terms & ascii_words(row["title"])
             matches = title_matches | (terms & ascii_words(row["body"]))
-            if len(matches) >= 2:
+            if len(matches) >= minimum_match:
                 candidates.append((len(title_matches), len(matches), row))
         candidates.sort(key=lambda item: (-item[0], -item[1], item[2]["raw_score"], item[2]["document_id"]))
         return [row for _, _, row in candidates[:20]]

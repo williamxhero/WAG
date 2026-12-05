@@ -123,6 +123,9 @@ class LocalSearchTests(unittest.TestCase):
             english[english.index("--query") + 1] = "art artificial"
             single_match = json.loads(subprocess.check_output(english + ["--ascii-fallback"], timeout=30))
             self.assertEqual(single_match["recall_mode"], "empty")
+            english[english.index("--query") + 1] = "art exhibition lunar postage tracker"
+            weak_match = json.loads(subprocess.check_output(english + ["--ascii-fallback"], timeout=30))
+            self.assertEqual(weak_match["results"], [])
             fallback_query[fallback_query.index("--query") + 1] = "城市高端健康"
             no_proof = json.loads(subprocess.check_output(fallback_query + ["--han-fallback", "--strict"], timeout=30))
             self.assertEqual(no_proof["recall_mode"], "han_fallback")

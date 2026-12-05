@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import runpy
 import selectors
 import shlex
 import shutil
@@ -21,6 +22,7 @@ import time
 SOURCE = Path(__file__).resolve().parent.parent
 RELEASE_ID = "d" * 32
 TIMEOUT_RELEASE_ID = "e" * 32
+CLAIM_RELEASE_ID = "f" * 32
 QUERY = "offline synthetic query"
 DOMAIN = "fixture.invalid"
 
@@ -229,14 +231,18 @@ def simultaneous_check(command, environment, lock, observations, resume_search, 
         return json.loads(output), json.loads(second.stdout), duplicate_reasons
 
 
-def timeout_check(command, env, tx, observations, resume_search, ledger):
-    pending = tx.parent / "runtime-timeout"
+def stage_attempt(command, tx, name, release_id):
+    pending = tx.parent / name
     pending.mkdir()
     state = json.loads((tx / "state.json").read_text(encoding="utf-8"))
-    write_json(pending / "state.json", {**state, "release_id": TIMEOUT_RELEASE_ID})
+    write_json(pending / "state.json", {**state, "release_id": release_id})
     (tx.parent.parent / ".release-pending").write_text(f"{pending}\n", encoding="utf-8")
+    return pending, [str(pending) if argument == str(tx) else argument for argument in command]
+
+
+def timeout_check(command, env, tx, observations, resume_search, ledger):
+    pending, command = stage_attempt(command, tx, "runtime-timeout", TIMEOUT_RELEASE_ID)
     resume_search.unlink()
-    command = [str(pending) if argument == str(tx) else argument for argument in command]
 
     first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=14)
     expired = json.loads(first.stdout)
@@ -256,6 +262,55 @@ def timeout_check(command, env, tx, observations, resume_search, ledger):
         raise RuntimeError(f"native deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
     return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
             "backend_searches": 1, "same_id_repeat_transactions": refused["backend_transactions"]}
+
+
+def stall_after_claim(script, args):
+    main = runpy.run_path(script)["main"]
+    adapter = main.__globals__["adapter"]
+    load_package = adapter["load_package"]
+
+    def load_for_fixture(*args, **kwargs):
+        loaded = load_package(*args, **kwargs)
+        from wag_protection.ledger import Store
+
+        claim = Store.claim_release
+
+        def claim_then_wait(self, *args):
+            receipt = claim(self, *args)
+            if not isinstance(receipt, loaded[0].Refusal):
+                # Exercise a real, already committed claim before the callback can send.
+                time.sleep(12)
+            return receipt
+
+        Store.claim_release = claim_then_wait
+        return loaded
+
+    adapter["load_package"] = load_for_fixture
+    sys.argv = [script, *args]
+    return main()
+
+
+def claim_timeout_check(command, env, tx, observations, ledger):
+    before = observations.read_bytes()
+    pending, command = stage_attempt(command, tx, "runtime-claim-timeout", CLAIM_RELEASE_ID)
+    slowed = [*command[:4], __file__, "--stall-after-claim", *command[4:]]
+    first = subprocess.run(slowed, env=env, capture_output=True, text=True, timeout=14)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    expired, refused = json.loads(first.stdout), json.loads(repeat.stdout)
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                         (CLAIM_RELEASE_ID,)).fetchone()
+        attempts = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    if (first.returncode != 1 or expired.get("status") != "unknown" or expired.get("reason") != "deadline_exceeded"
+            or expired.get("release_id") != CLAIM_RELEASE_ID or expired["backend_transactions"] != 0
+            or not 9000 <= expired["elapsed_ms"] <= 11500
+            or repeat.returncode != 1 or refused.get("reason") != "release_consumed"
+            or refused["backend_transactions"] != 0 or row != ("claimed", 0, None, None) or attempts != 2
+            or observations.read_bytes() != before or (pending / "search-evidence.json").exists()):
+        raise RuntimeError(f"native claim deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
+    return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
+            "backend_searches": expired["backend_transactions"], "same_id_repeat_transactions": refused["backend_transactions"],
+            "ledger_state": row[0], "ingress_used": row[1]}
 
 
 def exercise(fixture, scratch, settings_file, manifest_path, manifest):
@@ -318,12 +373,14 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
                     or fixture.tls_server.headers != 2 or rows != [("bing", "ok", 1), ("quark", "ok", 1)]):
                 raise RuntimeError("native MCP release search, wire, ledger, or reentry disagreed")
             expired = timeout_check(command, env, tx, observations, resume_search, Path(store) / "ledger.sqlite")
+            claim_expired = claim_timeout_check(command, env, tx, observations, Path(store) / "ledger.sqlite")
             if fixture.tls_server.headers != 2:
                 raise RuntimeError("the parked timeout request must not reach an upstream engine")
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
             "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
             "deadline_fixture": expired,
+            "claim_deadline_fixture": claim_expired,
             "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
             "evidence_sha256": digest(tx / "search-evidence.json"), "node": node_version,
             "node_sha256": digest(Path(node).resolve())}
@@ -375,5 +432,7 @@ if __name__ == "__main__":
     require_loopback()
     if sys.argv[1] == "--serve-backend":
         serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
+    elif sys.argv[1] == "--stall-after-claim":
+        sys.exit(stall_after_claim(sys.argv[2], sys.argv[3:]))
     else:
         print(json.dumps(run(*(Path(argument) for argument in sys.argv[1:]))))

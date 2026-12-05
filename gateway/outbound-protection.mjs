@@ -1,169 +1,156 @@
-// Gateway outbound protection protocol module
-//
-// Pure protocol module for interfacing with SearXNG protection state via the
-// CLI adapter. This module handles spawning the CLI, parsing responses, and
-// converting between the Node.js and Python protection representations.
-//
-// This module does NOT:
-// - Import wag_protection directly
-// - Implement SQLite/flock/CAPTCHA/clock logic
-// - Create/reset stores or run schema migrations
-// - Expose new endpoints or daemons
-//
-// All protection state operations go through the searxng-protection-state.py
-// CLI adapter which imports the批准 artifact's wag_protection package.
-
-import {spawn} from 'node:child_process';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import { fileURLToPath } from 'node:url';
 
-const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const CLI_PATH = path.join(moduleDir, '../scripts/searxng-protection-state.py');
+const CLI = fileURLToPath(new URL('../scripts/searxng-protection-state.py', import.meta.url));
+const CONTRACT = 'wag.outbound.v2';
+const VERSION = 2;
+const MAX_OUTPUT = 16 * 1024;
+const MAX_TIMEOUT = 1000;
+const REASONS = new Set([
+  'engine_rate', 'domestic_rate', 'cooldown', 'operator_hold', 'lock_busy', 'storage_error',
+  'clock_error', 'unfinished_attempt', 'identity_error', 'schema_error', 'import_error',
+  'provenance_error', 'capability_refused', 'route_unsupported', 'deadline_exceeded',
+  'helper_refused', 'redirect_refused', 'protocol_retry_refused', 'challenge_unknown',
+  'release_consumed', 'evidence_unknown', 'invalid_root', 'invalid_release_id', 'manifest_required',
+  'invalid_response', 'output_too_large', 'unsafe_interpreter',
+]);
 
-// Maximum stdout size (16 KiB as per B1 spec)
-const MAX_STDOUT_BYTES = 16 * 1024;
+function fields(value, expected) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === expected.length && expected.every(key => Object.hasOwn(value, key));
+}
 
-// Default timeout (1s as per B1 spec)
-const DEFAULT_TIMEOUT_MS = 1000;
+function hex(value, length) {
+  return typeof value === 'string' && value.length === length && !/[^a-f0-9]/.test(value);
+}
 
-// Protection state handle
+function validEvidence(value, descriptor) {
+  return fields(value, ['version', 'release_id', 'artifact_digest', 'config_digest', 'checked_at', 'age_s', 'search', 'egress'])
+    && value.version === VERSION && hex(value.release_id, 32)
+    && value.artifact_digest === descriptor.artifact_digest && value.config_digest === descriptor.config_digest
+    && typeof value.checked_at === 'string' && Number.isFinite(Date.parse(value.checked_at))
+    && Number.isFinite(value.age_s) && value.age_s >= 0 && value.age_s <= 60
+    && fields(value.search, ['status', 'result_count', 'responsive_engine_count', 'protection_status', 'quality_evidence_digest', 'reason'])
+    && ['passed', 'degraded', 'refused', 'not_checked', 'unknown'].includes(value.search.status)
+    && ['result_count', 'responsive_engine_count'].every(key => value.search[key] === null
+      || (Number.isSafeInteger(value.search[key]) && value.search[key] >= 0))
+    && [null, 'complete', 'partial', 'refused', 'unfinished'].includes(value.search.protection_status)
+    && (value.search.quality_evidence_digest === null || hex(value.search.quality_evidence_digest, 64))
+    && fields(value.egress, ['status', 'reason'])
+    && ['passed', 'degraded', 'not_checked'].includes(value.egress.status)
+    && [null, 'not_checked', 'connect_failed', 'deadline_exceeded', 'provenance_error'].includes(value.egress.reason)
+    && (value.egress.status !== 'passed' || value.egress.reason === null)
+    && (value.search.reason === null || REASONS.has(value.search.reason)
+      || ['empty', 'quality_failed', 'public_not_checked', 'operation_failed'].includes(value.search.reason))
+    && (value.search.status !== 'passed' || (value.search.reason === null && value.search.result_count > 0
+      && value.search.responsive_engine_count >= 2 && value.search.protection_status === 'complete'
+      && hex(value.search.quality_evidence_digest, 64)));
+}
+
+function validateSnapshot(value) {
+  const hasEvidence = Object.hasOwn(value ?? {}, 'public_snapshot');
+  if (!fields(value, hasEvidence ? ['enabled', 'descriptor', 'public_snapshot'] : ['enabled', 'descriptor'])
+      || value.enabled !== true) throw new ProtectionError('invalid_response');
+  const descriptor = value.descriptor;
+  if (!fields(descriptor, ['version', 'contract', 'artifact_digest', 'config_digest', 'registry_digest'])
+      || descriptor.version !== VERSION || descriptor.contract !== CONTRACT
+      || !['artifact_digest', 'config_digest', 'registry_digest'].every(key => hex(descriptor[key], 64))
+      || (hasEvidence && !validEvidence(value.public_snapshot, descriptor))) throw new ProtectionError('invalid_response');
+  return value;
+}
+
+function parseResponse(code, stdout) {
+  if (code !== 0 && code !== 1) throw new ProtectionError('cli_error');
+  let value;
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(stdout)); }
+  catch { throw new ProtectionError('parse_error'); }
+  if (code === 1) {
+    if (!fields(value, ['error', 'reason']) || value.error !== true || !REASONS.has(value.reason)) {
+      throw new ProtectionError('invalid_response');
+    }
+    throw new ProtectionError(value.reason);
+  }
+  return value;
+}
+
 export class OutboundProtectionState {
-  constructor(config) {
-    this.root = config.root;
-    this.manifestPath = config.manifestPath;
-    this.pythonPath = config.pythonPath ?? 'python3';
-    this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  constructor({ root, manifestPath, pythonPath, synthetic = false, timeoutMs = MAX_TIMEOUT }) {
+    this.root = root;
+    this.manifestPath = manifestPath;
+    this.pythonPath = pythonPath;
+    this.synthetic = synthetic;
+    this.timeoutMs = timeoutMs;
   }
 
-  /**
-   * Get protection snapshot
-   * @returns {Promise<{enabled: boolean, descriptor?: object, public_snapshot?: object}>}
-   */
-  async snapshot() {
-    const result = await this._runCli('snapshot', []);
-    
-    if (result.error) {
-      throw new ProtectionError(result.reason, result.message);
-    }
+  async snapshot({ signal } = {}) {
+    if (!this.manifestPath && !this.synthetic) return { enabled: false };
+    return validateSnapshot(await this._runCli('snapshot', [], signal));
+  }
 
-    // Basic validation
-    if (typeof result !== 'object') {
-      throw new ProtectionError('invalid_response', 'Response must be an object');
+  async consumeReleaseIngress(releaseId, { signal } = {}) {
+    if (!hex(releaseId, 32)) {
+      throw new TypeError('releaseId must be a 32-character lowercase hex string');
     }
-
+    const result = await this._runCli('consume-release-ingress', ['--release-id', releaseId], signal);
+    if (!fields(result, ['success']) || result.success !== true) throw new ProtectionError('invalid_response');
     return result;
   }
 
-  /**
-   * Consume release ingress
-   * @param {string} releaseId - Release ID to consume
-   * @returns {Promise<{success: boolean}>}
-   */
-  async consumeReleaseIngress(releaseId) {
-    if (!releaseId || typeof releaseId !== 'string') {
-      throw new TypeError('releaseId must be a non-empty string');
-    }
-
-    const result = await this._runCli('consume-release-ingress', [
-      '--release-id', releaseId
-    ]);
-
-    if (result.error) {
-      throw new ProtectionError(result.reason, result.message);
-    }
-
-    return result;
-  }
-
-  /**
-   * Run CLI adapter and parse response
-   * @private
-   */
-  async _runCli(command, extraArgs) {
-    const args = [
-      CLI_PATH,
-      command,
-      '--root', this.root,
-      '--manifest', this.manifestPath,
-      ...extraArgs
-    ];
-
+  async _runCli(command, extraArgs, signal) {
+    if (!this.manifestPath) throw new ProtectionError('manifest_required');
+    if (!path.isAbsolute(this.pythonPath ?? '')) throw new ProtectionError('unsafe_interpreter');
+    if (signal?.aborted) throw new ProtectionError('timeout');
+    const args = ['-I', '-S', '-B', CLI, command, '--root', this.root, '--manifest', this.manifestPath,
+      ...(this.synthetic ? ['--synthetic'] : []), ...extraArgs];
     return new Promise((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
-        child.kill('SIGTERM');
-        reject(new ProtectionError('timeout', `CLI timeout after ${this.timeoutMs}ms`));
-      }, this.timeoutMs);
-
-      let stdout = '';
-      let stderr = '';
-
-      const child = spawn(this.pythonPath, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: this.timeoutMs,
+      const child = spawn(this.pythonPath, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      const chunks = [];
+      let bytes = 0;
+      let stopReason;
+      const stop = reason => {
+        if (stopReason) return;
+        stopReason = reason;
+        child.kill('SIGKILL');
+      };
+      const abort = () => stop('timeout');
+      const timer = setTimeout(abort, this.timeoutMs);
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) abort();
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      };
+      child.stdout.on('data', chunk => {
+        if (stopReason) return;
+        bytes += chunk.length;
+        if (bytes > MAX_OUTPUT) stop('output_too_large');
+        else chunks.push(chunk);
       });
-
-      child.stdout.on('data', (chunk) => {
-        stdout += chunk.toString('utf8');
-        // Enforce stdout size limit
-        if (Buffer.byteLength(stdout, 'utf8') > MAX_STDOUT_BYTES) {
-          clearTimeout(timeoutId);
-          child.kill('SIGTERM');
-          reject(new ProtectionError('output_too_large', `stdout exceeded ${MAX_STDOUT_BYTES} bytes`));
-        }
+      child.once('error', () => {
+        cleanup();
+        reject(new ProtectionError(stopReason ?? 'spawn_error'));
       });
-
-      child.stderr.on('data', (chunk) => {
-        stderr += chunk.toString('utf8');
-      });
-
-      child.on('error', (err) => {
-        clearTimeout(timeoutId);
-        reject(new ProtectionError('spawn_error', err.message));
-      });
-
-      child.on('close', (code) => {
-        clearTimeout(timeoutId);
-
-        if (code !== 0 && code !== 1) {
-          // Exit code 2 is CLI usage error
-          return reject(new ProtectionError('cli_error', `CLI exited with code ${code}: ${stderr}`));
-        }
-
-        // Parse JSON response
-        try {
-          const result = JSON.parse(stdout);
-          resolve(result);
-        } catch (err) {
-          reject(new ProtectionError('parse_error', `Failed to parse JSON: ${err.message}`));
-        }
+      child.once('close', code => {
+        cleanup();
+        if (stopReason) return reject(new ProtectionError(stopReason));
+        try { resolve(parseResponse(code, Buffer.concat(chunks))); }
+        catch (error) { reject(error); }
       });
     });
   }
 }
 
-/**
- * Create protection state handle
- * @param {object} config
- * @param {string} config.root - Protection store root path
- * @param {string} config.manifestPath - Artifact manifest path
- * @param {string} [config.pythonPath] - Python interpreter path
- * @param {number} [config.timeoutMs] - Command timeout in milliseconds
- * @returns {OutboundProtectionState}
- */
 export function createOutboundProtectionState(config) {
-  if (!config.root) {
-    throw new TypeError('config.root is required');
-  }
-  // B3: manifestPath is optional for off mode
-  return new OutboundProtectionState(config);
+  if (typeof config?.root !== 'string' || !config.root) throw new TypeError('config.root is required');
+  const timeout = config.timeoutMs ?? MAX_TIMEOUT;
+  if (!Number.isSafeInteger(timeout) || timeout < 1) throw new TypeError('timeoutMs must be a positive integer');
+  return new OutboundProtectionState({ ...config, timeoutMs: Math.min(timeout, MAX_TIMEOUT) });
 }
 
-/**
- * Protection error class
- */
 export class ProtectionError extends Error {
-  constructor(reason, message) {
-    super(message);
+  constructor(reason) {
+    super('SearXNG protection state unavailable');
     this.name = 'ProtectionError';
     this.reason = reason;
   }

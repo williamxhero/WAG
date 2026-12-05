@@ -113,8 +113,8 @@ gateway_host_header="Host: $logical_host:$GATEWAY_PORT"
 
 check_command process systemctl is-active --quiet web-access-egress-proxy.service web-access-crawl4ai.service web-access-playwright.service web-access-gateway.service
 check_http gateway http --noproxy '*' -H "$gateway_host_header" -H "Authorization: Bearer $GATEWAY_TOKEN" "$gateway_url/healthz"
-check_http crawl4ai http http://127.0.0.1:11235/healthz
-check_http playwright playwright -H 'Host: localhost:8931' http://127.0.0.1:8931/mcp
+check_http crawl4ai http --noproxy '*' http://127.0.0.1:11235/healthz
+check_http playwright playwright --noproxy '*' -H 'Host: localhost:8931' http://127.0.0.1:8931/mcp
 if [[ "$mode" == --core-only ]]; then
   # Public search/egress degradation must not trigger deployment rollback.
   check_http gateway-ready ready-core --noproxy '*' -H "$gateway_host_header" -H "Authorization: Bearer $GATEWAY_TOKEN" "$gateway_url/readyz"
@@ -127,10 +127,5 @@ if check_http gateway-ready ready --noproxy '*' -H "$gateway_host_header" -H "Au
   [[ "$status" == 2 ]] || exit 1
   degraded=1
 fi
-check_http egress-connect http --proxy http://127.0.0.1:7895 https://example.com/ || degraded=1
-# Completed zero-hit searches report degradation but return 0; broken paths
-# still return nonzero and fail the full run. Third-party hits are not a gate.
-# B2: Removed public-search - zero engine sends in healthcheck
-# check_http public-search search "http://yosef-server:8801/search?q=healthcheck&format=json" || degraded=1
 check_command proxy-restarts systemctl show web-access-egress-proxy.service --property=NRestarts --value || degraded=1
 exit "$degraded"

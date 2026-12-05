@@ -30,25 +30,29 @@ test('gateway fixture cleans partial setup after reservation allocation fails', 
 
 const token = 'offline-gateway-token-'.repeat(3);
 const crawlToken = 'offline-crawler-secret-'.repeat(3);
-const validSearch = { results: [{ title: 'Example', url: 'https://example.com/', content: 'An example result' }] };
-const validConfig = { categories: { general: {} }, engines: [{ name: 'bing', categories: ['general'] }] };
+const validConfig = { categories: ['general'], engines: [{ name: 'bing', categories: ['general'] }] };
+const identity = { version: 2, artifact_digest: 'a'.repeat(64), config_digest: 'c'.repeat(64) };
+const protectedConfig = { ...validConfig, outbound_protection: {
+  ...identity, enabled: true, contract: 'wag.outbound.v2', admission: 'available',
+} };
 
 async function listen(server, options) {
   return (await listenHttp(server, options)).url;
 }
 
-async function gatewayFixture(t, { search = validSearch, configTiming, searchDelayMs = 0, crawler = { ok: true, initialized: true, lifecycle: 'ready' }, proxyHang = false, requestTimeoutMs = 8000, env = {}, listenOptions = {} } = {}) {
-  const counts = { config: 0, crawler: 0, crawl: 0 };
+async function gatewayFixture(t, { config = validConfig, configDelayMs = 0, crawler = { ok: true, initialized: true, lifecycle: 'ready' }, proxyHang = false, requestTimeoutMs = 8000, env = {}, listenOptions = {} } = {}) {
+  const counts = { config: 0, crawler: 0, crawl: 0, search: 0 };
   const backend = http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
-    if (req.url.startsWith('/search')) {
-      counts.search++;
-      if (configTiming !== undefined) res.setHeader('server-timing', configTiming);
-      if (!searchDelayMs) return res.end(JSON.stringify(search));
-      const timer = setTimeout(() => res.end(JSON.stringify(search)), searchDelayMs);
+    if (req.url === '/config') {
+      counts.config++;
+      if (!configDelayMs) return res.end(JSON.stringify(config));
+      const timer = setTimeout(() => res.end(JSON.stringify(config)), configDelayMs);
       res.once('close', () => clearTimeout(timer));
       return;
     }
+    if (req.url.startsWith('/search')) counts.search++;
+    if (req.url === '/mcp') { res.statusCode = 405; return res.end('{}'); }
     if (req.url === '/crawl') { counts.crawl++; res.statusCode = 500; return res.end('{}'); }
     if (req.url === '/readyz' || req.url === '/healthz') { counts.crawler++; return res.end(JSON.stringify(crawler)); }
     res.statusCode = 405; res.end('{}');
@@ -98,28 +102,34 @@ async function gatewayFixture(t, { search = validSearch, configTiming, searchDel
   return { base, request, counts, proxyState, logs: () => logs };
 }
 
-test('gateway accepts a completed zero-hit search with partially blocked engines', async t => {
-  const { request } = await gatewayFixture(t, {
-    search: { results: [], unresponsive_engines: [['google', 'CAPTCHA'], ['brave', 'rate limited']] },
-    configTiming: 'total;dur=8000, render;dur=1, total_0_bing;dur=200, load_0_bing;dur=199',
-  });
-  const response = await request('/readyz');
-  assert.equal(response.status, 503); // Only the offline public-egress fixture fails.
-  const search = (await response.json()).dependencies.find(item => item.name === 'searxng_config');
-  assert.equal(search.ok, true);
-  assert.equal(search.result_count, 0);
-  assert.equal(search.responsive_engine_count, 1);
-  assert.deepEqual(search.unresponsive_engines, [['google', 'CAPTCHA'], ['brave', 'rate limited']]);
+test('gateway readiness never dispatches a search or public CONNECT on cold or cached calls', async t => {
+  for (let process = 0; process < 2; process++) {
+    const { request, counts, proxyState } = await gatewayFixture(t, { proxyHang: true });
+    const responses = await Promise.all(Array.from({ length: 4 }, () => request('/readyz')));
+    for (const response of responses) {
+      assert.equal(response.status, 503);
+      const readiness = await response.json();
+      assert.equal(readiness.core_ok, true);
+      assert.equal(readiness.status, 'degraded');
+      for (const name of ['searxng_search', 'egress_proxy']) {
+        const dependency = readiness.dependencies.find(item => item.name === name);
+        assert.equal(dependency.ok, false);
+        assert.equal(dependency.status, 'not_checked');
+        assert.equal(dependency.public_unknown, true);
+      }
+    }
+    assert.deepEqual(counts, { config: 1, crawler: 1, crawl: 0, search: 0 });
+    assert.deepEqual(proxyState, { active: 0, closed: 0 });
+  }
 });
 
-test('gateway rejects empty search without evidence of a completed engine even with HTTP 200', async t => {
-  const fixture = await gatewayFixture(t, { config: { results: [], unresponsive_engines: [['bing', 'timeout']] } });
-  const response = await fixture.request('/readyz');
+test('gateway rejects a malformed native config with HTTP 200', async t => {
+  const { request } = await gatewayFixture(t, { config: { results: [] } });
+  const response = await request('/readyz');
+  assert.equal(response.status, 503);
   const readiness = await response.json();
-  const search = readiness.dependencies.find(item => item.name === 'searxng_config');
-  assert.equal(search.ok, false);
-  assert.equal(search.error.kind, 'search_empty');
-  assert.deepEqual(search.unresponsive_engines, [['bing', 'timeout']]);
+  assert.equal(readiness.core_ok, false);
+  assert.equal(readiness.dependencies.find(item => item.name === 'searxng_config').error.kind, 'dependency_invalid_data');
 });
 
 test('gateway liveness is authenticated and does not evaluate dependencies', async t => {
@@ -127,13 +137,13 @@ test('gateway liveness is authenticated and does not evaluate dependencies', asy
   assert.equal((await request('/healthz', false)).status, 401);
   assert.equal((await request('/readyz', false)).status, 401);
   for (let i = 0; i < 3; i++) assert.equal((await request('/healthz')).status, 200);
-  assert.deepEqual(counts, { config: 0, crawler: 0, crawl: 0 });
+  assert.deepEqual(counts, { config: 0, crawler: 0, crawl: 0, search: 0 });
   const first = await (await request('/readyz')).json();
   const second = await (await request('/readyz')).json();
   assert.equal(first.checked_at, second.checked_at);
   assert.equal(first.core_ok, true);
-  assert.equal(first.status, 'degraded'); // Only the offline public-egress fixture fails.
-  assert.deepEqual(counts, { config: 1, crawler: 1, crawl: 0 });
+  assert.equal(first.status, 'degraded');
+  assert.deepEqual(counts, { config: 1, crawler: 1, crawl: 0, search: 0 });
 });
 
 test('default and explicit authenticated modes retain token validation and authorization', async t => {
@@ -165,7 +175,7 @@ test('gateway rejects anonymous flag values other than unset, 0 or 1', async t =
 test('anonymous gateway starts without a token and serves unauthenticated readiness', async t => {
   const { request } = await gatewayFixture(t, { env: { GATEWAY_ALLOW_ANONYMOUS: '1', GATEWAY_TOKEN: undefined } });
   const response = await request('/readyz', false);
-  assert.equal(response.status, 503); // The offline egress fixture makes readiness degraded.
+  assert.equal(response.status, 503);
   const readiness = await response.json();
   assert.equal(readiness.core_ok, true);
   assert.equal(readiness.status, 'degraded');
@@ -230,20 +240,20 @@ test('gateway rejects invalid readiness probe deadlines at startup', async t => 
   }
 });
 
-test('gateway default readiness deadline allows SearXNG to finish beyond the overlay engine timeout', async t => {
-  const { request } = await gatewayFixture(t, { searchDelayMs: 8200, requestTimeoutMs: 15000 });
+test('gateway default readiness deadline tolerates a slow config response', async t => {
+  const { request } = await gatewayFixture(t, { configDelayMs: 8200, requestTimeoutMs: 15000 });
   const response = await request('/readyz');
-  assert.equal(response.status, 503); // Only the offline public-egress fixture fails.
+  assert.equal(response.status, 503);
   const readiness = await response.json();
   const search = readiness.dependencies.find(item => item.name === 'searxng_config');
   assert.equal(search.ok, true);
-  assert.equal(search.result_count, 1);
+  assert.equal(search.engines_count, 1);
   assert.ok(search.duration_ms >= 8200);
   assert.equal(readiness.core_ok, true);
 });
 
 test('gateway configurable readiness deadline still rejects slow SearXNG', async t => {
-  const { request } = await gatewayFixture(t, { searchDelayMs: 300, env: { GATEWAY_PROBE_TIMEOUT_MS: '80' } });
+  const { request } = await gatewayFixture(t, { configDelayMs: 300, env: { GATEWAY_PROBE_TIMEOUT_MS: '80' } });
   const started = performance.now();
   const response = await request('/readyz');
   assert.equal(response.status, 503);
@@ -255,24 +265,10 @@ test('gateway configurable readiness deadline still rejects slow SearXNG', async
 });
 
 test('gateway SearXNG probe succeeds within an explicitly raised deadline', async t => {
-  const { request } = await gatewayFixture(t, { searchDelayMs: 300, env: { GATEWAY_PROBE_TIMEOUT_MS: '1000' } });
+  const { request } = await gatewayFixture(t, { configDelayMs: 300, env: { GATEWAY_PROBE_TIMEOUT_MS: '1000' } });
   const search = (await (await request('/readyz')).json()).dependencies.find(item => item.name === 'searxng_config');
   assert.equal(search.ok, true);
-  assert.equal(search.result_count, 1);
-});
-
-test('gateway readiness aborts a stalled CONNECT at its bounded deadline and caches the outcome', async t => {
-  const { request, counts, proxyState } = await gatewayFixture(t, { proxyHang: true, env: { GATEWAY_PROBE_TIMEOUT_MS: '5000' } });
-  const started = performance.now();
-  const readiness = await (await request('/readyz')).json();
-  assert.ok(performance.now() - started < 7000);
-  assert.equal(readiness.status, 'degraded');
-  assert.equal(readiness.dependencies.find(item => item.name === 'egress_proxy').error.kind, 'dependency_timeout');
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(proxyState.active, 0, 'deadline destroys the pending CONNECT socket');
-  assert.equal(proxyState.closed, 1);
-  assert.equal((await (await request('/readyz')).json()).checked_at, readiness.checked_at);
-  assert.deepEqual(counts, { config: 1, crawler: 1, crawl: 0 });
+  assert.equal(search.engines_count, 1);
 });
 
 test('gateway rejects live but uninitialized crawling', async t => {
@@ -285,14 +281,16 @@ test('gateway rejects live but uninitialized crawling', async t => {
 
 async function readinessFixture(t, options = {}) {
   let state = { config: validConfig, crawler: { ok: true, initialized: true, lifecycle: 'ready' }, ...options.state };
-  const counts = { config: 0, crawler: 0, playwright: 0, egress: 0 };
+  const counts = { config: 0, crawler: 0, playwright: 0, snapshot: 0, search: 0 };
   const sockets = new Set();
   const backend = http.createServer((req, res) => {
-    const name = req.url === '/config' ? 'config' : req.url === '/readyz' ? 'crawler' : 'playwright';
+    const name = req.url === '/config' ? 'config' : req.url === '/readyz' ? 'crawler'
+      : req.url === '/search' ? 'search' : 'playwright';
     counts[name]++;
     if (state[`${name}Hang`]) return;
     if (name === 'crawler') assert.equal(req.headers.authorization, `Bearer ${crawlToken}`);
     res.statusCode = state[`${name}Status`] ?? (name === 'playwright' ? 405 : 200);
+    if (state[`${name}Location`]) res.setHeader('location', state[`${name}Location`]);
     res.setHeader('content-type', 'application/json');
     if (name === 'config' && state.configTiming !== undefined) res.setHeader('server-timing', state.configTiming);
     if (state[`${name}Disconnect`]) return req.socket.destroy();
@@ -303,64 +301,96 @@ async function readinessFixture(t, options = {}) {
   const url = await listen(backend, options.listenOptions);
   const read = createReadiness({
     searxUrl: url, crawlUrl: url, crawlToken, playwrightUrl: `${url}/mcp`, secrets: [token, 'offline-extra-secret'],
-    egressProbe: async signal => { counts.egress++; if (state.egressError) throw state.egressError; if (state.egressHang) return new Promise(() => {}); assert.equal(signal.aborted, false); return { http_status: 200 }; },
+    protectionState: { snapshot: async () => {
+      counts.snapshot++;
+      if (state.snapshotError) throw state.snapshotError;
+      if (state.snapshotHang) return new Promise(() => {});
+      return { enabled: state.protectionEnabled ?? true, public_snapshot: state.evidence };
+    } },
     ...options.config,
   });
   return { read, counts, set: change => { state = { ...state, ...change }; } };
 }
 
-test('readiness rejects malformed search and results without usable HTTP evidence', async t => {
-  for (const config of [null, {}, { categories: 'invalid' }, { categories: {} }, { categories: {}, engines: null }, { categories: { general: null }, engines: [] }, { categories: { general: {} }, engines: [null, {}, { name: 42 }] }]) {
+test('readiness rejects malformed config, including a 200 error page', async t => {
+  for (const config of [null, {}, { categories: 'invalid' }, { categories: {} },
+    { categories: [], engines: null }, { categories: [null], engines: [] },
+    { categories: ['general'], engines: [null, {}, { name: 42 }] }]) {
     const { read } = await readinessFixture(t, { state: { config } });
     const readiness = await read();
-    assert.equal(readiness.ok, false);
-    assert.equal(readiness.core_ok, true);
-    assert.equal(readiness.dependencies.find(item => item.name === 'searxng_config').ok, false);
+    assert.equal(readiness.core_ok, false);
+    assert.equal(readiness.dependencies[0].error.kind, 'dependency_invalid_data');
   }
   const { read } = await readinessFixture(t, { state: { configRaw: '<html>not JSON</html>' } });
   assert.equal((await read()).dependencies[0].error.kind, 'dependency_invalid_data');
 });
 
-test('readiness repeatedly accepts zero hits only with positive completed-engine evidence', async t => {
-  const { read, counts } = await readinessFixture(t, {
-    state: {
-      search: { results: [], unresponsive_engines: [['google', 'CAPTCHA'], ['brave', 'rate limited']] },
-      configTiming: 'total;dur=8000, render;dur=1, total_0_bing;dur=0, total_1_bing;dur=1, total_2_other_engine name;dur=1.25',
-    },
-    config: { cacheMs: 0 },
-  });
-  for (let i = 0; i < 6; i++) {
-    const readiness = await read();
-    assert.equal(readiness.ok, true);
-    assert.equal(readiness.status, 'passed');
-    assert.equal(readiness.dependencies[0].result_count, 0);
-    assert.equal(readiness.dependencies[0].responsive_engine_count, 2);
-  }
-  assert.equal(counts.search, 6, 'each probe evaluated a fresh response');
+test('readiness rejects a config redirect without following it into search', async t => {
+  const { read, counts } = await readinessFixture(t, { state: { configStatus: 302, configLocation: '/search' } });
+  assert.equal((await read()).core_ok, false);
+  assert.equal(counts.config, 1);
+  assert.equal(counts.search, 0);
 });
 
-test('readiness rejects dead-but-200 and all-unresponsive searches despite timing headers', async t => {
-  for (const state of [
-    { configRaw: '' },
-    { configRaw: 'not JSON' },
-    { config: {} },
-    { config: { results: [] } },
-    { config: { results: [], unresponsive_engines: null } },
-    { config: { results: [], unresponsive_engines: [[]] } },
-    { config: { results: [], unresponsive_engines: [['bing']] } },
-    { config: { results: [], unresponsive_engines: [[42, 'timeout']] } },
-    { config: { results: [], unresponsive_engines: [] }, configTiming: undefined },
-    { config: { results: [], unresponsive_engines: [] }, configTiming: 'total;dur=1, render;dur=1, load_0_bing;dur=1' },
-    { config: { results: [], unresponsive_engines: [] }, configTiming: 'total_0_bing;dur=NaN, total_1_google;dur=-1, total_2_brave;dur=Infinity' },
-    { config: { results: [], unresponsive_engines: [['bing', 'timeout', true], ['google', 'CAPTCHA']] }, configTiming: 'total_0_bing;dur=1, total_1_google;dur=2' },
-    { config: { results: [{ ...validSearch.results[0], engine: 'bing' }], unresponsive_engines: [['bing', 'timeout']] } },
-    { config: { results: [{ url: 'javascript:alert(1)', title: 'Bad' }], unresponsive_engines: [] } },
+test('readiness maps existing evidence and drops cached passes at evidence expiry', async t => {
+  let clock = 1000;
+  const evidence = { ...identity, age_s: 59, search: { status: 'passed' }, egress: { status: 'passed' } };
+  const { read, counts, set } = await readinessFixture(t, { state: { config: protectedConfig, evidence }, config: { now: () => clock } });
+  const matched = await read();
+  assert.equal(matched.ok, true);
+  assert.equal(matched.status, 'passed');
+  assert.ok(!JSON.stringify(matched).includes(identity.artifact_digest));
+  assert.deepEqual(matched.dependencies.slice(3).map(({ status }) => status), ['passed', 'passed']);
+  clock = 1999;
+  assert.equal(await read(), matched);
+  clock = 2000;
+  set({ evidence: { ...evidence, age_s: 60 } });
+  const expired = await read();
+  assert.equal(expired.core_ok, true);
+  assert.equal(expired.ok, false);
+  assert.deepEqual(expired.dependencies.slice(3).map(({ status }) => status), ['unknown', 'unknown']);
+  assert.equal(counts.snapshot, 2);
+});
+
+test('readiness preserves the difference between refusal and unobserved egress', async t => {
+  const { read } = await readinessFixture(t, { state: { config: protectedConfig, evidence: { ...identity, age_s: 1,
+    search: { status: 'refused' }, egress: { status: 'not_checked' },
+  } } });
+  const readiness = await read();
+  assert.equal(readiness.core_ok, true);
+  assert.equal(readiness.status, 'degraded');
+  assert.equal(readiness.dependencies[3].status, 'refused');
+  assert.equal(readiness.dependencies[4].public_unknown, true);
+});
+
+test('readiness rejects public evidence for a different config or blocked admission', async t => {
+  for (const descriptor of [
+    { ...protectedConfig.outbound_protection, config_digest: 'd'.repeat(64) },
+    { ...protectedConfig.outbound_protection, admission: 'blocked' },
   ]) {
-    const { read } = await readinessFixture(t, { state: { configTiming: 'total_0_bing;dur=1', ...state } });
+    const { read } = await readinessFixture(t, { state: {
+      config: { ...protectedConfig, outbound_protection: descriptor },
+      evidence: { ...identity, age_s: 1, search: { status: 'passed' }, egress: { status: 'passed' } },
+    } });
     const readiness = await read();
-    assert.equal(readiness.ok, false, JSON.stringify(state));
-    assert.equal(readiness.dependencies[0].ok, false);
+    assert.equal(readiness.core_ok, true);
+    assert.equal(readiness.public_connectivity_ok, false);
+    assert.ok(readiness.dependencies.slice(3).every(item => item.public_unknown));
   }
+});
+
+test('a protected config needs a working adapter but a locked ledger leaves core healthy', async t => {
+  const { read, set } = await readinessFixture(t, { state: { config: protectedConfig, protectionEnabled: false },
+    config: { cacheMs: 0 },
+  });
+  const unavailable = await read();
+  assert.equal(unavailable.core_ok, false);
+  assert.equal(unavailable.dependencies[0].error.kind, 'protection_unavailable');
+  set({ snapshotError: { reason: 'lock_busy' } });
+  const busy = await read();
+  assert.equal(busy.core_ok, true);
+  assert.equal(busy.status, 'degraded');
+  assert.ok(busy.dependencies.slice(3).every(item => item.public_unknown));
 });
 
 test('readiness reports a disconnected SearXNG as unhealthy within the configurable deadline', async t => {
@@ -372,7 +402,7 @@ test('readiness reports a disconnected SearXNG as unhealthy within the configura
   assert.ok(performance.now() - started < 1000);
 });
 
-test('readiness preserves sanitized backend and engine failure diagnostics', async t => {
+test('readiness preserves sanitized backend diagnostics', async t => {
   const detail = `engine timeout ${token} ${crawlToken} offline-extra-secret https://user:password@engine.test/search?api_key=unknown#secret Authorization: Bearer unknown-header-secret`;
   const { read } = await readinessFixture(t, { state: { configStatus: 502, configRaw: detail, crawlerStatus: 503, crawlerRaw: '{"detail":"crawler starting"}' } });
   const readiness = await read();
@@ -382,31 +412,28 @@ test('readiness preserves sanitized backend and engine failure diagnostics', asy
   assert.equal(readiness.dependencies[0].error.http_status, 502);
   assert.match(readiness.dependencies[0].error.message, /engine timeout/);
   assert.match(readiness.dependencies[1].error.message, /crawler starting/);
-  const engines = await readinessFixture(t, { state: { config: { ...validSearch, unresponsive_engines: [['bing', `timeout Bearer unknown-engine-secret ${crawlToken}`]] } } });
-  const result = await engines.read();
-  assert.equal(result.ok, true);
-  assert.match(result.dependencies[0].unresponsive_engines[0][1], /timeout/);
-  assert.ok(!JSON.stringify(result).includes('unknown-engine-secret'));
+
 });
 
 test('readiness coalesces stalled probes, caches bounded failures and recovers after expiry', async t => {
   let clock = 1000;
-  const { read, counts, set } = await readinessFixture(t, { state: { configHang: true, crawlerHang: true, playwrightHang: true, egressHang: true }, config: { now: () => clock, probeTimeoutMs: 80 } });
+  const { read, counts, set } = await readinessFixture(t, { state: { configHang: true, crawlerHang: true, playwrightHang: true, snapshotHang: true }, config: { now: () => clock, probeTimeoutMs: 80 } });
   const started = performance.now();
   const results = await Promise.all(Array.from({ length: 8 }, () => read()));
   assert.ok(performance.now() - started < 1000, 'parallel probes have one bounded deadline');
   assert.equal(results[0].status, 'failed');
-  for (const dependency of results[0].dependencies) assert.equal(dependency.error.kind, 'dependency_timeout');
+  for (const dependency of results[0].dependencies.slice(0, 3)) assert.equal(dependency.error.kind, 'dependency_timeout');
+  assert.equal(results[0].dependencies[3].public_unknown, true);
   assert.ok(results.every(result => result === results[0]));
-  assert.deepEqual(counts, { config: 1, crawler: 1, playwright: 1, egress: 1 });
-  set({ configHang: false, crawlerHang: false, playwrightHang: false, egressHang: false });
+  assert.deepEqual(counts, { config: 1, crawler: 1, playwright: 1, snapshot: 1, search: 0 });
+  set({ configHang: false, crawlerHang: false, playwrightHang: false, snapshotHang: false });
   clock = 10999;
   assert.equal(await read(), results[0]);
   clock = 11000;
   const recovered = await read();
-  assert.equal(recovered.ok, true);
-  assert.equal(recovered.status, 'passed');
-  assert.deepEqual(counts, { config: 2, crawler: 2, playwright: 2, egress: 2 });
+  assert.equal(recovered.core_ok, true);
+  assert.equal(recovered.status, 'degraded');
+  assert.deepEqual(counts, { config: 2, crawler: 2, playwright: 2, snapshot: 2, search: 0 });
 });
 
 test('readiness never echoes quoted authorization or credential fields from backend errors', async t => {
@@ -417,23 +444,12 @@ test('readiness never echoes quoted authorization or credential fields from back
   assert.match(value, /backend auth failure/);
 });
 
-test('readiness accepts normalized title-only evidence and retains engine details on backend errors', async t => {
-  const titleOnly = await readinessFixture(t, { state: { config: { results: [{ url: 'https://example.com/', title: 'Example' }] } } });
-  assert.equal((await titleOnly.read()).ok, true);
-  const backendError = await readinessFixture(t, { state: { configStatus: 503, search: { unresponsive_engines: [['bing', `timeout ${crawlToken}`]], error: 'engines unavailable' } } });
-  const search = (await backendError.read()).dependencies[0];
-  assert.equal(search.error.kind, 'dependency_http_status');
-  assert.match(search.unresponsive_engines[0][1], /timeout/);
-  assert.ok(!JSON.stringify(search).includes(crawlToken));
-});
-
-test('readiness bounds oversized dependency responses and preserves transport categories', async t => {
+test('readiness bounds oversized dependency responses and reports lookup failure as unknown', async t => {
   const oversized = await readinessFixture(t, { state: { configRaw: 'x'.repeat(65537) } });
   assert.equal((await oversized.read()).dependencies[0].error.kind, 'dependency_response_too_large');
-  const network = await readinessFixture(t, { state: { egressError: Object.assign(new Error('proxy refused'), { kind: 'egress_connect', cause: { code: 'ECONNREFUSED' } }) } });
+  const network = await readinessFixture(t, { state: { snapshotError: new Error('unavailable sensitive detail') } });
   const readiness = await network.read();
   assert.equal(readiness.status, 'degraded');
-  assert.equal(readiness.dependencies[3].error.kind, 'egress_connect');
-  assert.equal(readiness.dependencies[3].error.code, 'ECONNREFUSED');
+  assert.ok(readiness.dependencies.slice(3).every(item => item.status === 'unknown' && item.public_unknown));
+  assert.ok(!JSON.stringify(readiness).includes('sensitive detail'));
 });
-

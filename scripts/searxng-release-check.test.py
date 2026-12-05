@@ -1,0 +1,87 @@
+"""Focused checks for the explicit egress phase of a one-shot release check."""
+from contextlib import nullcontext
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+
+CHECK = Path(__file__).with_name("searxng-release-check.py")
+
+
+class ReleaseCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.scope = runpy.run_path(str(CHECK))["check"].__globals__
+
+    def test_egress_is_one_fixed_https_head_with_its_own_bounded_deadline(self):
+        method = self.scope["egress_diagnostic"]
+        for reply, expected in (
+            ((0, b"200"), {"status": "passed", "reason": None}),
+            ((0, b"302"), {"status": "degraded", "reason": "connect_failed"}),
+            ((28, b"000"), {"status": "degraded", "reason": "deadline_exceeded"}),
+        ):
+            with self.subTest(reply=reply), patch.dict(self.scope, {"run_bounded": Mock(return_value=reply)}):
+                self.assertEqual(method(time.monotonic() + 6), expected)
+                runner = self.scope["run_bounded"]
+                runner.assert_called_once()
+                command, deadline = runner.call_args.args
+                self.assertEqual(command[:2], ["/usr/bin/curl", "--disable"])
+                self.assertEqual(command[-1], "https://example.com/")
+                self.assertEqual(command[command.index("--proxy") + 1], "http://127.0.0.1:7895")
+                self.assertIn("--head", command)
+                self.assertNotIn("--location", command)
+                self.assertLessEqual(deadline - time.monotonic(), 1.5)
+                self.assertEqual(runner.call_args.kwargs["env"], {})
+        with patch.dict(self.scope, {"run_bounded": Mock(side_effect=subprocess.TimeoutExpired("curl", 0.3))}):
+            self.assertEqual(method(time.monotonic() + 0.6)["reason"], "deadline_exceeded")
+            self.assertEqual(method(time.monotonic() + 0.2)["status"], "not_checked")
+            self.scope["run_bounded"].assert_called_once()
+
+    def test_egress_is_opt_in_and_a_consumed_receipt_cannot_repeat_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "eval").mkdir()
+            (root / "eval/samples.json").write_text('{"search":{"query":"fixture","expected_domain":"example.invalid"}}')
+            node = root / "runtime/node/bin/node"
+            node.parent.mkdir(parents=True)
+            node.touch()
+            binding = {"artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64,
+                       "manifest": str(root / "manifest.json"), "manifest_sha256": "d" * 64}
+            state = {"release_id": "1" * 32, "status": "activated", "protection": binding,
+                     "inventory": {"eval/samples.json": {}, "runtime/gateway/release-search-once.mjs": {}}}
+            release = {"transaction": lambda _: (root, state, root, None), "root_lock": lambda _: nullcontext(),
+                       "valid_release_id": lambda _: True, "pending": Mock(), "verify": Mock(),
+                       "protection_binding": lambda _: binding}
+            refusal = type("Refusal", (), {"reason": "release_consumed"})
+            store = SimpleNamespace(claim_release=Mock(return_value=object()),
+                                    run_release_check=Mock(side_effect=lambda receipt, operation: operation()))
+            package = SimpleNamespace(open_store=lambda *args, **kwargs: store, Refusal=refusal)
+            patches = {"release": release, "adapter": {"load_package": lambda *args, **kwargs: (package, binding, root, "synthetic")},
+                       "endpoint_for": lambda _: "http://127.0.0.1:8930/mcp",
+                       "write_evidence": Mock(return_value="a" * 64),
+                       "egress_diagnostic": Mock(return_value={"status": "passed", "reason": None})}
+            outcomes = ((False, "passed", {}, "not_checked"), (True, "degraded", {}, "not_checked"),
+                        (True, "passed", None, "not_checked"), (True, "passed", {}, "passed"))
+            with patch.dict(self.scope, patches):
+                for option, search_status, payload, expected in outcomes:
+                    with self.subTest(option=option, search_status=search_status, payload=payload):
+                        args = SimpleNamespace(transaction=str(root), store=str(root), synthetic=True,
+                                               fixture_egress_ca=None, check_egress=option)
+                        search = Mock(return_value={"search": {"status": search_status}, "payload": payload, "total_ms": 1})
+                        with patch.dict(self.scope, {"one_search": search}):
+                            result = self.scope["check"](args, time.monotonic() + 8, {})
+                            self.assertEqual(result["egress_status"], expected)
+                            search.assert_called_once()
+                store.claim_release.return_value = refusal()
+                with patch.dict(self.scope, {"one_search": Mock(side_effect=AssertionError("replayed search"))}):
+                    result = self.scope["check"](args, time.monotonic() + 8, {})
+                    self.assertEqual(result, {"status": "refused", "reason": "release_consumed"})
+                patches["egress_diagnostic"].assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

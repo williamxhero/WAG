@@ -19,6 +19,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 import zipfile
@@ -142,6 +143,14 @@ def serve(scratch):
             self.end_headers()
             self.wfile.write(BING_BODY)
 
+        def do_HEAD(self):
+            if self.headers.get("Host") != "example.com" or self.path != "/":
+                self.send_error(400)
+                return
+            event("HEAD")
+            self.send_response(200)
+            self.end_headers()
+
     with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as origin:
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(scratch / "cert.pem", scratch / "key.pem")
@@ -149,7 +158,9 @@ def serve(scratch):
 
         class Proxy(StreamRequestHandler):
             def handle(self):
-                if self.rfile.readline(4096).split()[:2] != [b"CONNECT", b"www.bing.com:443"]:
+                if tuple(self.rfile.readline(4096).split()[:2]) not in (
+                    (b"CONNECT", b"www.bing.com:443"), (b"CONNECT", b"example.com:443"),
+                ):
                     return
                 while self.rfile.readline(4096).strip():
                     pass
@@ -167,7 +178,7 @@ def serve(scratch):
                                 return
                             sockets[connection is upstream].sendall(data)
 
-        with ThreadingTCPServer(("127.0.0.1", 0), Proxy) as proxy:
+        with ThreadingTCPServer(("127.0.0.1", 7895), Proxy) as proxy:
             threading.Thread(target=origin.serve_forever, daemon=True).start()
             print(origin.server_port, proxy.server_address[1], flush=True)
             proxy.serve_forever()
@@ -214,7 +225,64 @@ def run_probe(manifest_path, origin_port, proxy_port):
     events = (scratch / "events.txt").read_text().splitlines()
     if rows != EXPECTED_ROWS or events != ["GET", "CONNECT", "GET"]:
         raise RuntimeError("ledger counts do not match the loopback wire")
-    print(json.dumps({"positive_arms": 2, "connection_attempts": 2, "http_headers": 3, "ledger_rows": len(rows)}))
+    verify_release_egress(manifest_path, manifest)
+    print(json.dumps({"positive_arms": 2, "connection_attempts": 2, "http_headers": 3, "ledger_rows": len(rows),
+                      "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1}))
+
+
+def verify_release_egress(manifest_path, manifest):
+    check = runpy.run_path(str(HERE / "searxng-release-check.py"))["check"]
+    scratch = manifest_path.parent
+    root = scratch / "release"
+    tx = root / "releases" / "fixture"
+    units = scratch / "units"
+    tx.mkdir(parents=True)
+    units.mkdir()
+    artifacts = {
+        "runtime/node/bin/node": b"not executed by the fixture MCP boundary",
+        "runtime/gateway/release-search-once.mjs": (HERE.parent / "gateway/release-search-once.mjs").read_bytes(),
+        "eval/samples.json": b'{"search":{"query":"offline fixture","expected_domain":"example.invalid"}}',
+    }
+    for name, body in artifacts.items():
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+    attempt = "c" * 32
+    state = {"schema": 1, "status": "activated", "release_id": attempt, "root": str(root), "unit_dir": str(units),
+             "protection": check.__globals__["release"]["protection_binding"](str(manifest_path)),
+             "inventory": {name: {"sha256": digest(root / name)} for name in artifacts}}
+    (tx / "state.json").write_text(json.dumps(state))
+    (root / ".release-pending").write_text(str(tx))
+    deadline = time.monotonic() + 10
+    store = None
+
+    def fixture_search(node, script, request, operation_deadline):
+        nonlocal store
+        from wag_protection import open_store
+
+        store = open_store(manifest["root"], manifest=manifest, mode="synthetic")
+        if store.consume_release_ingress(request["releaseId"], manifest["artifact_digest"], manifest["config_digest"]) is not True:
+            raise RuntimeError("fixture MCP boundary did not consume native ingress")
+        return {"search": {"status": "passed", "result_count": 2, "responsive_engine_count": 2,
+                           "protection_status": "complete", "reason": None},
+                "payload": {"results": [{"url": "https://example.invalid/one"}, {"url": "https://example.invalid/two"}]},
+                "total_ms": 1}
+
+    check.__globals__["one_search"] = fixture_search
+    os.environ.update(GATEWAY_TOKEN="fixture-release-token-padded-to-32-chars", GATEWAY_EVAL_URL="http://127.0.0.1:8930/mcp")
+    args = SimpleNamespace(transaction=str(tx), store=manifest["root"], synthetic=True, check_egress=True,
+                           fixture_egress_ca=scratch / "cert.pem")
+    result = check(args, deadline, {})
+    if result != {"status": "recorded", "search_status": "passed", "egress_status": "passed"}:
+        raise RuntimeError("explicit release egress was not recorded")
+    snapshot = store.public_snapshot(manifest["artifact_digest"], manifest["config_digest"])
+    if snapshot["release_id"] != attempt or snapshot["egress"] != {"status": "passed", "reason": None}:
+        raise RuntimeError("A did not persist the egress outcome for the claimed release")
+    repeat = store.claim_release(attempt, manifest["artifact_digest"], manifest["config_digest"], deadline)
+    if getattr(repeat, "reason", None) != "release_consumed":
+        raise RuntimeError("repeat release did not fail closed")
+    if (scratch / "events.txt").read_text().splitlines() != ["GET", "CONNECT", "GET", "CONNECT", "HEAD"]:
+        raise RuntimeError("explicit release egress did not use exactly one HTTPS HEAD")
 
 
 def parser_gate(manifest):
@@ -247,7 +315,7 @@ def run_gate(fork, wheel, evidence):
         child = [sys.executable, "-I", "-S", "-B", __file__]
         run(*child, "--parser-gate", manifest)
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=www.bing.com",
-            "-addext", "subjectAltName=DNS:www.bing.com", "-keyout", scratch / "key.pem", "-out", scratch / "cert.pem",
+            "-addext", "subjectAltName=DNS:www.bing.com,DNS:example.com", "-keyout", scratch / "key.pem", "-out", scratch / "cert.pem",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         with subprocess.Popen([*child, "--serve", scratch], stdout=subprocess.PIPE, text=True) as server:
             try:

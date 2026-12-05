@@ -33,14 +33,21 @@ export function evaluateSpec82Evidence(pageEvidence = {}, window = {}, { auxilia
     }
   }
   const conflict = conflicts.length > 0 || declarations.some(record => record.conflict);
-  const verdict = page && !conflict ? classifyVerifiedWindow({ ...page, source_kind: 'page_publisher' }, window) : 'unknown';
+  // A labeled civil day can establish the calendar window even if a higher-ranked field
+  // reports only an unzoned time on that day. Keep the time in the diagnostics.
+  const matchingDay = !conflict && window.window === 'calendar_today' && page?.precision === 'unknown-timezone'
+    ? diagnostics.find(record => record.valid_date && ['E1', 'E2'].includes(record.evidence_level)
+      && record.precision === 'day' && record.on === page.on)
+    : null;
+  const publication = matchingDay ?? page;
+  const verdict = publication && !conflict ? classifyVerifiedWindow({ ...publication, source_kind: 'page_publisher' }, window) : 'unknown';
   return {
     status: page ? (verdict === 'stale' ? 'out_of_window' : verdict) : claim ? 'claimed' : 'unknown',
-    evidence_level: page?.evidence_level ?? claim?.evidence_level ?? (diagnostics.some(record => record.evidence_level === 'E3') ? 'E3' : 'E5'),
-    source: page?.source ?? claim?.source ?? null,
-    published_at: page?.value ?? null,
-    published_on: page?.on ?? null,
-    precision: page?.precision ?? null,
+    evidence_level: publication?.evidence_level ?? claim?.evidence_level ?? (diagnostics.some(record => record.evidence_level === 'E3') ? 'E3' : 'E5'),
+    source: publication?.source ?? claim?.source ?? null,
+    published_at: publication?.value ?? null,
+    published_on: publication?.on ?? null,
+    precision: publication?.precision ?? null,
     evidence_url: pageEvidence.source?.url ?? null,
     checked_at,
     reason: conflict ? 'conflicting_evidence' : null,

@@ -57,6 +57,10 @@ test('publisher meta can use a year-first slash date without inventing a timezon
 
 test('SPEC82 recognizes publication bylines on the observed publisher article paths', () => {
   const cases = [
+    ['https://www.ndrc.gov.cn/xwdt/wszb/example/',
+      '<p class="article_time">发布时间：2026/10/13 来源：测试来源</p>', 'day'],
+    ['https://wsjkw.hebei.gov.cn/mtbd/123.jhtml',
+      '<div class="con-inf"><span class="fbsj2">发布时间：2026-10-13</span></div>', 'day'],
     ['https://www.lxs.gov.cn/lxs/szyw/bsyw/art/2026/art_fixture.html',
       '<div class="wzs_title"><p class="sjly"><span class="time">发布时间：2026-10-13</span></p></div>', 'day'],
     ['https://www.yizhou.gov.cn/xjhm/jryz/202610/fixture.shtml',
@@ -88,6 +92,25 @@ test('SPEC82 recognizes publication bylines on the observed publisher article pa
     assert.equal(conflict.reason, 'conflicting_evidence', url);
     assert.ok(conflict.conflicts.some(record => record.on === '2026-10-13'), url);
   }
+});
+
+test('calendar evidence can use an explicit matching day after an unzoned publisher time', () => {
+  const today = resolveNewsWindow({ window: 'calendar_today', now: CLOCK });
+  const rolling = resolveNewsWindow({ window: 'rolling_24h', now: CLOCK });
+  const meta = '<meta name="pubdate" content="2026-10-13 10:48">';
+  const page = extract(meta + '<article><p>发布时间：2026-10-13</p></article>');
+  const result = evaluateSpec82Evidence(page, today);
+  assert.equal(result.status, 'verified');
+  assert.equal(result.evidence_level, 'E2');
+  assert.equal(result.precision, 'day');
+  assert.equal(result.published_at, null);
+  assert.equal(result.diagnostics[0].precision, 'unknown-timezone');
+  assert.equal(evaluateSpec82Evidence(page, rolling).status, 'unknown');
+
+  const conflict = evaluateSpec82Evidence(extract(meta + '<article><p>发布时间：2026-10-14</p></article>'), today);
+  assert.equal(conflict.status, 'unknown');
+  assert.equal(conflict.reason, 'conflicting_evidence');
+  assert.equal(evaluateSpec82Evidence(extract(meta + '<article><p>发布时间：2026/10/13/</p></article>'), today).status, 'unknown');
 });
 
 test('SPEC82 never promotes an event time to publication; explicit publication hooks and context still work', () => {

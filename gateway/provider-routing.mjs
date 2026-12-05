@@ -155,6 +155,9 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
   Object.freeze(costs);
   const adapters = new Map(providers.map(provider => [provider.name, provider]));
   if (adapters.size !== providers.length) throw new TypeError('duplicate providers');
+  const available = name => adapters.has(name) && adapters.get(name).enabled !== false;
+  const hasStrictFallback = available('baidu') || available('aliyun');
+  const hasWechatFallback = available('tencent');
   const dispatchers = new Map(providers.map(provider => [provider.name,
     createBudgetedProviderSearch({ providers: [provider], budget, now, estimateCostCents: name => costs[name] })]));
   const pageCache = new Map();
@@ -414,8 +417,11 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         merge(filterLowQualityResults(items).results, name, share);
         await evaluate();
       }
-      // Leave verification capacity for paid candidates only when they can participate.
-      merge(results, 'searxng', !candidateOnly && (strict || wechat) ? Math.floor(pageLimit / 2) : pageLimit);
+      // Reserve publisher reads only for fallbacks that can add candidates to this query.
+      const reserveFallback = !candidateOnly && ((strict && hasStrictFallback) || (wechat && hasWechatFallback));
+      // Cached publisher evidence uses candidate capacity but does not consume a new read.
+      const initialLimit = strict && !candidateOnly ? maxCandidates : pageLimit;
+      merge(results, 'searxng', reserveFallback ? Math.floor(pageLimit / 2) : initialLimit);
       await evaluate();
       if (!candidateOnly) {
         if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');

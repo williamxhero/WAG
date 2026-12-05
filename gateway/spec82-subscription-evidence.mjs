@@ -1,5 +1,6 @@
 // Offline only: reuse the accepted extractor/evaluator; never fetch or persist HTML.
 import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
 import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
 import { extractPageEvidence, normalizePagePublicationDate, normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
@@ -23,12 +24,40 @@ function dateRecord(record) {
   }).filter(([, value]) => value !== undefined));
 }
 
+function snapshotArticle(html, url, selector, titleSelector) {
+  const finalUrl = safeUrl(url);
+  if (mismatchedPageIdentity(html, finalUrl, safeUrl)) return null;
+  const dom = new JSDOM(html, { url: finalUrl });
+  try {
+    const document = dom.window.document;
+    const scope = document.querySelector(selector);
+    if (!scope) return null;
+    for (const node of scope.querySelectorAll('script, style, noscript, nav, aside, footer, iframe, form, [hidden]')) node.remove();
+    const heading = titleSelector ? document.querySelector(titleSelector) : null;
+    const rawTitle = titleSelector ? heading?.getAttribute('content') ?? heading?.textContent
+      : scope.querySelector('h1')?.textContent.trim() || document.querySelector('h1')?.textContent.trim() || document.title;
+    const title = rawTitle?.replace(/\s+/g, ' ').trim().slice(0, 300);
+    const paragraphs = [...scope.querySelectorAll('p')].map(node => node.textContent);
+    const body = (paragraphs.length ? paragraphs.join(' ') : scope.textContent).replace(/\s+/g, ' ').trim().slice(0, 12000);
+    return title && body ? { title, body } : null;
+  } finally {
+    dom.window.close();
+  }
+}
+
 try {
   const input = readFileSync(0);
   if (input.length > 1100000) throw new Error();
   const request = JSON.parse(input);
   const window = resolveNewsWindow({ now: request.now, window: request.window });
   if (request.operation === 'window') process.stdout.write(JSON.stringify(window));
+  else if (request.operation === 'snapshot_article') {
+    if (typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
+      || typeof request.selector !== 'string' || !request.selector.length || request.selector.length > 160
+      || (request.title_selector != null && (typeof request.title_selector !== 'string'
+        || !request.title_selector.length || request.title_selector.length > 160))) throw new Error();
+    process.stdout.write(JSON.stringify(snapshotArticle(request.html, request.url, request.selector, request.title_selector)));
+  }
   else {
     if (request.operation !== 'evaluate' || typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
       || !Number.isFinite(Date.parse(request.retrieved_at))) throw new Error();

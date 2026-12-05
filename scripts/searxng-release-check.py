@@ -22,6 +22,7 @@ release = runpy.run_path(str(HERE / 'release.py'))
 adapter = runpy.run_path(str(HERE / 'searxng-protection-state.py'))
 LIMIT = 1024 * 1024
 TOTAL_S = 10
+EXPIRY_SIGNALS = (signal.SIGALRM, signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 MCP_DEADLINE_EXIT = 124
 EGRESS_S = 1.5
 EVIDENCE_RESERVE_S = 0.25
@@ -59,16 +60,39 @@ def endpoint_for(args):
 
 
 def run_bounded(command, deadline, *, data=None, env=None):
-    child = subprocess.Popen(command, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+    child = None
+    interrupted = False
+    deferred = []
+
+    def defer_expiry(_number, _frame):
+        nonlocal interrupted
+        interrupted = True
+
     try:
+        # Popen can be interrupted after fork and before it records the PID.
+        try:
+            for event in EXPIRY_SIGNALS:
+                if signal.getsignal(event) is expire:
+                    deferred.append(event)
+                    signal.signal(event, defer_expiry)
+            remaining(deadline)
+            if interrupted:
+                raise DeadlineExceeded()
+            child = subprocess.Popen(command, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+        finally:
+            for event in deferred:
+                signal.signal(event, expire)
+        if interrupted:
+            raise DeadlineExceeded()
         output, _ = child.communicate(data, timeout=remaining(deadline))
     except BaseException:
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        child.wait()
+        if child is not None:
+            with child:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         raise
     return child.returncode, output
 
@@ -229,7 +253,7 @@ def main():
     args = parser.parse_args()
     started = time.monotonic()
     observed = {'backend_transactions': 0}
-    for event in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    for event in EXPIRY_SIGNALS:
         signal.signal(event, expire)
     signal.setitimer(signal.ITIMER_REAL, TOTAL_S)
     try:

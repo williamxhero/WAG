@@ -2,6 +2,8 @@ import { createProviderRouting } from './provider-routing.mjs';
 import { filterLowQualityResults, normalizeSearchResults, normalizeUrlForDedup, strictTimeRangeCompliance, timeRangeCompliance } from './evidence-metadata.mjs';
 import { applyEnginePool, createEngineHealth, enginePoolConfig, failureClasses } from './engine-health.mjs';
 import { evaluateResultEvidence, evaluateVerifiedStatus, normalizeNewsMode, normalizeVerifiedParams, resolveNewsWindow, aggregatePublisherEvidence } from './news-verified.mjs';
+import { parseSearchProtection, protectionReason, protectionRefusal } from './outbound-protection.mjs';
+import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
 
 const searchParameters = ['categories', 'engines', 'language'];
 
@@ -186,7 +188,26 @@ export function summarizeSourceEvidence(rawResults) {
   };
 }
 
-async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed }) {
+async function readSearchJson(response) {
+  if (!response.body?.getReader) return response.json();
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 2 * 1024 * 1024) throw searchError('SearXNG response exceeds the search limit', 'search_backend_size');
+      chunks.push(Buffer.from(value));
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed, expectedProtection }) {
   const params = buildSearchParams(input, { relaxed });
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.aborted ? signal.reason : searchError('Search deadline exceeded', 'timeout'));
@@ -197,10 +218,22 @@ async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal
       // Legacy retains exact caller signal identity. Opt-in policy/provider routing
       // also cancels transport I/O at the shared deadline without mutating the caller.
       const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/search?${params}`, { signal: cancelRecall ? deadlineSignal : signal });
-      if (!response.ok) throw searchError(`SearXNG returned ${response.status}`, 'search_backend_status', { httpStatus: response.status });
-      const body = await response.json();
+      let body;
+      try { body = await readSearchJson(response); }
+      catch (error) {
+        if (expectedProtection) throw protectionRefusal();
+        if (response.ok) throw error;
+      }
       if (deadlineSignal.aborted || performance.now() >= deadlineAt) { abort(); return; }
-      return body;
+      const protection = parseSearchProtection(body, expectedProtection);
+      if (protection && ['refused', 'unfinished'].includes(protection.status)) {
+        throw protectionRefusal(protectionReason(protection), protection);
+      }
+      if (!response.ok) {
+        if (protection?.status === 'partial') throw protectionRefusal(protectionReason(protection), protection);
+        throw searchError(`SearXNG returned ${response.status}`, 'search_backend_status', { httpStatus: response.status });
+      }
+      return { body, protection };
     }).then(resolve, reject).finally(() => deadlineSignal.removeEventListener('abort', abort));
   });
 }
@@ -323,13 +356,24 @@ function readFailureEvidence(candidate, checkedAt, failure) {
   };
 }
 
-export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fetch, signal, qualityFilter, timeWindowStrict, newsMode, engineHealth = defaultEngineHealth, enginePools, now = Date.now, verifyPage, discoverGdelt, evidencePolicy = 'spec78_legacy', providerRouting, searchTimeoutMs = 30000 } = {}) {
+export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fetch, signal, qualityFilter, timeWindowStrict, newsMode, engineHealth = defaultEngineHealth, enginePools, now = Date.now, verifyPage, discoverGdelt, evidencePolicy = 'spec78_legacy', providerRouting, protectionState, searchTimeoutMs = 30000 } = {}) {
   if (!Number.isInteger(searchTimeoutMs) || searchTimeoutMs < 1 || searchTimeoutMs > 30000) throw new TypeError('invalid search deadline');
   // Start once, before free recall. Routing and publisher reads inherit the remaining deadline.
   const deadlineAt = performance.now() + searchTimeoutMs;
   const deadline = AbortSignal.timeout(searchTimeoutMs);
   const deadlineSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   signal ??= deadline;
+  let expectedProtection;
+  if (protectionState) {
+    let snapshot;
+    try { snapshot = await protectionState.snapshot({ signal: deadlineSignal }); }
+    catch (error) {
+      throw protectionRefusal(error?.reason === 'timeout' ? 'deadline_exceeded'
+        : error instanceof Error && error.name === 'ProtectionError' ? error.reason : 'provenance_error');
+    }
+    if (snapshot?.enabled !== true || !snapshot.descriptor) throw protectionRefusal();
+    expectedProtection = snapshot.descriptor;
+  }
   const cancelRecall = evidencePolicy === 'spec82_page_only' || Boolean(providerRouting?.active);
   const stages_ms = {};
   // Engine-supply governance (SPEC #74): pick the layer, validate a strict pool, and never ask an
@@ -344,20 +388,20 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     ? { ...input, engines: poolSelection.engines.join(',') }
     : input;
   const firstStarted = Date.now();
-  const firstBody = await requestSearch({ baseUrl, input: effectiveInput, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed: false });
+  const initial = await requestSearch({ baseUrl, input: effectiveInput, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed: false, expectedProtection });
   stages_ms.search_ms = Date.now() - firstStarted;
 
   const strictWindow = Boolean(timeWindowStrict);
   const requestedTimeRange = input.time_range ?? null;
-  let body = firstBody;
+  let { body, protection } = initial;
   let attempts = 1;
-  const emptyFirst = !Array.isArray(firstBody.results) || firstBody.results.length === 0;
+  const emptyFirst = !Array.isArray(body.results) || body.results.length === 0;
   // Strict opt-in: when a caller pins a time window and asks for strict handling, an empty first
   // response is a real answer about that window — the filter is never silently dropped to retry.
   const mayRelax = !(strictWindow && requestedTimeRange);
-  if (emptyFirst && mayRelax) {
+  if (emptyFirst && mayRelax && protection?.status !== 'partial') {
     const retryStarted = Date.now();
-    body = await requestSearch({
+    ({ body, protection } = await requestSearch({
       baseUrl,
       input: { ...effectiveInput, time_range: undefined },
       fetchImpl,
@@ -365,8 +409,9 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       deadlineSignal,
       deadlineAt,
       cancelRecall,
+      expectedProtection: expectedProtection ?? protection ?? undefined,
       relaxed: true,
-    });
+    }));
     stages_ms.search_retry_ms = Date.now() - retryStarted;
     attempts = 2;
   }
@@ -376,6 +421,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const normalized = normalizeSearchResults(body.results, retrievedAt, 20);
   const filterEnabled = qualityFilter === undefined ? qualityFilterDefault() : Boolean(qualityFilter);
   const { results: filteredResults, filtered } = filterLowQualityResults(normalized, { enabled: filterEnabled });
+  const partial = protection?.status === 'partial';
+  if (partial && filteredResults.length === 0) throw protectionRefusal(protectionReason(protection), protection);
 
   // Temporal honesty: when the caller pinned a time window we must say whether the results can be
   // proven to fall inside it, including when the relaxed retry silently dropped the filter. Strict
@@ -420,7 +467,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const ranked = newsEnabled ? rankNewsResults(results, input.query) : null;
   let verifiedResults = ranked ?? results;
   let newsVerification = null;
-  if (normalizedNewsMode === 'verified' && evidencePolicy !== 'spec82_page_only') {
+  if (normalizedNewsMode === 'verified' && evidencePolicy !== 'spec82_page_only' && !partial) {
     const verifiedNow = typeof now === 'function' ? now() : now;
     const window = resolveNewsWindow({ window: verifiedParams.news_window, now: verifiedNow });
     const checkedAt = new Date(verifiedNow).toISOString();
@@ -521,7 +568,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   let routeCandidates = ranked ?? filteredResults;
   let routeReader = verifyPage;
   let routeSourceFailures = [];
-  if (evidencePolicy === 'spec82_page_only' && verifiedParams) {
+  if (evidencePolicy === 'spec82_page_only' && verifiedParams && !partial) {
     const gdeltWired = typeof discoverGdelt === 'function';
     routeSourceFailures = newsSourceFailures(verifiedParams.news_source, { gdeltWired });
     if (!newsReadSourceReady(verifiedParams.news_source, { gdeltWired })) routeReader = undefined;
@@ -533,11 +580,25 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
         discovered.candidates.map(item => ({ ...item, provider: 'gdelt' })));
     }
   }
-  const routed = evidencePolicy === 'spec82_page_only' || providerRouting?.active
+  const routed = !partial && (evidencePolicy === 'spec82_page_only' || providerRouting?.active)
     ? await (providerRouting ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
         results: evidencePolicy === 'spec82_page_only' ? routeCandidates : verifiedResults,
         signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: evidencePolicy === 'spec82_page_only' && (strictWindow || normalizedNewsMode === 'verified') })
     : null;
+  if (partial && evidencePolicy === 'spec82_page_only') {
+    const checkedAt = new Date(now()).toISOString();
+    const window = resolveNewsWindow({ window: verifiedParams?.news_window, now: Date.parse(checkedAt) });
+    verifiedResults = verifiedResults.map(item => {
+      const evidence = evaluateSpec82Evidence({}, window, { auxiliary: item.temporal_evidence, checked_at: checkedAt });
+      return { ...item, content: item.content.replace(/^\[WAG publisher [^\n]*\]\n/, ''),
+        published_at: null, published_on: null, precision: null, ...(timeRange ? { time_range_status: 'unverified' } : {}),
+        policy: evidencePolicy, date_level: evidence.evidence_level, state: evidence.status, spec82_evidence: evidence };
+    });
+    if (timeRange) {
+      temporalFields.time_range_enforced = false;
+      temporalFields.time_range_note = 'Partial results do not have publisher page verification.';
+    }
+  }
   if (routed && evidencePolicy === 'spec78_legacy' && (strictWindow || normalizedNewsMode === 'verified')) {
     // Enabling a provider must not make its API date satisfy the legacy verified contract.
     routed.results = routed.results.filter(item => verifiedResults.some(original => normalizeUrlForDedup(original.url) === normalizeUrlForDedup(item.url)));
@@ -549,12 +610,15 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   }
   return {
     results: verifiedResults,
-    number_of_results: body.number_of_results ?? results.length,
+    number_of_results: partial ? verifiedResults.length : body.number_of_results ?? results.length,
     stages_ms,
     attempts,
     filtered_out: filtered.length,
     filtered_reasons: countReasons(filtered),
     ...temporalFields,
+    ...(protection ? { outbound_protection: protection, retryable: protection.retryable } : {}),
+    ...(partial ? { degraded: true } : {}),
+    ...(partial && evidencePolicy === 'spec82_page_only' ? { evidence_policy: evidencePolicy } : {}),
     ...(enginePoolField ? { engine_pool: enginePoolField } : {}),
     ...(newsEnabled
       ? {
@@ -564,7 +628,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
           ...(newsVerification ? { news_verification: newsVerification } : {}),
         }
       : {}),
-    ...(Object.prototype.hasOwnProperty.call(body, 'unresponsive_engines')
+    ...(!protection && Object.prototype.hasOwnProperty.call(body, 'unresponsive_engines')
       ? { unresponsive_engines: body.unresponsive_engines, failure_classes: failureClasses(body.unresponsive_engines) }
       : {}),
     ...(routed ?? {}),

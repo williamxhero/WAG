@@ -155,3 +155,62 @@ export class ProtectionError extends Error {
     this.reason = reason;
   }
 }
+
+const ENGINE_OUTCOMES = new Set(['ok', 'empty', 'captcha', 'access_denied', 'rate_limited',
+  'challenge_unknown', 'timeout', 'error', 'parser_error', 'response_limit', 'redirect_refused',
+  'protocol_retry_refused', 'helper_refused', 'interrupted', 'runtime_error', 'request_refused',
+  'cancelled', 'not_sent', 'unknown_terminated']);
+const IDENTITY_KEYS = ['artifact_digest', 'registry_digest', 'config_digest'];
+const LABEL = /^[\p{L}\p{N} _.'()&+-]{1,64}$/u;
+
+export function protectionRefusal(reason = 'provenance_error', summary) {
+  const safeReason = REASONS.has(reason) || ENGINE_OUTCOMES.has(reason) ? reason : 'provenance_error';
+  return Object.assign(new Error('SearXNG outbound protection refused the search'), {
+    kind: 'outbound_protection_refused', blockedReason: safeReason, retryable: false,
+    ...(summary ? { protection: summary } : {}),
+  });
+}
+
+function validEngine(entry) {
+  return fields(entry, ['engine', 'category', 'status', 'reason', 'outcome', 'reservations',
+    'connection_attempts', 'http_attempts', 'result_count', 'elapsed_s', 'deadline_exceeded'])
+    && [entry.engine, entry.category].every(value => typeof value === 'string' && LABEL.test(value) && value.trim() === value)
+    && ['admitted', 'refused', 'unfinished', 'skipped'].includes(entry.status)
+    && (entry.reason === null || REASONS.has(entry.reason) || entry.reason === 'cancelled')
+    && (entry.status === 'admitted' ? ENGINE_OUTCOMES.has(entry.outcome) && entry.reason === null : entry.outcome === null)
+    && (entry.status === 'skipped' ? entry.reason === null : entry.status === 'admitted' || entry.reason !== null)
+    && Number.isSafeInteger(entry.reservations) && entry.reservations >= 0
+    && ['connection_attempts', 'http_attempts', 'result_count'].every(key => entry[key] === null
+      || Number.isSafeInteger(entry[key]) && entry[key] >= 0)
+    && (entry.elapsed_s === null || Number.isFinite(entry.elapsed_s) && entry.elapsed_s >= 0)
+    && typeof entry.deadline_exceeded === 'boolean';
+}
+
+export function protectionReason(summary) {
+  if (summary.status === 'unfinished') return 'unfinished_attempt';
+  const refusal = summary.engines.find(entry => entry.reason !== null)?.reason;
+  const outcome = summary.engines.find(entry => entry.outcome && !['ok', 'empty'].includes(entry.outcome))?.outcome;
+  return refusal ?? outcome ?? 'evidence_unknown';
+}
+
+export function parseSearchProtection(body, expected) {
+  const summary = body?.outbound_protection;
+  if (summary === undefined || (fields(summary, ['version', 'contract', 'enabled'])
+      && summary.enabled === false && summary.version === VERSION && summary.contract === CONTRACT)) {
+    if (expected) throw protectionRefusal();
+    return null;
+  }
+  if (!fields(summary, ['version', 'enabled', 'contract', ...IDENTITY_KEYS, 'status', 'retryable', 'engines'])
+      || summary.enabled !== true || summary.version !== VERSION || summary.contract !== CONTRACT
+      || !Array.isArray(summary.engines) || summary.engines.length > 64 || !summary.engines.every(validEngine)
+      || !hex(summary.config_digest, 64)
+      || !IDENTITY_KEYS.slice(0, 2).every(key => hex(summary[key], 64) || summary[key] === null && summary.status === 'refused')
+      || expected && !IDENTITY_KEYS.every(key => summary[key] === expected[key])) throw protectionRefusal();
+  const engines = summary.engines;
+  const complete = engines.every(entry => entry.status === 'skipped'
+    || entry.status === 'admitted' && ['ok', 'empty'].includes(entry.outcome));
+  const status = complete ? 'complete' : engines.some(entry => entry.status === 'unfinished') ? 'unfinished'
+    : engines.some(entry => entry.status === 'admitted') ? 'partial' : 'refused';
+  if (summary.status !== status || summary.retryable !== (status === 'complete')) throw protectionRefusal();
+  return summary;
+}

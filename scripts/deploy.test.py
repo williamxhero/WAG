@@ -542,15 +542,18 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(self.command("commit", tx).returncode, 0)
         provenance = json.loads((tx / "provenance.json").read_text())
         import hashlib
+        installed = {module: self.root / "runtime/gateway" / (module + ".mjs")
+                     for module in ("search", "evidence-metadata")}
+        listener = (SOURCE / "gateway/fixtures/safe-listen.mjs").as_uri()
         tests = []
-        for module in ("search", "evidence-metadata"):
-            installed = self.root / "runtime/gateway" / (module + ".mjs")
-            self.assertEqual(hashlib.sha256(installed.read_bytes()).hexdigest(),
+        for module, implementation in installed.items():
+            self.assertEqual(hashlib.sha256(implementation.read_bytes()).hexdigest(),
                              provenance["inventory"]["runtime/gateway/" + module + ".mjs"]["sha256"])
             test = self.base / (module + ".test.mjs")
-            test.write_text((SOURCE / "gateway" / (module + ".test.mjs")).read_text()
-                            .replace("'./" + module + ".mjs'", "'" + installed.as_uri() + "'")
-                            .replace("'./fixtures/safe-listen.mjs'", "'" + (SOURCE / "gateway/fixtures/safe-listen.mjs").as_uri() + "'"))
+            source = (SOURCE / "gateway" / test.name).read_text()
+            for dependency, target in installed.items():
+                source = source.replace(f"'./{dependency}.mjs'", f"'{target.as_uri()}'")
+            test.write_text(source.replace("'./fixtures/safe-listen.mjs'", f"'{listener}'"))
             tests.append(str(test))
         result = subprocess.run([str(node), "--test", "--test-concurrency=1", *tests],
                                 capture_output=True, text=True, timeout=30)

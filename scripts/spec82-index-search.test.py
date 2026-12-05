@@ -3,10 +3,12 @@
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from spec82_query_expansion import query_variants
 
@@ -143,6 +145,10 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(summary["negative_queries_with_results"], 0)
             self.assertEqual(summary["reprint_correct"], 2)
             self.assertEqual(summary["reprint_unobserved"], 1)
+            self.assertEqual(summary["query_statuses"], {"completed": 4})
+            self.assertEqual(summary["queries_with_labelled_reprints_in_top10"], 1)
+            self.assertEqual(summary["queries_over_labelled_reprint_top10_cap"], 0)
+            self.assertEqual(assessment["outcomes"][0]["top10_labelled_reprint_max"], 1)
             self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
             self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
 
@@ -162,6 +168,58 @@ class LocalSearchTests(unittest.TestCase):
             path.write_text('{"aliases":[["CAT", "猫"], ["cat", "狗"]]}', encoding="utf-8")
             with self.assertRaises(ValueError):
                 query_variants("CAT", path)
+
+
+    def test_acceptance_keeps_real_ranks_and_counts_labelled_reprints_as_one_source(self):
+        scorer = runpy.run_path(str(SCRIPTS / "spec82-index-acceptance.py"))
+        original, copy, copy_two, independent, absent = [
+            f"https://{host}.example/article" for host in ("original", "copy", "copy-two", "independent", "absent")
+        ]
+
+        def result(url, publisher, members):
+            return {"url": url, "representative_publisher": publisher, "status": "unknown",
+                    "members": [{"url": member} for member in members]}
+
+        query = {"id": "reprints", "query": "城市", "category": "general", "language": "zh",
+                 "expected": [{"url": independent}], "reprints": [
+                    {"left": original, "right": copy, "together": True},
+                    {"left": copy, "right": copy_two, "together": True},
+                    {"left": original, "right": absent, "together": False},
+                 ]}
+        scorer["validate_plan"]([query])
+        displayed = [
+            result(original, "publisher-a", [original, copy]),
+            result(original, "publisher-a", [original]),
+            result(copy, "publisher-b", [copy]),
+            result(copy_two, "publisher-c", [copy_two]),
+            result(independent, "publisher-d", [independent]),
+        ]
+        row = scorer["score_query"](query, displayed, "completed")
+        self.assertEqual(row["recall_at_10"], 1)
+        self.assertEqual(row["reciprocal_rank_at_10"], 1 / 5)
+        self.assertEqual(row["returned_top10"], [original, original, copy, copy_two, independent])
+        self.assertEqual(row["top10_distinct_representative_publishers"], 2)
+        self.assertEqual(row["top10_labelled_reprint_max"], 4)
+        self.assertIsNone(row["reprints"][0]["observed_together"], "ambiguous membership is unobserved")
+        self.assertIsNone(row["reprints"][2]["observed_together"], "missing members are unobserved")
+        self.assertEqual(scorer["summarize"]([row])["queries_over_labelled_reprint_top10_cap"], 1)
+        query["reprints"].append({"left": original, "right": copy_two, "together": False})
+        with self.assertRaisesRegex(ValueError, "contradictory reprint labels"):
+            scorer["validate_plan"]([query])
+
+    def test_invalid_index_response_keeps_the_query_in_the_denominator(self):
+        scorer = runpy.run_path(str(SCRIPTS / "spec82-index-acceptance.py"))
+        query = {"id": "result", "query": "城市", "category": "long_tail", "language": "zh",
+                 "expected": [{"url": "https://expected.example/article"}]}
+        for output in (b"not JSON", b'{"results":[{"url":"https://expected.example/article"}]}'):
+            with self.subTest(output=output), patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, output)):
+                results, status = scorer["run_query"](query, Path("index.db"), Path("publishers.json"), NOW, [])
+                self.assertEqual((results, status), ([], "invalid_response"))
+                summary = scorer["summarize"]([scorer["score_query"](query, results, status)])
+                self.assertEqual(summary["queries"], 1)
+                self.assertEqual(summary["positive_queries"], 1)
+                self.assertEqual(summary["mean_recall_at_10"], 0)
+                self.assertEqual(summary["query_statuses"], {"invalid_response": 1})
 
 
 if __name__ == "__main__":

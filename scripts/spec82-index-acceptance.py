@@ -1,7 +1,7 @@
 """Replay a fixed relevance and reprint plan against the read-only SPEC82 index."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import date
 import hashlib
@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 from spec82_index import clock, timestamp
 from spec82_query_expansion import load_expansion
@@ -19,6 +20,41 @@ from spec82_query_expansion import load_expansion
 SEARCH = Path(__file__).with_name("spec82-index-search.py")
 CATEGORIES = {"general", "news", "strict_day", "long_tail", "platform"}
 WINDOWS = {"rolling_24h", "calendar_today"}
+CLUSTER_STATUSES = {"verified", "claimed", "unknown", "out_of_window"}
+
+
+def is_http_url(value):
+    if not isinstance(value, str) or any(char.isspace() for char in value):
+        return False
+    try:
+        url = urlsplit(value)
+        return url.scheme in ("http", "https") and bool(url.hostname) and url.username is None
+    except ValueError:
+        return False
+
+
+def labelled_reprint_groups(checks):
+    """Use only the plan's positive labels to link known reprints."""
+    parents = {}
+
+    def representative(url):
+        while url != parents[url]:
+            parents[url] = parents[parents[url]]
+            url = parents[url]
+        return url
+
+    for check in checks:
+        if not check["together"]:
+            continue
+        left, right = check["left"], check["right"]
+        for url in (left, right):
+            parents.setdefault(url, url)
+        parents[representative(right)] = representative(left)
+    groups = {url: representative(url) for url in parents}
+    if any(not check["together"] and check["left"] in groups
+           and groups[check["left"]] == groups.get(check["right"]) for check in checks):
+        raise ValueError("contradictory reprint labels")
+    return groups
 
 
 def validate_plan(queries):
@@ -40,8 +76,7 @@ def validate_plan(queries):
         if not isinstance(row["expected"], list):
             raise ValueError("relevance labels must be a list")
         urls = [item["url"] for item in row["expected"]]
-        if (len(set(urls)) != len(urls)
-                or any(not isinstance(url, str) or not url.startswith(("https://", "http://")) for url in urls)):
+        if not all(map(is_http_url, urls)) or len(set(urls)) != len(urls):
             raise ValueError("expected result URLs must be distinct HTTP(S) canonical URLs")
         if row["category"] == "strict_day":
             for item in row["expected"]:
@@ -49,10 +84,13 @@ def validate_plan(queries):
                     raise ValueError("strict labels require ISO reference dates")
         pairs = set()
         for check in row.get("reprints", []):
+            if not is_http_url(check["left"]) or not is_http_url(check["right"]):
+                raise ValueError("reprint labels require HTTP(S) URLs")
             pair = tuple(sorted((check["left"], check["right"])))
             if pair[0] == pair[1] or pair in pairs or type(check["together"]) is not bool:
                 raise ValueError("invalid or repeated labeled reprint pair")
             pairs.add(pair)
+        labelled_reprint_groups(row.get("reprints", []))
     if not ids:
         raise ValueError("the plan must contain queries")
 
@@ -67,22 +105,52 @@ def run_query(query, database, publishers, now, expansion_options):
         command.extend(["--source", query["source"]])
     try:
         result = subprocess.run(command, capture_output=True, timeout=75, check=True)
-        return json.loads(result.stdout)["results"], "completed"
     except subprocess.TimeoutExpired:
         return [], "timeout"
     except (OSError, subprocess.CalledProcessError):
         return [], "failed"
+    try:
+        results = json.loads(result.stdout)["results"]
+        if not isinstance(results, list) or len(results) > 20 or any(
+            not is_http_url(item["url"]) or item["status"] not in CLUSTER_STATUSES
+            or not isinstance(item["representative_publisher"], str) or not item["representative_publisher"]
+            or not isinstance(item["members"], list)
+            or any(not is_http_url(member["url"]) for member in item["members"])
+            or (item.get("publication") is not None and not isinstance(item["publication"], dict))
+            or (item["status"] == "verified" and (item.get("publication") or {}).get("status") != "verified")
+            for item in results
+        ):
+            return [], "invalid_response"
+    except (ValueError, TypeError, KeyError):
+        return [], "invalid_response"
+    return results, "completed"
 
 
 def score_query(query, results, status):
     expected = {item["url"]: item for item in query["expected"]}
-    top = {item["url"]: item for item in results[:10]}
-    ranks = [rank for rank, url in enumerate(top, 1) if url in expected]
-    membership = {member["url"]: index for index, result in enumerate(results) for member in result["members"]}
+    displayed = results[:10]
+    first_match = {}
+    for rank, item in enumerate(displayed, 1):
+        first_match.setdefault(item["url"], (rank, item))
+    ranks = [rank for url, (rank, _) in first_match.items() if url in expected]
+    membership = defaultdict(set)
+    for index, result in enumerate(results):
+        for member in result["members"]:
+            membership[member["url"]].add(index)
+    checks = query.get("reprints", [])
+    labels = labelled_reprint_groups(checks)
+    labelled_display_counts = Counter(labels[item["url"]] for item in displayed if item["url"] in labels)
+    publishers = set()
+    seen_groups = set()
+    for item in displayed:
+        group = labels.get(item["url"], item["url"])
+        if group not in seen_groups:
+            publishers.add(item["representative_publisher"])
+            seen_groups.add(group)
     reprints = []
-    for check in query.get("reprints", []):
-        left, right = membership.get(check["left"]), membership.get(check["right"])
-        together = left == right if left is not None and right is not None else None
+    for check in checks:
+        left, right = membership[check["left"]], membership[check["right"]]
+        together = left == right if len(left) == len(right) == 1 else None
         reprints.append({**check, "observed_together": together})
     strict = query["category"] == "strict_day"
     return {
@@ -91,12 +159,14 @@ def score_query(query, results, status):
         "recall_at_10": len(ranks) / len(expected) if expected else None,
         "reciprocal_rank_at_10": 1 / ranks[0] if ranks else 0,
         "first_relevant": ranks[:1] == [1],
-        "returned_top10": list(top),
+        "returned_top10": [item["url"] for item in displayed],
+        "top10_distinct_representative_publishers": len(publishers),
+        "top10_labelled_reprint_max": max(labelled_display_counts.values(), default=None),
         "strict_verified": strict and any(result["status"] == "verified" for result in results),
         "strict_nonverified": sum(result["status"] != "verified" for result in results) if strict else 0,
         "strict_reference_dates_correct": sum(
-            (top[url].get("publication") or {}).get("published_on") == expected[url]["published_on"]
-            for url in expected.keys() & top.keys()) if strict else None,
+            item["status"] == "verified" and (item.get("publication") or {}).get("published_on") == expected[url]["published_on"]
+            for url, (_, item) in first_match.items() if url in expected) if strict else None,
         "reprints": reprints,
     }
 
@@ -105,8 +175,10 @@ def summarize(outcomes):
     positives = [row for row in outcomes if row["expected_count"]]
     strict = [row for row in outcomes if row["category"] == "strict_day"]
     pairs = [pair for row in outcomes for pair in row["reprints"]]
+    observed_clusters = [row["top10_labelled_reprint_max"] for row in outcomes if row["top10_labelled_reprint_max"] is not None]
     return {
         "queries": len(outcomes), "completed": sum(row["status"] == "completed" for row in outcomes),
+        "query_statuses": dict(Counter(row["status"] for row in outcomes)),
         "categories": dict(Counter(row["category"] for row in outcomes)),
         "languages": dict(Counter(row["language"] for row in outcomes)),
         "positive_queries": len(positives),
@@ -114,6 +186,9 @@ def summarize(outcomes):
         "mrr_at_10": sum(row["reciprocal_rank_at_10"] for row in positives) / len(positives) if positives else None,
         "first_relevant_rate": sum(row["first_relevant"] for row in positives) / len(positives) if positives else None,
         "negative_queries_with_results": sum(not row["expected_count"] and row["returned_count"] > 0 for row in outcomes),
+        "queries_with_two_top10_representative_publishers": sum(row["top10_distinct_representative_publishers"] >= 2 for row in outcomes),
+        "queries_with_labelled_reprints_in_top10": len(observed_clusters),
+        "queries_over_labelled_reprint_top10_cap": sum(count > 2 for count in observed_clusters),
         "strict_queries": len(strict), "strict_with_verified": sum(row["strict_verified"] for row in strict),
         "strict_nonverified_results": sum(row["strict_nonverified"] for row in strict),
         "strict_reference_dates": sum(row["expected_count"] for row in strict),

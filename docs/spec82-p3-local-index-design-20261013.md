@@ -173,7 +173,7 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 计划的 `queries` 数组为每条查询指定 `id`、`query`、`language`、`category` 和 `expected`。类别使用 `general`、`news`、`strict_day`、`long_tail` 或 `platform`。`expected` 逐条列出期望的规范 URL，strict 查询须另写人工标注的 `published_on`。可选的 `window` 指定日期口径，`source` 限制参与排名的来源。其他来源的留存原文仍可约束同簇的 strict 发布日期。
 
-`reprints` 可为同一查询声明多个 `left`、`right` URL 对，以及它们是否应 `together`。报告分别记录合并正确、误合并、误拆分和未观察。Recall@10、MRR@10 和首条相关率按返回给用户的代表 URL 计分。正例查询出错或无结果会保留在分母，负例和 strict 日期另计。报告使用冻结计划作为输入，真实样本覆盖仍需独立审核。
+`reprints` 可为同一查询声明多个 `left`、`right` URL 对，以及它们是否应 `together`。报告分别记录合并正确、误合并、误拆分和未观察。相互矛盾的转载标注会被拒绝。Recall@10、MRR@10 和首条相关率按用户实际看到的前十个位置计分，同一 URL 只在首次出现时获得召回信用。前十条也报告代表出版者数与已标注转载簇的最大露出次数，转载成员和日期见证不增加来源计数。查询超时、执行失败、无效响应及空结果都保留在原分母。报告使用冻结计划作为输入，真实样本覆盖仍需独立审核。
 
 使用 `--expansion-config` 或 `--convert-chinese` 可评测开启扩展的同一计划。报告同时记录词表快照的摘要和繁简选项，用于与关闭扩展的回放比较。
 

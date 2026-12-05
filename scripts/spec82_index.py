@@ -29,7 +29,11 @@ RELEASE_VERSION = re.compile(
 GITHUB_TAG_PATH = re.compile(r"/([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)/releases/tag/([^/]+)")
 GITHUB_TAG_URL = re.compile(r"https://github\.com(/[^\s?#<>()]+)", re.I)
 PORTAL_INTENT = re.compile(r"官方网站|官方入口|办事门户|网站首页|官网")
-PORTAL_SHORT_NAME = re.compile(r"^([㐀-鿿]{4,9}?)(?:官方网站|官方入口|官网)")
+PORTAL_SHORT_NAME = re.compile(
+    r"([㐀-鿿]{4,9}?)(?:官方网站|官方入口|官网)"
+    r"(?:\s*(?:[和与及]\s*)?(?:政策|办事|政务服务|公共服务)?(?:入口|首页|网址|地址)"
+    r"|\s*(?:在)?(?:哪里|哪裡|哪裏)|\s*(?:怎么进入|如何访问))?\s*[?？。]?"
+)
 PUBLICATION_CHANNEL = re.compile(r"(?:科研|学术|研究|政策)?(?:新闻|成果|公告|公报|文件)原始发布(?:在)?(?:哪里|哪裡|哪裏)[?？。]?$")
 PORTAL_ENGLISH_INTENT = re.compile(
     r"\bofficial (?:(?:[a-z]+ ){0,5}(?:web\s?site|homepage|portal)|data and releases)\b", re.I,
@@ -124,14 +128,6 @@ def portal_identity_score(query, title, hostname):
                 if f" {' '.join(name)} " in f" {terms} ":
                     scores.append(3 * len(name) + 1)
     return max(scores, default=0)
-
-
-def shortened_publisher_name(name, title):
-    if not len(name) < len(title) <= 2 * len(name) or not re.fullmatch(r"[㐀-鿿]+", title):
-        return False
-    if not title.startswith(name[:2]) or not title.endswith(name[-1]):
-        return False
-    return bool(re.search(".*?".join(name), title))
 
 
 def github_release_request(text):
@@ -400,7 +396,7 @@ class OfflineIndex:
                 break
         return candidates
 
-    def official_portal(self, text, now, source_id=None):
+    def official_portal(self, text, now, registry, source_id=None):
         if len(text) > 256:
             return None
         english = PORTAL_ENGLISH_INTENT.search(text)
@@ -408,12 +404,13 @@ class OfflineIndex:
         publication = PUBLICATION_CHANNEL.search(text)
         if not english and not chinese and not publication:
             return None
-        shorthand = PORTAL_SHORT_NAME.match(text)
+        shorthand = PORTAL_SHORT_NAME.fullmatch(text.strip())
         short_name = shorthand[1] if shorthand else ""
         named_publisher = text[:publication.start()].strip() if publication else ""
         rows = self.db.execute("""
             SELECT canonical_url, document_id, json_extract(payload, '$.title') AS title,
-                   json_extract(payload, '$.page.source.site_name') AS site_name
+                   json_extract(payload, '$.page.source.site_name') AS site_name,
+                   json_extract(payload, '$.source_id') AS source_id
             FROM documents WHERE expires_at >= ?
               AND (? IS NULL OR json_extract(payload, '$.source_id') = ?)
         """, (timestamp(clock(now)), source_id, source_id))
@@ -428,8 +425,12 @@ class OfflineIndex:
             if url.path == "/":
                 if named_publisher == title and len(title) >= 4:
                     score = max(score, len(title))
-                if short_name and shortened_publisher_name(short_name, title):
-                    if short_name in self.get(row["document_id"])["body"]:
+                if short_name:
+                    registered_portal = registry.get(row["source_id"], {}).get("portal")
+                    if (isinstance(registered_portal, dict) and registered_portal.get("url") == row["canonical_url"]
+                            and registered_portal.get("title") == row["title"]
+                            and isinstance(registered_portal.get("aliases"), list)
+                            and short_name in registered_portal["aliases"]):
                         score = max(score, len(short_name))
             site = (row["site_name"] or "").lower()
             if english and re.fullmatch(r"[a-z]{2,6}", site) and site in url.hostname.split("."):

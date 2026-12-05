@@ -147,7 +147,7 @@ class DateBenchmarkTests(unittest.TestCase):
                    "news_verification": {"window": "rolling_24h", "evaluated_at": "2026-10-13T04:00:00Z"},
                    "results": [verified]}
         attempt = {"arguments": arguments, "response": {"structuredContent": payload}}
-        self.assertEqual(score_attempt(arguments, attempt), ("returned", 1, 0))
+        self.assertEqual(score_attempt(arguments, attempt), ("returned", 1, 0, 0))
         payload["results"] = [
             {**verified, "url": "https://publisher.example/unrelated"},
             {**verified, "news_evidence": {**verified["news_evidence"], "published_on": "2026-10-12"}},
@@ -156,7 +156,43 @@ class DateBenchmarkTests(unittest.TestCase):
             publisher_result(published_at="2026-10-13T02:00:00", precision="instant"),
             publisher_result(),
         ]
-        self.assertEqual(score_attempt(arguments, attempt), ("returned", 0, 6))
+        self.assertEqual(score_attempt(arguments, attempt), ("returned", 0, 6, 0))
+
+    def test_golden_replay_binds_the_reference_clock_and_scores_annotated_publisher_separately(self):
+        score_strict = runpy.run_path(str(SCRIPT))["score_strict_queries"]
+        verified = publisher_result()
+        labels = [{"id": str(index), "category": "strict_day", "query": f"publisher query {index}",
+                   "window": "calendar_today", "reference_clock": "2026-10-13T12:00:00+08:00",
+                   "expected": [{"url": verified["url"] if index != 1 else "https://publisher.example/other",
+                                 "published_on": verified["published_on"]}]} for index in range(3)]
+        golden = self.directory / "golden.json"
+        golden.write_text(json.dumps({"queries": labels}), encoding="utf-8")
+        queries = [{"id": label["id"], "arguments": {
+            "query": label["query"], "time_range": "day", "time_window_strict": True,
+            "news_mode": "verified", "news_window": label["window"],
+        }} for label in labels]
+        plan = self.directory / "strict-plan.json"
+        plan.write_text(json.dumps({"queries": queries, "golden_plan_sha256": hashlib.sha256(golden.read_bytes()).hexdigest()}),
+                        encoding="utf-8")
+        attempts = [{**row, "response": {"structuredContent": {
+            "query": row["arguments"]["query"], "time_range": "day", "time_window_strict": True,
+            "time_range_applied": True, "evidence_policy": "spec82_page_only",
+            "news_verification": {"window": "calendar_today", "evaluated_at": f"2026-10-13T04:00:0{int(row['id'] == '2')}Z"},
+            "results": [verified],
+        }}} for row in queries]
+        captures = self.directory / "strict-captures.json"
+        captures.write_text(json.dumps({"plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest(), "attempts": attempts}),
+                            encoding="utf-8")
+
+        report = score_strict(plan, captures, golden)
+        self.assertEqual(report["queries_with_verified"], 2)
+        self.assertEqual(report["queries_with_verified_expected"], 1)
+        self.assertEqual(report["nonverified_results"], 1)
+        self.assertEqual(report["outcomes"][2]["status"], "invalid_response")
+        self.assertTrue(score_strict(plan, captures)["thresholds_met"])
+        golden.write_text(golden.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "golden file digest"):
+            score_strict(plan, captures, golden)
 
 
 if __name__ == "__main__":

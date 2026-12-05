@@ -174,6 +174,8 @@ The report counts every planned query, including refusals, empty results and mis
 
 Save the original result URL, publication fields, and both evidence records in each strict capture. The scorer requires those records to agree with the returned publisher URL and publication date. It checks that date against the response's recorded evaluation time and requested window. Result rows inside a tool error count as non-verified.
 
+For a frozen golden-set replay, add `--strict-golden eval/spec82-golden-v1.json` and include `golden_plan_sha256` in the frozen plan. Supply the same file bytes used to create the plan, including line endings. The scorer binds all strict-day query IDs, text, windows and evaluation times to that file. `queries_with_verified_expected` counts queries whose verified results match an annotated publisher URL and publication day. `queries_with_verified` still measures publisher date coverage for the original 80% gate.
+
 ## Offline acceptance / handoff
 
 ```sh

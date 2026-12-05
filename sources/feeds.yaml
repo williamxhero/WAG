@@ -1,0 +1,743 @@
+# SPEC82 v0 candidate catalog. Each route remains disabled pending individual admission.
+version: 1
+status: pending_admission
+source_catalog: docs/subscription-validation-20261013.json
+interval_unit: minutes
+feeds:
+- name: 中国政府网 · 最新政策
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/zhengce/zuixin
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 13
+- name: 中国政府网 · 最新文件（国令、国发、国办发等）
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/zhengce/wenjian
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 14
+- name: 国务院政策文件库 · 部门文件
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/zhengce/zhengceku/bmwj
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 15
+- name: 中国政府网 · 新闻要闻
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/cn/news/yw
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 16
+- name: 中国政府网 · 部门政务
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/cn/news/bm
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 17
+- name: 全国人大 · 权威发布
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/npc/c12435
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 18
+- name: 国家发展改革委 · 新闻动态
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/ndrc/xwdt
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 19
+- name: 中国人民银行 · 沟通交流
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/pbc/goutongjiaoliu
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 20
+  note: 需 Chromium
+- name: 中国证监会 · 证监会要闻
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/csrc/news
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 21
+- name: 国家金融监督管理总局 · 监管动态
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/nfra/915
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 22
+- name: 国家统计局 · 最新发布
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/stats/sj/zxfb
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 23
+- name: 工业和信息化部 · 政策文件
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/miit/zcwj
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 24
+- name: 财政部 · 关税政策文件
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/mof/gss
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 25
+- name: 外交部 · 发言人表态
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/mfa/wjdt/fyrbt
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 26
+- name: 国家税务总局 · 最新文件
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/chinatax/latest
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 27
+- name: 国家网信办 · 网信发布
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/cac/wxzw/wxfb
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 28
+- name: 教育部 · 最新文件
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/moe/newest_file
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 29
+- name: 生态环境部 · 要闻动态
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/mee/ywdt/hjywnews
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 30
+- name: 住房和城乡建设部 · 政策发布
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/mohurd/policy
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 31
+- name: 国家药监局 · 公告通告
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/nmpa/xxgk/ggtg
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 32
+- name: 中央纪委国家监委 · 要闻
+  tier: T1
+  group: T1 官方（22 个）
+  route: /gov/ccdi/yaowenn
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 33
+  note: 反爬较强
+- name: 深交所 · 上市公司公告
+  tier: T1
+  group: T1 官方（22 个）
+  route: /szse/disclosure/listed/notice
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 34
+- name: 新华社新闻（新华网）
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /news/xhsxw
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 42
+- name: 人民网 · 首页头条
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /people
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 43
+- name: 人民日报 · 电子版
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /people/paper
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 44
+- name: 央视 · 新闻联播
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /cctv/tv/lm/xwlb
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 45
+- name: 央视网 · 国内
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /cctv/china
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 46
+- name: 央视网 · 国际
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /cctv/world
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 47
+- name: 央视网 · 科技
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /cctv/tech
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 48
+- name: 中国新闻网 · 最新
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /chinanews
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 49
+- name: 环球网 · 国内
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /huanqiu/news/china
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 50
+- name: 经济日报 · 地方经济
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /ce/district
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 51
+- name: 中国证券报 · 要闻
+  tier: T2
+  group: T2 央媒与通讯社（11 个）
+  route: /cs
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 52
+- name: 财新 · 最新文章
+  tier: T3
+  group: 财经（17 个）
+  route: /caixin/latest
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 62
+- name: 财新 · 财新一线
+  tier: T3
+  group: 财经（17 个）
+  route: /caixin/k
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 63
+- name: 财新 · 金融监管
+  tier: T3
+  group: 财经（17 个）
+  route: /caixin/finance/regulation
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 64
+- name: 第一财经 · 最新
+  tier: T3
+  group: 财经（17 个）
+  route: /yicai/latest
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 65
+- name: 第一财经 · 正在（快讯）
+  tier: T3
+  group: 财经（17 个）
+  route: /yicai/brief
+  interval: 10
+  proxy: false
+  enabled: false
+  source_line: 66
+- name: 界面新闻 · 财经
+  tier: T3
+  group: 财经（17 个）
+  route: /jiemian/lists/800
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 67
+- name: 21 世纪经济报道 · 热点
+  tier: T3
+  group: 财经（17 个）
+  route: /21caijing/channel/热点
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 68
+- name: 经济观察网 · 快讯
+  tier: T3
+  group: 财经（17 个）
+  route: /eeo/kuaixun
+  interval: 10
+  proxy: false
+  enabled: false
+  source_line: 69
+- name: 每日经济新闻 · 重磅原创
+  tier: T3
+  group: 财经（17 个）
+  route: /nbd/daily
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 70
+- name: 华尔街见闻 · 资讯
+  tier: T3
+  group: 财经（17 个）
+  route: /wallstreetcn/news
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 71
+- name: 华尔街见闻 · 实时快讯
+  tier: T3
+  group: 财经（17 个）
+  route: /wallstreetcn/live
+  interval: 10
+  proxy: false
+  enabled: false
+  source_line: 72
+- name: 财联社 · 电报
+  tier: T3
+  group: 财经（17 个）
+  route: /cls/telegraph
+  interval: 10
+  proxy: false
+  enabled: false
+  source_line: 73
+- name: 财联社 · 深度
+  tier: T3
+  group: 财经（17 个）
+  route: /cls/depth/1000
+  interval: 120
+  proxy: false
+  enabled: false
+  source_line: 74
+- name: 证券时报 · 要闻
+  tier: T3
+  group: 财经（17 个）
+  route: /stcn/article/list/yw
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 75
+- name: 证券时报 · 快讯
+  tier: T3
+  group: 财经（17 个）
+  route: /stcn/article/list/kx
+  interval: 10
+  proxy: false
+  enabled: false
+  source_line: 76
+- name: 格隆汇 · 实时快讯
+  tier: T3
+  group: 财经（17 个）
+  route: /gelonghui/live
+  interval: 10
+  proxy: false
+  enabled: false
+  source_line: 77
+- name: 新浪财经 · 国内
+  tier: T3
+  group: 财经（17 个）
+  route: /sina/finance/china
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 78
+- name: 澎湃新闻 · 首页头条
+  tier: T3
+  group: 综合（13 个）
+  route: /thepaper/featured
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 84
+- name: 澎湃新闻 · 时事
+  tier: T3
+  group: 综合（13 个）
+  route: /thepaper/channel/25950
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 85
+- name: 澎湃新闻 · 财经
+  tier: T3
+  group: 综合（13 个）
+  route: /thepaper/channel/25951
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 86
+- name: 澎湃新闻 · 明查（事实核查）
+  tier: T3
+  group: 综合（13 个）
+  route: /thepaper/factpaper
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 87
+- name: 界面新闻 · 新闻
+  tier: T3
+  group: 综合（13 个）
+  route: /jiemian/lists/801
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 88
+- name: 新京报 · 深度
+  tier: T3
+  group: 综合（13 个）
+  route: /bjnews/cat/depth
+  interval: 120
+  proxy: false
+  enabled: false
+  source_line: 89
+- name: 南方周末 · 热门文章
+  tier: T3
+  group: 综合（13 个）
+  route: /infzm/hot
+  interval: 120
+  proxy: false
+  enabled: false
+  source_line: 90
+- name: 中国新闻周刊 · 栏目
+  tier: T3
+  group: 综合（13 个）
+  route: /inewsweek/survey
+  interval: 120
+  proxy: false
+  enabled: false
+  source_line: 91
+- name: 观察者网 · 头条
+  tier: T3
+  group: 综合（13 个）
+  route: /guancha/headline
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 92
+- name: 新浪 · 滚动新闻
+  tier: T3
+  group: 综合（13 个）
+  route: /sina/rollnews
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 93
+- name: 网易 · 今日关注
+  tier: T3
+  group: 综合（13 个）
+  route: /163/today
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 94
+- name: 凤凰网 · 资讯
+  tier: T3
+  group: 综合（13 个）
+  route: /ifeng/news
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 95
+- name: 腾讯较真 · 最新辟谣
+  tier: T3
+  group: 综合（13 个）
+  route: /qq/fact
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 96
+- name: 36氪 · 快讯
+  tier: T3
+  group: 科技（12 个）
+  route: /36kr/newsflashes
+  interval: 10
+  proxy: false
+  enabled: false
+  source_line: 102
+- name: 界面新闻 · 科技
+  tier: T3
+  group: 科技（12 个）
+  route: /jiemian/lists/65
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 103
+- name: 澎湃新闻 · 科技
+  tier: T3
+  group: 科技（12 个）
+  route: /thepaper/channel/119908
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 104
+- name: 虎嗅 · 资讯
+  tier: T3
+  group: 科技（12 个）
+  route: /huxiu/article
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 105
+  note: 反爬较强
+- name: 钛媒体 · 最新
+  tier: T3
+  group: 科技（12 个）
+  route: /tmtpost/new
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 106
+- name: IT 之家 · IT 资讯
+  tier: T3
+  group: 科技（12 个）
+  route: /ithome/it
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 107
+- name: 少数派 · 首页
+  tier: T3
+  group: 科技（12 个）
+  route: /sspai/index
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 108
+- name: 极客公园
+  tier: T3
+  group: 科技（12 个）
+  route: /geekpark
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 109
+- name: 爱范儿 · 快讯
+  tier: T3
+  group: 科技（12 个）
+  route: /ifanr/digest
+  interval: 10
+  proxy: false
+  enabled: false
+  source_line: 110
+- name: 品玩 · 实时要闻
+  tier: T3
+  group: 科技（12 个）
+  route: /pingwest/status
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 111
+- name: 量子位 · 资讯
+  tier: T3
+  group: 科技（12 个）
+  route: /qbitai/category/资讯
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 112
+- name: InfoQ 中文 · 推荐
+  tier: T3
+  group: 科技（12 个）
+  route: /infoq/recommend
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 113
+- name: 联合早报 · 中国即时新闻
+  tier: T3
+  group: 境外中文（3 个，走代理）
+  route: /zaobao/realtime/china
+  interval: 30
+  proxy: true
+  enabled: false
+  source_line: 119
+  note: 走代理
+- name: 联合早报 · 中国新闻
+  tier: T3
+  group: 境外中文（3 个，走代理）
+  route: /zaobao/znews/china
+  interval: 30
+  proxy: true
+  enabled: false
+  source_line: 120
+  note: 走代理
+- name: 纽约时报中文网 · 每日简报
+  tier: T3
+  group: 境外中文（3 个，走代理）
+  route: /nytimes/daily_briefing_chinese
+  interval: null
+  proxy: true
+  enabled: false
+  source_line: 121
+  note: 走代理
+- name: 百度热搜
+  tier: platform
+  group: 平台热榜
+  route: /baidu/top
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 129
+- name: 微博热搜
+  tier: platform
+  group: 平台热榜
+  route: /weibo/search/hot
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 130
+  note: 需 Chromium；可选 Cookie
+- name: 知乎热榜
+  tier: platform
+  group: 平台热榜
+  route: /zhihu/hot
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 131
+  note: 反爬较强；可选 Cookie
+- name: 知乎日报
+  tier: platform
+  group: 平台热榜
+  route: /zhihu/daily
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 132
+- name: 今日头条 · 热点频道
+  tier: platform
+  group: 平台热榜
+  route: /toutiao/channel/news_hot
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 133
+  note: 反爬较强
+- name: B 站 · 热搜
+  tier: platform
+  group: 平台热榜
+  route: /bilibili/hot-search
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 134
+- name: B 站 · 综合热门
+  tier: platform
+  group: 平台热榜
+  route: /bilibili/popular/all
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 135
+- name: 澎湃新闻 · 侧边栏热榜
+  tier: platform
+  group: 平台热榜
+  route: /thepaper/sidebar
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 136
+- name: 网易新闻 · 点击排行（日）
+  tier: platform
+  group: 平台热榜
+  route: /163/news/rank/whole/click/day
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 137
+- name: 36氪 · 资讯热榜
+  tier: platform
+  group: 平台热榜
+  route: /36kr/hot-list
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 138
+- name: IT 之家 · 24 小时热榜
+  tier: platform
+  group: 平台热榜
+  route: /ithome/ranking/24h
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 139
+- name: 证券时报 · 热榜
+  tier: platform
+  group: 平台热榜
+  route: /stcn/article/rank/yw
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 140
+- name: 雪球 · 热帖
+  tier: platform
+  group: 平台热榜
+  route: /xueqiu/hots
+  interval: 30
+  proxy: false
+  enabled: false
+  source_line: 141

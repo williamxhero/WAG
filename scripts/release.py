@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from urllib.parse import urlsplit
 
 RUNTIME = ("web-access-egress-proxy.service", "web-access-crawl4ai.service",
@@ -46,6 +47,8 @@ REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/gateway/provider-adapters.mjs", "runtime/gateway/provider-http-transport.mjs",
             "runtime/gateway/provider-contract.mjs", "runtime/gateway/spec82-evidence.mjs", "scripts/provider-canary.mjs",
             "runtime/gateway/eval-runner.mjs", "runtime/gateway/eval-case.mjs", "runtime/gateway/eval-core.mjs",
+            "runtime/gateway/release-search-evidence.mjs", "runtime/gateway/outbound-protection.mjs",
+            "scripts/searxng-protection-state.py",
             "scripts/eval-release.sh",
             "runtime/gateway/artifact-store.mjs", "runtime/gateway/readiness.mjs",
             "runtime/gateway/evidence-metadata.mjs", "scripts/searxng-overlay.py",
@@ -100,6 +103,10 @@ def save(file, value):
 
 def load(file):
     return json.loads(file.read_text())
+
+
+def valid_release_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
 
 
 def record_diagnostics(out, error, records):
@@ -484,6 +491,7 @@ def prepare(args):
                       "scope": "runtime-only; overlay and complete release acceptance pending"}
         save(tx / "provenance.json", provenance)
         save(tx / "state.json", {"schema": 1, "status": "prepared", "root": str(root),
+                                  "release_id": uuid.uuid4().hex,
                                   "unit_dir": str(unit_dir), "inventory": entries})
         return tx
     except BaseException:
@@ -685,7 +693,13 @@ def restore_runtime(tx, state, root, unit_dir, finalize=True):
 
 def overlay_command(tx, command):
     helper = Path(__file__).with_name("searxng-overlay.py")
-    output, _ = run(["python3", helper, command, tx / "searxng"], "overlay " + command,
+    backup = safe_root(str(tx / "searxng"))
+    release_id = load(tx / "state.json").get("release_id")
+    overlay_release_id = load(backup / "state.json").get("release_id")
+    if ((release_id is not None or overlay_release_id is not None)
+            and (not valid_release_id(release_id) or release_id != overlay_release_id)):
+        raise ReleaseError("overlay release attempt does not match the transaction")
+    output, _ = run(["python3", helper, command, backup], "overlay " + command,
                     timeout=480)
     return json.loads(output)
 
@@ -868,7 +882,7 @@ def main():
                 if args.searxng_settings:
                     output, _ = run(["python3", Path(__file__).with_name("searxng-overlay.py"), "prepare",
                                      args.searxng_settings, tx / "candidate/config/searxng/settings-overlay.yml",
-                                     "--backup", tx / "searxng"], "overlay snapshot")
+                                     "--backup", tx / "searxng", "--transaction", tx], "overlay snapshot")
                     state["searxng"] = json.loads(output)
                     provenance = load(tx / "provenance.json")
                     provenance["searxng"] = state["searxng"]
@@ -911,6 +925,7 @@ def main():
                     raise ReleaseError("use restore for a committed release")
                 restore(tx, state, root, unit_dir)
     print(json.dumps({"transaction": str(tx), "status": state["status"],
+                      "release_id": state.get("release_id"),
                       "public_readiness": state.get("public_readiness"),
                       "restore_errors": state.get("restore_errors", []),
                       "overlay_restore_errors": state.get("overlay_restore_errors", [])}))

@@ -6,10 +6,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { classifyReadiness, DEADLINE_KINDS, dimensionSummaries, evaluateGates, isEvaluationReportFileName, latestSnapshotText, REPORT_VERSION, safeArtifactId, summarizeCases, toolSummaries } from './eval-core.mjs';
 import { evaluateCase } from './eval-case.mjs';
+import { createOutboundProtectionState } from './outbound-protection.mjs';
+import { replayReleaseSearch } from './release-search-evidence.mjs';
 
 const root = process.env.WAG_ROOT ?? '/data/web-access-gateway';
 const suite = process.argv[2] === 'release' ? 'release' : 'smoke';
 const offline = process.argv.includes('--offline');
+const replaySearch = suite === 'release' && !offline;
 const acceptanceScope = offline ? { acceptance_scope: 'deterministic_offline', deferred_checks: ['live_public_connectivity', 'provenance_matched_live_rollout'] } : {};
 const startedAt = new Date();
 const stamp = startedAt.toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[-:]/g, '');
@@ -219,7 +222,21 @@ async function runCase(cases, artifacts, definition) {
   if (record.error) record.error.message = errorInfo(record.error).message;
   if (record.first_error) record.first_error = errorInfo(record.first_error).message;
   if (record.artifact) { artifacts.push(record.artifact); record.artifact = record.artifact.name; }
+  if (definition.replaySearch && !record.evidence_reused) {
+    record.evidence_reused = false;
+    record.backend_transactions = 0;
+  }
   cases.push(record);
+}
+
+function releaseSearch(query) {
+  const manifestPath = process.env.WAG_PROTECTION_MANIFEST ?? process.env.ARTIFACT_MANIFEST_PATH;
+  const protectionState = manifestPath ? createOutboundProtectionState({
+    manifestPath, pythonPath: process.env.SEARXNG_PYTHON,
+    root: process.env.SEARXNG_PROTECTION_STORE ?? '/var/lib/wag-route-probe',
+  }) : undefined;
+  return replayReleaseSearch({ root, transaction: process.env.WAG_RELEASE_TRANSACTION, releaseId: process.env.WAG_RELEASE_ID,
+    query, protectionState, signal: lifecycle.controller.signal });
 }
 async function main() {
   const cases = []; const artifacts = []; const resourceSamples = [];
@@ -260,7 +277,14 @@ async function main() {
         resourceSnapshot().then(snapshot => resourceSamples.push(snapshot)).catch(() => {}).finally(() => { polling = false; });
       }, 1000);
       const { client } = await createClient();
-    await runCase(cases, artifacts, { id: 'search-public', name: 'Public search returns results', category: 'search', dimension: 'connectivity', retry: true, retryQuality: true, tool: 'web_search', run: () => callTool(client, 'web_search', { query: samples.search.query }), quality: payload => assertQuality([{ name: 'has-results', passed: Array.isArray(payload.results) && payload.results.length > 0 }, { name: 'expected-domain', passed: (payload.results ?? []).some(item => String(item.url ?? '').includes(samples.search.expected_domain)) }, { name: 'search-provenance', passed: (payload.results ?? []).length > 0 && payload.results.every(item => item.source?.url === item.url && Boolean(item.source?.host) && Boolean(item.retrieved_at) && item.temporal_evidence?.some(record => record.kind === 'retrieved_at' && record.value === item.retrieved_at && record.source === 'gateway.clock')) }]) });
+    await runCase(cases, artifacts, { id: 'search-public', name: 'Public search returns results', category: 'search',
+      dimension: 'connectivity', replaySearch, retry: !replaySearch, retryQuality: !replaySearch, tool: 'web_search',
+      run: () => replaySearch ? releaseSearch(samples.search.query) : callTool(client, 'web_search', { query: samples.search.query }),
+      quality: payload => assertQuality([{ name: 'has-results', passed: Array.isArray(payload.results) && payload.results.length > 0 },
+        { name: 'expected-domain', passed: (payload.results ?? []).some(item => String(item.url ?? '').includes(samples.search.expected_domain)) },
+        { name: 'search-provenance', passed: (payload.results ?? []).length > 0 && payload.results.every(item =>
+          item.source?.url === item.url && Boolean(item.source?.host) && Boolean(item.retrieved_at) && item.temporal_evidence?.some(record =>
+            record.kind === 'retrieved_at' && record.value === item.retrieved_at && record.source === 'gateway.clock')) }]) });
     await runCase(cases, artifacts, { id: 'read-static', name: 'Static page extraction', category: 'read', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.static.url, render: 'never', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-title', passed: String(payload.title ?? '').includes(samples.static.expected_text) }, { name: 'minimum-body', passed: String(payload.markdown ?? '').length >= 40 }, ...evidenceChecks(payload)]) });
     await runCase(cases, artifacts, { id: 'read-rendered', name: 'JavaScript-rendered page extraction', category: 'render', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.render.url, render: 'always', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-text', passed: String(payload.markdown ?? '').includes(samples.render.expected_text) }, ...evidenceChecks(payload)]) });
     await runCase(cases, artifacts, { id: 'browser-snapshot-click', name: 'Browser snapshot and safe link click', category: 'browser', dimension: 'connectivity', retry: true, tool: 'web_browser', run: async () => {

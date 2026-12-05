@@ -78,6 +78,8 @@ export async function evaluateCase(definition) {
       total_ms: outcome.total_ms ?? elapsed(),
       first_valid_result_ms: negative && status !== 'passed' ? null : outcome.first_valid_result_ms ?? outcome.total_ms ?? elapsed(),
       stages_ms: outcome.stages_ms ?? {}, quality,
+      ...(outcome.evidence_reused === true ? { evidence_reused: true, release_id: outcome.release_id,
+        backend_transactions: outcome.backend_transactions } : {}),
       ...(outcome.metrics ? { metrics: outcome.metrics } : {}),
       ...(outcome.artifact ? { artifact: outcome.artifact } : {}),
       ...(error ? { error } : status === 'failed' ? { error: { kind: negative ? 'unexpected_outcome' : 'quality', message: negative ? 'expected outcome was not observed' : 'quality assertion failed' } } : {}),

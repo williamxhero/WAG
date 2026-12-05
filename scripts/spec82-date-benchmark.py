@@ -1,12 +1,14 @@
 """Score SPEC82 page dates and strict day MCP results from saved evidence."""
 
 import argparse
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 
 BRIDGE = Path(__file__).resolve().parents[1] / "gateway/spec82-subscription-evidence.mjs"
@@ -17,6 +19,7 @@ FAIL_CLOSED_REASONS = {"conflicting_evidence", "mismatched_evidence_url"}
 WINDOWS = {"calendar_today", "rolling_24h"}
 PRECISIONS = {"day", "instant", "month", "unknown-timezone"}
 CAPTURE_FAILURES = {"connection", "timeout", "refused", "upstream_error", "invalid_response"}
+CALENDAR_ZONE = timezone(timedelta(hours=8))
 
 
 def read_snapshot(directory, sample):
@@ -115,9 +118,54 @@ def score(manifest, node):
     }
 
 
-def verified_result(row):
+def instant(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def publication_in_window(row, window, evaluated_at):
+    published_on = row.get("published_on")
+    if not isinstance(published_on, str):
+        return False
+    try:
+        civil_date = date.fromisoformat(published_on)
+    except ValueError:
+        return False
+    if civil_date.isoformat() != published_on:
+        return False
+    local = evaluated_at.astimezone(CALENDAR_ZONE)
+    if row.get("precision") == "day":
+        return window == "calendar_today" and row.get("published_at") is None and civil_date == local.date()
+    published = instant(row.get("published_at"))
+    if row.get("precision") != "instant" or published is None:
+        return False
+    start = (evaluated_at - timedelta(days=1) if window == "rolling_24h"
+             else local.replace(hour=0, minute=0, second=0, microsecond=0))
+    return start <= published <= evaluated_at
+
+
+def bound_publisher_url(row, evidence, news):
+    url = row.get("url")
+    if not isinstance(url, str) or not url or url != evidence.get("evidence_url") or url != news.get("evidence_url"):
+        return False
+    try:
+        parsed = urlsplit(url)
+        return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and parsed.username is None
+    except ValueError:
+        return False
+
+
+def verified_result(row, window, evaluated_at):
     evidence = row.get("spec82_evidence") or {}
     news = row.get("news_evidence") or {}
+    if not isinstance(evidence, dict) or not isinstance(news, dict):
+        return False
+    source = evidence.get("source")
     return (
         row.get("state") == "verified"
         and row.get("policy") == "spec82_page_only"
@@ -126,11 +174,14 @@ def verified_result(row):
         and evidence.get("evidence_level") in {"E1", "E2"}
         and row.get("date_level") == evidence["evidence_level"]
         and evidence.get("conflict_count") == 0
-        and isinstance(evidence.get("evidence_url"), str)
-        and bool(evidence["evidence_url"])
         and news.get("status") == "verified"
         and news.get("verified_eligible") is True
         and news.get("source_kind") == "page_publisher"
+        and news.get("conflict_count") == 0
+        and isinstance(source, str) and source.startswith("html.") and len(source) > 5 and news.get("source") == source
+        and bound_publisher_url(row, evidence, news)
+        and all(row.get(key) == evidence.get(key) == news.get(key) for key in DATE_FIELDS)
+        and publication_in_window(row, window, evaluated_at)
     )
 
 
@@ -148,19 +199,21 @@ def score_attempt(arguments, attempt):
     rows = payload.get("results", [])
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("invalid result list in strict query capture")
-    verified = sum(verified_result(row) for row in rows)
-    nonverified = len(rows) - verified
     if response.get("isError") is True:
-        return "tool_error", 0, nonverified
+        return "tool_error", 0, len(rows)
+    window = arguments["news_window"]
+    verification = payload.get("news_verification") or {}
+    evaluated_at = instant(verification.get("evaluated_at"))
     if (payload.get("query") != arguments["query"]
             or payload.get("time_range") != "day"
             or payload.get("time_range_applied") is not True
             or payload.get("time_window_strict") is not True
             or payload.get("evidence_policy") != "spec82_page_only"
-            or (payload.get("news_verification") or {}).get("window") != arguments["news_window"]
+            or verification.get("window") != window or evaluated_at is None
             or "results" not in payload):
         return "invalid_response", 0, len(rows)
-    return ("returned" if rows else "empty"), verified, nonverified
+    verified = sum(verified_result(row, window, evaluated_at) for row in rows)
+    return ("returned" if rows else "empty"), verified, len(rows) - verified
 
 
 def score_strict_queries(plan, captures):
@@ -230,7 +283,7 @@ def main():
         result = score(args.manifest.resolve(), node) if args.manifest else {}
         if args.strict_plan:
             result["strict_day"] = score_strict_queries(args.strict_plan, args.strict_captures)
-    except (AttributeError, KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
+    except (AttributeError, KeyError, OSError, ValueError, OverflowError, TypeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Date benchmark could not be evaluated ({type(error).__name__}).\n")
     json.dump(result, sys.stdout, indent=2)
     sys.stdout.write("\n")

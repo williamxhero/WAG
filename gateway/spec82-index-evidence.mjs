@@ -16,12 +16,16 @@ function validUrl(value) {
 const results = request.records.map(record => {
   if (!validUrl(record.canonical_url)) throw new TypeError('Invalid document URL');
   const page = request.operation === 'extract'
-    ? extractPageEvidence(record.html, record.page_url ?? record.canonical_url, {}, request.now, { chinesePublicationDates: true })
+    ? extractPageEvidence(record.html, record.page_url ?? record.canonical_url, {}, record.observed_at ?? request.now,
+      { chinesePublicationDates: true })
     : record.page;
   const evidence = evaluateSpec82Evidence(page, window, {
     auxiliary: record.auxiliary ?? [], checked_at: page.retrieved_at,
   });
-  if (!validUrl(evidence.evidence_url) || normalizeUrlForDedup(evidence.evidence_url) !== normalizeUrlForDedup(record.canonical_url)) {
+  const canonicalUrl = normalizeUrlForDedup(record.canonical_url);
+  const pageCanonical = page.source?.canonical_url;
+  if (!validUrl(evidence.evidence_url) || normalizeUrlForDedup(evidence.evidence_url) !== canonicalUrl ||
+      (pageCanonical && normalizeUrlForDedup(pageCanonical) !== canonicalUrl)) {
     evidence.status = 'unknown';
     evidence.reason = 'mismatched_evidence_url';
   }
@@ -32,6 +36,6 @@ const results = request.records.map(record => {
     && ['verified', 'out_of_window'].includes(retentionEvidence.status);
   const publication = usable ? retentionEvidence.published_at
     ?? (retentionEvidence.precision === 'day' ? `${retentionEvidence.published_on}T00:00:00+08:00` : null) : null;
-  return { page, evidence, canonical_url: normalizeUrlForDedup(record.canonical_url), publication };
+  return { page, evidence, canonical_url: canonicalUrl, publication };
 });
 process.stdout.write(JSON.stringify(results));

@@ -29,7 +29,7 @@ def require_loopback():
         raise RuntimeError("native MCP acceptance requires isolated Python and loopback-only networking")
 
 
-def serve_backend(settings_file, upstream_port, observations):
+def serve_backend(settings_file, upstream_port, observations, resume_search):
     from werkzeug.serving import make_server
 
     os.environ.update(SEARXNG_SETTINGS_PATH=str(settings_file), SEARXNG_DISABLE_ETC_SETTINGS="1")
@@ -62,6 +62,12 @@ def serve_backend(settings_file, upstream_port, observations):
         if environ["PATH_INFO"] == "/search":
             with observations.open("a", encoding="utf-8") as file:
                 file.write("search\n")
+            # Keep the admitted request in flight until both direct MCP contenders answer.
+            deadline = time.monotonic() + 8
+            while not resume_search.exists():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("overlapping MCP calls did not finish before the fixture deadline")
+                time.sleep(0.01)
         return webapp.app(environ, start_response)
 
     with make_server("127.0.0.1", 0, observe) as server:
@@ -155,7 +161,42 @@ process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_trans
     return json.loads(result.stdout)
 
 
-def simultaneous_check(command, environment, lock):
+def duplicate_mcp_checks(node, root, environment):
+    code = """
+import { readFileSync } from 'node:fs';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+const { releaseId, query } = JSON.parse(readFileSync(0, 'utf8'));
+const endpoint = new URL(process.env.GATEWAY_EVAL_URL);
+const clients = Array.from({ length: 2 }, (_, index) =>
+  new Client({ name: `native-duplicate-${index}`, version: '1.0.0' }));
+const signal = AbortSignal.timeout(4000);
+try {
+  await Promise.all(clients.map(client => client.connect(new StreamableHTTPClientTransport(endpoint, {
+    requestInit: { headers: { authorization: `Bearer ${process.env.GATEWAY_TOKEN}`, 'X-WAG-Release-Attempt': releaseId } }
+  }), { signal })));
+  const results = await Promise.all(clients.map(client =>
+    client.callTool({ name: 'web_search', arguments: { query } }, undefined, { signal })));
+  const reasons = results.map(({ isError, structuredContent: body }) => {
+    if (!isError || body?.error?.kind !== 'outbound_protection_refused' || body.retryable !== false
+        || !['release_consumed', 'lock_busy'].includes(body.blocked_reason)) {
+      throw new Error('expected non-retryable release admission refusal');
+    }
+    return body.blocked_reason;
+  });
+  if (!reasons.includes('release_consumed')) throw new Error('duplicate ingress was not observed');
+  process.stdout.write(JSON.stringify(reasons.sort()));
+} finally {
+  await Promise.allSettled(clients.map(client => client.close()));
+}
+"""
+    result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
+                            input=json.dumps({"releaseId": RELEASE_ID, "query": QUERY}), env=environment,
+                            stdout=subprocess.PIPE, text=True, check=True, timeout=5)
+    return json.loads(result.stdout)
+
+
+def simultaneous_check(command, environment, lock, observations, resume_search, duplicate_checks):
     with running(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
         deadline = time.monotonic() + 5
         while first.poll() is None and time.monotonic() < deadline:
@@ -169,10 +210,22 @@ def simultaneous_check(command, environment, lock):
         else:
             raise RuntimeError("did not observe the first native release acquiring its lock")
         second = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=8)
+        try:
+            while first.poll() is None and time.monotonic() < deadline:
+                if observations.exists() and observations.read_text(encoding="utf-8") == "search\n":
+                    break
+                time.sleep(0.01)
+            else:
+                raise RuntimeError("did not observe the admitted native search")
+            duplicate_reasons = duplicate_checks()
+            if first.poll() is not None:
+                raise RuntimeError("the admitted release did not stay in flight")
+        finally:
+            resume_search.touch()
         output, _ = first.communicate(timeout=12)
         if first.returncode != 0 or second.returncode != 1:
             raise RuntimeError(f"native release concurrency check failed: {output} {second.stdout}")
-        return json.loads(output), json.loads(second.stdout)
+        return json.loads(output), json.loads(second.stdout), duplicate_reasons
 
 
 def exercise(fixture, scratch, settings_file, manifest_path, manifest):
@@ -187,8 +240,9 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
     interpreter.chmod(0o700)
     server_log, gateway_log = scratch / "native-backend.log", scratch / "native-gateway.log"
     observations = scratch / "native-backend-events.txt"
+    resume_search = scratch / "resume-native-search"
     worker = [sys.executable, "-I", "-B", __file__, "--serve-backend", settings_file,
-              fixture.tls_server.server_port, observations]
+              fixture.tls_server.server_port, observations, resume_search]
     with server_log.open("w", encoding="utf-8") as backend_output, running(
         worker, stdout=subprocess.PIPE, stderr=backend_output, text=True,
     ) as backend:
@@ -216,7 +270,9 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
             [node, root / "runtime/gateway/server.mjs"], env=env, stdout=gateway_output, stderr=gateway_output,
         ) as gateway:
             wait_for_gateway(gateway, gateway_log)
-            first, concurrent = simultaneous_check(command, env, root / ".release-lock")
+            first, concurrent, duplicates = simultaneous_check(
+                command, env, root / ".release-lock", observations, resume_search,
+                lambda: duplicate_mcp_checks(node, root, env))
             reused = replay(node, root, tx, store, manifest_path, env)
             repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=8)
             repeated = json.loads(repeat.stdout)
@@ -233,6 +289,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
                 raise RuntimeError("native MCP release search, wire, ledger, or reentry disagreed")
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
+            "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
             "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
             "evidence_sha256": digest(tx / "search-evidence.json"), "node": node_version,
             "node_sha256": digest(Path(node).resolve())}
@@ -283,6 +340,6 @@ def run(fork, template_path, scratch):
 if __name__ == "__main__":
     require_loopback()
     if sys.argv[1] == "--serve-backend":
-        serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]))
+        serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
     else:
         print(json.dumps(run(*(Path(argument) for argument in sys.argv[1:]))))

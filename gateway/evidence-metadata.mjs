@@ -275,10 +275,18 @@ function removePublicationNoise(document) {
 }
 
 const PUBLICATION_BLOCKS = 'p, div, li, header, section, article, main';
-const CHINESE_DATE = String.raw`(?:\d{4}年\s*\d{1,2}月\s*\d{1,2}日|\d{4}-\d{2}-\d{2})(?:[T\s]+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?(?![\dA-Za-z:+.\-]|\s+\d)`;
+const CHINESE_DATE = String.raw`(?:\d{4}年\s*\d{1,2}月\s*\d{1,2}日|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})(?:[T\s]+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?(?![\dA-Za-z:+./-]|\s+\d)`;
 
 // Publisher templates that place a labeled article byline outside main/article.
 const PUBLICATION_BYLINES = {
+  'https://www.ndrc.gov.cn': {
+    path: /^\/xwdt\/wszb\/[a-z0-9]+\/$/,
+    selector: 'p.article_time',
+  },
+  'https://wsjkw.hebei.gov.cn': {
+    path: /^\/mtbd\/\d+\.jhtml$/,
+    selector: 'div.con-inf > span.fbsj2',
+  },
   'https://www.lxs.gov.cn': {
     path: /^\/lxs\/szyw\/bsyw\/art\/\d{4}\/art_[a-z0-9]+\.html$/,
     selector: '.wzs_title > p.sjly > span.time',

@@ -61,6 +61,23 @@ def recall(index, args, queries, now):
     return [], "empty"
 
 
+def refine_field_recall(index, args, candidates, mode, now):
+    if not args.field_fallback or mode == "phrase" or mode.startswith("github_release") or (args.strict and candidates):
+        return candidates, mode, None
+    fields = index.field_fallback(args.query, now, args.source)
+    if not fields:
+        return candidates, mode, None
+    # FTS5 scores are negative, with lower values indicating better matches.
+    dominant = len(fields) >= 2 and fields[0]["raw_score"] < 2 * fields[1]["raw_score"]
+    preferred = fields[0]["canonical_url"] if dominant and not args.strict else None
+    if not candidates:
+        return fields, "field_fallback", preferred
+    if preferred:
+        merged = {row["document_id"]: row for row in [*fields, *candidates]}
+        return list(merged.values()), "field_fallback", preferred
+    return candidates, mode, None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, type=Path)
@@ -82,6 +99,8 @@ def main():
                         help="Resolve explicit GitHub release queries by repository and exact version.")
     parser.add_argument("--portal-ranking", action="store_true",
                         help="Promote a uniquely identified retained homepage for explicitly navigational queries.")
+    parser.add_argument("--field-fallback", action="store_true",
+                        help="Try mixed-language word and phrase recall ranked by title and body relevance.")
     parser.add_argument("--now", help="Override the UTC clock for an isolated replay.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--strict", action="store_true")
@@ -97,6 +116,7 @@ def main():
             # Query ranks and publication witnesses must use the same DB snapshot.
             index.db.execute("BEGIN")
             candidates, recall_mode = recall(index, args, queries, timestamp(now))
+            candidates, recall_mode, preferred = refine_field_recall(index, args, candidates, recall_mode, timestamp(now))
             portal = None
             if args.portal_ranking and not args.strict and not recall_mode.startswith("github_release"):
                 portal = index.official_portal(args.query, timestamp(now), args.source)
@@ -111,17 +131,17 @@ def main():
                         witnesses.append({**metadata, "result": article})
         request = {"sources": ranked_sources(candidates, registry), "now": timestamp(now),
                    "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
-        if args.corpus_rank:
+        if args.corpus_rank or recall_mode == "field_fallback":
             request["corpusOrder"] = [row["canonical_url"] for row in candidates]
-        if portal:
-            request["preferredUrl"] = portal["canonical_url"]
+        if portal or preferred:
+            request["preferredUrl"] = portal["canonical_url"] if portal else preferred
         result = subprocess.run(
             [NODE, str(GATEWAY / "spec82-index-search.mjs")],
             input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True,
             timeout=60, check=True,
         )
         report = json.loads(result.stdout)
-        if args.ascii_fallback or args.han_fallback or args.release_lookup or args.portal_ranking:
+        if args.ascii_fallback or args.han_fallback or args.release_lookup or args.portal_ranking or args.field_fallback:
             report["recall_mode"] = recall_mode
         if portal and report["results"] and report["results"][0]["url"] == portal["canonical_url"]:
             report["preferred_portal"] = portal["canonical_url"]

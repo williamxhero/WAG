@@ -72,6 +72,21 @@ def ascii_words(text):
     return set(re.findall(r"[A-Za-z0-9]+", text.lower()))
 
 
+def field_terms(text):
+    terms = {}
+    for span in re.finditer(r"[㐀-鿿]+|[A-Za-z0-9]+", text.lower()):
+        value = span.group()
+        if value.isascii():
+            if len(value) >= 2 and not value.isdigit() and value not in ASCII_STOP_WORDS:
+                terms.setdefault(value, span.span())
+            continue
+        for position in range(len(value) - 1):
+            for size in range(2, min(4, len(value) - position) + 1):
+                start = span.start() + position
+                terms.setdefault(value[position:position + size], (start, start + size))
+    return terms
+
+
 def release_version(value):
     return value[1:] if value[:1].lower() == "v" else value
 
@@ -250,16 +265,16 @@ class OfflineIndex:
         match = '"' + text.replace('"', '""') + '"'
         return self._match_candidates(match, now)
 
-    def _match_candidates(self, match, now, source_id=None, scan_limit=-1):
+    def _match_candidates(self, match, now, source_id=None, scan_limit=-1, title_weight=1):
         now = timestamp(clock(now))
         started = perf_counter()
         rows = self.db.execute("""
-            SELECT d.payload, bm25(documents_fts) AS score
+            SELECT d.payload, bm25(documents_fts, 0, ?, 1) AS score
             FROM documents_fts JOIN documents d USING (document_id)
             WHERE documents_fts MATCH ? AND d.expires_at >= ?
               AND (? IS NULL OR json_extract(d.payload, '$.source_id') = ?)
             ORDER BY score, document_id LIMIT ?
-        """, (match, now, source_id, source_id, scan_limit)).fetchall()
+        """, (title_weight, match, now, source_id, source_id, scan_limit)).fetchall()
         self.last_sqlite_query_ms = (perf_counter() - started) * 1000
         return [{**json.loads(row["payload"]), "raw_score": row["score"]} for row in rows]
 
@@ -297,6 +312,23 @@ class OfflineIndex:
                 candidates.append((len(title_matches), len(matches), row))
         candidates.sort(key=lambda item: (-item[0], -item[1], item[2]["raw_score"], item[2]["document_id"]))
         return [row for _, _, row in candidates[:20]]
+
+    def field_fallback(self, text, now, source_id=None):
+        if self.arm != "pretokenized" or len(text) > 256:
+            return []
+        terms = field_terms(text)
+        if not 2 <= len(terms) <= 120:
+            return []
+        minimum = max(2, (len(terms) + 1) // 2) if all(term.isascii() for term in terms) else 2
+        match = " OR ".join(f'"{pretokenize(term)}"' for term in terms)
+        candidates = []
+        for row in self._match_candidates(match, now, source_id, scan_limit=80, title_weight=3):
+            words = ascii_words(row["title"]) | ascii_words(row["body"])
+            positions = [position for term, position in terms.items()
+                         if (term in words if term.isascii() else term in row["title"] or term in row["body"])]
+            if len(positions) >= minimum and min(end for _, end in positions) <= max(start for start, _ in positions):
+                candidates.append(row)
+        return candidates[:20]
 
     def github_release(self, text, now, source_id=None):
         request = github_release_request(text)

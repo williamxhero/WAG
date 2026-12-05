@@ -897,7 +897,7 @@ def restore_protected(tx, state, root, unit_dir):
         except (ReleaseError, OSError, ValueError, Interrupted, subprocess.TimeoutExpired):
             try:
                 establish_hold(unit_dir)
-            except (ReleaseError, OSError, Interrupted):
+            except (ReleaseError, OSError, Interrupted, subprocess.TimeoutExpired):
                 state["restore_errors"] = ["compatibility_hold"]
                 write_state(tx, state, "restore_failed")
                 raise

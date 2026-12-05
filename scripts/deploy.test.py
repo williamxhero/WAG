@@ -2,10 +2,12 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -1328,6 +1330,39 @@ EGRESS_PROXY=http://dummy-user:dummy-password@127.0.0.1:7895
         self.assertIn("scripts/future-helper.py", entries)
         self.assertNotIn("runtime/gateway/future-helper.test.mjs", entries)
         self.assertNotIn("runtime/gateway/fixtures/future-helper.mjs", entries)
+
+
+class ProtectedRollbackTests(unittest.TestCase):
+    def test_timeout_reestablishing_hold_records_retryable_failure(self):
+        scope = runpy.run_path(str(SOURCE / "scripts/release.py"))["restore"].__globals__
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            tx = root / "releases/active"
+            tx.mkdir(parents=True)
+            current = root / ".release-current"
+            current.write_text(str(tx))
+            pending = root / ".release-pending"
+            state = {"status": "committed", "protection": {"artifact_digest": "fixture"}, "rollback_native_verified": True}
+            hold = Mock(side_effect=[None, subprocess.TimeoutExpired("systemctl", 5), None])
+            resume = Mock(side_effect=[scope["ReleaseError"]("incompatible fixture"), None])
+            runtime = Mock()
+            with patch.dict(scope, {"rollback_target": Mock(return_value=({}, {})), "establish_hold": hold,
+                                    "resume_compatible": resume, "restore_runtime": runtime}):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    scope["restore"](tx, state, root, root / "units")
+                record = json.loads((tx / "state.json").read_text())
+                self.assertEqual(record["status"], "restore_failed")
+                self.assertEqual(record["restore_errors"], ["compatibility_hold"])
+                self.assertEqual(record["rollback_readiness"], "held")
+                self.assertEqual(pending.read_text().strip(), str(tx))
+                scope["restore"](tx, record, root, root / "units")
+                record = json.loads((tx / "state.json").read_text())
+                self.assertEqual(record["status"], "restored")
+                self.assertEqual(record["rollback_readiness"], "compatible")
+                self.assertNotIn("restore_errors", record)
+                self.assertFalse(pending.exists())
+                self.assertEqual(hold.call_count, 3)
+                self.assertEqual(runtime.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -217,6 +217,10 @@ def check(args, deadline, observed):
             result = one_search(node, script, {'endpoint': endpoint, 'releaseId': attempt, 'search': search,
                 'expected': {key: binding[key] for key in ('artifact_digest', 'registry_digest', 'config_digest')}},
                 deadline)
+            if result == {'backend_transactions': 0}:
+                observed['backend_transactions'] = 0
+                # Leave the native claim incomplete when no search was dispatched.
+                raise ValueError
             checked_at = datetime.now(timezone.utc).isoformat()
             evidence = result['search']
             payload = result.get('payload')

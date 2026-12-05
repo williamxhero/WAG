@@ -164,7 +164,10 @@ esac
   const fixture = await searchFixture(t, () => ({ results: [], outbound_protection: complete }),
     { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), SEARXNG_PYTHON: interpreter });
   const invalid = await fixture.connect({ 'X-WAG-Release-Attempt': 'e'.repeat(32) });
-  assert.equal((await invalid.search({ query: 'unknown receipt' })).structuredContent.blocked_reason, 'evidence_unknown');
+  const missing = await invalid.search({ query: 'unknown receipt' });
+  assert.equal(missing.structuredContent.blocked_reason, 'evidence_unknown');
+  assert.equal(missing.structuredContent.release_id, 'e'.repeat(32));
+  assert.equal(missing.structuredContent.backend_transactions, 0);
   assert.equal(fixture.calls(), 0);
   const client = await fixture.connect({ 'X-WAG-Release-Attempt': id });
   const result = await client.search({ query: 'empty release', time_range: 'day' });
@@ -174,6 +177,8 @@ esac
   assert.equal(result.structuredContent.time_range_applied, true);
   const replay = await client.search({ query: 'same release' });
   assert.equal(replay.structuredContent.blocked_reason, 'release_consumed');
+  assert.equal(replay.structuredContent.release_id, id);
+  assert.equal(replay.structuredContent.backend_transactions, 0);
   assert.equal(fixture.calls(), 1);
 });
 
@@ -187,6 +192,7 @@ test('MCP projects a native refusal on a non-2xx response without retrying or le
   assert.equal(result.structuredContent.error.kind, 'outbound_protection_refused');
   assert.equal(result.structuredContent.blocked_reason, 'engine_rate');
   assert.equal(result.structuredContent.retryable, false);
+  assert.equal(Object.hasOwn(result.structuredContent, 'backend_transactions'), false);
   assert.deepEqual(result.structuredContent.outbound_protection, native);
   assert.doesNotMatch(JSON.stringify(result), /private-backend-note|private-query-marker/);
   assert.equal(fixture.calls(), 1);

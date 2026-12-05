@@ -368,15 +368,20 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   signal ??= deadline;
   let expectedProtection;
   const release = releaseId !== undefined;
-  if (release && !protectionState) throw protectionRefusal('manifest_required');
+  const refuseBeforeSearch = reason => {
+    const error = protectionRefusal(reason);
+    if (release) error.unsentReleaseId = releaseId;
+    return error;
+  };
+  if (release && !protectionState) throw refuseBeforeSearch('manifest_required');
   if (protectionState) {
     let snapshot;
     try { snapshot = await protectionState.snapshot({ signal: deadlineSignal }); }
     catch (error) {
-      throw protectionRefusal(error?.reason === 'timeout' ? 'deadline_exceeded'
+      throw refuseBeforeSearch(error?.reason === 'timeout' ? 'deadline_exceeded'
         : error instanceof Error && error.name === 'ProtectionError' ? error.reason : 'provenance_error');
     }
-    if (snapshot?.enabled !== true || !snapshot.descriptor) throw protectionRefusal();
+    if (snapshot?.enabled !== true || !snapshot.descriptor) throw refuseBeforeSearch();
     expectedProtection = snapshot.descriptor;
   }
   const cancelRecall = release || evidencePolicy === 'spec82_page_only' || Boolean(providerRouting?.active);
@@ -396,7 +401,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     try {
       await protectionState.consumeReleaseIngress(releaseId, { signal: deadlineSignal });
     } catch (error) {
-      throw protectionRefusal(error?.reason === 'timeout' ? 'deadline_exceeded' : error?.reason);
+      throw refuseBeforeSearch(error?.reason === 'timeout' ? 'deadline_exceeded' : error?.reason);
     }
   }
   const firstStarted = Date.now();

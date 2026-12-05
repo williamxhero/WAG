@@ -22,6 +22,7 @@ release = runpy.run_path(str(HERE / 'release.py'))
 adapter = runpy.run_path(str(HERE / 'searxng-protection-state.py'))
 LIMIT = 1024 * 1024
 TOTAL_S = 10
+MCP_DEADLINE_EXIT = 124
 EGRESS_S = 1.5
 EVIDENCE_RESERVE_S = 0.25
 SHARED_PROXY = 'http://127.0.0.1:7895'
@@ -74,8 +75,14 @@ def run_bounded(command, deadline, *, data=None, env=None):
 
 def one_search(node, script, request, deadline):
     request['budgetMs'] = max(1, int(remaining(deadline) * 1000))
-    status, output = run_bounded([node, script], deadline, data=json.dumps(request).encode(),
-                                 env={'GATEWAY_TOKEN': os.environ['GATEWAY_TOKEN']})
+    try:
+        status, output = run_bounded([node, script], deadline, data=json.dumps(request).encode(),
+                                     env={'GATEWAY_TOKEN': os.environ['GATEWAY_TOKEN']})
+    except subprocess.TimeoutExpired as error:
+        # A catches ordinary callback exceptions and otherwise reports evidence_unknown.
+        raise DeadlineExceeded() from error
+    if status == MCP_DEADLINE_EXIT:
+        raise DeadlineExceeded()
     if status != 0 or len(output) > LIMIT:
         raise ValueError
     return json.loads(output)

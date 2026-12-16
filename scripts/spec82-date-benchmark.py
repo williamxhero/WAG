@@ -16,6 +16,8 @@ MAX_HTML_BYTES = 1048576
 DATE_FIELDS = ("published_on", "published_at", "precision")
 STATUSES = {"verified", "claimed", "unknown", "out_of_window"}
 FAIL_CLOSED_REASONS = {"conflicting_evidence", "mismatched_evidence_url"}
+# Capture timing can disqualify a correctly extracted publisher date.
+UNKNOWN_REASONS = FAIL_CLOSED_REASONS | {"publication_after_capture", "invalid_snapshot_time"}
 WINDOWS = {"calendar_today", "rolling_24h"}
 PRECISIONS = {"day", "instant", "month", "unknown-timezone"}
 CAPTURE_FAILURES = {"connection", "timeout", "refused", "upstream_error", "invalid_response"}
@@ -55,7 +57,7 @@ def validate_label(sample):
     if expected["status"] not in STATUSES or sample["window"] not in WINDOWS:
         raise ValueError("invalid window or expected status")
     reason = expected.get("reason")
-    if reason is not None and (reason not in FAIL_CLOSED_REASONS or expected["status"] != "unknown"):
+    if reason is not None and (reason not in UNKNOWN_REASONS or expected["status"] != "unknown"):
         raise ValueError("invalid expected fail-closed reason")
     publication = expected["publication"]
     if publication is not None and (

@@ -23,6 +23,65 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_english_expansions_share_twenty_slots_by_rank_before_fusion(self):
+        recall = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["recall"]
+        args = SimpleNamespace(query="原词", release_lookup=False, source=None, strict=False,
+                               ascii_fallback=True, han_fallback=False)
+        variants = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+
+        def lookup(text, now, source):
+            if text == args.query:
+                return []
+            return [{"document_id": "shared"}] + [{"document_id": f"{text}-{i}"} for i in range(19)]
+
+        index = SimpleNamespace(candidates=lambda text, now: [], ascii_fallback=lookup)
+        rows, mode = recall(index, args, [args.query, *variants], NOW)
+        self.assertEqual(mode, "ascii_fallback")
+        expected = ["shared", *(f"{name}-{i}" for i in range(3) for name in variants), "alpha-3"]
+        self.assertEqual([row["document_id"] for row in rows], expected)
+
+    def test_english_expansions_use_independent_ascii_fallback_and_strict_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            database = root / "index.sqlite"
+            registry = root / "publishers.json"
+            expansion = root / "terms.json"
+            registry.write_text(json.dumps({k: {"publisher": k, "tier": "T1"} for k in ("docs", "news")}))
+            expansion.write_text(json.dumps({
+                "technology": {"云图观测": "cloud satellite mapping", "云层观测": "cloud satellite lunar terrain"},
+                "aliases": [["星图资料", "cloud satellite mapping", "lunar atlas survey"]],
+            }))
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": key, "canonical_url": f"https://{key}.example/",
+                     "title": title, "body": body, "source_id": source, "source_tier": "T1",
+                     "html": f'<meta name="pubdate" content="{date}">'}
+                    for key, title, body, source, date in [
+                        ("cloud", "Satellite imagery", "Cloud data", "docs", "2026-10-13T03:00Z"),
+                        ("moon", "Lunar terrain", "Satellite atlas imagery", "news", "2026-10-10T03:00Z"),
+                        ("mixed", "Atlas software", "Cloud computing", "news", "2026-10-13T03:00Z"),
+                    ]
+                ], NOW)
+
+            def search(text, *flags):
+                report = json.loads(subprocess.check_output([
+                    sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                    "--publishers", str(registry), "--now", NOW, "--query", text,
+                    "--expansion-config", str(expansion), *flags,
+                ], timeout=30))
+                return {row["url"] for row in report["results"]}
+
+            cloud, moon = "https://cloud.example/", "https://moon.example/"
+            self.assertEqual(search("云图观测"), set())
+            self.assertEqual(search("云图观测", "--ascii-fallback"), {cloud})
+            self.assertEqual(search("星图资料", "--ascii-fallback"), {cloud, moon})
+            self.assertEqual(search("星图资料", "--ascii-fallback", "--strict"), {cloud})
+            self.assertEqual(search("星图资料", "--ascii-fallback", "--source", "news"), {moon})
+            self.assertEqual(search("星图资料使用须知", "--ascii-fallback"), set())
+            # The old document clears the ASCII threshold (3/4), but only
+            # the field fallback also finds today's verified document (2/4).
+            self.assertEqual(search("云层观测", "--ascii-fallback", "--field-fallback", "--strict"), {cloud})
+
     def test_field_fallback_combines_languages_and_keeps_source_and_date_filters(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

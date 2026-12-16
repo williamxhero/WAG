@@ -34,7 +34,7 @@ const validConfig = { categories: ['general'], engines: [{ name: 'bing', categor
 const identity = { version: 2, artifact_digest: 'a'.repeat(64), config_digest: 'c'.repeat(64) };
 const registryDigest = 'b'.repeat(64);
 const protectedConfig = { ...validConfig, outbound_protection: {
-  ...identity, registry_digest: registryDigest, enabled: true, contract: 'wag.outbound.v2', admission: 'available',
+  ...identity, registry_digest: registryDigest, enabled: true, contract: 'wag.outbound.v2', admission: 'available', reason: null,
 } };
 
 async function listen(server, options) {
@@ -337,9 +337,11 @@ test('readiness rejects a config redirect without following it into search', asy
 
 test('readiness maps existing evidence and drops cached passes at evidence expiry', async t => {
   let clock = 1000;
+  let wall = Date.UTC(2026, 11, 16);
   const evidence = { ...identity, age_s: 59, search: { status: 'passed' }, egress: { status: 'passed' } };
-  const { read, counts, set } = await readinessFixture(t, { state: { config: protectedConfig, evidence }, config: { now: () => clock } });
+  const { read, counts, set } = await readinessFixture(t, { state: { config: protectedConfig, evidence }, config: { now: () => clock, wallNow: () => wall } });
   const matched = await read();
+  assert.equal(matched.checked_at, new Date(wall).toISOString());
   assert.equal(matched.ok, true);
   assert.equal(matched.status, 'passed');
   assert.ok(!JSON.stringify(matched).includes(identity.artifact_digest));
@@ -347,12 +349,32 @@ test('readiness maps existing evidence and drops cached passes at evidence expir
   clock = 1999;
   assert.equal(await read(), matched);
   clock = 2000;
+  wall -= 3600000;
   set({ evidence: { ...evidence, age_s: 60 } });
   const expired = await read();
+  assert.equal(expired.checked_at, new Date(wall).toISOString());
   assert.equal(expired.core_ok, true);
   assert.equal(expired.ok, false);
   assert.deepEqual(expired.dependencies.slice(3).map(({ status }) => status), ['unknown', 'unknown']);
   assert.equal(counts.snapshot, 2);
+});
+
+test('readiness retains known zero hits and drops counts once evidence expires', async t => {
+  const evidence = { ...identity, age_s: 1, search: { status: 'degraded', reason: 'empty',
+    result_count: 0, responsive_engine_count: 1 }, egress: { status: 'degraded', reason: 'connect_failed' } };
+  const { read, set } = await readinessFixture(t, { config: { cacheMs: 0 }, state: { config: protectedConfig, evidence } });
+  const result = await read();
+  assert.equal(result.ok, false);
+  const [, , , search, egress] = result.dependencies;
+  assert.equal(search.reason, 'empty');
+  assert.equal(search.result_count, 0);
+  assert.equal(search.responsive_engine_count, 1);
+  assert.equal(egress.reason, 'connect_failed');
+  set({ evidence: { ...evidence, age_s: 60 } });
+  for (const dependency of (await read()).dependencies.slice(3)) {
+    assert.equal(dependency.public_unknown, true);
+    for (const key of ['result_count', 'responsive_engine_count', 'reason']) assert.ok(!(key in dependency));
+  }
 });
 
 test('readiness preserves the difference between refusal and unobserved egress', async t => {
@@ -368,7 +390,7 @@ test('readiness preserves the difference between refusal and unobserved egress',
 
 test('core readiness fails on absent, disabled or mismatched native protection identity', async t => {
   const native = protectedConfig.outbound_protection;
-  for (const descriptor of [undefined, { ...native, enabled: false },
+  for (const descriptor of [undefined, { version: 2, contract: native.contract, enabled: false },
     { ...native, artifact_digest: 'd'.repeat(64) }, { ...native, config_digest: 'd'.repeat(64) },
     { ...native, registry_digest: 'd'.repeat(64) }]) {
     const { read, counts } = await readinessFixture(t, { protectionConfigured: true,
@@ -384,9 +406,26 @@ test('core readiness fails on absent, disabled or mismatched native protection i
   assert.equal((await unavailable.read()).dependencies[0].error.kind, 'protection_unavailable');
 });
 
+test('invalid native descriptors fail core even with a busy ledger or fresh passes', async t => {
+  for (const change of [{ admission: 'invalid' }, { reason: undefined }, { reason: 'provenance_error' },
+    { admission: 'blocked', reason: 'provenance_error' }, { admission: 'blocked' },
+    { registry_digest: null }, { artifact_digest: ['a'.repeat(64)] }, { config_digest: 'invalid' }]) {
+    const config = { ...protectedConfig, outbound_protection: { ...protectedConfig.outbound_protection, ...change } };
+    const { read, set } = await readinessFixture(t, { config: { cacheMs: 0 }, state: { config,
+      evidence: { ...identity, age_s: 1, search: { status: 'passed' }, egress: { status: 'passed' } } } });
+    for (const snapshotError of [undefined, { reason: 'lock_busy' }]) {
+      set({ snapshotError });
+      const result = await read();
+      assert.equal(result.core_ok, false);
+      assert.equal(result.public_connectivity_ok, false);
+      assert.equal(result.dependencies[0].error.kind, 'dependency_invalid_data');
+    }
+  }
+});
+
 test('readiness rejects otherwise matching public evidence while admission is blocked', async t => {
   const { read } = await readinessFixture(t, { state: {
-    config: { ...protectedConfig, outbound_protection: { ...protectedConfig.outbound_protection, admission: 'blocked' } },
+    config: { ...protectedConfig, outbound_protection: { ...protectedConfig.outbound_protection, admission: 'blocked', reason: 'operator_hold' } },
     evidence: { ...identity, age_s: 1, search: { status: 'passed' }, egress: { status: 'passed' } },
   } });
   const readiness = await read();

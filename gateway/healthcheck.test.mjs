@@ -47,6 +47,11 @@ case "$url" in
     case "$FIXTURE_MODE" in
       core) status=503; body='{"ok":false,"core_ok":false,"public_connectivity_ok":true,"status":"failed","dependencies":[{"name":"crawl4ai","scope":"core","ok":false,"error":{"kind":"crawler_uninitialized","message":"crawler starting"}}]}';;
       public) status=503; body='{"ok":false,"core_ok":true,"public_connectivity_ok":false,"status":"degraded","dependencies":[{"name":"searxng","scope":"public_connectivity","ok":false,"error":{"kind":"search_empty","message":"engine timeout"}}]}';;
+      bad-status) status=503; body='{"ok":false,"core_ok":true,"public_connectivity_ok":false,"status":"failed","dependencies":[]}';;
+      bad-core) status=503; body='{"ok":false,"core_ok":true,"public_connectivity_ok":false,"status":"degraded","dependencies":[{"scope":"core","ok":false}]}';;
+      bad-public) body='{"ok":true,"core_ok":true,"public_connectivity_ok":true,"status":"passed","dependencies":[{"scope":"public_connectivity","ok":false,"status":"unknown","public_unknown":true}]}';;
+      bad-pass) body='{"ok":true,"core_ok":true,"public_connectivity_ok":true,"status":"passed","dependencies":[{"scope":"public_connectivity","ok":true,"status":"refused"}]}';;
+      zero-hit) status=503; body='{"ok":false,"core_ok":true,"public_connectivity_ok":false,"status":"degraded","dependencies":[{"name":"searxng_search","scope":"public_connectivity","ok":false,"status":"degraded","reason":"empty","result_count":0,"responsive_engine_count":1}]}';;
       malformed) body='<html>invalid readiness</html>';;
     esac;;
   */search*) body='{"results":[{"url":"https://example.com/","title":"Example","content":"Example"}]}'
@@ -263,6 +268,21 @@ test('shell preserves healthy core versus degraded public deployment outcomes', 
   const full = await run('public');
   assert.equal(full.code, 1);
   assert.equal(full.lines.find(line => line.layer === 'gateway-ready').error.kind, 'public_connectivity');
+});
+
+test('shell rejects contradictory readiness and retains real zero-hit diagnostics', async t => {
+  const run = await fixture(t);
+  for (const mode of ['bad-status', 'bad-core', 'bad-public', 'bad-pass']) {
+    const result = await run(mode, mode === 'bad-public' ? [] : ['--core-only']);
+    assert.equal(result.code, 1);
+    assert.equal(result.lines.find(line => line.layer === 'gateway-ready').error.kind, 'dependency_invalid_data');
+  }
+  const result = await run('zero-hit', ['--core-only']);
+  assert.equal(result.code, 0);
+  const [search] = result.lines.find(line => line.layer === 'gateway-ready').dependencies;
+  assert.equal(search.reason, 'empty');
+  assert.equal(search.result_count, 0);
+  assert.equal(search.responsive_engine_count, 1);
 });
 
 test('shell full and core healthchecks consume readiness without direct public requests', async t => {

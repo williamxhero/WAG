@@ -95,7 +95,7 @@ export async function releaseFixture(t) {
   const upstreamPort = await listen(upstream);
   const descriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
     registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
-  const config = { ...descriptor, enabled: true, admission: 'available' };
+  const config = { ...descriptor, enabled: true, admission: 'available', reason: null };
   const snapshot = { enabled: true, descriptor, public_snapshot: {
     version: 2, release_id: 'd'.repeat(32), artifact_digest: descriptor.artifact_digest,
     config_digest: descriptor.config_digest, checked_at: new Date().toISOString(), age_s: 0,

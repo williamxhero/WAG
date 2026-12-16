@@ -10,18 +10,20 @@ const DEADLINE_EXIT = 124;
 
 class ReleaseDeadline extends Error {}
 
-async function run({ endpoint, releaseId, expected, budgetMs, search }) {
+async function run({ endpoint, releaseId, manifestProof, expected, budgetMs, search }) {
   const url = new URL(endpoint);
   const token = process.env.GATEWAY_TOKEN;
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
       || url.pathname !== '/mcp' || url.search || url.hash || typeof token !== 'string' || token.length < 32
+      || typeof manifestProof !== 'string' || !/^[0-9a-f]{64}$/.test(manifestProof)
       || !isReleaseId(releaseId) || !Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > 10000
       || typeof search?.query !== 'string' || !search.query.trim() || search.query.length > 500
       || !expectedSearchHostname(search.expected_domain)) throw new Error();
   const started = performance.now();
   const signal = AbortSignal.timeout(budgetMs);
   const transport = new StreamableHTTPClientTransport(url, {
-    requestInit: { headers: { authorization: `Bearer ${token}`, 'X-WAG-Release-Attempt': releaseId } },
+    requestInit: { headers: { authorization: `Bearer ${token}`, 'X-WAG-Release-Attempt': releaseId,
+      'X-WAG-Manifest-Proof': manifestProof } },
     fetch: async (input, options = {}) => {
       if (new URL(input).href !== url.href) throw new Error();
       const response = await fetch(input, { ...options, redirect: 'error',

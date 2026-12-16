@@ -38,7 +38,7 @@ with the transaction before requesting a snapshot. Before resuming a protected
 rollback, verify that the gateway environment names the retained manifest and its
 matching digest. A mismatch or a prior release without the protection binding in
 its provenance keeps the senders on hold. Protected prepare also exercises the staged
-CLI with an empty package directory. A missing or incorrect pin must fail before
+CLI commands snapshot and consume-release-ingress with an empty package directory. A missing or incorrect pin must fail before
 package lookup, while the correct pin must reach the expected missing-package error.
 
 Before claiming a release, the checker makes an authenticated, zero-search request
@@ -47,6 +47,12 @@ hex in `X-WAG-Manifest-Nonce`. The gateway's `X-WAG-Manifest-Proof` is the SHA-2
 of the nonce text, startup manifest path and startup manifest digest joined with
 NUL bytes and encoded as UTF-8. A missing or mismatched response stops the check
 before the claim. Ordinary health requests and their JSON bodies stay unchanged.
+
+Each release MCP request carries the same proof format in X-WAG-Manifest-Proof,
+using the release ID in place of the nonce. The receiving gateway compares it to
+its own startup binding before consuming ingress, including after a restart or
+instance change. A mismatch leaves the claim incomplete and sends no search.
+The proof checks configuration consistency. Bearer authentication remains required.
 
 ## Roll back a release
 

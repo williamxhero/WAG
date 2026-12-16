@@ -176,7 +176,9 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
             "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
             **{key: value[key] for key in ("artifact_digest", "registry_digest", "config_digest")}})
         self.assertFalse(list(path.rglob(manifest.name)))
-        self.assertEqual(json.loads((path / "provenance.json").read_bytes())["protection"], state["protection"])
+        provenance = json.loads((path / "provenance.json").read_bytes())
+        self.assertEqual(provenance["protection"], state["protection"])
+        self.assertEqual(provenance["verified_cli_pin"], ["snapshot", "consume-release-ingress"])
 
     def test_new_coordinator_refuses_legacy_source_without_cli_pin_enforcement(self):
         manifest = self.protected_overlay_fixture()
@@ -188,6 +190,24 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
                               "--protection-manifest", manifest)
         self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / ".release-pending").exists())
+
+    def test_protected_prepare_refuses_cli_with_only_snapshot_pin_enforcement(self):
+        manifest = self.protected_overlay_fixture()
+        cli = self.source / "scripts/searxng-protection-state.py"
+        cli.write_text('''import sys
+if sys.argv[1] == "consume-release-ingress":
+    print('{"error":true,"reason":"import_error"}')
+    sys.exit(1)
+
+''' + cli.read_text())
+        subprocess.run(["git", "-C", str(self.source), "add", str(cli)], check=True)
+        subprocess.run(["git", "-C", str(self.source), "-c", "user.name=Fixture", "-c",
+                        "user.email=fixture@example.invalid", "commit", "-qm", "Legacy ingress CLI"], check=True)
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stderr)["error"], "gateway CLI does not enforce the manifest binding")
         self.assertFalse((self.root / ".release-pending").exists())
 
     def test_protected_prepare_refuses_reformatted_manifest_with_old_gateway_pin(self):
@@ -404,6 +424,22 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         provenance = previous / "provenance.json"
         old = json.loads(provenance.read_text())
         old.pop("protection")
+        provenance.write_text(json.dumps(old))
+        tx = self.activate_protected(manifest)
+        self.assertNotIn("rollback_target", json.loads((tx / "state.json").read_text()))
+        self.effects.write_text("")
+        result = self.command("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        self.assertNotIn("service start web-access-gateway.service", self.effects.read_text())
+
+    def test_legacy_single_command_pin_proof_cannot_resume_callers(self):
+        manifest = self.protected_overlay_fixture()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        previous = self.activate_protected(manifest)
+        provenance = previous / "provenance.json"
+        old = json.loads(provenance.read_text())
+        old["verified_cli_pin"] = True
         provenance.write_text(json.dumps(old))
         tx = self.activate_protected(manifest)
         self.assertNotIn("rollback_target", json.loads((tx / "state.json").read_text()))

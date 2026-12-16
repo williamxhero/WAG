@@ -201,7 +201,7 @@ class ReleaseCheckTests(unittest.TestCase):
                         request_received.clear()
                         result = subprocess.run(["node", str(client)], input=json.dumps({
                             "endpoint": f"http://127.0.0.1:{server.server_port}/mcp",
-                            "releaseId": "f" * 32, "budgetMs": 700,
+                            "releaseId": "f" * 32, "budgetMs": 700, "manifestProof": "b" * 64,
                             "search": {"query": "fixture", "expected_domain": "example.invalid"},
                         }), capture_output=True, text=True, timeout=6,
                             env={**os.environ, "GATEWAY_TOKEN": "synthetic-native-mcp-acceptance-token"})

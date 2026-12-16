@@ -40,6 +40,7 @@ ROLLBACK_HOLD = "[Unit]\nConditionPathExists=!/"
 ROLLBACK_CALLERS = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
                     "runtime/gateway/readiness.mjs", "runtime/gateway/outbound-protection.mjs",
                     "scripts/searxng-protection-state.py", "scripts/healthcheck.sh")
+CLI_PIN_COMMANDS = ("snapshot", "consume-release-ingress")
 MAPPING = {"gateway": "runtime/gateway", "crawl4ai": "runtime/crawl4ai-service",
            "proxy": "runtime/proxy", "scripts": "scripts", "systemd": "systemd",
            "eval": "eval", "tools": "tools", "runtime/playwright-mcp": "runtime/playwright-mcp"}
@@ -520,19 +521,23 @@ def verify_cli_pin(candidate):
                          "python_executable": str(interpreter), "python_digest": digest(interpreter.read_bytes()),
                          "module_root": str(directory), "files": {}})
         file.write_bytes(raw)
-        for options, expected in (([], "provenance_error"), (["--manifest-digest", "0" * 64], "provenance_error"),
-                                  (["--manifest-digest", digest(raw)], "import_error")):
-            output, _ = run([interpreter, "-I", "-S", "-B", cli, "snapshot", "--root", "/var/lib/wag-route-probe",
-                             "--manifest", file, *options], "gateway CLI pin check", env={}, timeout=5, allowed=(1,))
-            if json.loads(output) != {"error": True, "reason": expected}:
-                raise ReleaseError("gateway CLI does not enforce the manifest binding")
+        for command in CLI_PIN_COMMANDS:
+            args = [interpreter, "-I", "-S", "-B", cli, command, "--root", "/var/lib/wag-route-probe",
+                    "--manifest", file]
+            if command == "consume-release-ingress":
+                args.extend(["--release-id", "0" * 32])
+            for options, expected in (([], "provenance_error"), (["--manifest-digest", "0" * 64], "provenance_error"),
+                                      (["--manifest-digest", digest(raw)], "import_error")):
+                output, _ = run([*args, *options], "gateway CLI pin check", env={}, timeout=5, allowed=(1,))
+                if json.loads(output) != {"error": True, "reason": expected}:
+                    raise ReleaseError("gateway CLI does not enforce the manifest binding")
 
 
 def retained_pin(tx, inventory):
     proof = load(tx / "provenance.json")
     if not isinstance(proof, dict) or proof.get("inventory") != inventory:
         raise ReleaseError("invalid release provenance")
-    if proof.get("protection") is not None and proof.get("verified_cli_pin") is not True:
+    if proof.get("protection") is not None and proof.get("verified_cli_pin") != list(CLI_PIN_COMMANDS):
         raise ReleaseError("missing gateway CLI pin proof")
     return proof.get("protection")
 
@@ -580,7 +585,7 @@ def prepare(args):
         if protection is not None:
             verify_cli_pin(candidate)
             provenance["protection"] = protection
-            provenance["verified_cli_pin"] = True
+            provenance["verified_cli_pin"] = list(CLI_PIN_COMMANDS)
         save(tx / "provenance.json", provenance)
         save(tx / "state.json", {"schema": 1, "status": "prepared", "root": str(root),
                                   "release_id": uuid.uuid4().hex,

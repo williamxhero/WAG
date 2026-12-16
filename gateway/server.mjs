@@ -812,7 +812,9 @@ function getServer(releaseContext) {
   server.registerTool('web_search', { description: 'Search public web pages through the local SearXNG instance.', inputSchema: { query: z.string().min(1).max(500), categories: z.string().optional(), engines: z.string().optional(), language: z.string().optional(), time_range: z.enum(['day', 'month', 'year']).optional(), time_window_strict: z.boolean().optional(), news_mode: z.union([z.boolean(), z.literal('ranked'), z.literal('verified')]).optional(), news_source: z.enum(['searxng', 'feeds', 'gdelt', 'hybrid']).optional(), news_window: z.enum(['rolling_24h', 'calendar_today']).optional(), news_min_sources: z.number().int().min(1).max(4).optional(), news_max_reads: z.number().int().min(0).max(8).optional(), news_render: z.enum(['never', 'auto']).optional(), page: z.number().int().min(1).max(10).optional() }, outputSchema: searchOutputSchema }, async input => {
     const trace_id = crypto.randomUUID(); const started = Date.now();
     return executeTool('web_search', trace_id, async () => {
-      if (releaseContext?.error) throw protectionRefusal(releaseContext.error);
+      if (releaseContext?.error) {
+        throw Object.assign(protectionRefusal(releaseContext.error), { unsentReleaseId: releaseContext.id });
+      }
       const releaseId = releaseContext?.id;
       const searchTimeoutMs = releaseId ? 10000 : 30000;
       const searchSignal = releaseId ? AbortSignal.any([releaseContext.signal, AbortSignal.timeout(searchTimeoutMs)])
@@ -1033,11 +1035,15 @@ app.get('/api/evals/:runId/artifacts/:name', async (req, res) => {
   try { await fs.access(file); noStore(res); return res.sendFile(file); } catch { return res.status(404).end(); }
 });
 app.use(requireToken);
+function manifestProof(nonce) {
+  return crypto.createHash('sha256').update([nonce, protectionManifest, manifestDigest].join('\0')).digest('hex');
+}
+
 app.get('/healthz', async (req, res) => {
   const nonce = req.get('X-WAG-Manifest-Nonce');
   if (nonce !== undefined && isReleaseId(nonce) && req.get('authorization') && cfg.token.length >= 32
       && protectionManifest && /^[0-9a-f]{64}$/.test(manifestDigest ?? '')) {
-    const proof = crypto.createHash('sha256').update([nonce, protectionManifest, manifestDigest].join('\0')).digest('hex');
+    const proof = manifestProof(nonce);
     res.set('Cache-Control', 'no-store');
     res.set('X-WAG-Manifest-Proof', proof);
   }
@@ -1059,7 +1065,10 @@ app.post('/mcp', async (req, res) => {
   if (releaseAttempt !== undefined) {
     if (!req.get('authorization') || cfg.token.length < 32) releaseContext = { error: 'capability_refused' };
     else if (!isReleaseId(releaseAttempt)) releaseContext = { error: 'invalid_release_id' };
-    else {
+    else if (protectionManifest && (!/^[0-9a-f]{64}$/.test(manifestDigest ?? '')
+        || req.get('X-WAG-Manifest-Proof') !== manifestProof(releaseAttempt))) {
+      releaseContext = { id: releaseAttempt, error: 'provenance_error' };
+    } else {
       const controller = new AbortController();
       res.once('close', () => { if (!res.writableFinished) controller.abort(); });
       releaseContext = { id: releaseAttempt, signal: controller.signal };

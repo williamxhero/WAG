@@ -211,6 +211,7 @@ def duplicate_mcp_checks(node, root, environment):
 import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createHash } from 'node:crypto';
 const { releaseId, query } = JSON.parse(readFileSync(0, 'utf8'));
 const endpoint = new URL(process.env.GATEWAY_EVAL_URL);
 const clients = Array.from({ length: 2 }, (_, index) =>
@@ -218,7 +219,9 @@ const clients = Array.from({ length: 2 }, (_, index) =>
 const signal = AbortSignal.timeout(4000);
 try {
   await Promise.all(clients.map(client => client.connect(new StreamableHTTPClientTransport(endpoint, {
-    requestInit: { headers: { authorization: `Bearer ${process.env.GATEWAY_TOKEN}`, 'X-WAG-Release-Attempt': releaseId } }
+    requestInit: { headers: { authorization: `Bearer ${process.env.GATEWAY_TOKEN}`, 'X-WAG-Release-Attempt': releaseId,
+      'X-WAG-Manifest-Proof': createHash('sha256').update([releaseId, process.env.WAG_PROTECTION_MANIFEST,
+        process.env.WAG_PROTECTION_MANIFEST_SHA256].join('\\0')).digest('hex') } }
   }), { signal })));
   const results = await Promise.all(clients.map(client =>
     client.callTool({ name: 'web_search', arguments: { query } }, undefined, { signal })));

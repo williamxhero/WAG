@@ -306,13 +306,26 @@ esac
     { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), WAG_PROTECTION_MANIFEST_SHA256: 'a'.repeat(64),
       SEARXNG_PYTHON: interpreter,
       WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only', WAG_SEARCH_LOCAL_INDEX_DIR: directory });
-  const invalid = await fixture.connect({ 'X-WAG-Release-Attempt': 'e'.repeat(32) });
+  const headers = (attempt, digest = 'a'.repeat(64)) => ({
+    'X-WAG-Release-Attempt': attempt,
+    'X-WAG-Manifest-Proof': crypto.createHash('sha256')
+      .update([attempt, path.join(directory, 'fixture.json'), digest].join('\0')).digest('hex'),
+  });
+  for (const stale of [{ 'X-WAG-Release-Attempt': id }, headers(id, 'b'.repeat(64))]) {
+    const mismatch = await fixture.connect(stale);
+    const denied = await mismatch.search(strictDay);
+    assert.equal(denied.structuredContent.blocked_reason, 'provenance_error');
+    assert.equal(denied.structuredContent.backend_transactions, 0);
+    assert.equal(denied.structuredContent.release_id, id);
+    assert.equal(fixture.calls(), 0);
+  }
+  const invalid = await fixture.connect(headers('e'.repeat(32)));
   const missing = await invalid.search(strictDay);
   assert.equal(missing.structuredContent.blocked_reason, 'evidence_unknown');
   assert.equal(missing.structuredContent.release_id, 'e'.repeat(32));
   assert.equal(missing.structuredContent.backend_transactions, 0);
   assert.equal(fixture.calls(), 0);
-  const client = await fixture.connect({ 'X-WAG-Release-Attempt': id });
+  const client = await fixture.connect(headers(id));
   const result = await client.search(strictDay);
   assert.notEqual(result.isError, true);
   assert.equal(result.structuredContent.release_id, id);

@@ -60,12 +60,16 @@ def endpoint_for(args):
     return endpoint
 
 
+def manifest_proof(nonce, binding):
+    return hashlib.sha256(
+        '\0'.join((nonce, binding['manifest'], binding['manifest_sha256'])).encode()).hexdigest()
+
+
 def verify_running_gateway(endpoint, binding, deadline):
     """Match the running process's startup binding before taking a one-shot claim."""
     parsed = urlsplit(endpoint)
     nonce = os.urandom(16).hex()
-    expected = hashlib.sha256(
-        '\0'.join((nonce, binding['manifest'], binding['manifest_sha256'])).encode()).hexdigest()
+    expected = manifest_proof(nonce, binding)
     client = http.client.HTTPSConnection if parsed.scheme == 'https' else http.client.HTTPConnection
     connection = client(parsed.hostname, parsed.port, timeout=min(1.0, remaining(deadline)))
     try:
@@ -239,6 +243,7 @@ def check(args, deadline, observed):
         def operation():
             observed['backend_transactions'] = None
             result = one_search(node, script, {'endpoint': endpoint, 'releaseId': attempt, 'search': search,
+                'manifestProof': manifest_proof(attempt, binding),
                 'expected': {key: binding[key] for key in ('artifact_digest', 'registry_digest', 'config_digest')}},
                 deadline)
             if result == {'backend_transactions': 0}:

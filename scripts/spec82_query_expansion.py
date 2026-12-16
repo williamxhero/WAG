@@ -114,9 +114,10 @@ def unique_phrases(forms, aliases, translations):
                 yield phrase
 
 
-def expand_query(query, path=None, *, convert_chinese=False):
+def expand_query_forms(query, path=None, *, convert_chinese=False):
+    """Keep whole-script conversions separate from translations and entity aliases."""
     if not path and not convert_chinese:
-        return [query], {}
+        return [query], {}, []
     if len(query) > MAX_TERM_LENGTH:
         raise ValueError("query expansion input exceeds 256 characters")
     aliases, translations, projects = load_expansion(path) if path else ({}, {}, {})
@@ -129,9 +130,15 @@ def expand_query(query, path=None, *, convert_chinese=False):
             raw_forms.setdefault(tokens(converted), converted)
     forms = list(raw_forms)
     if not forms[0]:
-        return [query], projects
+        return [query], projects, []
     supplemental = islice(unique_phrases(forms, aliases, translations), 1, MAX_VARIANTS + 1)
-    return [query, *(raw_forms.get(phrase, " ".join(phrase)) for phrase in supplemental)], projects
+    queries = [query, *(raw_forms.get(phrase, " ".join(phrase)) for phrase in supplemental)]
+    return queries, projects, list(raw_forms.values())[1:]
+
+
+def expand_query(query, path=None, *, convert_chinese=False):
+    queries, projects, _ = expand_query_forms(query, path, convert_chinese=convert_chinese)
+    return queries, projects
 
 
 def query_variants(query, path=None, *, convert_chinese=False):

@@ -3,7 +3,6 @@
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
-from itertools import zip_longest
 import json
 from pathlib import Path
 import re
@@ -11,8 +10,8 @@ import sqlite3
 import subprocess
 import sys
 
-from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, timestamp, validate_publishers
-from spec82_query_expansion import expand_query
+from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, interleave, timestamp, validate_publishers
+from spec82_query_expansion import expand_query_forms
 
 
 def source_article(row, registry):
@@ -37,17 +36,10 @@ def ranked_sources(candidates, registry):
 def english_expansions(index, variants, now, source):
     # Dropping the Han part of a mixed alias would discard the user's qualifiers.
     ranked = [index.ascii_fallback(variant, now, source) for variant in variants if variant.isascii()]
-    expanded = {}
-    for rank in zip_longest(*ranked):
-        for row in rank:
-            if row is not None:
-                expanded.setdefault(row["document_id"], row)
-                if len(expanded) == 20:
-                    return list(expanded.values())
-    return list(expanded.values())
+    return interleave(ranked)
 
 
-def recall(index, args, queries, now, projects=None):
+def recall(index, args, queries, now, projects=None, conversions=()):
     if args.release_lookup:
         releases = index.github_release(args.query, now, args.source, projects=projects)
         if releases is not None:
@@ -74,7 +66,8 @@ def recall(index, args, queries, now, projects=None):
             if expanded:
                 return expanded, "ascii_fallback"
     if args.han_fallback:
-        candidates = index.han_fallback(args.query, now, args.source)
+        candidates = index.han_fallback(args.query, now, args.source,
+                                        conversions=() if args.strict else conversions)
         if candidates:
             if args.strict and args.corpus_rank:
                 # Retain the coverage shortlist. Common date and publisher
@@ -178,12 +171,13 @@ def main():
             if not args.strict or not isinstance(args.query, str) or not 0 < len(args.query) <= 500:
                 raise ValueError("invalid local gateway request")
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
-        queries, projects = expand_query(args.query, args.expansion_config, convert_chinese=args.convert_chinese)
+        queries, projects, conversions = expand_query_forms(
+            args.query, args.expansion_config, convert_chinese=args.convert_chinese)
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
             registry = begin_query(index, args.publishers, timestamp(now), args.gateway)
             if args.source is not None and args.source not in registry:
                 raise ValueError("unknown source ID")
-            candidates, recall_mode = recall(index, args, queries, timestamp(now), projects)
+            candidates, recall_mode = recall(index, args, queries, timestamp(now), projects, conversions)
             candidates, recall_mode, preferred = refine_field_recall(index, args, queries, candidates, recall_mode, timestamp(now))
             # An out-of-window alias must not displace a verified Han or field match.
             if args.strict and args.ascii_fallback and recall_mode == "empty":

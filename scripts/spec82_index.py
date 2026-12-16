@@ -6,6 +6,7 @@ import subprocess
 from difflib import SequenceMatcher
 from time import perf_counter
 from datetime import date, datetime, timedelta, timezone
+from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -98,6 +99,17 @@ def timestamp(value):
 def pretokenize(text):
     # Demonstration only: Han codepoints and contiguous ASCII words, no linguistic segmentation.
     return " ".join(re.findall(r"[㐀-鿿]|[A-Za-z0-9]+", text))
+
+
+def interleave(ranked):
+    expanded = {}
+    for rank in zip_longest(*ranked):
+        for row in rank:
+            if row is not None:
+                expanded.setdefault(row["document_id"], row)
+                if len(expanded) == 20:
+                    return list(expanded.values())
+    return list(expanded.values())
 
 
 def han_bigrams(text):
@@ -453,23 +465,37 @@ class OfflineIndex:
         self.last_sqlite_query_ms = (perf_counter() - started) * 1000
         return [{**json.loads(row["payload"]), "raw_score": row["score"]} for row in rows]
 
-    def han_fallback(self, text, now, source_id=None):
+    def han_fallback(self, text, now, source_id=None, *, conversions=()):
         if self.arm != "pretokenized" or len(text) > 256:
             return []
         phrases = han_bigrams(text)
         if not 2 <= len(phrases) <= 24:
             return []
-        # Only Han pairs derived from the query enter MATCH. Each pair is a quoted FTS5 phrase.
-        match = " OR ".join(f'"{phrase[0]} {phrase[1]}"' for phrase in phrases)
-        candidates = []
-        for row in self._match_candidates(match, now, source_id, scan_limit=80):
-            positions = [position for phrase, position in phrases.items()
-                         if phrase in row["title"] or phrase in row["body"]]
-            # A single term's overlapping bigrams do not establish two independent query spans.
-            if len(positions) >= 2 and max(positions) - min(positions) >= 2:
-                candidates.append((len(positions), row))
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        return [row for _, row in candidates[:20]]
+        forms = [phrases]
+        for form in conversions[:2]:
+            if len(form) <= 256:
+                pairs = han_bigrams(form)
+                if 2 <= len(pairs) <= 24 and pairs not in forms:
+                    forms.append(pairs)
+        # The original spelling keeps its full scan. Conversions may only use
+        # spare capacity, and each spelling must establish its own two spans.
+        remaining = 80
+        ranked = []
+        for pairs in forms:
+            if not remaining:
+                break
+            match = " OR ".join(f'"{a} {b}"' for a, b in pairs)
+            rows = self._match_candidates(match, now, source_id, scan_limit=remaining)
+            remaining -= len(rows)
+            candidates = []
+            for row in rows:
+                positions = [position for phrase, position in pairs.items()
+                             if phrase in row["title"] or phrase in row["body"]]
+                if len(positions) >= 2 and max(positions) - min(positions) >= 2:
+                    candidates.append((len(positions), row))
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            ranked.append([row for _, row in candidates[:20]])
+        return interleave(ranked)
 
     def ascii_fallback(self, text, now, source_id=None):
         if self.arm != "pretokenized" or len(text) > 256:

@@ -708,6 +708,59 @@ class LocalSearchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 query_variants("CAT", path)
 
+    def test_han_recall_keeps_conversions_independent_of_aliases_and_each_other(self):
+        search = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))
+        original, converted = "观测闰年规则", "觀測閏年規則"
+        args = SimpleNamespace(query=original, release_lookup=False, source=None, strict=False,
+                               ascii_fallback=False, han_fallback=True, corpus_rank=True)
+        fake = SimpleNamespace(OpenCC=lambda name: SimpleNamespace(
+            convert=lambda text: converted if name == "s2t.json" else text))
+        with tempfile.TemporaryDirectory() as folder, closing(OfflineIndex(Path(folder) / "index.sqlite", "pretokenized")) as index:
+            config = Path(folder) / "aliases.json"
+            config.write_text(json.dumps({"aliases": [["观测", "研究"]]}))
+            with patch.dict(sys.modules, {"opencc": fake}):
+                queries, projects, conversions = search["expand_query_forms"](original, config, convert_chinese=True)
+            self.assertGreater(len(queries), 2)
+            self.assertEqual(conversions, [converted])
+            index.ingest([
+                {"document_id": key, "canonical_url": f"https://{key}.example/", "title": title,
+                 "body": body, "source_id": key, "source_tier": "T1", "html": ""}
+                for key, title, body in [("original", "观测", "制定规则"), ("converted", "閏年", "置閏規則"),
+                                          ("mixed", "观测", "規則")]
+            ], NOW)
+
+            def ids(forms):
+                rows, mode = search["recall"](index, args, queries, NOW, projects, forms)
+                self.assertEqual(mode, "han_fallback")
+                return [row["document_id"] for row in rows]
+
+            self.assertEqual(ids([]), ["original"])
+            self.assertEqual(ids(conversions), ["original", "converted"])
+            args.source = "converted"
+            self.assertEqual(ids(conversions), ["converted"])
+            args.source, args.strict = None, True
+            self.assertEqual(ids(conversions), ["original"])
+
+    def test_han_conversions_use_only_spare_scan_slots(self):
+        with tempfile.TemporaryDirectory() as folder, closing(OfflineIndex(Path(folder) / "index.sqlite", "pretokenized")) as index:
+            rows = [{"document_id": str(i), "title": "观测", "body": "规则"} for i in range(80)]
+            for count in (0, 73, 80):
+                limits = []
+
+                def scan(match, now, source, scan_limit):
+                    limits.append(scan_limit)
+                    if len(limits) == 1:
+                        return rows[:count]
+                    return [{"document_id": f"t{i}", "title": "觀測", "body": "規則"} for i in range(scan_limit)]
+
+                with patch.object(index, "_match_candidates", scan):
+                    ranked = index.han_fallback("观测规则", NOW, conversions=["觀測規則"])
+                self.assertEqual(limits, [80, 80 - count] if count < 80 else [80])
+                self.assertEqual(len({row["document_id"] for row in ranked}), 20)
+                self.assertEqual(ranked[0]["document_id"], "0" if count else "t0")
+                if count == 73:
+                    self.assertEqual(ranked[1]["document_id"], "t0")
+
     def test_converted_forms_preserve_phrase_spans_for_field_recall(self):
         original = "查询观测 月蚀怎样预测"
         converted = "查詢觀測 月蝕怎樣預測"

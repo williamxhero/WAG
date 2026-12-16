@@ -215,6 +215,30 @@ class AdapterTests(unittest.TestCase):
                          ["ok", "unfinished_attempt", "unfinished_attempt", "unfinished_attempt"])
 
 
+class BaselinePlanTests(unittest.TestCase):
+    def test_offline_plan_accounts_for_the_frozen_queries_and_keeps_publisher_dates(self):
+        probe = helper()
+        root = Path(__file__).resolve().parents[1]
+        raw = (root / probe.BASELINE_CORPUS).read_bytes()
+        result = probe.baseline_plan(raw, [])
+        self.assertEqual(result["mode"], "offline")
+        self.assertEqual(result["coverage"], {"selected": 50, "native_category_queries": 40,
+                                             "historical_date_queries": 10})
+        self.assertEqual(result["design_reservation_ceiling"], {"per_engine": 120, "total": 480})
+        subset = probe.baseline_plan(raw, ["q043", "q026"])
+        self.assertEqual(subset["queries"], [
+            {"id": "q026", "type": "news", "native_case": "news", "reference_date": None,
+             "requires_publisher_proof": False},
+            {"id": "q043", "type": "strict_day", "native_case": None, "reference_date": "2026-10-27",
+             "requires_publisher_proof": True},
+        ])
+        for ids in (["q026", "q026"], ["q051"]):
+            with self.subTest(ids=ids), self.assertRaises(probe.ProbeError):
+                probe.baseline_plan(raw, ids)
+        with self.assertRaisesRegex(probe.ProbeError, "baseline_corpus_mismatch"):
+            probe.baseline_plan(raw + b" ", [])
+
+
 class CliTests(unittest.TestCase):
     def test_cli_generates_only_new_isolated_candidate_and_rejects_ledger_override(self):
         script = ROOT / "scripts/searxng-route-probe.py"

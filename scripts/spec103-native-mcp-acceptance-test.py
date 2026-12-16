@@ -162,15 +162,32 @@ def replay(node, root, tx, store, manifest_path, environment, *, release_id=RELE
 import { readFileSync } from 'node:fs';
 import { createOutboundProtectionState } from './outbound-protection.mjs';
 import { replayReleaseSearch } from './release-search-evidence.mjs';
+import { evaluateCase, searchQualityChecks } from './eval-case.mjs';
 const { store, manifestPath, pythonPath, unavailable, ...request } = JSON.parse(readFileSync(0, 'utf8'));
 const protectionState = createOutboundProtectionState({ root: store, manifestPath, pythonPath, synthetic: true });
-try {
-  const answer = await replayReleaseSearch({ ...request, protectionState });
-  if (unavailable || !answer.evidence_reused || answer.release_search_status !== 'passed') throw new Error('invalid replay');
-  process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_transactions, results: answer.payload.results.length }));
-} catch (error) {
-  if (!unavailable || error?.kind !== 'release_evidence_unavailable' || error.retryable !== false) throw error;
-  process.stdout.write(JSON.stringify({ reason: error.kind }));
+const run = () => replayReleaseSearch({ ...request, protectionState });
+if (unavailable) {
+  try {
+    await run();
+    throw new Error('unexpected replay');
+  } catch (error) {
+    if (error?.kind !== 'release_evidence_unavailable' || error.retryable !== false) throw error;
+    process.stdout.write(JSON.stringify({ reason: error.kind }));
+  }
+} else {
+  let results;
+  const answer = await evaluateCase({
+    retry: false, retryQuality: false, run,
+    quality(payload) {
+      results = payload.results.length;
+      const checks = searchQualityChecks(payload, request.expectedDomain);
+      return { passed: checks.every(check => check.passed), checks };
+    },
+  });
+  if (answer.status !== 'passed' || answer.attempts !== 1 || !answer.evidence_reused
+      || answer.release_search_status !== 'passed') throw new Error('invalid replay');
+  process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_transactions, results,
+    quality_checks: answer.quality.checks.filter(check => check.passed).map(check => check.name) }));
 }
 """
     result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
@@ -179,7 +196,12 @@ try {
                                               "releaseId": release_id, "unavailable": unavailable,
                                               "query": QUERY, "expectedDomain": DOMAIN}),
                             env=environment, capture_output=True, text=True, check=True, timeout=8)
-    return json.loads(result.stdout)
+    value = json.loads(result.stdout)
+    if not unavailable and (value.get("backend_transactions") != 0 or value.get("results") != 2
+                            or set(value["quality_checks"]) != {"has-results", "expected-domain",
+                                                               "search-provenance", "recorded-release-supply"}):
+        raise RuntimeError("replay did not recheck the sealed results without new transactions")
+    return value
 
 
 def duplicate_mcp_checks(node, root, environment):
@@ -608,8 +630,6 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
     with start_gateway():
         restarted = check_native_readiness(root, env, observations, wire, phase="restarted")
         reused = replay(node, root, tx, store, manifest_path, env)
-        if reused != {"backend_transactions": 0, "results": 2}:
-            raise RuntimeError("restarted release did not reuse the original evidence")
         # Exercise the actual lifetime without changing either the clock or the database.
         time.sleep(max(0, finished + 61 - time.monotonic()))
         elapsed_ms = int((time.monotonic() - finished) * 1000)
@@ -622,9 +642,9 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
             raise RuntimeError("expiry reopened the release")
     with sqlite3.connect((Path(store) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True) as db:
         claims = db.execute("SELECT release_id,state,ingress_used FROM release_checks").fetchall()
-        rows = db.execute("SELECT engine,outcome,http_attempted FROM attempts ORDER BY engine").fetchall()
+        rows = db.execute("SELECT engine,outcome,connection_attempted,http_attempted FROM attempts ORDER BY engine").fetchall()
     searches = observations.read_text().splitlines()
-    if (claims != [(RELEASE_ID, "complete", 1)] or rows != [("bing", "ok", 1), ("quark", "ok", 1)]
+    if (claims != [(RELEASE_ID, "complete", 1)] or rows != [("bing", "ok", 1, 1), ("quark", "ok", 1, 1)]
             or searches != ["search"] or wire.headers != 2
             or events.read_text().splitlines() != before + ["CONNECT", "HEAD"]
             or accepts.read_text().splitlines() != connections + ["accept"]):
@@ -632,6 +652,7 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
     return {"fresh": fresh, "restarted": restarted, "expired": expired, "expiry_elapsed_ms": elapsed_ms,
             "expired_replay": stale["reason"], "repeat_reason": refused["reason"],
             "backend_searches": len(searches), "upstream_headers": wire.headers, "ledger_rows": len(rows),
+            "connection_attempts": sum(row[2] for row in rows), "quality_checks": reused["quality_checks"],
             "egress_connects": 1, "egress_heads": 1, "replay_transactions": reused["backend_transactions"]}
 
 
@@ -720,7 +741,6 @@ dns.lookup = (host, options) => {
             if (first["status"] != "recorded" or first["search_status"] != "passed"
                     or first["backend_transactions"] != 1 or first["egress_status"] != "not_checked"
                     or claims != [("complete", 1)] or (transactions[1 - winner] / "search-evidence.json").exists()
-                    or reused != {"backend_transactions": 0, "results": 2}
                     or backend.poll() is not None or gateway.poll() is not None
                     or observations.read_text(encoding="utf-8").splitlines() != ["search"]
                     or fixture.tls_server.headers != 2 or rows != [("bing", "ok", 1), ("quark", "ok", 1)]):

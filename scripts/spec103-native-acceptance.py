@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import runpy
 import selectors
+import signal
 import socket
 import sqlite3
 import ssl
@@ -41,6 +42,25 @@ def digest(path):
 
 def run(*args, timeout=45, **kwargs):
     return subprocess.run([str(arg) for arg in args], check=True, timeout=timeout, **kwargs)
+
+
+def run_mcp_fixture(*args, timeout):
+    """Keep the gateway and native backend in the fixture's own process group."""
+    command = [sys.executable, "-I", "-B", HERE / "spec103-native-mcp-acceptance-test.py", *args]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, start_new_session=True) as child:
+        try:
+            output, _ = child.communicate(timeout=timeout)
+        except BaseException:
+            # The timed-out driver cannot run its context manager cleanup.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=5)
+            raise
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, command)
+        return json.loads(output)
 
 
 def require_loopback():
@@ -360,14 +380,11 @@ def run_gate(fork, wheel, evidence):
                 # Keep the TLS fixture alive for a separate disposable ledger and a real MCP release.
                 lifecycle = scratch / "lifecycle"
                 lifecycle.mkdir()
-                restart = json.loads(run(sys.executable, "-I", "-B", HERE / "spec103-native-mcp-acceptance-test.py",
-                                         "--lifecycle", fork, manifest, lifecycle, stdout=subprocess.PIPE,
-                                         timeout=120).stdout)
+                restart = run_mcp_fixture("--lifecycle", fork, manifest, lifecycle, timeout=120)
             finally:
                 server.terminate()
                 server.wait(timeout=5)
-        mcp = json.loads(run(sys.executable, "-I", "-B", HERE / "spec103-native-mcp-acceptance-test.py",
-                             fork, manifest, scratch, stdout=subprocess.PIPE, timeout=75).stdout)
+        mcp = run_mcp_fixture(fork, manifest, scratch, timeout=75)
         document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": approved["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel),

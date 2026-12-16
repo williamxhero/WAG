@@ -18,14 +18,19 @@ const fetchRecall = async () => ({ ok: true, json: async () => ({ results: recal
 
 test('Tencent runtime preserves only projected diagnostics and leaves E4 results unverified', async t => {
   const { budget, databasePath } = await ledgerFixture(t);
+  let sends = 0;
   const runtime = createSearchProviderRuntime({ env: { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1',
     TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' }, databasePath, now: () => NOW,
     request: (url, options, callback) => {
       const req = new EventEmitter();
       req.destroy = () => {};
       req.end = () => {
-        assert.equal(budget.snapshot().providers.tencent.monthlyCents, 3);
-        const res = Readable.from([JSON.stringify({ Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'Synthetic', url: 'https://example.test/a', date: '2026-10-13' })] } })]);
+        sends++;
+        assert.equal(budget.snapshot().providers.tencent.monthlyCents, sends * 3);
+        const res = Readable.from([JSON.stringify({ Response: { Version: 'lite', Pages: [
+          JSON.stringify({ title: 'Off-site', url: 'https://example.test/a' }),
+          ...(sends === 1 ? [JSON.stringify({ title: 'Synthetic', url: 'https://mp.weixin.qq.com/s/a', date: '2026-10-13' })] : []),
+        ] } })]);
         res.statusCode = 200;
         res.headers = {};
         queueMicrotask(() => callback(res));
@@ -35,13 +40,25 @@ test('Tencent runtime preserves only projected diagnostics and leaves E4 results
   try {
     const result = await runtime.dispatch({ provider: 'tencent', query: 'synthetic' });
     assert.equal(result.attempts[0].status, 'success');
-    assert.deepEqual(result.attempts[0].diagnostic, { stage: 'complete', auth_success: true, page_count: 1, parsed_page_count: 1, result_count: 1 });
+    assert.deepEqual(result.attempts[0].diagnostic, { stage: 'complete', auth_success: true, page_count: 2, parsed_page_count: 2, result_count: 1 });
+    assert.deepEqual(result.results.map(row => row.url), ['https://mp.weixin.qq.com/s/a']);
     assert.equal(result.posterior_version, 'lite');
     assert.equal(result.results[0].date_status, 'claimed');
     assert.equal(budget.snapshot().providers.tencent.monthlyCents, 3);
     const hit = await runtime.dispatch({ provider: 'tencent', query: 'synthetic' });
     assert.equal(hit.attempts[0].status, 'cache_hit');
+    assert.deepEqual(hit.results.map(row => row.url), ['https://mp.weixin.qq.com/s/a']);
     assert.equal(Object.hasOwn(hit.attempts[0], 'diagnostic'), false);
+    const other = { provider: 'tencent', query: 'off-site only' };
+    const empty = await runtime.dispatch(other);
+    assert.equal(empty.attempts[0].status, 'empty');
+    assert.equal(empty.attempts[0].diagnostic.result_count, 0);
+    assert.deepEqual(empty.results, []);
+    const cached = await runtime.dispatch(other);
+    assert.equal(cached.attempts[0].status, 'cache_hit');
+    assert.deepEqual(cached.results, []);
+    assert.equal(sends, 2);
+    assert.equal(budget.snapshot().providers.tencent.monthlyCents, 6);
   } finally { runtime.close(); }
 });
 
@@ -291,6 +308,44 @@ test('strict small recall fuses Baidu then Ali with durable reserve-before-send 
   assert.equal(calls.length, 2, 'canonical cache hits must not charge or send again');
   assert.deepEqual(cached.provider_attempts.map(item => item.status), ['cache_hit', 'cache_hit']);
   assert.equal(budget.snapshot().globalMonthlyCents, 1);
+});
+
+test('strict free recall uses the requested PAGE budget when no fallback can add candidates', async () => {
+  const free = Array.from({ length: 10 }, (_, index) => ({ ...recall[0], url: `https://publisher.example/free/${index}` }));
+  const reads = [];
+  const result = await createProviderRouting({ now: () => NOW }).search({
+    input: { query: 'report', time_range: 'day', news_max_reads: 8 }, results: free, strict: true,
+    verifyPage: candidate => {
+      reads.push(candidate.url);
+      return candidate.url === free[6].url ? publisherPage(candidate)
+        : extractPageEvidence('<article>Undated free report</article>', candidate.url, {}, new Date(NOW).toISOString(), { chinesePublicationDates: true });
+    },
+  });
+  assert.deepEqual(reads, free.slice(0, 8).map(item => item.url));
+  assert.deepEqual(result.results.map(item => item.url), [free[6].url]);
+  assert.equal(result.page_verification.read_attempts, 8);
+  assert.deepEqual(result.provider_attempts.map(item => item.status), ['provider_unconfigured', 'provider_unconfigured']);
+});
+
+test('cached recall leaves the strict PAGE read budget available for later candidates', async () => {
+  const router = createProviderRouting({ now: () => NOW });
+  const free = Array.from({ length: 10 }, (_, index) => ({ ...recall[0], url: `https://publisher.example/free/${index}` }));
+  const reads = [];
+  const search = () => router.search({ input: { query: 'report', time_range: 'day', news_max_reads: 8 }, results: free, strict: true,
+    verifyPage: candidate => {
+      reads.push(candidate.url);
+      return candidate.url === free[8].url ? publisherPage(candidate)
+        : extractPageEvidence('<article>Undated free report</article>', candidate.url, {}, new Date(NOW).toISOString(), { chinesePublicationDates: true });
+    },
+  });
+  const cold = await search();
+  assert.equal(cold.page_verification.candidate_count, free.length);
+  assert.equal(cold.page_verification.read_attempts, 8);
+  assert.deepEqual(cold.results, []);
+  const warm = await search();
+  assert.equal(warm.page_verification.read_attempts, 2);
+  assert.deepEqual(reads, free.map(item => item.url));
+  assert.deepEqual(warm.results.map(item => item.url), [free[8].url]);
 });
 
 test('long E4-only free recall leaves bounded publisher-read shares for real provider candidates', async t => {
@@ -555,28 +610,41 @@ test('page work uses concurrency two and cancellation stops queued reads and unu
   const { budget } = await ledgerFixture(t);
   const calls = [];
   const baidu = providerFixture('baidu', budget, calls, ['https://publisher.example/paid/a']);
-  const router = createProviderRouting({ now: () => NOW, providers: [baidu], budget, estimateCostCents: () => 0, pageTimeoutMs: 30 });
+  const timeout = 500;
+  const router = createProviderRouting({ now: () => NOW, providers: [baidu], budget, estimateCostCents: () => 0, pageTimeoutMs: timeout });
+  // Deliver the page alarm just before its absolute deadline while both reads are
+  // active. An elapsed-time subtraction must not reopen the abandoned page budget.
+  const realSetTimeout = globalThis.setTimeout;
+  let expireReadBudget;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+    if (Math.abs(delay - timeout) < 0.01 && !expireReadBudget) {
+      expireReadBudget = callback;
+      return realSetTimeout(callback, 60_000, ...args);
+    }
+    return realSetTimeout(callback, delay, ...args);
+  });
   let active = 0;
   let maximum = 0;
   let reads = 0;
   let aborted = 0;
   const many = Array.from({ length: 20 }, (_, index) => ({ ...recall[0], url: `https://publisher.example/slow/${index}` }));
-  const started = Date.now();
   const result = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'report', time_range: 'day' },
     fetchImpl: async () => ({ ok: true, json: async () => ({ results: many }) }), now: () => NOW, signal: new AbortController().signal,
-    timeWindowStrict: true, evidencePolicy: 'spec82_page_only', providerRouting: router, verifyPage: (candidate, { signal }) => {
+    timeWindowStrict: true, evidencePolicy: 'spec82_page_only', providerRouting: router, verifyPage: (_candidate, { signal }) => {
       reads++;
       active++;
       maximum = Math.max(maximum, active);
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { active--; resolve(publisherPage(candidate)); }, 100);
-        signal.addEventListener('abort', () => { clearTimeout(timer); active--; aborted++; reject(new Error('offline abort')); }, { once: true });
+      if (reads === 2) {
+        assert.equal(typeof expireReadBudget, 'function');
+        queueMicrotask(expireReadBudget);
+      }
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => { active--; aborted++; reject(new Error('offline abort')); }, { once: true });
       });
     } });
   assert.equal(maximum, 2);
   assert.equal(reads, 2, 'deadline stops queued publisher reads');
   assert.equal(aborted, 2);
-  assert.ok(Date.now() - started < 500);
   assert.deepEqual(result.results, []);
   assert.equal(calls.length, 0, 'do not charge providers after verification time is exhausted');
   assert.ok(result.provider_attempts.some(item => item.status === 'verification_budget_exhausted'));

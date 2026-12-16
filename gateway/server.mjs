@@ -92,9 +92,11 @@ const tokenRequests = new Map();
 const artifactStore = createArtifactStore({ root: cfg.artifactDir,
   maxBytes: cfg.artifactMaxBytes, quotaBytes: cfg.artifactQuotaBytes });
 const protectionManifest = process.env.WAG_PROTECTION_MANIFEST ?? process.env.ARTIFACT_MANIFEST_PATH;
-const protectionState = protectionManifest ? createOutboundProtectionState({
+const manifestDigest = process.env.WAG_PROTECTION_MANIFEST_SHA256;
+const protectionState = (protectionManifest || manifestDigest) ? createOutboundProtectionState({
   root: process.env.SEARXNG_PROTECTION_STORE ?? '/var/lib/wag-route-probe',
   manifestPath: protectionManifest,
+  manifestDigest,
   pythonPath: process.env.SEARXNG_PYTHON,
 }) : undefined;
 const getReadiness = createReadiness({

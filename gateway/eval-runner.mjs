@@ -231,8 +231,9 @@ async function runCase(cases, artifacts, definition) {
 
 function releaseSearch(search) {
   const manifestPath = process.env.WAG_PROTECTION_MANIFEST ?? process.env.ARTIFACT_MANIFEST_PATH;
-  const protectionState = manifestPath ? createOutboundProtectionState({
-    manifestPath, pythonPath: process.env.SEARXNG_PYTHON,
+  const manifestDigest = process.env.WAG_PROTECTION_MANIFEST_SHA256;
+  const protectionState = (manifestPath || manifestDigest) ? createOutboundProtectionState({
+    manifestPath, manifestDigest, pythonPath: process.env.SEARXNG_PYTHON,
     root: process.env.SEARXNG_PROTECTION_STORE ?? '/var/lib/wag-route-probe',
   }) : undefined;
   return replayReleaseSearch({ root, transaction: process.env.WAG_RELEASE_TRANSACTION, releaseId: process.env.WAG_RELEASE_ID,

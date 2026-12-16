@@ -282,7 +282,8 @@ esac
 `, { mode: 0o700 });
   await buildLocalIndex(directory);
   const fixture = await searchFixture(t, () => ({ results: [], outbound_protection: complete }),
-    { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), SEARXNG_PYTHON: interpreter,
+    { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), WAG_PROTECTION_MANIFEST_SHA256: 'a'.repeat(64),
+      SEARXNG_PYTHON: interpreter,
       WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only', WAG_SEARCH_LOCAL_INDEX_DIR: directory });
   const invalid = await fixture.connect({ 'X-WAG-Release-Attempt': 'e'.repeat(32) });
   const missing = await invalid.search(strictDay);

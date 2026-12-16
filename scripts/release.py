@@ -858,7 +858,8 @@ def rollback_target(state, root):
 
 def gateway_rollback_binding(root):
     values = {}
-    keys = ("WAG_PROTECTION_MANIFEST", "ARTIFACT_MANIFEST_PATH", "SEARXNG_PROTECTION_STORE")
+    keys = ("WAG_PROTECTION_MANIFEST", "ARTIFACT_MANIFEST_PATH", "WAG_PROTECTION_MANIFEST_SHA256",
+            "SEARXNG_PROTECTION_STORE")
     for line in (root / "secrets/gateway.env").read_text().splitlines():
         key, separator, raw = line.strip().removeprefix("export ").partition("=")
         if separator and key.strip() in keys:
@@ -868,12 +869,13 @@ def gateway_rollback_binding(root):
             values[key.strip()] = parts[0]
     if values.get("SEARXNG_PROTECTION_STORE", "/var/lib/wag-route-probe") != "/var/lib/wag-route-probe":
         raise ReleaseError("rollback gateway store is not canonical")
-    return values.get("WAG_PROTECTION_MANIFEST", values.get("ARTIFACT_MANIFEST_PATH"))
+    path = values.get("WAG_PROTECTION_MANIFEST", values.get("ARTIFACT_MANIFEST_PATH"))
+    return path, values.get("WAG_PROTECTION_MANIFEST_SHA256")
 
 
 def resume_compatible(tx, state, root, unit_dir, binding, inventory):
     verify(root, inventory)
-    if gateway_rollback_binding(root) != binding["manifest"]:
+    if gateway_rollback_binding(root) != (binding["manifest"], binding["manifest_sha256"]):
         raise ReleaseError("rollback gateway manifest is unverified")
     if state.get("searxng"):
         prove_native(binding, "prove-rollback-settings", tx)

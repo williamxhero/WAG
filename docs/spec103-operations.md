@@ -19,6 +19,22 @@ The protection artifact and its approved, nonsecret manifest live outside WAG re
 
 If the command returns a refusal or is interrupted, keep the senders stopped. Review the refusal with the maintenance owner before proceeding. Retain any SQLite journal, completion marker, poison and clock information for A's offline recovery. Recovery uses A's sender termination and authorization proof. A forensic copy is evidence only and must never become an admission ledger or rollback source.
 
+## Bind gateway reads to the approved manifest
+
+For protected operation, configure the gateway and release evaluator with the same absolute
+`WAG_PROTECTION_MANIFEST` path, approved `SEARXNG_PYTHON` interpreter and
+`WAG_PROTECTION_MANIFEST_SHA256` value. Use the 64 lowercase hexadecimal characters
+from the approved release record's `manifest_sha256` field. This digest covers the exact
+file bytes, including any final newline. Do not derive it at request time from the file
+being checked or substitute the manifest's internal `artifact_digest`.
+
+The gateway passes the digest as `--manifest-digest` on both snapshot and ingress
+consumption. A missing or mismatched production pin fails before importing the package.
+The legacy path variable `ARTIFACT_MANIFEST_PATH` requires the same pin. Leave both
+paths and the pin unset for an unconfigured gateway. Before resuming a protected
+rollback, verify that the gateway environment names the retained manifest and its
+matching digest. A mismatch keeps the senders on hold.
+
 ## Roll back a release
 
 Restore the WAG code and SearXNG configuration only after confirming compatibility with the current schema-v2 ledger, the same external identity, and the prior approved artifact. Confirm the WAG caller has zero-search readiness and a compatible protection adapter. If either side is incompatible or unverified, keep the affected search process and automated callers stopped. Report degraded readiness until a compatible configuration is verified.

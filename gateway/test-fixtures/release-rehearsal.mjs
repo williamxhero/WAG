@@ -178,7 +178,8 @@ export async function releaseFixture(t) {
     GATEWAY_TOKEN: credential, CRAWL4AI_TOKEN: credential, GATEWAY_BIND_HOST: '127.0.0.1', GATEWAY_HOST: '127.0.0.1', GATEWAY_ALLOWED_HOSTS: '127.0.0.1', GATEWAY_PORT: String(gatewayPort),
     GATEWAY_TOKEN_RATE_LIMIT: '1000', ARTIFACT_DIR: path.join(temporary, 'artifacts'), WAG_ROOT: root,
     EGRESS_PROXY: `http://127.0.0.1:${proxyPort}`, NODE_EXTRA_CA_CERTS: certFile,
-    WAG_PROTECTION_MANIFEST: path.join(temporary, 'fixture-manifest.json'), SEARXNG_PYTHON: interpreter,
+    WAG_PROTECTION_MANIFEST: path.join(temporary, 'fixture-manifest.json'), WAG_PROTECTION_MANIFEST_SHA256: 'a'.repeat(64),
+    SEARXNG_PYTHON: interpreter,
     WAG_FIXTURE_DNS: JSON.stringify({ 'example.com': [['93.184.216.34']] }),
     SEARXNG_URL: `http://127.0.0.1:${backendPort}`, CRAWL4AI_URL: `http://127.0.0.1:${backendPort}`, PLAYWRIGHT_MCP_URL: `http://127.0.0.1:${backendPort}/mcp`,
   }, 'web-access-gateway listening', pathToFileURL(preload).href);

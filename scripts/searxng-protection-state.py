@@ -90,6 +90,9 @@ def load_package(args, *, manifest_digest=None):
     if (mode == 'production' and root != PRODUCTION_ROOT
             or mode == 'synthetic' and root.is_relative_to(PRODUCTION_ROOT)):
         raise AdapterError('invalid_root')
+    if (mode == 'production' or manifest_digest is not None) and (
+            not isinstance(manifest_digest, str) or not SHA256.fullmatch(manifest_digest)):
+        raise AdapterError('provenance_error')
 
     with canonical(args.manifest).open('rb') as stream:
         raw = stream.read(MAX_MANIFEST + 1)
@@ -127,11 +130,11 @@ def load_package(args, *, manifest_digest=None):
 
 def execute(args):
     snapshot = args.command == 'snapshot'
-    if args.manifest is None and snapshot and not args.synthetic:
+    if args.manifest is None and args.manifest_digest is None and snapshot and not args.synthetic:
         return {'enabled': False}
     if not snapshot and not RELEASE_ID.fullmatch(args.release_id):
         raise AdapterError('invalid_release_id')
-    protection, manifest, root, mode = load_package(args)
+    protection, manifest, root, mode = load_package(args, manifest_digest=args.manifest_digest)
     handle = protection.open_store(root, manifest=manifest, mode=mode, readonly=snapshot)
     if isinstance(handle, protection.Refusal):
         raise AdapterError(handle.reason)
@@ -163,6 +166,7 @@ def main():
         command = commands.add_parser(name)
         command.add_argument('--root', required=True)
         command.add_argument('--manifest')
+        command.add_argument('--manifest-digest')
         command.add_argument('--synthetic', action='store_true')
         if name == 'consume-release-ingress':
             command.add_argument('--release-id', required=True)

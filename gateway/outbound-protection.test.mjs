@@ -8,6 +8,7 @@ import { createOutboundProtectionState, ProtectionError } from './outbound-prote
 
 const root = '/var/lib/wag-route-probe';
 const manifestPath = '/protected/manifest.json';
+const manifestDigest = '9'.repeat(64);
 const descriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
   config_digest: 'b'.repeat(64), registry_digest: 'c'.repeat(64) };
 
@@ -16,7 +17,7 @@ async function fixture(t, source, config = {}) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   const pythonPath = path.join(directory, 'protocol-command');
   await writeFile(pythonPath, '#!' + process.execPath + '\n' + source, { mode: 0o700 });
-  return createOutboundProtectionState({ root, manifestPath, pythonPath, ...config });
+  return createOutboundProtectionState({ root, manifestPath, manifestDigest, pythonPath, ...config });
 }
 
 function refused(reason) {
@@ -34,6 +35,27 @@ test('off state performs no subprocess and cannot consume an ingress receipt', a
 test('protected state needs an explicit absolute interpreter', async () => {
   const state = createOutboundProtectionState({ root, manifestPath, pythonPath: 'python3' });
   await assert.rejects(state.snapshot(), refused('unsafe_interpreter'));
+});
+
+test('both operations reject unpinned production manifests before spawn', async () => {
+  for (const digest of [undefined, '', 'a'.repeat(63), 'a'.repeat(65), 'G'.repeat(64), 42]) {
+    const state = createOutboundProtectionState({ root, manifestPath, pythonPath: process.execPath, manifestDigest: digest });
+    await assert.rejects(state.snapshot(), refused('provenance_error'));
+    await assert.rejects(state.consumeReleaseIngress('e'.repeat(32)), refused('provenance_error'));
+  }
+  const orphan = createOutboundProtectionState({ root, manifestDigest, pythonPath: process.execPath });
+  await assert.rejects(orphan.snapshot(), refused('manifest_required'));
+});
+
+test('snapshot and consumption pass the exact approved digest', { skip: process.platform === 'win32' }, async t => {
+  const state = await fixture(t, `
+    const assert = require('node:assert/strict');
+    assert.deepEqual(process.argv.slice(-2), ['--manifest-digest', '${manifestDigest}']);
+    console.log(JSON.stringify(process.argv[6] === 'snapshot'
+      ? { enabled: true, descriptor: ${JSON.stringify(descriptor)} } : { success: true }));
+  `);
+  assert.deepEqual(await state.snapshot(), { enabled: true, descriptor });
+  assert.deepEqual(await state.consumeReleaseIngress('e'.repeat(32)), { success: true });
 });
 
 test('snapshot command has isolated flags and parses the approved descriptor', { skip: process.platform === 'win32' }, async t => {
@@ -56,7 +78,7 @@ require('node:assert/strict').equal(process.argv[5], ${JSON.stringify(cli)});
 console.log(${JSON.stringify(JSON.stringify({ enabled: true, descriptor }))});
 `, { mode: 0o700 });
   const staged = await import(pathToFileURL(module));
-  const state = staged.createOutboundProtectionState({ root, manifestPath, pythonPath });
+  const state = staged.createOutboundProtectionState({ root, manifestPath, manifestDigest, pythonPath });
   assert.deepEqual(await state.snapshot(), { enabled: true, descriptor });
 });
 

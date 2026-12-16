@@ -234,6 +234,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         return Path(json.loads(result.stdout)["transaction"])
 
     def protected_overlay_fixture(self):
+        import hashlib
         import yaml
         self.overlay_fixture()
         manifest = self.base / "rollback-manifest.json"
@@ -252,6 +253,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.env["TEST_PROTECTED_CONFIG"] = str(config)
         with (self.root / "secrets/gateway.env").open("a") as env:
             env.write("WAG_PROTECTION_MANIFEST=" + str(manifest) + "\n")
+            env.write("WAG_PROTECTION_MANIFEST_SHA256=" + hashlib.sha256(manifest.read_bytes()).hexdigest() + "\n")
         check = self.source / "scripts/healthcheck.sh"
         check.write_text('#!/bin/bash\nprintf "rollback core %s\\n" "$*" >> "$TEST_EFFECTS"\n'
                          '[[ "$*" == --core-only && "${FAIL_ROLLBACK_CORE:-}" != 1 ]]\n')
@@ -347,6 +349,22 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         config.write_text(valid)
         proof = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=10, check=True)
         self.assertTrue(json.loads(proof.stdout)["protected"])
+
+    def test_changed_gateway_manifest_pin_holds_rollback_before_resuming_callers(self):
+        manifest = self.protected_overlay_fixture()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        self.activate_protected(manifest)
+        tx = self.activate_protected(manifest)
+        env = self.root / "secrets/gateway.env"
+        lines = [line for line in env.read_text().splitlines() if not line.startswith("WAG_PROTECTION_MANIFEST_SHA256=")]
+        env.write_text("\n".join(lines + ["WAG_PROTECTION_MANIFEST_SHA256=" + "0" * 64]) + "\n")
+        self.effects.write_text("")
+        result = self.command("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        for unit in ("searxng.service", "web-access-gateway.service", "web-access-healthcheck.timer"):
+            self.assertNotIn("service start " + unit, self.effects.read_text())
+            self.assertTrue((self.units / (unit + ".d") / "90-wag-protection-rollback.conf").is_file())
 
     def test_contradictory_native_admission_holds_rollback_before_resuming_callers(self):
         manifest = self.protected_overlay_fixture()

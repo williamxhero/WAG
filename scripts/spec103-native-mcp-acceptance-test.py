@@ -770,7 +770,8 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lif
                    PLAYWRIGHT_MCP_URL="http://127.0.0.1:8931/mcp", CRAWL4AI_TOKEN="synthetic-crawler",
                    EGRESS_PROXY="http://127.0.0.1:7895",
                    GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp", ARTIFACT_DIR=str(root / "artifacts"),
-                   WAG_PROTECTION_MANIFEST=str(manifest_path), SEARXNG_PYTHON=str(interpreter),
+                   WAG_PROTECTION_MANIFEST=str(manifest_path), WAG_PROTECTION_MANIFEST_SHA256=digest(manifest_path),
+                   SEARXNG_PYTHON=str(interpreter),
                    SEARXNG_PROTECTION_STORE=store, SEARXNG_URL=f"http://127.0.0.1:{backend_port}")
         commands = [[sys.executable, "-I", "-S", "-B", str(tx.parents[1] / "scripts/searxng-release-check.py"),
                      str(tx), "--store", store, "--synthetic"] for tx in transactions]

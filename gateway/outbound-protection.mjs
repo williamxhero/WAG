@@ -85,16 +85,17 @@ function parseResponse(code, stdout) {
 }
 
 export class OutboundProtectionState {
-  constructor({ root, manifestPath, pythonPath, synthetic = false, timeoutMs = MAX_TIMEOUT }) {
+  constructor({ root, manifestPath, manifestDigest, pythonPath, synthetic = false, timeoutMs = MAX_TIMEOUT }) {
     this.root = root;
     this.manifestPath = manifestPath;
+    this.manifestDigest = manifestDigest;
     this.pythonPath = pythonPath;
     this.synthetic = synthetic;
     this.timeoutMs = timeoutMs;
   }
 
   get configured() {
-    return Boolean(this.manifestPath || this.synthetic);
+    return Boolean(this.manifestPath || this.manifestDigest || this.synthetic);
   }
 
   async snapshot({ signal } = {}) {
@@ -114,9 +115,13 @@ export class OutboundProtectionState {
   async _runCli(command, extraArgs, signal) {
     if (!this.manifestPath) throw new ProtectionError('manifest_required');
     if (!path.isAbsolute(this.pythonPath ?? '')) throw new ProtectionError('unsafe_interpreter');
+    if ((!this.synthetic || this.manifestDigest !== undefined) && !hex(this.manifestDigest, 64)) {
+      throw new ProtectionError('provenance_error');
+    }
     if (signal?.aborted) throw new ProtectionError('timeout');
     const args = ['-I', '-S', '-B', CLI, command, '--root', this.root, '--manifest', this.manifestPath,
-      ...(this.synthetic ? ['--synthetic'] : []), ...extraArgs];
+      ...(this.synthetic ? ['--synthetic'] : []), ...extraArgs,
+      ...(this.manifestDigest ? ['--manifest-digest', this.manifestDigest] : [])];
     return new Promise((resolve, reject) => {
       const child = spawn(this.pythonPath, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
       const chunks = [];

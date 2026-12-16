@@ -20,6 +20,8 @@
 
 ## 传输、预算与缓存
 
+公众号路由向腾讯发送 `Site=mp.weixin.qq.com`。配置了 `site` 的适配器先校验整批记录，再按解析后的 URL 主机名精确匹配，最后应用数量上限。来源文字、路径或查询参数中的站点名不参与匹配。诊断的 `page_count` 和 `parsed_page_count` 记录上游数量，`result_count` 记录实际返回数量。整批站外结果按成功空结果缓存，保留该次预算预留。站点匹配不提高日期证据等级。
+
 适配器向 transport 传入 `{ endpoint, api, body, maxResponseBytes, signal }`，读取带整数 HTTP 状态和字符串正文的响应。[HTTP transport](../../gateway/provider-http-transport.mjs)负责认证、目标校验和收发边界。适配器负责 Provider 特定请求、响应结构、超时和规范化。单次测试可以注入离线 transport，无需网络或凭证。
 
 付费路由由调用方通过[路由层](../../gateway/provider-routing.mjs)和[持久预算账本](../../gateway/provider-budget.mjs)先预留再发送。直接调用 `adapter.search()` 只执行适配器契约。请求失败或返回空结果的既有预留仍保留。缓存 TTL 为 strict day 1 小时、news 2 小时，其余 24 小时；复用搜索缓存时，页面证据仍按查询时间窗重判。

@@ -165,14 +165,17 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
             source: name === 'baidu' ? item.website : name === 'tencent' ? item.site : item.hostname,
             claimed_date: date?.trim() || null,
           }, name);
-        }).slice(0, maxResults);
+        });
+        // Site is a request hint. Only the returned URL identifies the publisher host.
+        const scoped = site === null ? normalized : normalized.filter(row => new URL(row.url).hostname === site.toLowerCase());
+        const results = scoped.slice(0, maxResults);
         if (tencentDiagnostic) {
           lastDiagnostic = projectProviderDiagnostic({ stage: 'complete', auth_success: true, page_count: pageCount,
-            parsed_page_count: parsedPageCount, result_count: normalized.length });
+            parsed_page_count: parsedPageCount, result_count: results.length });
           posteriorVersion = version;
-          return resultWithDiagnostic(normalized, lastDiagnostic);
+          return resultWithDiagnostic(results, lastDiagnostic);
         }
-        return normalized;
+        return results;
       } catch (error) {
         if (tencentDiagnostic) {
           const stageName = error.stage === 'pages_array' ? 'pages_array' : error.stage === 'page_json' ? 'page_json' : 'record_validation';

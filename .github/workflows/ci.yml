@@ -36,6 +36,32 @@ jobs:
           requirements = [line for line in Path('config/crawl4ai-requirements.lock').read_text().splitlines() if line.split('==')[0] in packages]
           subprocess.run([sys.executable, '-m', 'pip', 'install', '--constraint', 'config/crawl4ai-requirements.lock', *requirements], check=True)
           PY
+      - name: Provision locked release browser drivers and isolated Chromium
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/wag-release-browser"
+          python -m venv "$stage/venv"
+          py="$stage/venv/bin/python"
+          "$py" -m pip install --no-deps --requirement config/crawl4ai-requirements.lock
+          "$py" -m pip check
+          export PLAYWRIGHT_BROWSERS_PATH="$stage/browsers"
+          "$py" -m playwright install --no-shell chromium
+          "$py" -m patchright install --no-shell chromium
+      - name: Verify both release browser drivers offline
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/wag-release-browser"
+          mkdir "$stage/home"
+          git rev-parse HEAD
+          sudo -n unshare --net --fork -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              env -i PATH=/usr/bin:/bin LD_LIBRARY_PATH="$3" HOME="$4/home" \
+              PLAYWRIGHT_BROWSERS_PATH="$4/browsers" PLAYWRIGHT_SKIP_BROWSER_GC=1 \
+              PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 WAG_PROBE_REAL=1 \
+              "$4/venv/bin/python" -B scripts/release.test.py -v
+          ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$stage"
       - name: Syntax-check every tracked shell and JavaScript file
         run: |
           set -euo pipefail
@@ -62,6 +88,7 @@ jobs:
           for test in scripts/*.test.py; do
             case "$test" in
               scripts/descendant_preflight.test.py) continue ;;
+              scripts/release.test.py) continue ;; # Ran above in the isolated release venv.
             esac
             python3 "$test"
           done

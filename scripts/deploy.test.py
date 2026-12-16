@@ -247,7 +247,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         config = self.base / "protected-config.json"
         config.write_text(json.dumps({"categories": ["general"], "engines": [{"name": "bing"}],
                                       "outbound_protection": {"enabled": True, "version": 2, "admission": "available",
-                                                              "contract": "wag.outbound.v2", **fingerprints}}))
+                                                              "contract": "wag.outbound.v2", "reason": None, **fingerprints}}))
         self.env["TEST_PROTECTED_CONFIG"] = str(config)
         with (self.root / "secrets/gateway.env").open("a") as env:
             env.write("WAG_PROTECTION_MANIFEST=" + str(manifest) + "\n")
@@ -319,6 +319,51 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertIn("service start searxng.service", effects)
         self.assertIn("service start web-access-gateway.service", effects)
         self.assertIn("rollback core --core-only", effects)
+
+    def test_native_rollback_proof_requires_exact_available_descriptor(self):
+        import hashlib
+        manifest = self.protected_overlay_fixture()
+        config = Path(self.env["TEST_PROTECTED_CONFIG"])
+        response = json.loads(config.read_text())
+        descriptor = response["outbound_protection"]
+        command = ["python3", SOURCE / "scripts/searxng-overlay.py", "prove-protection",
+                   "--manifest", manifest, "--manifest-digest", hashlib.sha256(manifest.read_bytes()).hexdigest()]
+        valid = json.dumps(response)
+        invalid = {key: json.dumps({**response, "outbound_protection": {**descriptor, key: value}})
+                   for key, value in (("reason", "operator_hold"), ("admission", "blocked"), ("enabled", 1),
+                                      ("extra", "dummy-sensitive-output"), ("config_digest", "f" * 64))}
+        invalid["missing reason"] = json.dumps({**response, "outbound_protection":
+                                                {k: v for k, v in descriptor.items() if k != "reason"}})
+        invalid["duplicate reason"] = valid.replace('"reason": null', '"reason": "operator_hold", "reason": null')
+        for label, body in invalid.items():
+            with self.subTest(label=label):
+                self.assertNotEqual(body, valid)
+                config.write_text(body)
+                proof = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(proof.returncode, 1, proof.stdout + proof.stderr)
+                self.assertNotIn("dummy-sensitive-output", proof.stdout + proof.stderr)
+                self.assertEqual(json.loads(proof.stderr)["error"], "overlay readiness failed")
+        config.write_text(valid)
+        proof = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=10, check=True)
+        self.assertTrue(json.loads(proof.stdout)["protected"])
+
+    def test_contradictory_native_admission_holds_rollback_before_resuming_callers(self):
+        manifest = self.protected_overlay_fixture()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        self.activate_protected(manifest)
+        tx = self.activate_protected(manifest)
+        config = Path(self.env["TEST_PROTECTED_CONFIG"])
+        response = json.loads(config.read_text())
+        response["outbound_protection"]["reason"] = "provenance_error"
+        config.write_text(json.dumps(response))
+        self.effects.write_text("")
+        result = self.command("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        effects = self.effects.read_text()
+        for unit in ("searxng.service", "web-access-gateway.service", "web-access-healthcheck.timer"):
+            self.assertNotIn("service start " + unit, effects)
+            self.assertTrue((self.units / (unit + ".d") / "90-wag-protection-rollback.conf").is_file())
 
     def test_manifest_drift_preserves_hold_without_starting_search(self):
         manifest = self.protected_overlay_fixture()

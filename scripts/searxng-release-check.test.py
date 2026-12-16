@@ -60,7 +60,7 @@ class ReleaseCheckTests(unittest.TestCase):
         package = SimpleNamespace(open_store=lambda *args, **kwargs: store, Refusal=refusal)
         patches = {"release": release, "adapter": {**self.scope["adapter"],
                    "load_package": lambda *args, **kwargs: (package, binding, root, "synthetic")},
-                   "endpoint_for": lambda _: "http://127.0.0.1:8930/mcp",
+                   "endpoint_for": lambda _: "http://127.0.0.1:8930/mcp", "verify_running_gateway": Mock(),
                    "write_evidence": Mock(return_value="a" * 64),
                    "egress_diagnostic": Mock(return_value={"status": "passed", "reason": None})}
         return state, store, patches, refusal
@@ -79,6 +79,19 @@ class ReleaseCheckTests(unittest.TestCase):
             verify.assert_called_once_with(root, state, root)
             store.claim_release.assert_not_called()
             store.run_release_check.assert_not_called()
+
+    def test_running_gateway_mismatch_never_consumes_claim(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            state, store, patches, _ = self.release_fixture(root)
+            patches["verify_running_gateway"].side_effect = ValueError
+            args = SimpleNamespace(transaction=str(root), synthetic=True, store=str(root), fixture_egress_ca=None)
+            observed = {}
+            with patch.dict(self.scope, patches), self.assertRaises(ValueError):
+                self.scope["check"](args, time.monotonic() + 5, observed)
+            patches["verify_running_gateway"].assert_called_once()
+            self.assertNotIn("release_id", observed)
+            store.claim_release.assert_not_called()
 
     def test_deadline_reports_search_count_at_each_native_boundary(self):
         expired = self.scope["DeadlineExceeded"]

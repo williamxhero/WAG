@@ -4,6 +4,7 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,26 @@ def endpoint_for(args):
     if len(os.environ.get('GATEWAY_TOKEN', '')) < 32:
         raise ValueError
     return endpoint
+
+
+def verify_running_gateway(endpoint, binding, deadline):
+    """Match the running process's startup binding before taking a one-shot claim."""
+    parsed = urlsplit(endpoint)
+    nonce = os.urandom(16).hex()
+    expected = hashlib.sha256(
+        '\0'.join((nonce, binding['manifest'], binding['manifest_sha256'])).encode()).hexdigest()
+    client = http.client.HTTPSConnection if parsed.scheme == 'https' else http.client.HTTPConnection
+    connection = client(parsed.hostname, parsed.port, timeout=min(1.0, remaining(deadline)))
+    try:
+        connection.request('GET', '/healthz', headers={
+            'Authorization': 'Bearer ' + os.environ['GATEWAY_TOKEN'], 'X-WAG-Manifest-Nonce': nonce})
+        with connection.getresponse() as response:
+            if response.status != 200 or response.getheader('X-WAG-Manifest-Proof') != expected:
+                raise ValueError
+    except http.client.HTTPException as error:
+        raise ValueError from error
+    finally:
+        connection.close()
 
 
 def run_bounded(command, deadline, *, data=None, env=None):
@@ -205,6 +226,7 @@ def check(args, deadline, observed):
         store = package.open_store(store_root, manifest=manifest, mode=mode)
         if isinstance(store, package.Refusal):
             return {'status': 'refused', 'reason': store.reason}
+        verify_running_gateway(endpoint, binding, deadline)
         remaining(deadline)
         artifact, config = manifest['artifact_digest'], manifest['config_digest']
         # The claim may commit before the caller receives its receipt.

@@ -178,6 +178,18 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         self.assertFalse(list(path.rglob(manifest.name)))
         self.assertEqual(json.loads((path / "provenance.json").read_bytes())["protection"], state["protection"])
 
+    def test_new_coordinator_refuses_legacy_source_without_cli_pin_enforcement(self):
+        manifest = self.protected_overlay_fixture()
+        cli = self.source / "scripts/searxng-protection-state.py"
+        cli.write_text("import sys\nprint('{\"error\":true,\"reason\":\"import_error\"}')\nsys.exit(1)\n")
+        subprocess.run(["git", "-C", str(self.source), "add", str(cli)], check=True)
+        subprocess.run(["git", "-C", str(self.source), "-c", "user.name=Fixture", "-c",
+                        "user.email=fixture@example.invalid", "commit", "-qm", "Legacy path-only CLI"], check=True)
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--protection-manifest", manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / ".release-pending").exists())
+
     def test_protected_prepare_refuses_reformatted_manifest_with_old_gateway_pin(self):
         manifest = self.protected_overlay_fixture()
         manifest.write_bytes(manifest.read_bytes() + b"\n")
@@ -400,6 +412,21 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
         self.assertNotIn("service start web-access-gateway.service", self.effects.read_text())
+
+    def test_malformed_previous_provenance_holds_senders_during_restore(self):
+        manifest = self.protected_overlay_fixture()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        previous = self.activate_protected(manifest)
+        tx = self.activate_protected(manifest)
+        self.assertIn("rollback_target", json.loads((tx / "state.json").read_text()))
+        (previous / "provenance.json").write_text("null")
+        self.effects.write_text("")
+        result = self.command("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        for unit in ("searxng.service", "web-access-gateway.service", "web-access-healthcheck.timer"):
+            self.assertNotIn("service start " + unit, self.effects.read_text())
+            self.assertTrue((self.units / (unit + ".d") / "90-wag-protection-rollback.conf").is_file())
 
     def test_changed_gateway_manifest_pin_holds_rollback_before_resuming_callers(self):
         manifest = self.protected_overlay_fixture()

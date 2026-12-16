@@ -98,8 +98,29 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
     }));
     return { client, search: args => client.callTool({ name: 'web_search', arguments: args }) };
   };
-  return { ...await connect(), connect, calls: () => calls };
+  const health = headers => fetch(`http://127.0.0.1:${gatewayPort}/healthz`, {
+    headers: { authorization: `Bearer ${token}`, ...headers },
+  });
+  return { ...await connect(), connect, health, calls: () => calls };
 }
+
+test('health confirms the running manifest binding without exposing it or searching', async t => {
+  const manifest = '/opt/fixture/manifest.json';
+  const pin = 'e'.repeat(64);
+  const fixture = await searchFixture(t, () => SEARCH_BODY, {
+    WAG_PROTECTION_MANIFEST: manifest, WAG_PROTECTION_MANIFEST_SHA256: pin,
+  });
+  for (const nonce of [undefined, 'invalid', '1'.repeat(32), '2'.repeat(32)]) {
+    const response = await fixture.health(nonce ? { 'X-WAG-Manifest-Nonce': nonce } : {});
+    assert.equal(response.status, 200);
+    const expected = nonce?.length === 32
+      ? crypto.createHash('sha256').update([nonce, manifest, pin].join('\0')).digest('hex') : null;
+    assert.equal(response.headers.get('X-WAG-Manifest-Proof'), expected);
+    const body = await response.text();
+    assert.ok(!body.includes(manifest) && !body.includes(pin));
+  }
+  assert.equal(fixture.calls(), 0);
+});
 
 const strictDay = { query: '经济政策', time_range: 'day', time_window_strict: true };
 

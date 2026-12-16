@@ -1033,7 +1033,14 @@ app.get('/api/evals/:runId/artifacts/:name', async (req, res) => {
   try { await fs.access(file); noStore(res); return res.sendFile(file); } catch { return res.status(404).end(); }
 });
 app.use(requireToken);
-app.get('/healthz', async (_req, res) => {
+app.get('/healthz', async (req, res) => {
+  const nonce = req.get('X-WAG-Manifest-Nonce');
+  if (nonce !== undefined && isReleaseId(nonce) && req.get('authorization') && cfg.token.length >= 32
+      && protectionManifest && /^[0-9a-f]{64}$/.test(manifestDigest ?? '')) {
+    const proof = crypto.createHash('sha256').update([nonce, protectionManifest, manifestDigest].join('\0')).digest('hex');
+    res.set('Cache-Control', 'no-store');
+    res.set('X-WAG-Manifest-Proof', proof);
+  }
   res.json({ ok: true, render_active: renderSlots.active, browser_active: browserSlots.active, request_active: requestSlots.active, artifact_usage_bytes: artifactStore.usageBytes });
 });
 app.get('/readyz', async (_req, res) => {

@@ -508,6 +508,35 @@ def verify(candidate, entries):
             raise ReleaseError("candidate inventory integrity failure")
 
 
+def verify_cli_pin(candidate):
+    """Exercise the staged CLI with an empty module root and no ledger."""
+    cli = candidate / "scripts/searxng-protection-state.py"
+    with tempfile.TemporaryDirectory() as folder:
+        directory = Path(folder).resolve()
+        interpreter = Path(sys.executable).resolve()
+        file = directory / "manifest.json"
+        raw = canonical({"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2",
+                         "mode": "production", "root": "/var/lib/wag-route-probe",
+                         "python_executable": str(interpreter), "python_digest": digest(interpreter.read_bytes()),
+                         "module_root": str(directory), "files": {}})
+        file.write_bytes(raw)
+        for options, expected in (([], "provenance_error"), (["--manifest-digest", "0" * 64], "provenance_error"),
+                                  (["--manifest-digest", digest(raw)], "import_error")):
+            output, _ = run([interpreter, "-I", "-S", "-B", cli, "snapshot", "--root", "/var/lib/wag-route-probe",
+                             "--manifest", file, *options], "gateway CLI pin check", env={}, timeout=5, allowed=(1,))
+            if json.loads(output) != {"error": True, "reason": expected}:
+                raise ReleaseError("gateway CLI does not enforce the manifest binding")
+
+
+def retained_pin(tx, inventory):
+    proof = load(tx / "provenance.json")
+    if not isinstance(proof, dict) or proof.get("inventory") != inventory:
+        raise ReleaseError("invalid release provenance")
+    if proof.get("protection") is not None and proof.get("verified_cli_pin") is not True:
+        raise ReleaseError("missing gateway CLI pin proof")
+    return proof.get("protection")
+
+
 def prepare(args):
     root, unit_dir, source = safe_root(args.target), safe_root(args.units), safe_root(args.source)
     if (root == unit_dir or root.is_relative_to(unit_dir) or unit_dir.is_relative_to(root)
@@ -549,7 +578,9 @@ def prepare(args):
                       "safe_configuration_digest": digest(canonical(safe_config)), "versions": versions,
                       "scope": "runtime-only; overlay and complete release acceptance pending"}
         if protection is not None:
+            verify_cli_pin(candidate)
             provenance["protection"] = protection
+            provenance["verified_cli_pin"] = True
         save(tx / "provenance.json", provenance)
         save(tx / "state.json", {"schema": 1, "status": "prepared", "root": str(root),
                                   "release_id": uuid.uuid4().hex,
@@ -644,7 +675,7 @@ def prior_protection(root, state):
     if old.get("status") != "committed" or not set(ROLLBACK_CALLERS).issubset(old["inventory"]):
         return
     try:
-        if load(previous / "provenance.json").get("protection") != binding:
+        if retained_pin(previous, old["inventory"]) != binding:
             return
         verify(root, old["inventory"])
         prove_native(binding)
@@ -854,7 +885,7 @@ def rollback_target(state, root):
         binding = target["protection"]
         previous, old, _, _ = transaction(target["transaction"])
         if (previous.parent != root / "releases" or old.get("status") != "committed"
-                or load(previous / "provenance.json").get("protection") != binding
+                or retained_pin(previous, old["inventory"]) != binding
                 or old.get("protection") != binding or not set(ROLLBACK_CALLERS).issubset(old["inventory"])
                 or protection_binding(binding["manifest"], mode="production") != binding):
             return None
@@ -883,7 +914,7 @@ def verify_gateway_binding(root, binding):
 
 def verify_transaction_binding(tx, state, root):
     binding = state.get("protection")
-    if binding != load(tx / "provenance.json").get("protection"):
+    if binding != retained_pin(tx, state["inventory"]):
         raise ReleaseError("transaction protection differs from provenance")
     if binding is not None:
         if protection_binding(binding["manifest"], mode="production") != binding:

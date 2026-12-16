@@ -37,7 +37,16 @@ match the transaction. Evidence replay compares the evaluator's path and digest
 with the transaction before requesting a snapshot. Before resuming a protected
 rollback, verify that the gateway environment names the retained manifest and its
 matching digest. A mismatch or a prior release without the protection binding in
-its provenance keeps the senders on hold.
+its provenance keeps the senders on hold. Protected prepare also exercises the staged
+CLI with an empty package directory. A missing or incorrect pin must fail before
+package lookup, while the correct pin must reach the expected missing-package error.
+
+Before claiming a release, the checker makes an authenticated, zero-search request
+to the existing gateway health endpoint. It sends a fresh 16-byte nonce as lowercase
+hex in `X-WAG-Manifest-Nonce`. The gateway's `X-WAG-Manifest-Proof` is the SHA-256
+of the nonce text, startup manifest path and startup manifest digest joined with
+NUL bytes and encoded as UTF-8. A missing or mismatched response stops the check
+before the claim. Ordinary health requests and their JSON bodies stay unchanged.
 
 ## Roll back a release
 

@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,63 @@ class IndexIngestTests(unittest.TestCase):
         self.assertEqual(self.run_batch(documents, AFTER_EXPIRY)["removed"], ["dated", "unknown", "wrong-url"])
         with closing(OfflineIndex(self.database, "pretokenized")) as index:
             self.assertEqual(index.query("经济", AFTER_EXPIRY), [])
+
+    def test_scheduled_publication_requires_a_new_observation_before_verification(self):
+        release = "2026-01-01T05:00:00.000Z"
+        doc = self.document("scheduled", f'<meta name="pubdate" content="{release}">')
+        self.run_batch([doc], OBSERVED)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertEqual(index.query("经济", release, strict=True), [])
+            evidence = index.query("经济", release)[0]["evidence"]
+            self.assertEqual((evidence["reason"], evidence["published_at"]), ("publication_after_capture", release))
+        self.run_batch([doc], release)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertEqual(index.get("scheduled")["expires_at"], EXPIRES)
+        self.assertEqual(self.run_batch([], EXPIRES)["removed"], [])
+        self.assertEqual(self.run_batch([], AFTER_EXPIRY)["removed"], ["scheduled"])
+        self.assertEqual(self.run_batch([doc], AFTER_EXPIRY)["removed"], ["scheduled"])
+
+        # An independent capture at publication can validate unchanged HTML.
+        self.database = self.directory / "recaptured.sqlite"
+        self.run_batch([doc], OBSERVED)
+        self.run_batch([{**doc, "retrieved_at": release}], release)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertEqual(index.get("scheduled")["expires_at"], "2026-04-01T05:00:00.000Z")
+            self.assertEqual(len(index.query("经济", release, strict=True)), 1)
+
+    def test_rebuild_repairs_legacy_expiry_and_preserves_receipts_without_overwriting(self):
+        doc = self.document("legacy", '\ufeff<meta name="pubdate" content="2026-01-01T05:00:00Z">')
+        self.run_batch([doc], OBSERVED)
+        with closing(OfflineIndex(self.database, "pretokenized")) as index:
+            row = index.get("legacy")
+            row.update(expires_at="2026-04-01T05:00:00.000Z", retention_basis="page_publication")
+            labels = {"cluster_id": "group", "cluster_role": "original", "date_case": "future",
+                      "expected_date_status": "unknown", "auxiliary": [{"source": "feed.pubDate", "on": "2026-01-01"}]}
+            row.update(labels)
+            with index.db:
+                index.db.execute("UPDATE documents SET payload=?, expires_at=?", (json.dumps(row), row["expires_at"]))
+            index.ingest([], OBSERVED, inbox_receipt=("inbox", "digest"))
+        original = self.database.read_bytes()
+        target = self.directory / "rebuilt.sqlite"
+        command = [sys.executable, str(SCRIPT), "--rebuild-from", str(self.database), "--database", str(target), "--now"]
+        report = json.loads(subprocess.check_output(command + [EXPIRES], timeout=30))
+        self.assertEqual((report["processed"], report["removed"]), (1, []))
+        with closing(OfflineIndex(target, "pretokenized", read_only=True)) as index:
+            self.assertTrue(index.acknowledged_inbox("inbox", "digest"))
+            self.assertEqual(index.get("legacy")["expires_at"], EXPIRES)
+            self.assertEqual(index.get("legacy")["snapshot_sha256"], doc["sha256"])
+            self.assertEqual({key: index.get("legacy")[key] for key in labels}, labels)
+        rebuilt = target.read_bytes()
+        self.assertNotEqual(subprocess.run(command + [AFTER_EXPIRY], capture_output=True).returncode, 0)
+        self.assertEqual(target.read_bytes(), rebuilt)
+        target.unlink()
+        self.assertEqual(json.loads(subprocess.check_output(command + [AFTER_EXPIRY], timeout=30))["removed"], ["legacy"])
+        self.assertEqual(self.database.read_bytes(), original)
+        target.unlink()
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE documents SET payload=json_set(payload, '$.html', 'damaged')")
+        self.assertNotEqual(subprocess.run(command + [EXPIRES], capture_output=True).returncode, 0)
+        self.assertFalse(target.exists())
 
     def test_invalid_snapshot_keeps_mixed_batch_and_expiry_from_mutating_the_index(self):
         saved = self.document("saved", "<article>已有内容</article>")

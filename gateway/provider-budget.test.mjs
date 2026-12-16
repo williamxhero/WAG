@@ -232,14 +232,14 @@ test('budgeted dispatch requires persistent storage, skips disabled providers, r
   } });
   assert.throws(() => createBudgetedProviderSearch({ providers: [provider], budget: createBudgetLedger() }), TypeError);
   const search = createBudgetedProviderSearch({ providers: [createProviderAdapter({ name: 'tencent' }), provider], budget, now: () => now });
-  const first = await search({ query: ' 鏀跨瓥 ', mode: 'strict', timeWindow: 'day' });
+  const first = await search({ query: ' 政策 ', mode: 'strict', timeWindow: 'day' });
   assert.deepEqual(first.attempts.map(x => x.status), ['provider_unconfigured', 'success']);
-  const cached = await search({ query: '鏀跨瓥', mode: 'strict', timeWindow: 'day' });
+  const cached = await search({ query: '政策', mode: 'strict', timeWindow: 'day' });
   assert.equal(cached.attempts[1].status, 'cache_hit');
   assert.equal(calls, 1);
   assert.equal(budget.snapshot().globalMonthlyCents, 1);
   now += 3600000;
-  await search({ query: '鏀跨瓥', mode: 'strict', timeWindow: 'day' });
+  await search({ query: '政策', mode: 'strict', timeWindow: 'day' });
   assert.equal(calls, 2);
   assert.equal(budget.snapshot().globalMonthlyCents, 2);
 });
@@ -278,9 +278,9 @@ test('failed and empty dispatch attempts remain charged and storage failure neve
     createProviderAdapter({ name: 'tencent', enabled: true, transport: async () => ({ status: 200, body: JSON.stringify({ Response: { Version: 'lite', Pages: [] } }) }) }),
   ];
   const search = createBudgetedProviderSearch({ providers, budget, now: () => NOW });
-  assert.deepEqual((await search('鏀跨瓥')).attempts.map(x => x.status), ['transport_error', 'empty']);
+  assert.deepEqual((await search('政策')).attempts.map(x => x.status), ['transport_error', 'empty']);
   assert.equal(budget.snapshot().globalMonthlyCents, 3);
-  assert.deepEqual((await search('鏀跨瓥')).attempts.map(x => x.status), ['transport_error', 'cache_hit']);
+  assert.deepEqual((await search('政策')).attempts.map(x => x.status), ['transport_error', 'cache_hit']);
   assert.equal(budget.snapshot().globalMonthlyCents, 4);
   const lock = new DatabaseSync(fixture.databasePath);
   try {

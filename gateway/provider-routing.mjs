@@ -1,4 +1,4 @@
-import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateIndexedEvidence, evaluateSpec82Evidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
 import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
@@ -344,7 +344,8 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
                 }
               }
             }
-            const evidence = evaluateSpec82Evidence(page, window, { auxiliary: candidate.temporal_evidence, checked_at: checkedAt });
+            const evaluatePage = evidencePolicy === 'spec82_page_only' ? evaluateIndexedEvidence : evaluateSpec82Evidence;
+            const evidence = evaluatePage(page, window, { auxiliary: candidate.temporal_evidence, checked_at: checkedAt });
             if (evidencePolicy === 'spec78_legacy') {
               evaluated.set(key, { ...candidate, policy: evidencePolicy, date_level: evidence.evidence_level,
                 state: candidate.news_evidence?.status ?? evidence.status });

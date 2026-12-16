@@ -21,7 +21,7 @@ import * as z from 'zod/v4';
 import { extractPageEvidence, prependPublishedEvidence, normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { searchSearxng } from './search.mjs';
 import { createSearchProviderRuntime } from './provider-routing.mjs';
-import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 import { discoverGdeltCandidates, GDELT_ORIGIN } from './news-gdelt.mjs';
 import { enginePoolConfig, validateStrictPool } from './engine-health.mjs';
@@ -475,7 +475,7 @@ function applyPagePolicy(page) {
   if (evidencePolicy !== 'spec82_page_only') return page;
   const now = Date.now();
   const identityMismatch = page.publication_identity_validated === false;
-  const evaluated = evaluateSpec82Evidence(identityMismatch ? {} : page, resolveNewsWindow({ now }), { checked_at: new Date(now).toISOString() });
+  const evaluated = evaluateIndexedEvidence(identityMismatch ? {} : page, resolveNewsWindow({ now }), { checked_at: new Date(now).toISOString() });
   const verdict = identityMismatch ? { ...evaluated, reason: 'publication_identity_mismatch', evidence_url: page.source?.url ?? null } : evaluated;
   const conflict = verdict.reason === 'conflicting_evidence';
   return { ...page, published_at: conflict ? null : verdict.published_at, published_on: conflict ? null : verdict.published_on,

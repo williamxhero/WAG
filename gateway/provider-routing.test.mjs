@@ -782,6 +782,36 @@ test('all single-flight waiters abort after send destroys the request without re
   } finally { runtime.close(); }
 });
 
+test('a cached publisher snapshot cannot verify a release after its capture', async () => {
+  for (const [news_window, published, release] of [
+    ['rolling_24h', '2026-10-13T12:00:00Z', NOW],
+    ['calendar_today', '2026-10-14', Date.parse('2026-10-13T16:00:00Z')],
+  ]) {
+    let clock = release - 1;
+    let reads = 0;
+    const router = createProviderRouting({ now: () => clock });
+    const search = providerRouting => searchSearxng({
+      baseUrl: 'http://searxng.test', input: { query: 'report', time_range: 'day', news_window },
+      fetchImpl: fetchRecall, now: () => clock, timeWindowStrict: true, evidencePolicy: 'spec82_page_only',
+      providerRouting, verifyPage: candidate => {
+        reads++;
+        return extractPageEvidence(`<meta property="article:published_time" content="${published}">`,
+          candidate.url, {}, new Date(clock).toISOString(), { chinesePublicationDates: true });
+      },
+    });
+    assert.deepEqual((await search(router)).results, []);
+    clock = release;
+    const replay = await search(router);
+    assert.equal(replay.page_verification.read_attempts, 0);
+    assert.equal(replay.page_verification.verified_count, 0, news_window);
+    assert.equal(reads, 1);
+    assert.equal(replay.results.length, 0, news_window);
+    const fresh = await search(createProviderRouting({ now: () => clock }));
+    assert.equal(fresh.results[0]?.state, 'verified', news_window);
+    assert.equal(reads, 2);
+  }
+});
+
 test('bounded page cache re-evaluates current windows and wider strict week uses seven days', async () => {
   let clock = NOW;
   let reads = 0;

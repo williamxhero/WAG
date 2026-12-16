@@ -2,7 +2,7 @@ import { evaluateIndexedEvidence, evaluateSpec82Evidence } from './spec82-eviden
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
 import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
-import { projectProviderDiagnostic } from './provider-contract.mjs';
+import { isTencentResponseVersion, projectProviderDiagnostic } from './provider-contract.mjs';
 import { createProviderHttpTransport } from './provider-http-transport.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
 import { lstatSync, realpathSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
@@ -205,7 +205,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         });
         return { ...result, attempts,
           posterior_version: result.attempts.some(item => item.status === 'success') &&
-          ['lite', 'standard', 'flagship'].includes(version) ? version : null,
+          isTencentResponseVersion(version) ? version : null,
           provider_budget: controller.signal.aborted || performance.now() >= latestDeadline() ? null : snapshot() };
       } catch (error) { return emptyResult(provider, error.kind === 'budget_clock_regression' ? error.kind : 'budget_storage_error'); }
     }).finally(() => {

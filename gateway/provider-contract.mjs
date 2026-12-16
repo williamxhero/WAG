@@ -9,6 +9,12 @@ export const DEFAULT_PROVIDER_LIMITS = Object.freeze({
 
 export const DEFAULT_GLOBAL_MONTHLY_CENTS = 1000;
 
+// SearchPro returns general/flagship. Keep previously supported lite/standard
+// responses readable under the same documented-max reservation.
+export function isTencentResponseVersion(value) {
+  return value === 'general' || value === 'flagship' || value === 'lite' || value === 'standard';
+}
+
 const DIAGNOSTIC_STAGES = new Set(['transport', 'response_json', 'response_envelope', 'version_validation', 'pages_array',
   'page_json', 'record_validation', 'complete']);
 const DIAGNOSTIC_TYPES = new Set(['undefined', 'null', 'boolean', 'number', 'string', 'array', 'object']);

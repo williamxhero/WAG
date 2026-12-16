@@ -1,4 +1,4 @@
-import { normalizeProviderResult, projectProviderDiagnostic, providerCacheKey, providerCacheTtlMs } from './provider-contract.mjs';
+import { isTencentResponseVersion, normalizeProviderResult, projectProviderDiagnostic, providerCacheKey, providerCacheTtlMs } from './provider-contract.mjs';
 
 function failure(kind, diagnostic = null) {
   const safeDiagnostic = projectProviderDiagnostic(diagnostic);
@@ -135,7 +135,7 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
       let version;
       if (name === 'tencent') {
         version = data.Response?.Version;
-        if (tencentCostPolicy ? !['lite', 'standard', 'flagship'].includes(version) || response.tencentVersion !== version : version !== 'lite') {
+        if (tencentCostPolicy ? !isTencentResponseVersion(version) || response.tencentVersion !== version : version !== 'lite') {
           fail('provider_version_mismatch', { stage: 'version_validation', envelope_type: 'object', version_type: valueType(version), auth_success: null });
         }
       }

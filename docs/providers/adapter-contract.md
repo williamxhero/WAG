@@ -2,6 +2,12 @@
 
 适用于 [SPEC #82](https://github.com/williamxhero/WAG/issues/82) 和 [#133](https://github.com/williamxhero/WAG/issues/133)。接口实现在 [provider-adapters.mjs](../../gateway/provider-adapters.mjs)，结果与诊断规则在 [provider-contract.mjs](../../gateway/provider-contract.mjs)。
 
+## 腾讯云 SearchPro 版本与费用
+
+2026-12-17 复核的 [SearchPro 响应契约](https://cloud.tencent.com/document/product/1806/121811) 使用 `general` 和 `flagship`。已确认 `documented-max` 费率的适配器也兼容既有 `lite`、`standard` 响应。版本来自返回值，调用时不指定服务档位。传输层和响应正文必须给出相同版本。未知档位、大小写变化和多余空格均拒绝，保留已预留金额。原先只接受 `lite` 的调用方继续只接受 `lite`。
+
+按[腾讯云计费概述](https://cloud.tencent.com/document/product/1806/121798)，通用版和旗舰版目录价分别为每千次 4 元和 26 元，按日结算。两者均由现行每次 3 分的发送前预留覆盖。路由仍限定公众号站点，保留每日 12 次、腾讯每月 500 分及全局每月 1000 分的上限。实际账户费率需在启用前确认。计费策略、账号权限和真实供给的验收各自独立。
+
 ## 调用接口
 
 `createProviderAdapter({ name, transport, enabled, ...options })` 创建统一的适配器对象。仓库实现支持 `baidu`、`aliyun` 和 `tencent`，默认停用。

@@ -45,6 +45,7 @@ test('rejects error/malformed envelopes and classifies failures without leaking 
     ['baidu', response({ code: 216003, message: 'private error', references: [] }), 'upstream_error'],
     ['aliyun', response({ code: 'Retrieval.Arrears', message: 'private error', pageItems: [] }), 'upstream_error'],
     ['tencent', response({ Response: { Error: { Code: 'UnauthorizedOperation', Message: 'private error' }, Pages: [] } }), 'authentication'],
+    ['tencent', response({ Response: { Version: 'general', Pages: [] } }), 'provider_version_mismatch'],
     ['tencent', response({ Response: { Version: 'flagship', Pages: [] } }), 'provider_version_mismatch'],
     ...[{}, 'bad', { Message: 'failure' }, null].map(Error => ['tencent', response({ Response: { Version: 'lite', Pages: [], Error } }), 'invalid_response']),
     ['baidu', response({}), 'invalid_response'],
@@ -118,7 +119,7 @@ test('deadline aborts even an uncooperative transport and observes late rejectio
 });
 
 test('explicit frozen documented-max binding accepts only matching known Tencent posterior versions', async () => {
-  for (const version of ['lite', 'standard', 'flagship']) {
+  for (const version of ['general', 'flagship', 'lite', 'standard']) {
     const transport = Object.freeze(Object.assign(async () => ({ ...response({ Response: { Version: version, Pages: fixtures.tencent.Response.Pages } }), tencentVersion: version }), { estimatedCostCents: 3 }));
     const tencentCostPolicy = Object.freeze({ transport, version: 'documented-max', costCents: 3 });
     const adapter = adapterFor('tencent', transport, { tencentCostPolicy });

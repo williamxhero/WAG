@@ -250,7 +250,7 @@ test('Tencent documented-max requires confirmed integer three-cent bound and fre
 });
 
 test('documented-max returns only a bounded posterior Tencent version without selecting it on the wire', async () => {
-  for (const version of ['lite', 'standard', 'flagship']) {
+  for (const version of ['general', 'flagship', 'lite', 'standard']) {
     const body = JSON.stringify({ Response: { Version: version, Pages: [] } });
     const mock = mockRequest({ chunks: [body] });
     const tariff = { confirmed: true, version: 'documented-max', costCents: 3 };
@@ -278,7 +278,7 @@ test('documented-max preserves Tencent API error classification without diagnosi
 });
 
 test('documented-max rejects unknown or malformed result versions and retains every Tencent request guard', async () => {
-  for (const version of ['unknown-private-tier', '', 'Lite', null, 3, [], { lite: true }, 'x'.repeat(4096), undefined]) {
+  for (const version of ['unknown-private-tier', 'General', 'general ', '', 'Lite', null, 3, [], { lite: true }, 'x'.repeat(4096), undefined]) {
     const mock = mockRequest({ chunks: [JSON.stringify({ Response: { Version: version, Pages: [] } })] });
     const signal = new AbortController().signal;
     await assert.rejects(createProviderHttpTransport({ ...options('tencent'), request: mock.request,
@@ -455,7 +455,7 @@ test('real TLS documented-max reserves first three cents, diagnoses versions and
   assert.equal((await search({ query: ' 政策 ', mode: 'strict', timeWindow: 'day' })).attempts[0].status, 'cache_hit');
   assert.equal(fixture.calls.length, 1);
   assert.equal(budget.snapshot().globalMonthlyCents, 3);
-  for (const known of ['standard', 'flagship']) {
+  for (const known of ['general', 'standard', 'flagship']) {
     version = known;
     const result = await search({ query: `诊断${known}` });
     assert.equal(result.attempts[0].status, 'provider_version_mismatch', 'UNCHANGED adapter still rejects known nonlite results');
@@ -467,12 +467,12 @@ test('real TLS documented-max reserves first three cents, diagnoses versions and
   assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'transport_error');
   assert.equal(failures.at(-1).kind, 'provider_version_mismatch');
   assert.doesNotMatch(String(failures.at(-1).stack), /unknown-private-tier|dummy-secret/);
-  assert.equal(fixture.calls.length, 4, 'no retry on posterior failure');
-  assert.equal(budget.snapshot().globalMonthlyCents, 12, 'unknown version consumed reservation; never refund');
+  assert.equal(fixture.calls.length, 5, 'no retry on posterior failure');
+  assert.equal(budget.snapshot().globalMonthlyCents, 15, 'unknown version consumed reservation; never refund');
   assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'transport_error');
-  assert.equal(fixture.calls.length, 5, 'failures are not cached');
+  assert.equal(fixture.calls.length, 6, 'failures are not cached');
   version = 'lite';
-  for (let index = 5; index < 12; index++) assert.equal((await search({ query: `填满日限额${index}` })).attempts[0].status, 'success');
+  for (let index = 6; index < 12; index++) assert.equal((await search({ query: `填满日限额${index}` })).attempts[0].status, 'success');
   assert.equal((await search({ query: '日限额已满' })).attempts[0].status, 'budget_exhausted');
   assert.equal(fixture.calls.length, 12, '12/day cap rejects before networking');
   assert.equal(observations.length, 12);

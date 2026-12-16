@@ -1,6 +1,7 @@
 // Offline only: reuse the accepted extractor/evaluator; never fetch or persist HTML.
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
 import { extractPageEvidence, normalizePagePublicationDate, normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
@@ -23,34 +24,50 @@ function dateRecord(record) {
   }).filter(([, value]) => value !== undefined));
 }
 
-// This is an identity gate, not another date extractor. A declaration for another article
-// cannot lend its proof to the acquired page; uncertainty fails closed for the whole sample.
-function mismatchedIdentity(html, finalUrl) {
+const SNAPSHOT_NOISE = 'script, style, noscript, template, nav, aside, footer, iframe, form, [hidden], [aria-hidden="true"]';
+
+function headingText(node) {
+  if (!node || node.closest(SNAPSHOT_NOISE)) return '';
+  const clone = node.cloneNode(true);
+  for (const child of clone.querySelectorAll(SNAPSHOT_NOISE)) child.remove();
+  return clone.textContent.trim();
+}
+
+function articleTitle(document, scope, url, titleSelector) {
+  if (titleSelector) {
+    const selected = document.querySelector(titleSelector);
+    if (!selected || selected.closest(SNAPSHOT_NOISE)) return '';
+    return selected.getAttribute('content') ?? headingText(selected);
+  }
+  if (new URL(url).pathname === '/' && document.title.trim()) return document.title;
+  return headingText(scope.querySelector('h1')) || headingText(document.querySelector('h1'))
+    || document.querySelector('meta[name="ArticleTitle" i]')?.content.trim() || document.title;
+}
+
+function compactHeadline(text) {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+function snapshotArticle(html, url, selector, titleSelector, clusterTitleSelector) {
+  const finalUrl = safeUrl(url);
+  if (mismatchedPageIdentity(html, finalUrl, safeUrl, { allowTranslatedCanonical: true })) return null;
   const dom = new JSDOM(html, { url: finalUrl });
   try {
     const document = dom.window.document;
-    const compare = value => {
-      if (value && typeof value === 'object') value = value['@id'] ?? value.url;
-      return typeof value === 'string' && safeUrl(new URL(value, finalUrl).href) !== finalUrl;
-    };
-    for (const node of document.querySelectorAll('link[rel~="canonical"], meta[property="og:url"]')) {
-      if (compare(node.getAttribute('href') ?? node.getAttribute('content'))) return true;
-    }
-    let count = 0;
-    const visit = value => {
-      if (++count > 1000) throw new Error();
-      if (Array.isArray(value)) return value.some(visit);
-      if (!value || typeof value !== 'object') return false;
-      if (value.datePublished && [value.url, value['@id'], value.mainEntityOfPage].some(compare)) return true;
-      return value['@graph'] ? visit(value['@graph']) : false;
-    };
-    for (const node of document.querySelectorAll('script[type="application/ld+json"]')) {
-      let value;
-      try { value = JSON.parse(node.textContent); } catch { continue; }
-      if (visit(value)) return true;
-    }
-    return false;
-  } finally { dom.window.close(); }
+    const scope = document.querySelector(selector);
+    if (!scope) return null;
+    if (scope.closest(SNAPSHOT_NOISE)) return null;
+    for (const node of scope.querySelectorAll(SNAPSHOT_NOISE)) node.remove();
+    const title = compactHeadline(articleTitle(document, scope, finalUrl, titleSelector));
+    const clusterTitle = clusterTitleSelector
+      ? compactHeadline(articleTitle(document, scope, finalUrl, clusterTitleSelector)) : '';
+    const paragraphs = [...scope.querySelectorAll('p')].map(node => node.textContent);
+    const body = (paragraphs.length ? paragraphs.join(' ') : scope.textContent).replace(/\s+/g, ' ').trim().slice(0, 12000);
+    if (!title || !body) return null;
+    return { title, body, ...(clusterTitle && clusterTitle !== title ? { cluster_title: clusterTitle } : {}) };
+  } finally {
+    dom.window.close();
+  }
 }
 
 try {
@@ -59,11 +76,19 @@ try {
   const request = JSON.parse(input);
   const window = resolveNewsWindow({ now: request.now, window: request.window });
   if (request.operation === 'window') process.stdout.write(JSON.stringify(window));
+  else if (request.operation === 'snapshot_article') {
+    if (typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
+      || typeof request.selector !== 'string' || !request.selector.length || request.selector.length > 160
+      || [request.title_selector, request.cluster_title_selector].some(selector => selector != null
+        && (typeof selector !== 'string' || !selector.length || selector.length > 160))) throw new Error();
+    process.stdout.write(JSON.stringify(snapshotArticle(request.html, request.url, request.selector,
+      request.title_selector, request.cluster_title_selector)));
+  }
   else {
     if (request.operation !== 'evaluate' || typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
       || !Number.isFinite(Date.parse(request.retrieved_at))) throw new Error();
     const finalUrl = safeUrl(request.validated_url);
-    const matched = safeUrl(request.page_url) === finalUrl && !mismatchedIdentity(request.html, finalUrl);
+    const matched = safeUrl(request.page_url) === finalUrl && !mismatchedPageIdentity(request.html, finalUrl, safeUrl);
     const page = extractPageEvidence(request.html, finalUrl, {}, request.retrieved_at, { chinesePublicationDates: true });
     if (!Array.isArray(request.feed_dates ?? []) || (request.feed_dates ?? []).length > 3) throw new Error();
     const auxiliary = (request.feed_dates ?? []).map(record => {

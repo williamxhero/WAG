@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 
 const PROVIDERS = ['baidu', 'aliyun', 'tencent'];
 const STATUSES = new Set(['success', 'empty', 'cache_hit', 'provider_unconfigured', 'provider_configuration_error',
-  'budget_storage_error', 'budget_clock_regression', 'budget_exhausted', 'authentication', 'rate_limited',
+  'budget_storage_error', 'budget_clock_regression', 'budget_clock_invalid', 'budget_period_changed', 'budget_exhausted',
+  'authentication', 'rate_limited',
   'upstream_error', 'invalid_response', 'transport_error', 'timeout', 'response_too_large',
   'provider_version_mismatch', 'provider_capacity_exhausted']);
 

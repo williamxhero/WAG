@@ -92,7 +92,9 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
       });
       let response;
       try {
-        const pending = Promise.resolve().then(() => transport({ endpoint, api, body, maxResponseBytes, signal: controller.signal }))
+        // Start in the reservation's turn. The executor also turns synchronous
+        // transport exceptions into rejections handled by the same projection.
+        const pending = new Promise(resolve => resolve(transport({ endpoint, api, body, maxResponseBytes, signal: controller.signal })))
           .catch(error => {
             const safeKinds = new Set(['authentication', 'invalid_response', 'provider_version_mismatch', 'rate_limited',
               'response_too_large', 'timeout', 'transport_error', 'upstream_error']);

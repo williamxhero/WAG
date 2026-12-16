@@ -4,6 +4,7 @@ import path from 'node:path';
 import { cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, DEFAULT_PROVIDER_LIMITS, DEFAULT_GLOBAL_MONTHLY_CENTS } from './provider-contract.mjs';
 
 const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 2 });
+class InvalidBudgetClock extends TypeError {}
 function budgetError(kind = 'budget_storage_error') {
   return Object.assign(new Error(`Provider budget failed: ${kind}`), { kind });
 }
@@ -48,11 +49,11 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
   }
   function clock() {
     const timestamp = now();
-    if (!Number.isSafeInteger(timestamp) || timestamp < 0 || !Number.isFinite(new Date(timestamp).getTime())) throw new TypeError('invalid budget clock');
+    if (!Number.isSafeInteger(timestamp) || timestamp < 0 || !Number.isFinite(new Date(timestamp).getTime())) throw new InvalidBudgetClock('invalid budget clock');
     const day = new Date(timestamp).toISOString().slice(0, 10);
     return { timestamp, day, month: day.slice(0, 7) };
   }
-  function transact(begin, period, job) {
+  function transact(begin, job) {
     let active = false;
     try {
       const current = lstatSync(databasePath);
@@ -60,15 +61,18 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       db.exec(begin);
       active = true;
       const highwater = integer(db.prepare('SELECT highwater FROM budget_clock WHERE id=1').get()?.highwater);
+      // BEGIN IMMEDIATE may wait for a writer. A deferred BEGIN takes its
+      // snapshot only at the first read. Choose the UTC period after both.
+      const period = clock();
       // A backward wall clock freezes dispatch rather than reopening a previously consumed period.
       if (period.timestamp < highwater) throw budgetError('budget_clock_regression');
-      const result = job();
+      const result = job(period);
       db.exec('COMMIT');
       active = false;
-      return result;
+      return { period, result };
     } catch (error) {
       if (active) { try { db.exec('ROLLBACK'); } catch { /* Never authorize after an ambiguous commit. */ } }
-      if (error.kind === 'budget_clock_regression') throw error;
+      if (error instanceof InvalidBudgetClock || error.kind === 'budget_clock_regression') throw error;
       throw budgetError();
     }
   }
@@ -105,8 +109,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       if (!Object.hasOwn(COST_CENTS, provider)) return { allowed: false, reason: 'provider_unconfigured' };
       if (estimatedCents === undefined) estimatedCents = COST_CENTS[provider];
       if (!Number.isSafeInteger(estimatedCents) || estimatedCents < COST_CENTS[provider] || (provider === 'baidu' && estimatedCents !== 0)) throw new TypeError('invalid conservative cost estimate');
-      const period = clock();
-      return transact('BEGIN IMMEDIATE', period, () => {
+      const { period, result } = transact('BEGIN IMMEDIATE', period => {
         const before = usage(period);
         const current = before.providers[provider] ?? { dailyCalls: 0, monthlyCents: 0 };
         const cap = DEFAULT_PROVIDER_LIMITS[provider];
@@ -118,10 +121,23 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
         db.prepare('INSERT INTO monthly_usage VALUES(?,?,1,?) ON CONFLICT(provider,month) DO UPDATE SET calls=calls+1,cents=cents+excluded.cents').run(provider, period.month, estimatedCents);
         return { allowed: true, dayCalls: current.dailyCalls + 1, providerMonthlyCents: current.monthlyCents + estimatedCents, globalMonthlyCents: before.globalMonthlyCents + estimatedCents };
       });
+      if (!result.allowed) return result;
+      // A blocked COMMIT can cross midnight too. Never refund the durable
+      // reservation or use yesterday's quota to dispatch today.
+      let committed;
+      try {
+        committed = clock();
+      } catch {
+        return { allowed: false, reason: 'budget_clock_invalid', reservedCents: estimatedCents };
+      }
+      if (committed.timestamp < period.timestamp || committed.day !== period.day) {
+        const reason = committed.timestamp < period.timestamp ? 'budget_clock_regression' : 'budget_period_changed';
+        return { allowed: false, reason, reservedCents: estimatedCents };
+      }
+      return result;
     },
     snapshot() {
-      const period = clock();
-      return transact('BEGIN', period, () => usage(period));
+      return transact('BEGIN', usage).result;
     },
     close() { if (!closed) { db.close(); closed = true; } },
   });
@@ -164,6 +180,7 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       const cost = estimate === undefined ? COST_CENTS[provider.name] : estimate;
       const reservation = budget.reserve(provider.name, cost);
       if (!reservation.allowed) {
+        reservedCents += reservation.reservedCents ?? 0;
         attempts.push({ provider: provider.name, status: reservation.reason });
         continue;
       }

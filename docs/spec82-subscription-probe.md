@@ -9,6 +9,12 @@ availability, demonstrate 95% accuracy, or freeze production v0. No live feed/pu
 RSSHub deployment is performed by this engineering task. After independent review and merge,
 default may perform the separately authorized live run and retain its evidence outside the checkout.
 
+### Repository candidate configuration
+
+[`sources/feeds.yaml`](../sources/feeds.yaml) projects the 91 original name, tier, group, route, note and line records into the v0 configuration. Every route starts disabled with pending admission. The `proxy` flags preserve the draft's three overseas entries. They do not configure the probe or a shared proxy.
+
+Intervals are candidate minutes. Fast alerts use 10, news, official sources and hot lists use 30, and the explicitly identified long reads use 120. The daily briefing has no interval yet. Confirm the interval and egress for each admitted source against its terms and operator limits before scheduling. Candidate YAML stays outside the release inventory and Task Center inputs until admission. The probe continues to use its reviewed JSON catalog and the explicit snapshot policy for an admitted batch.
+
 ## Operator prerequisite: isolated official RSSHub
 
 - Official project: <https://github.com/DIYgod/RSSHub>; deployment reference:
@@ -41,7 +47,7 @@ start/download command in the probe. This writer did not start or download any D
 ## Invocation and durable resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies
-are required. The evidence bridge never fetches; HTML crosses stdin only, then is discarded.
+are required. The evidence bridge never fetches. The default coverage probe discards HTML after evaluation.
 
 Create an evidence directory **outside the checkout**. With a fixed, explicit UTC clock:
 
@@ -109,7 +115,7 @@ Failures emit fixed stderr tokens, never raw exceptions, response headers, crede
 JSONL contains exact `name/tier/group/route/source_line/note`, source URL, feed structure/count,
 selected item dates, page and final URL, body SHA256, retrieval time, fixed window, sanitized
 raw publication fields, classification and evidence provenance. Full XML/HTML, titles, authors,
-headers and arbitrary exception text are not retained. The SHA256 is a commitment, not enough
+headers and arbitrary exception text are not retained in the journal. The SHA256 is a commitment, not enough
 to reconstruct discarded HTML; independent content reproduction requires separately authorized retrieval.
 
 The offline Node bridge calls the existing
@@ -130,6 +136,51 @@ page counts deduplicate final URLs. Verified counts represent source sample slot
 independent fetches. `raw_event_counts` exposes actual attempts, socket reservations, responses,
 feed/page results, sample references and stops. Without independent human labels, `accuracy`
 is always `null`; this is coverage only, never the SPEC's real-page accuracy exit metric.
+
+## Private snapshot handoff to the index
+
+`run --snapshot-policy /outside/approved.json` enables a separate snapshot handoff for approved routes. Keep the journal and generated files together in a private POSIX directory owned by the job account with mode `0700`. The existing `--operator-approved` attestation and isolated RSSHub and upstream controls still apply. In the deployed directory pass `--catalog /outside/catalog.json` with the reviewed catalog corresponding to the policy.
+
+The policy is JSON with `version` set to `1` and a `routes` object keyed by catalog route. Each entry has a stable `source_id`, `publisher`, publisher `tier` (`T1`–`T5`) and an exact HTTPS publisher `host`. It may also supply `body_selector` for the article region and `title_selector` for the article heading or title metadata. A page with a missing configured heading stays out of the batch. For example:
+
+```json
+{
+  "version": 1,
+  "routes": {
+    "/gov/zhengce/zuixin": {
+      "source_id": "gov-policy",
+      "publisher": "gov-cn",
+      "tier": "T1",
+      "host": "www.gov.cn",
+      "body_selector": "article, main"
+    }
+  }
+}
+```
+
+The example illustrates the schema. A run uses only the explicitly admitted routes and checks each publisher request and redirect against its approved host. Snapshots are saved by content hash. Canonical-identity mismatches do not enter the batch. The HTML stays out of the coverage journal. The report names a manifest and publisher registry in the private spool, and records the manifest SHA-256. A resume binds the same source policy and can build the batch again from the journal and saved bytes without repeating completed requests. A missing or altered snapshot fails the export.
+
+Without a configured title selector, site roots prefer the document title. Article pages use a visible heading, then the publisher's `ArticleTitle` metadata or the document title. The exporter removes scripts and hidden elements from heading text without executing page scripts.
+
+Use the optional `cluster_title_selector` for a publisher's alternate heading, such as a newspaper lead headline. It adds an alternate title comparison to reprint matching. The body match is still required, and the article title remains the title used for search indexing. An absent or empty alternate heading uses the article title alone.
+
+The Kubernetes Simplified Chinese blog can use the contributor-site URL for its original article as the canonical link. The exporter admits a translation only when the localized page, its own Open Graph URL, the English alternate and the article's link to the contributor site agree on the same dated article path. This permits text indexing. Publication verification still requires evidence bound to the exact page.
+
+Export to the approved private inbox and pass the resulting `*.batch.json` to `spec82-index-maintenance.sh --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE`. This publishes the original manifest bytes to `current.json` only after the index has acknowledged the previous batch. The scheduler uses `--inbox ABSOLUTE_INBOX ABSOLUTE_DATABASE`. The importer rechecks snapshot digests and independently evaluates publication evidence before committing the batch acknowledgment.
+
+## Score page dates and strict day queries
+
+Run `python scripts/spec82-date-benchmark.py <page-labels.json>` to compare annotated dates and states against hashed HTML snapshots. Use `--strict-plan <plan.json> --strict-captures <captures.json>` to score strict day separately or in the same invocation.
+
+A page label may include `expected.reason` to check that the verdict has the specified reason. Use `conflicting_evidence` or `mismatched_evidence_url` with expected status `unknown`. Set the field to `null` to require an ordinary verdict without a fail-closed reason. The report gives reason matches their own denominator.
+
+Freeze the query plan before collecting responses. The plan contains a `queries` array. Each entry has a distinct `id` and the exact `web_search` `arguments`, including `query`, `time_range` set to `day`, `time_window_strict` set to `true`, `news_mode` set to `verified`, and an explicit `news_window`. Capture JSON supplies the SHA-256 of the plan bytes as `plan_sha256` and an `attempts` array. Each attempt repeats the query `id` and `arguments` and includes the returned MCP envelope in `response` or one transport `failure` code (`connection`, `timeout`, `refused`, `upstream_error`, `invalid_response`).
+
+The report counts every planned query, including refusals, empty results and missing captures. Coverage requires at least one returned publisher-verified result per qualifying query. The numerical gate requires a complete capture, at least 80% coverage, and zero non-verified results. The report contains counts and query IDs. Keep captures and independent annotations as evidence of how the queries were selected and run.
+
+Save the original result URL, publication fields, and both evidence records in each strict capture. The scorer requires those records to agree with the returned publisher URL and publication date. It checks that date against the response's recorded evaluation time and requested window. Result rows inside a tool error count as non-verified.
+
+For a frozen golden-set replay, add `--strict-golden eval/spec82-golden-v1.json` and include `golden_plan_sha256` in the frozen plan. Supply the same file bytes used to create the plan, including line endings. The scorer binds all strict-day query IDs, text, windows and evaluation times to that file. `queries_with_verified_expected` counts queries whose verified results match an annotated publisher URL and publication day. `queries_with_verified` still measures publisher date coverage for the original 80% gate.
 
 ## Offline acceptance / handoff
 

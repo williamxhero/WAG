@@ -1,0 +1,34 @@
+# SPEC103 ledger maintenance
+
+The protection artifact and its approved, nonsecret manifest live outside WAG release trees. The manifest binds the installed SearXNG wheel, dependencies, interpreter, registry, configuration, canonical ledger and allowed writers. The same artifact serves SearXNG, the WAG adapter and the probe.
+
+## Migrate an existing ledger
+
+1. Use the approved maintenance window and record the artifact, manifest file digest, actual service UIDs, approved shared group, and rollback decision. Confirm the manifest names the current canonical root and exact installed Python. The maintenance CLI uses the interpreter invocation whose path matches the installed wheel launchers.
+2. Stop the SearXNG and WAG gateway services and stop the WAG healthcheck timer and service. Stop standalone probes, evaluators, release checks and any other cooperative senders. Confirm their processes and any children are gone. The CLI checks the packaged systemd senders separately from the operator's confirmation of all other senders.
+3. Run the command as root from the installed WAG release. Use the SHA-256 from the approval record and a nonsecret window reference.
+
+   ```sh
+   "$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-ledger-maintenance.py" \
+       --manifest "$APPROVED_MANIFEST" --manifest-digest "$APPROVED_MANIFEST_SHA256" \
+       --authorization "$MAINTENANCE_REF" --senders-stopped
+   ```
+
+   The utility checks the existing lock, internal identity and external anchor, stages access for root only and invokes the native transactional migrator. On success it publishes the approved group access with directory mode `2770`, lock and ledger `0660`, and identities `0640`. The original lock and identity are retained.
+4. Verify the actual stopped units use the approved group and `UMask=0007`. Configure the minimal state-directory write exception if required by their filesystem sandbox. The external anchor only needs read access. Under each approved identity, verify the native read-only snapshot and the maintenance record. Confirm approved native configuration and the WAG core-only checks before a separate release authorization.
+
+If the command returns a refusal or is interrupted, keep the senders stopped. Review the refusal with the maintenance owner before proceeding. Retain any SQLite journal, completion marker, poison and clock information for A's offline recovery. Recovery uses A's sender termination and authorization proof. A forensic copy is evidence only and must never become an admission ledger or rollback source.
+
+## Roll back a release
+
+Restore the WAG code and SearXNG configuration only after confirming compatibility with the current schema-v2 ledger, the same external identity, and the prior approved artifact. Confirm the WAG caller has zero-search readiness and a compatible protection adapter. If either side is incompatible or unverified, keep the affected search process and automated callers stopped. Report degraded readiness until a compatible configuration is verified.
+
+Protected releases record prior compatibility from the retained committed WAG inventory, its bound manifest, and the native `/config` response. On restore the coordinator installs a persistent systemd hold for SearXNG, WAG gateway, and the healthcheck service and timer before copying files. Verified compatible rollback removes those conditions in order, proves the restored native descriptor and runs the restored gateway's core-only check before resuming the timer. The report gives `rollback_readiness=compatible` or `held`. Public readiness remains degraded pending separate release evidence.
+
+A held rollback can restore the old files while leaving search and health automation unavailable. Leave the `90-wag-protection-rollback.conf` drop-ins installed until the maintenance owner has verified the replacement native artifact and the compatible WAG caller. WAG does not select or install an external SearXNG binary during restore. An already running protected artifact can be verified against the retained prior manifest, or the current protected runtime can be reused when the artifact and registry are unchanged and the prior settings explicitly bind the approved manifest.
+
+The ledger, anchor and artifact store stay outside release snapshots. The rollback keeps consumed claims, history, pauses and unknown attempts. A configuration change invalidates public evidence bound to the replaced configuration. Verify core readiness and artifact fingerprints without issuing a new public search.
+
+## Record an explicitly approved egress check
+
+When the approved release operation also covers the shared public egress proxy, add `--check-egress` to the installed `searxng-release-check.py` invocation. After search quality passes it sends at most one HTTPS HEAD to `example.com` through the WAG loopback proxy. It verifies TLS, follows no redirects, and spends up to 1.5 seconds from the existing ten-second release deadline. An unsuccessful or skipped egress check leaves public readiness degraded. The A receipt records the result, and health checks and evaluator replays read it without making another request.

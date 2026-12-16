@@ -1,0 +1,35 @@
+# Provider adapter 接口与契约测试
+
+适用于 [SPEC #82](https://github.com/williamxhero/WAG/issues/82) 和 [#133](https://github.com/williamxhero/WAG/issues/133)。接口实现在 [provider-adapters.mjs](../../gateway/provider-adapters.mjs)，结果与诊断规则在 [provider-contract.mjs](../../gateway/provider-contract.mjs)。
+
+## 调用接口
+
+`createProviderAdapter({ name, transport, enabled, ...options })` 创建统一的适配器对象。仓库实现支持 `baidu`、`aliyun` 和 `tencent`，默认停用。
+
+| 接口 | 契约 |
+| --- | --- |
+| `adapter.name` | Provider 标识。 |
+| `adapter.enabled` | 配置显式启用且已提供 transport 时为真。 |
+| `adapter.search(input)` | 异步返回规范化结果数组。空数组表示合法的零结果响应。停用、超时、认证、限流、响应格式等失败按现有错误分类抛出。 |
+| `adapter.cacheIdentity(input)` | 返回 `{ key, ttlMs }`。键包含 Provider、站点限定、结果上限、规范化查询、模式和时间窗。 |
+| 腾讯诊断 | `adapter.diagnostic` 和特定返回或错误上的诊断字段只包含允许的阶段、类型、计数及认证状态。 |
+
+输入以 `{ query, mode, timeWindow }` 为主，旧调用者也可传查询字符串。查询先做 NFKC、去首尾空白并合并连续空白，规范化后最多 500 个 UTF-16 代码单元。模式为 `general`、`news` 或 `strict`，默认 `general`。内部适配器接受空时间窗及 `day`、`week`、`month`、`year`，公开搜索 API 的时间窗开放范围由网关契约决定。
+
+结果字段为 `title`、绝对 HTTP(S) `url`、`snippet`、`source`、`claimed_date`、`provider` 和 `date_status`。有来源声明时日期状态为 `claimed`，缺失时为 `unknown`。需通过页面证据链才能得到 strict 的 `verified`。
+
+## 传输、预算与缓存
+
+适配器向 transport 传入 `{ endpoint, api, body, maxResponseBytes, signal }`，读取带整数 HTTP 状态和字符串正文的响应。[HTTP transport](../../gateway/provider-http-transport.mjs)负责认证、目标校验和收发边界。适配器负责 Provider 特定请求、响应结构、超时和规范化。单次测试可以注入离线 transport，无需网络或凭证。
+
+付费路由由调用方通过[路由层](../../gateway/provider-routing.mjs)和[持久预算账本](../../gateway/provider-budget.mjs)先预留再发送。直接调用 `adapter.search()` 只执行适配器契约。请求失败或返回空结果的既有预留仍保留。缓存 TTL 为 strict day 1 小时、news 2 小时，其余 24 小时；复用搜索缓存时，页面证据仍按查询时间窗重判。
+
+## 契约测试
+
+运行现有测试入口。
+
+```sh
+node --test --test-concurrency=1 gateway/provider-contract.test.mjs gateway/provider-adapters.test.mjs gateway/provider-http-transport.test.mjs gateway/provider-routing.test.mjs
+```
+
+测试覆盖请求映射、规范化字段、缓存分区、超时取消、拒绝畸形或过大响应、诊断脱敏、预留后发送和故障分支。新增适配器应沿用同一输出契约与独立 transport 注入点，并分别覆盖成功、空结果、错误响应和凭证脱敏。线上认证、计费和供给质量在对应 Provider 票据中验收。

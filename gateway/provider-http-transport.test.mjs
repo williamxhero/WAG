@@ -372,7 +372,9 @@ test('real TLS adapters use the transport estimate in durable dispatch, cache sk
     const observer = createPersistentBudgetLedger({ databasePath, now });
     t.after(async () => { observer.close(); budget.close(); await rm(directory, { recursive: true, force: true }); });
     const item = { title: '合成政策', url: 'https://example.cn/a', link: 'https://example.cn/a', date: '2026-10-13', publishedTime: '2026-10-13' };
-    const reply = name === 'baidu' ? { references: [item] } : name === 'aliyun' ? { pageItems: [item] } : { Response: { Version: 'lite', Pages: [JSON.stringify(item)] } };
+    const reply = name === 'baidu' ? { references: [item] } : name === 'aliyun' ? { pageItems: [item] } : { Response: {
+      Version: 'lite', Pages: [JSON.stringify(item), JSON.stringify({ ...item, url: 'https://mp.weixin.qq.com/s/a' })],
+    } };
     let mode = 'success';
     const fixture = await tlsFixture(t, await certificate(t, new URL(endpoints[name]).hostname), (req, res) => {
       if (mode === 'failure') return res.writeHead(503).end('private dummy-key upstream');
@@ -391,6 +393,7 @@ test('real TLS adapters use the transport estimate in durable dispatch, cache sk
     const first = await search({ query: '政策', mode: 'strict', timeWindow: 'day' });
     assert.equal(first.attempts[0].status, 'success');
     assert.equal(first.results[0].date_status, 'claimed', 'E4 is not page-verified');
+    if (name === 'tencent') assert.deepEqual(first.results.map(row => row.url), ['https://mp.weixin.qq.com/s/a']);
     assert.equal((await search({ query: ' 政策 ', mode: 'strict', timeWindow: 'day' })).attempts[0].status, 'cache_hit');
     assert.equal(fixture.calls.length, 1);
     assert.equal(observations[0].providers[name].dailyCalls, 1, 'committed before request creation');
@@ -426,7 +429,7 @@ test('real TLS documented-max reserves first three cents, diagnoses versions and
   const observer = createPersistentBudgetLedger({ databasePath, now });
   t.after(async () => { observer.close(); budget.close(); await rm(directory, { recursive: true, force: true }); });
   let version = 'lite';
-  const item = { title: '合成政策', url: 'https://example.cn/a', date: '2026-10-13' };
+  const item = { title: '合成政策', url: 'https://mp.weixin.qq.com/s/a', date: '2026-10-13' };
   const fixture = await tlsFixture(t, await certificate(t, 'wsa.tencentcloudapi.com'), (req, res) =>
     res.end(JSON.stringify({ Response: { Version: version, Pages: [JSON.stringify(item)] } })));
   const observations = [];

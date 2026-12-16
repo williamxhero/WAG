@@ -143,6 +143,7 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
   const cache = new Map();
   return async input => {
     const attempts = [];
+    let reservedCents = 0;
     for (const provider of ordered) {
       if (provider.enabled === false) {
         attempts.push({ provider: provider.name, status: 'provider_unconfigured' });
@@ -154,16 +155,19 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       const cached = cache.get(key);
       if (cacheEntryIsFresh(cached, timestamp)) {
         attempts.push({ provider: provider.name, status: 'cache_hit' });
-        if (cached.results.length) return { results: [...cached.results], attempts };
+        if (cached.results.length) return { results: [...cached.results], attempts, reserved_cents: reservedCents };
         continue;
       }
       cache.delete(key);
       // Storage/configuration failures escape. Only upstream failures may trigger fallback.
-      const reservation = budget.reserve(provider.name, estimateCostCents?.(provider.name));
+      const estimate = estimateCostCents?.(provider.name);
+      const cost = estimate === undefined ? COST_CENTS[provider.name] : estimate;
+      const reservation = budget.reserve(provider.name, cost);
       if (!reservation.allowed) {
         attempts.push({ provider: provider.name, status: reservation.reason });
         continue;
       }
+      reservedCents += cost;
       let results;
       let diagnostic = null;
       try {
@@ -181,8 +185,8 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       cache.set(key, { createdAt: timestamp, ttlMs, results });
       attempts.push({ provider: provider.name, status: results.length ? 'success' : 'empty',
         ...(diagnostic ? { diagnostic } : {}) });
-      if (results.length) return { results: [...results], attempts };
+      if (results.length) return { results: [...results], attempts, reserved_cents: reservedCents };
     }
-    return { results: [], attempts };
+    return { results: [], attempts, reserved_cents: reservedCents };
   };
 }

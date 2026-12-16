@@ -559,6 +559,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
     proxy_log = observations.parent.parent / "proxy-accepts.txt"
     initial_accepts = proxy_log.read_bytes() if phase != "search_only" else None
     initial_searches = observations.read_text().splitlines()
+    initial_connections = wire.accepts
     initial_headers = wire.headers
     exits = []
     with ExitStack() as stack:
@@ -597,13 +598,14 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
     if reads != prior_configs + ["config"]:
         raise RuntimeError("cold and cached readiness must share a single native config lookup")
     searches = len(observations.read_text().splitlines()) - len(initial_searches)
+    connections = wire.accepts - initial_connections
     headers = wire.headers - initial_headers
-    if (searches or headers or proxy_connections or (root / "public-lookup").exists()
+    if (searches or connections or headers or proxy_connections or (root / "public-lookup").exists()
             or (initial_accepts is not None and proxy_log.read_bytes() != initial_accepts)):
         raise RuntimeError("health polling attempted a search, upstream request, or public probe")
     return {"core_only_exit": exits[0], "full_exit": exits[1], "http_status": ready["http_status"],
             "config_reads": len(reads) - len(prior_configs), "backend_searches": searches, "upstream_headers": headers,
-            "proxy_connections": len(proxy_connections),
+            "upstream_connections": connections, "proxy_connections": len(proxy_connections),
             "search_status": search["status"], "result_count": search.get("result_count"),
             "responsive_engine_count": search.get("responsive_engine_count"), "egress_status": egress["status"]}
 
@@ -645,14 +647,16 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
         rows = db.execute("SELECT engine,outcome,connection_attempted,http_attempted FROM attempts ORDER BY engine").fetchall()
     searches = observations.read_text().splitlines()
     if (claims != [(RELEASE_ID, "complete", 1)] or rows != [("bing", "ok", 1, 1), ("quark", "ok", 1, 1)]
-            or searches != ["search"] or wire.headers != 2
+            or searches != ["search"] or wire.accepts != sum(row[2] for row in rows)
+            or wire.headers != sum(row[3] for row in rows)
             or events.read_text().splitlines() != before + ["CONNECT", "HEAD"]
             or accepts.read_text().splitlines() != connections + ["accept"]):
         raise RuntimeError("release lifecycle ledger or wire accounting disagreed")
     return {"fresh": fresh, "restarted": restarted, "expired": expired, "expiry_elapsed_ms": elapsed_ms,
             "expired_replay": stale["reason"], "repeat_reason": refused["reason"],
             "backend_searches": len(searches), "upstream_headers": wire.headers, "ledger_rows": len(rows),
-            "connection_attempts": sum(row[2] for row in rows), "quality_checks": reused["quality_checks"],
+            "connection_attempts": sum(row[2] for row in rows), "upstream_connections": wire.accepts,
+            "quality_checks": reused["quality_checks"],
             "egress_connects": 1, "egress_heads": 1, "replay_transactions": reused["backend_transactions"]}
 
 

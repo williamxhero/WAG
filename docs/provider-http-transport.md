@@ -1,5 +1,7 @@
 # SPEC #82: bounded provider HTTP transport
 
+The [current SearchPro contract and tariff review](providers/adapter-contract.md) was updated on 2026-12-17. The October decision record below describes the versions available at that time. The deployed canary checks its diagnostic contract before dispatch so a missing or older contract cannot trigger a paid request.
+
 ## Requirement record (before implementation)
 
 Parent: https://github.com/williamxhero/WAG/issues/82 ; assigned Kanban t_9fc516c6, branch wt/t_9fc516c6, base 15c15c5. Integration owner: default/Hermes. Mode: Delivery with economic safety constraints. Goal: usable bounded HTTPS seam for the three existing adapters, not proof of real supply or authentication.

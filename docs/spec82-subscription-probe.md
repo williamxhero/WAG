@@ -25,7 +25,11 @@ Intervals are candidate minutes. Fast alerts use 10, news, official sources and 
   use that variant, then resolve and record its actual platform manifest digest and run
   `ghcr.io/diygod/rsshub@sha256:<verified-manifest-digest>`, not a moving tag. Record platform,
   release/tag, digest, effective nonsecret configuration and Chromium availability with the run.
-  This document intentionally supplies no invented digest and does not assert a pulled image.
+  The [Compose configuration](../runtime/rsshub/compose.yaml) pins the Linux amd64
+  Chromium build from [v2026.12.4-8820.gacc16e0](https://github.com/DIYgod/RSSHub/releases/tag/v2026.12.4-8820.gacc16e0).
+  The [original isolated run](https://github.com/williamxhero/WAG/issues/141#issuecomment-7430747631)
+  records the platform digest. When upgrading, review the platform manifest and image
+  configuration digests together and rerun the offline acceptance.
 - Bind the dedicated container's port 1200 only to `127.0.0.1:18081` (or another explicit
   unused 1024–65535 port other than 8000, 8080, 8317). Never expose it on `0.0.0.0`.
   Use independent disposable state, not a shared WAG/RSSHub/proxy instance or production volumes.
@@ -33,7 +37,7 @@ Intervals are candidate minutes. Fast alerts use 10, news, official sources and 
   proxy, or alternative egress. Do not mount secrets or inject provider tokens. There is no
   authenticated-route fallback. The overseas three sources remain honestly failed/blocked when
   unavailable; do not modify the shared proxy to make them pass.
-- **Before starting RSSHub or invoking `run`, the operator must verify ownership, route terms,
+- **Before starting networked RSSHub or invoking `run`, the operator must verify ownership, route terms,
   robots rules and permission for feed and publisher retrieval.** The flag is an attestation,
   not a robots parser. Do not pass it without that review. Rejected query/fragment/userinfo URLs
   (including signed URLs) cannot be enabled by a flag.
@@ -42,17 +46,62 @@ Important boundary: the probe's socket/rate/request caps apply to **probe → RS
 probe → publisher**, including redirects. RSSHub's upstream fan-out/cache/browser traffic is
 not observable or bounded by this client. The operator must separately isolate/control that
 service's upstream traffic and check its route-level terms before a live run. There is no Docker
-start/download command in the probe. This writer did not start or download any Docker service.
+start/download command in the probe.
+
+### Docker deployment
+
+On a dedicated Linux amd64 Docker host with modern Compose and Python 3, run from the checkout
+root. Use a clean Docker client configuration without proxy injection. The first command only
+renders and checks both service definitions. The second pulls the pinned image, starts only
+`offline` with no network or published ports, checks the container identity, health response
+and bundled browser against inline HTML, then removes its unique Compose project.
+
+```sh
+bash runtime/rsshub/smoke.sh --config-only
+bash runtime/rsshub/smoke.sh
+```
+
+For an approved, supervised batch only, first verify the upstream rules above, provision
+separate egress controls and ensure the loopback port is unused. Docker
+must enforce loopback-only publishing. Use a host without other untrusted local clients.
+The `reviewed` profile or directly targeting `admitted` selects a networked service.
+Neither enforces route admission.
+The container listens on its own bridge interface. Only the host loopback address is
+published. This service has no persistent cache, automatic restart or scheduled fetches.
+
+```sh
+(
+  set -eu
+  project="wag141-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+  dc() { docker compose --env-file /dev/null -p "$project" -f runtime/rsshub/compose.yaml --profile reviewed "$@"; }
+  trap 'dc down --volumes' EXIT
+  dc up -d --wait --wait-timeout 90 admitted
+  curl --noproxy '*' --fail --max-time 3 http://127.0.0.1:18081/healthz
+  # Insert the separately reviewed probe batch here before automatic teardown.
+)
+```
+
+Keep the deployment separate from the WAG release and shared proxy. A healthy container
+provides no evidence of upstream availability, admission or publication-date accuracy.
 
 ## Invocation and durable resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies
 are required. The evidence bridge never fetches. The default coverage probe discards HTML after evaluation.
 
+**Only use the following full-coverage example after approval of all 91 routes and
+publisher retrieval.** The CLI requires exactly 91 unique catalog routes. Passing a
+catalog does not select a subset, and the probe does not consult the disabled flags in
+`sources/feeds.yaml`. For partial approval use the [private snapshot policy](#private-snapshot-handoff-to-the-index)
+on both `run` and `aggregate` with the same full catalog. It filters to admitted routes
+and publisher hosts and retains private HTML on `run`. If that retention is not approved,
+do not run a partial batch.
+
 Create an evidence directory **outside the checkout**. With a fixed, explicit UTC clock:
 
 ```sh
 python scripts/spec82-subscription-probe.py run \
+  --catalog /outside-checkout/reviewed-catalog.json \
   --artifact /outside-checkout/spec82-run.jsonl \
   --origin http://127.0.0.1:18081 \
   --now 2026-10-13T04:00:00.000Z --window rolling_24h \
@@ -77,6 +126,7 @@ Recompute counts offline from that same journal (no operator flag or network nee
 
 ```sh
 python scripts/spec82-subscription-probe.py aggregate \
+  --catalog /outside-checkout/reviewed-catalog.json \
   --artifact /outside-checkout/spec82-run.jsonl \
   --origin http://127.0.0.1:18081 \
   --now 2026-10-13T04:00:00.000Z --window rolling_24h

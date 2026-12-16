@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import fcntl
 import hashlib
 import ipaddress
@@ -13,10 +14,11 @@ import selectors
 import shlex
 import shutil
 import socket
+from socketserver import BaseRequestHandler
 import sqlite3
 import subprocess
 import sys
-from threading import Event
+from threading import Event, Thread
 import time
 from types import SimpleNamespace
 
@@ -67,6 +69,9 @@ def serve_backend(settings_file, upstream_port, observations, resume_search):
         raise RuntimeError("native MCP backend was not loaded from the installed wheel")
 
     def observe(environ, start_response):
+        if environ["PATH_INFO"] == "/config":
+            with observations.with_suffix(".config").open("a", encoding="utf-8") as file:
+                file.write("config\n")
         if environ["PATH_INFO"] == "/search":
             with observations.open("a", encoding="utf-8") as file:
                 file.write("search\n")
@@ -132,7 +137,8 @@ def stage_release(root, manifest_path, manifest, node):
     paths = ["runtime/gateway/release-search-once.mjs", "runtime/gateway/server.mjs",
              "runtime/gateway/outbound-protection.mjs", "runtime/gateway/release-search-evidence.mjs",
              "runtime/proxy/public-address.mjs"]
-    for name in ("searxng-release-check.py", "searxng-protection-state.py", "release.py"):
+    for name in ("searxng-release-check.py", "searxng-protection-state.py", "release.py",
+                 "healthcheck.sh", "healthcheck-diagnostics.py"):
         shutil.copyfile(SOURCE / "scripts" / name, root / "scripts" / name)
         paths.append(f"scripts/{name}")
     (root / "eval").mkdir()
@@ -499,6 +505,74 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
             "retained_ledger_attempts": retained}
 
 
+def check_native_readiness(root, env, observations, wire):
+    """Run both staged shell modes after the one-shot search with loopback core peers."""
+    proxy_connections = []
+
+    class RejectProxy(BaseRequestHandler):
+        def handle(self):
+            proxy_connections.append(1)
+
+    class CorePeer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path not in ("/readyz", "/healthz", "/mcp"):
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true,"initialized":true,"lifecycle":"ready"}')
+
+        def log_message(self, *args):
+            pass
+
+    (root / "secrets").mkdir()
+    (root / "secrets/gateway.env").touch()
+    systemctl = root / "systemctl"
+    systemctl.write_text('#!/bin/sh\ncase "$1" in is-active) exit 0;; show) echo 0;; *) exit 1;; esac\n')
+    systemctl.chmod(0o700)
+    environment = dict(env, WAG_ROOT=str(root), PATH=f"{root}:{env['PATH']}")
+    configs = observations.with_suffix(".config")
+    initial_searches = observations.read_text().splitlines()
+    initial_headers = wire.headers
+    exits = []
+    with ExitStack() as stack:
+        # The shell probes these fixed ports only in the isolated loopback namespace.
+        for port, handler in ((11235, CorePeer), (8931, CorePeer), (7895, RejectProxy)):
+            peer = stack.enter_context(HTTPServer(("127.0.0.1", port), handler))
+            thread = Thread(target=peer.serve_forever, args=(0.05,), daemon=True)
+            thread.start()
+            stack.callback(thread.join)
+            stack.callback(peer.shutdown)
+        for args, expected in ((["--core-only"], 0), ([], 1)):
+            result = subprocess.run(["bash", root / "scripts/healthcheck.sh", *args], env=environment,
+                                    timeout=15, capture_output=True, text=True)
+            exits.append(result.returncode)
+            lines = [json.loads(line) for line in (result.stdout + result.stderr).splitlines()]
+            ready, = [line for line in lines if line["layer"] == "gateway-ready"]
+            if (result.returncode != expected or ready["http_status"] != 503 or ready.get("core_ok") is not True
+                    or ready.get("public_connectivity_ok") is not False
+                    or (not args and ready.get("error", {}).get("kind") != "public_connectivity")
+                    or any(not line["ok"] for line in lines if line["layer"] != "gateway-ready")):
+                raise RuntimeError(f"unexpected installed readiness classification: {ready}")
+            deps = {item["name"]: item for item in ready["dependencies"]}
+            search, egress = deps["searxng_search"], deps["egress_proxy"]
+            if (search["status"] != "passed" or search["result_count"] != 2 or search["responsive_engine_count"] != 2
+                    or egress["status"] != "not_checked" or egress.get("public_unknown") is not True):
+                raise RuntimeError(f"unexpected installed search or egress evidence: {search}, {egress}")
+    reads = configs.read_text().splitlines()
+    if reads != ["config"]:
+        raise RuntimeError("cold and cached readiness must share a single native config lookup")
+    searches = len(observations.read_text().splitlines()) - len(initial_searches)
+    headers = wire.headers - initial_headers
+    if searches or headers or proxy_connections or (root / "public-lookup").exists():
+        raise RuntimeError("health polling attempted a search, upstream request, or public probe")
+    return {"core_only_exit": exits[0], "full_exit": exits[1], "http_status": ready["http_status"],
+            "config_reads": len(reads), "backend_searches": searches, "upstream_headers": headers,
+            "proxy_connections": len(proxy_connections),
+            "search_status": search["status"], "result_count": search["result_count"],
+            "responsive_engine_count": search["responsive_engine_count"], "egress_status": egress["status"]}
+
+
 def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
     node = shutil.which("node")
     if node is None:
@@ -533,19 +607,34 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
         env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "HOME") if key in os.environ}
         env.update(GATEWAY_HOST="127.0.0.1", GATEWAY_BIND_HOST="127.0.0.1", GATEWAY_ALLOWED_HOSTS="127.0.0.1",
                    GATEWAY_PORT=str(port), GATEWAY_TOKEN="synthetic-native-mcp-acceptance-token",
+                   PLAYWRIGHT_MCP_URL="http://127.0.0.1:8931/mcp", CRAWL4AI_TOKEN="synthetic-crawler",
+                   EGRESS_PROXY="http://127.0.0.1:7895",
                    GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp", ARTIFACT_DIR=str(root / "artifacts"),
                    WAG_PROTECTION_MANIFEST=str(manifest_path), SEARXNG_PYTHON=str(interpreter),
                    SEARXNG_PROTECTION_STORE=store, SEARXNG_URL=f"http://127.0.0.1:{backend_port}")
         commands = [[sys.executable, "-I", "-S", "-B", str(tx.parents[1] / "scripts/searxng-release-check.py"),
                      str(tx), "--store", store, "--synthetic"] for tx in transactions]
+        # Observe the legacy public readiness target even if DNS would fail before CONNECT.
+        preload = root / "observe-dns.mjs"
+        preload.write_text("""import dns from 'node:dns/promises';
+import { writeFileSync } from 'node:fs';
+const lookup = dns.lookup;
+dns.lookup = (host, options) => {
+  if (host !== 'example.com') return lookup(host, options);
+  writeFileSync(new URL('./public-lookup', import.meta.url), 'attempt');
+  return Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+};
+""", encoding="utf-8")
         with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
-            [node, root / "runtime/gateway/server.mjs"], env=env, stdout=gateway_output, stderr=gateway_output,
+            [node, "--import", preload.as_uri(), root / "runtime/gateway/server.mjs"],
+            env=env, stdout=gateway_output, stderr=gateway_output,
         ) as gateway:
             wait_for_gateway(gateway, gateway_log)
             winner, first, duplicates, claim_refusal = simultaneous_check(
                 commands, env, observations, resume_search,
                 lambda: duplicate_mcp_checks(node, root, env))
             tx, command = transactions[winner], commands[winner]
+            readiness = check_native_readiness(root, env, observations, fixture.tls_server)
             reused = replay(node, tx.parents[1], tx, store, manifest_path, env)
             for worker_command in commands:
                 repeat = subprocess.run(worker_command, env=env, capture_output=True, text=True, timeout=8)
@@ -592,6 +681,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
                                     "winner_transactions": first["backend_transactions"], "loser_transactions": 0,
                                     "loser_reason": claim_refusal, "same_id_refusals": len(commands)},
             "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
+            "readiness": readiness,
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,
             "report_deadline_fixture": report_expired,

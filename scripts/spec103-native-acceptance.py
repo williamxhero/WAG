@@ -182,7 +182,12 @@ def serve(scratch):
                                 return
                             sockets[connection is upstream].sendall(data)
 
-        with ThreadingTCPServer(("127.0.0.1", 7895), Proxy) as proxy:
+        class FixtureProxy(ThreadingTCPServer):
+            # The next isolated MCP phase binds a rejecting observer on this port
+            # after this server exits. Completed CONNECTs may still be in TIME_WAIT.
+            allow_reuse_address = True
+
+        with FixtureProxy(("127.0.0.1", 7895), Proxy) as proxy:
             threading.Thread(target=origin.serve_forever, daemon=True).start()
             print(origin.server_port, proxy.server_address[1], flush=True)
             proxy.serve_forever()

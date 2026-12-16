@@ -447,6 +447,36 @@ class LocalSearchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "duplicate"):
                     query_variants("Alpha", config)
 
+    def test_strict_corpus_rank_prefers_distinctive_han_pairs_within_the_shortlist(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "index.sqlite"
+            registry = Path(folder) / "publishers.json"
+            registry.write_text(json.dumps({"alerts": {"publisher": "alerts", "tier": "T1"}}))
+            query = "海港气象台今天发布的暴雨预警"
+            prefix = "海港气象台今天发布的"
+            topics = ["天气月报", "潮汐预报", "风力汇总", "气温记录", "云图分析", "天气周刊"]
+            titles = [prefix + topic for topic in topics] + ["城区暴雨预警", "暴雨预警信号"]
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": str(i), "canonical_url": f"https://alerts.example/{i}", "title": title,
+                     "body": title, "source_id": "alerts", "source_tier": "T1",
+                     "html": '<meta name="pubdate" content="2026-10-13T02:00:00Z">' if i in (0, 6) else ""}
+                    for i, title in enumerate(titles)
+                ], NOW)
+
+            def search(*options):
+                result = json.loads(subprocess.check_output([
+                    sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                    "--publishers", str(registry), "--now", NOW, "--query", query, "--han-fallback", *options,
+                ], timeout=30))
+                self.assertEqual(result["recall_mode"], "han_fallback")
+                return [row["url"].split("/")[-1] for row in result["results"]]
+
+            self.assertEqual(search("--strict"), ["0", "6"])
+            self.assertEqual(search("--strict", "--corpus-rank"), ["6", "0"])
+            self.assertEqual(search("--strict", "--corpus-rank", "--limit", "1"), ["6"])
+            self.assertEqual(search("--corpus-rank"), search())
+
     def test_full_index_search_applies_cluster_publication_before_limit(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

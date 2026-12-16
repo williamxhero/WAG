@@ -320,6 +320,14 @@ def verify_release_egress(manifest_path, manifest):
                 "payload": {"results": [{"url": "https://example.invalid/one"}, {"url": "https://example.invalid/two"}]},
                 "total_ms": 1}
 
+    # This egress-only fixture has no gateway process. The lifecycle gate below
+    # exercises the real authenticated health check and MCP search together.
+    def fixture_gateway(endpoint, binding, operation_deadline):
+        if (endpoint != "http://127.0.0.1:8930/mcp" or binding["manifest"] != str(manifest_path)
+                or binding["manifest_sha256"] != digest(manifest_path) or operation_deadline != deadline):
+            raise RuntimeError("egress fixture received a different gateway binding")
+
+    check.__globals__["verify_running_gateway"] = fixture_gateway
     check.__globals__["one_search"] = fixture_search
     os.environ.update(GATEWAY_TOKEN="fixture-release-token-padded-to-32-chars", GATEWAY_EVAL_URL="http://127.0.0.1:8930/mcp")
     args = SimpleNamespace(transaction=str(tx), store=manifest["root"], synthetic=True, check_egress=True,

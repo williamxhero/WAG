@@ -27,7 +27,8 @@ class ReleaseTests(unittest.TestCase):
         self.units.mkdir()
         files = subprocess.check_output(["git", "-C", str(SOURCE), "ls-files"], text=True).splitlines()
         # Include the candidate implementation before it has been committed.
-        files += [name for name in ("scripts/release.py", "scripts/searxng-overlay.py", "proxy/public-address.mjs", "scripts/provider-canary.mjs") if (SOURCE / name).exists()]
+        files += [name for name in ("scripts/release.py", "scripts/searxng-overlay.py", "proxy/public-address.mjs",
+                                    "scripts/provider-canary.mjs", "gateway/local-index.mjs") if (SOURCE / name).exists()]
         for name in set(files):
             file = SOURCE / name
             if file.is_file():
@@ -1265,6 +1266,86 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertIn("safe configuration changed", result.stderr)
         self.assertIn("WAG_SEARCH_BAIDU_ENABLED=1", file.read_text())
         self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "restored")
+
+    def test_local_index_configuration_requires_page_policy_and_regular_inputs(self):
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        configure = release["safe_configuration"]
+        file = self.root / "secrets/gateway.env"
+        original = file.read_text()
+        page_only = original + "WAG_SEARCH_EVIDENCE_POLICY=spec82_page_only\n"
+        directory = self.base / "trusted index"
+        directory.mkdir()
+        database = directory / "index.sqlite"
+        database.touch()
+        publishers = directory / "publishers.json"
+        publishers.write_text("{}")
+        linked = self.base / "linked-index"
+        linked.symlink_to(directory, target_is_directory=True)
+
+        def set_local(env, path):
+            file.write_text(env + f"WAG_SEARCH_LOCAL_INDEX_DIR={json.dumps(str(path))}\n")
+
+        with patch.dict(configure.__globals__, {"run": Mock(return_value=("fixture bind", 0))}):
+            self.assertNotIn("search_local_index_dir", configure(self.root, self.source, {}))
+            set_local(original, directory)
+            with self.assertRaisesRegex(release["ReleaseError"], "requires spec82_page_only"):
+                configure(self.root, self.source, {})
+            for invalid in ("", "relative-index", "/", linked, directory / "missing"):
+                with self.subTest(directory=invalid):
+                    set_local(page_only, invalid)
+                    with self.assertRaisesRegex(release["ReleaseError"], "invalid local search index directory"):
+                        configure(self.root, self.source, {})
+            set_local(page_only, directory)
+            self.assertEqual(configure(self.root, self.source, {})["search_local_index_dir"], str(directory))
+            publishers.unlink()
+            with self.assertRaisesRegex(release["ReleaseError"], "invalid local search index inputs"):
+                configure(self.root, self.source, {})
+            publishers.symlink_to(database)
+            with self.assertRaisesRegex(release["ReleaseError"], "invalid local search index inputs"):
+                configure(self.root, self.source, {})
+
+    def test_local_index_is_inventoried_and_path_drift_restores_older_runtime(self):
+        self.previous_runtime()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        file = self.root / "secrets/gateway.env"
+        page_only = file.read_text() + "WAG_SEARCH_EVIDENCE_POLICY=spec82_page_only\n"
+        file.write_text(page_only)
+        baseline = self.prepare()
+        default_digest = json.loads((baseline / "provenance.json").read_bytes())["safe_configuration_digest"]
+        self.assertEqual(self.command("abort", baseline).returncode, 0)
+
+        directories = [self.base / "old index", self.base / "new index"]
+        for directory in directories:
+            directory.mkdir()
+            (directory / "index.sqlite").write_bytes(b"operator's fixture index")
+            (directory / "publishers.json").write_text("{}")
+        file.write_text(page_only + f"WAG_SEARCH_LOCAL_INDEX_DIR={json.dumps(str(directories[0]))}\n")
+        tx = self.prepare()
+        provenance = (tx / "provenance.json").read_bytes()
+        loaded = json.loads(provenance)
+        self.assertNotEqual(loaded["safe_configuration_digest"], default_digest)
+        for name in ("runtime/gateway/local-index.mjs", "runtime/gateway/spec82-index-search.mjs",
+                     "runtime/gateway/spec82-index-evidence.mjs", "runtime/gateway/spec82-page-identity.mjs",
+                     "runtime/gateway/spec82-reprint-fusion.mjs", "runtime/gateway/spec82-rrf.mjs",
+                     "runtime/gateway/news-verified.mjs", "scripts/spec82-index-search.py",
+                     "scripts/spec82_index.py", "scripts/spec82_query_expansion.py"):
+            self.assertIn(name, loaded["inventory"])
+        self.assertNotIn(str(directories[0]).encode(), provenance)
+        active = self.command("activate", tx)
+        self.assertEqual(active.returncode, 0, active.stderr)
+
+        changed = page_only + f"WAG_SEARCH_LOCAL_INDEX_DIR={json.dumps(str(directories[1]))}\n"
+        file.write_text(changed)
+        result = self.command("commit", tx)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("safe configuration changed", result.stderr)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "restored")
+        self.assertEqual(file.read_text(), changed)
+        self.assertEqual((self.root / "runtime/gateway/server.mjs").read_text(), "// previous runtime\n")
+        self.assertFalse((self.root / "runtime/gateway/local-index.mjs").exists())
+        self.assertIn("service start web-access-gateway.service", self.effects.read_text())
+        for directory in directories:
+            self.assertEqual((directory / "index.sqlite").read_bytes(), b"operator's fixture index")
 
     def test_gateway_endpoint_projection_is_credential_insensitive_and_parsed(self):
         file = self.root / "secrets/gateway.env"

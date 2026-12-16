@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
+from itertools import zip_longest
 import json
 from pathlib import Path
 import re
@@ -33,6 +34,19 @@ def ranked_sources(candidates, registry):
     return list(groups.values())
 
 
+def english_expansions(index, variants, now, source):
+    # Dropping the Han part of a mixed alias would discard the user's qualifiers.
+    ranked = [index.ascii_fallback(variant, now, source) for variant in variants if variant.isascii()]
+    expanded = {}
+    for rank in zip_longest(*ranked):
+        for row in rank:
+            if row is not None:
+                expanded.setdefault(row["document_id"], row)
+                if len(expanded) == 20:
+                    return list(expanded.values())
+    return list(expanded.values())
+
+
 def recall(index, args, queries, now):
     if args.release_lookup:
         releases = index.github_release(args.query, now, args.source)
@@ -55,6 +69,10 @@ def recall(index, args, queries, now):
                 candidates = index.ascii_fallback(topics, now, args.source)
                 if candidates:
                     return candidates, "ascii_fallback"
+        else:
+            expanded = english_expansions(index, queries[1:], now, args.source)
+            if expanded:
+                return expanded, "ascii_fallback"
     if args.han_fallback:
         candidates = index.han_fallback(args.query, now, args.source)
         if candidates:
@@ -126,6 +144,11 @@ def main():
             index.db.execute("BEGIN")
             candidates, recall_mode = recall(index, args, queries, timestamp(now))
             candidates, recall_mode, preferred = refine_field_recall(index, args, queries, candidates, recall_mode, timestamp(now))
+            # An out-of-window alias must not displace a verified Han or field match.
+            if args.strict and args.ascii_fallback and recall_mode == "empty":
+                candidates = english_expansions(index, queries[1:], timestamp(now), args.source)
+                if candidates:
+                    recall_mode = "ascii_fallback"
             portal = None
             if args.portal_ranking and not args.strict and not recall_mode.startswith("github_release"):
                 portal = index.official_portal(args.query, timestamp(now), registry, args.source)

@@ -1062,7 +1062,7 @@ app.get('/artifacts/*path', async (req, res) => {
 app.post('/mcp', async (req, res) => {
   const releaseAttempt = req.get('X-WAG-Release-Attempt');
   let releaseContext;
-  if (releaseAttempt !== undefined) {
+  if (releaseAttempt !== undefined || req.get('X-WAG-Manifest-Proof') !== undefined) {
     if (!req.get('authorization') || cfg.token.length < 32) releaseContext = { error: 'capability_refused' };
     else if (!isReleaseId(releaseAttempt)) releaseContext = { error: 'invalid_release_id' };
     else if (protectionManifest && (!/^[0-9a-f]{64}$/.test(manifestDigest ?? '')

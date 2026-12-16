@@ -311,6 +311,11 @@ esac
     'X-WAG-Manifest-Proof': crypto.createHash('sha256')
       .update([attempt, path.join(directory, 'fixture.json'), digest].join('\0')).digest('hex'),
   });
+  const orphan = await fixture.connect({ 'X-WAG-Manifest-Proof': headers(id)['X-WAG-Manifest-Proof'] });
+  const incomplete = await orphan.search(strictDay);
+  assert.equal(incomplete.isError, true);
+  assert.equal(incomplete.structuredContent.blocked_reason, 'invalid_release_id');
+  assert.equal(fixture.calls(), 0);
   for (const stale of [{ 'X-WAG-Release-Attempt': id }, headers(id, 'b'.repeat(64))]) {
     const mismatch = await fixture.connect(stale);
     const denied = await mismatch.search(strictDay);

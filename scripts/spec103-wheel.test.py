@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import os
 from pathlib import Path
 import runpy
 import tempfile
@@ -57,6 +58,21 @@ class WheelTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "resolves outside"):
                 verify(self.wheel, self.sha)
         (self.root / "wag_protection/other.py").touch()
+        with self.assertRaisesRegex(RuntimeError, "unexpected file"):
+            verify(self.wheel, self.sha)
+
+    def test_extra_bytecode_is_not_part_of_the_pinned_wheel(self):
+        cache = self.root / "searx/__pycache__"
+        cache.mkdir()
+        (cache / "engine.cpython-312.pyc").touch()
+        with self.assertRaisesRegex(RuntimeError, "unexpected file"):
+            verify(self.wheel, self.sha)
+
+    @unittest.skipUnless(os.name == "posix", "native acceptance runs on Linux")
+    def test_extra_linked_subtree_is_rejected(self):
+        other = self.root / "other"
+        other.mkdir()
+        (self.root / "wag_protection/extra").symlink_to(other, target_is_directory=True)
         with self.assertRaisesRegex(RuntimeError, "unexpected file"):
             verify(self.wheel, self.sha)
 

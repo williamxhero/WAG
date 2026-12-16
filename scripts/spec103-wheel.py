@@ -25,7 +25,8 @@ def verify_wheel(wheel, expected_sha256):
         spec = importlib.util.find_spec(package)
         if spec is None or spec.origin != str(root / package / "__init__.py"):
             raise RuntimeError("native package resolves outside the wheel installation")
+        # CI installs with --no-compile. Even -B interpreters can read bytecode.
         for path in (root / package).rglob("*"):
-            if path.is_file() and "__pycache__" not in path.parts and path.relative_to(root).as_posix() not in members:
+            if path.is_symlink() or (not path.is_dir() and path.relative_to(root).as_posix() not in members):
                 raise RuntimeError("unexpected file in the installed native package")
     return len(members)

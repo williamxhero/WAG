@@ -407,8 +407,8 @@ test('core readiness fails on absent, disabled or mismatched native protection i
 });
 
 test('invalid native descriptors fail core even with a busy ledger or fresh passes', async t => {
-  for (const change of [{ admission: 'invalid' }, { reason: undefined }, { reason: 'provenance_error' },
-    { admission: 'blocked', reason: 'provenance_error' }, { admission: 'blocked' },
+  for (const change of [{ extra: true }, { admission: 'invalid' }, { reason: undefined }, { reason: 'provenance_error' },
+    { admission: 'blocked', reason: 'unsafe_interpreter' }, { admission: 'blocked' },
     { registry_digest: null }, { artifact_digest: ['a'.repeat(64)] }, { config_digest: 'invalid' }]) {
     const config = { ...protectedConfig, outbound_protection: { ...protectedConfig.outbound_protection, ...change } };
     const { read, set } = await readinessFixture(t, { config: { cacheMs: 0 }, state: { config,
@@ -420,6 +420,18 @@ test('invalid native descriptors fail core even with a busy ledger or fresh pass
       assert.equal(result.public_connectivity_ok, false);
       assert.equal(result.dependencies[0].error.kind, 'dependency_invalid_data');
     }
+  }
+});
+
+test('native storage and provenance failures remain visible during snapshot contention', async t => {
+  for (const reason of ['storage_error', 'schema_error', 'provenance_error', 'import_error']) {
+    const config = { ...protectedConfig, outbound_protection: { ...protectedConfig.outbound_protection, admission: 'blocked', reason } };
+    const { read } = await readinessFixture(t, { state: { config, snapshotError: { reason: 'lock_busy' } } });
+    const result = await read();
+    assert.equal(result.core_ok, false);
+    assert.equal(result.public_connectivity_ok, false);
+    assert.equal(result.dependencies[0].error.kind, 'protection_unavailable');
+    assert.equal(result.dependencies[0].error.reason, reason);
   }
 });
 

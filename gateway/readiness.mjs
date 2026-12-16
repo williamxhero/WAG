@@ -1,3 +1,5 @@
+import { isNativeRefusalReason } from './outbound-protection.mjs';
+
 export const DEFAULT_PROBE_TIMEOUT_MS = 10000;
 const PUBLIC_EVIDENCE_LIFETIME_MS = 60000;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -36,11 +38,11 @@ function publicDependency(name, evidence, supportedStatuses, lookupStatus, durat
 function validDescriptor(value) {
   if (value?.version !== 2 || value.contract !== 'wag.outbound.v2' || typeof value.enabled !== 'boolean') return false;
   if (!value.enabled) return Object.keys(value).length === 3;
+  if (Object.keys(value).length !== 8) return false;
   if (!['artifact_digest', 'registry_digest', 'config_digest'].every(key =>
     typeof value[key] === 'string' && SHA256.test(value[key]))) return false;
-  // A busy ledger can still serve core traffic. Invalid provenance cannot.
   return value.admission === 'available' ? value.reason === null
-    : value.admission === 'blocked' && PUBLIC_SNAPSHOT_REFUSALS.has(value.reason);
+    : value.admission === 'blocked' && isNativeRefusalReason(value.reason);
 }
 
 function evidenceLifetime(evidence, descriptor, elapsed) {
@@ -162,6 +164,9 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
     if (searxng.ok && localConfigured && (!nativeEnabled || snapshot.identity && !identityMatches)) {
       searxng.ok = false;
       searxng.error = { kind: 'protection_identity_mismatch', message: 'SearXNG protection identity differs from WAG configuration' };
+    } else if (searxng.ok && descriptor?.admission === 'blocked' && !PUBLIC_SNAPSHOT_REFUSALS.has(descriptor.reason)) {
+      searxng.ok = false;
+      searxng.error = { kind: 'protection_unavailable', message: 'Native protection unavailable', reason: descriptor.reason };
     } else if (searxng.ok && (localConfigured || nativeEnabled) && !snapshot.available) {
       searxng.ok = false;
       searxng.error = { kind: 'protection_unavailable', message: 'SearXNG protection runtime could not be verified' };

@@ -8,6 +8,7 @@ import { createProviderAdapter } from './provider-adapters.mjs';
 import { createProviderHttpTransport } from './provider-http-transport.mjs';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm, writeFile, chmod, mkdir, link, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -700,6 +701,152 @@ test('concurrent searches serialize provider sends and single-flight identical c
   assert.equal(maximum, 1, 'all provider sends in the router instance are serial');
   assert.equal(calls.length, 2, 'identical canonical requests share their pending dispatch');
   assert.equal(budget.snapshot().providers.baidu.dailyCalls, 2);
+});
+
+test('a blocked provider transaction honors expiry before charging and again before sending', async t => {
+  for (const phase of ['BEGIN IMMEDIATE', 'COMMIT']) {
+    const { databasePath, budget } = await ledgerFixture(t);
+    let deadlineAt;
+    const blocked = createPersistentBudgetLedger({ databasePath, now: () => NOW, openDatabase(filename) {
+      const db = new DatabaseSync(filename);
+      return { prepare: sql => db.prepare(sql), close: () => db.close(), exec(sql) {
+        db.exec(sql);
+        if (sql === phase && deadlineAt) {
+          while (performance.now() <= deadlineAt) { /* Simulate blocking SQLite while timers cannot run. */ }
+        }
+      } };
+    } });
+    const calls = [];
+    const router = createProviderRouting({ now: () => NOW, budget: blocked,
+      providers: [providerFixture('aliyun', budget, calls, [])] });
+    deadlineAt = performance.now() + 100;
+    const result = await router.dispatch({ provider: 'aliyun', query: phase, deadlineAt }).finally(() => blocked.close());
+    assert.equal(calls.length, 0, phase);
+    assert.equal(result.attempts[0].status, 'timeout');
+    assert.equal(budget.snapshot().globalMonthlyCents, phase === 'COMMIT' ? 1 : 0);
+    assert.equal(result.reserved_cents, phase === 'COMMIT' ? 1 : 0);
+  }
+});
+
+test('identical paid dispatches share results but attribute the reservation once', async t => {
+  const { budget } = await ledgerFixture(t);
+  const calls = [];
+  const router = createProviderRouting({ now: () => NOW, budget,
+    providers: [providerFixture('aliyun', budget, calls, [recall[0].url])] });
+  const dispatch = query => router.dispatch({ provider: 'aliyun', query });
+  const pair = await Promise.all([dispatch('example'), dispatch(' example ')]);
+  assert.equal(calls.length, 1);
+  assert.equal(pair[0].results.length, 1);
+  assert.deepEqual(pair[0].results, pair[1].results);
+  assert.deepEqual(pair.map(r => r.reserved_cents), [1, 0]);
+  assert.equal((await dispatch('example')).reserved_cents, 0);
+  assert.equal(budget.snapshot().globalMonthlyCents, 1);
+});
+
+test('a short paid waiter times out independently while the shared request stays live', async t => {
+  const { budget } = await ledgerFixture(t);
+  const calls = [];
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const adapter = createProviderAdapter({ name: 'aliyun', enabled: true, transport: async () => {
+    calls.push('send');
+    await held;
+    return { status: 200, body: '{"pageItems":[]}' };
+  } });
+  const router = createProviderRouting({ now: () => NOW, budget, providers: [adapter] });
+  const input = { provider: 'aliyun', query: 'shared' };
+  const first = router.dispatch({ ...input, deadlineAt: performance.now() + 100 });
+  const second = router.dispatch(input);
+  const guard = setTimeout(release, 1500);
+  try {
+    const expired = await first;
+    assert.equal(expired.attempts[0].status, 'timeout');
+    assert.equal(expired.provider_budget, null);
+    assert.equal(expired.reserved_cents, 1);
+    release();
+    const live = await second;
+    assert.equal(live.attempts[0].status, 'empty');
+    assert.equal(live.reserved_cents, 0);
+    assert.equal(calls.length, 1);
+    assert.equal(budget.snapshot().globalMonthlyCents, 1);
+  } finally { clearTimeout(guard); release(); }
+});
+
+test('a response after the last deadline cannot populate the paid cache before timers run', async t => {
+  const { budget } = await ledgerFixture(t);
+  const calls = [];
+  const deadlineAt = performance.now() + 100;
+  const adapter = createProviderAdapter({ name: 'aliyun', enabled: true, transport: () => {
+    calls.push('send');
+    while (performance.now() <= deadlineAt) { /* Hold timer delivery until the response microtask. */ }
+    return { status: 200, body: '{"pageItems":[]}' };
+  } });
+  const router = createProviderRouting({ now: () => NOW, budget, providers: [adapter] });
+  const input = { provider: 'aliyun', query: 'late' };
+  const expired = await router.dispatch({ ...input, deadlineAt });
+  assert.equal(expired.attempts[0].status, 'timeout');
+  assert.equal(expired.reserved_cents, 1);
+  assert.equal((await router.dispatch(input)).attempts[0].status, 'empty');
+  assert.equal((await router.dispatch(input)).attempts[0].status, 'cache_hit');
+  assert.equal(calls.length, 2);
+  assert.equal(budget.snapshot().globalMonthlyCents, 2);
+});
+
+test('a new waiter before timer delivery cannot revive an expired response', async t => {
+  const { budget } = await ledgerFixture(t);
+  const input = { provider: 'aliyun', query: 'retry-before-timer' };
+  let retry;
+  let sends = 0;
+  const deadlineAt = performance.now() + 100;
+  const adapter = createProviderAdapter({ name: 'aliyun', enabled: true, transport: () => {
+    if (++sends === 1) {
+      while (performance.now() <= deadlineAt) { /* Delay timeout callbacks. */ }
+      queueMicrotask(() => { retry = router.dispatch(input); });
+    }
+    return { status: 200, body: '{"pageItems":[]}' };
+  } });
+  const router = createProviderRouting({ now: () => NOW, budget, providers: [adapter] });
+  const expired = await router.dispatch({ ...input, deadlineAt });
+  assert.equal(expired.attempts[0].status, 'timeout');
+  assert.equal((await retry).reserved_cents, 1);
+  assert.equal((await router.dispatch(input)).attempts[0].status, 'cache_hit');
+  assert.equal(sends, 2);
+  assert.equal(budget.snapshot().globalMonthlyCents, 2);
+});
+
+test('an immediate retry queues behind a timed-out transport without inheriting its timeout', async t => {
+  const { budget } = await ledgerFixture(t);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let sends = 0;
+  const adapter = createProviderAdapter({ name: 'aliyun', enabled: true, transport: async () => {
+    if (++sends === 1) await held;
+    return { status: 200, body: '{"pageItems":[]}' };
+  } });
+  const router = createProviderRouting({ now: () => NOW, budget, providers: [adapter] });
+  const input = { provider: 'aliyun', query: 'retry' };
+  const guard = setTimeout(release, 1500);
+  try {
+    const expired = await router.dispatch({ ...input, deadlineAt: performance.now() + 100 });
+    assert.equal(expired.attempts[0].status, 'timeout');
+    const retry = router.dispatch(input);
+    assert.equal(sends, 1);
+    release();
+    assert.equal((await retry).attempts[0].status, 'empty');
+    assert.equal(sends, 2);
+    assert.equal(budget.snapshot().globalMonthlyCents, 2);
+  } finally { clearTimeout(guard); release(); }
+});
+
+test('the final absolute deadline closes an active request without a caller abort signal', async t => {
+  const { runtime, budget, calls } = await controlledRuntime(t);
+  try {
+    const result = await runtime.dispatch({ provider: 'baidu', query: 'deadline', deadlineAt: performance.now() + 150 });
+    assert.equal(result.attempts[0].status, 'timeout');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].req.destroyed, true);
+    assert.equal(budget.snapshot().providers.baidu.dailyCalls, 1);
+  } finally { runtime.close(); }
 });
 
 async function controlledRuntime(t) {

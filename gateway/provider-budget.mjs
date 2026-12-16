@@ -103,7 +103,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
   }
   return Object.freeze({
     kind: 'persistent_sqlite',
-    reserve(provider, estimatedCents) {
+    reserve(provider, estimatedCents, deadlineAt = Infinity) {
       if (typeof provider !== 'string' || !provider.trim()) throw new TypeError('invalid provider');
       provider = provider.trim();
       if (!Object.hasOwn(COST_CENTS, provider)) return { allowed: false, reason: 'provider_unconfigured' };
@@ -113,6 +113,8 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
         const before = usage(period);
         const current = before.providers[provider] ?? { dailyCalls: 0, monthlyCents: 0 };
         const cap = DEFAULT_PROVIDER_LIMITS[provider];
+        // SQLite may have blocked the event loop past the caller's deadline.
+        if (!(performance.now() < deadlineAt)) return { allowed: false, reason: 'timeout' };
         db.prepare('UPDATE budget_clock SET highwater=? WHERE id=1').run(period.timestamp);
         if (current.dailyCalls >= cap.dailyCalls || estimatedCents > cap.monthlyCents - current.monthlyCents || estimatedCents > globalMonthlyCents - before.globalMonthlyCents) {
           return { allowed: false, reason: 'budget_exhausted' };
@@ -157,7 +159,7 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       (estimateCostCents !== undefined && typeof estimateCostCents !== 'function')) throw new TypeError('invalid dispatch options');
   const ordered = [...providers];
   const cache = new Map();
-  return async input => {
+  return async (input, { deadlineAt = Infinity, onReservation, canAccept } = {}) => {
     const attempts = [];
     let reservedCents = 0;
     for (const provider of ordered) {
@@ -178,17 +180,23 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       // Storage/configuration failures escape. Only upstream failures may trigger fallback.
       const estimate = estimateCostCents?.(provider.name);
       const cost = estimate === undefined ? COST_CENTS[provider.name] : estimate;
-      const reservation = budget.reserve(provider.name, cost);
+      const reservation = budget.reserve(provider.name, cost, deadlineAt);
+      const charged = reservation.allowed ? cost : reservation.reservedCents ?? 0;
+      reservedCents += charged;
+      onReservation?.(charged);
       if (!reservation.allowed) {
-        reservedCents += reservation.reservedCents ?? 0;
         attempts.push({ provider: provider.name, status: reservation.reason });
         continue;
       }
-      reservedCents += cost;
+      if (input.signal?.aborted || performance.now() >= deadlineAt) {
+        attempts.push({ provider: provider.name, status: 'timeout' });
+        break;
+      }
       let results;
       let diagnostic = null;
       try {
         const items = await provider.search(input);
+        if (input.signal?.aborted || (canAccept && !canAccept())) throw budgetError('timeout');
         if (!Array.isArray(items)) throw budgetError('invalid_response');
         diagnostic = provider.name === 'tencent' ? projectProviderDiagnostic(items.diagnostic) : null;
         results = Object.freeze(items.map(item => normalizeProviderResult(item, provider.name)));

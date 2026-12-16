@@ -165,20 +165,38 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
   let serial = Promise.resolve();
   function snapshot() { try { return budget?.snapshot() ?? null; } catch { return null; } }
   function emptyResult(provider, status) {
-    return { results: [], attempts: [{ provider, status }], posterior_version: null, provider_budget: snapshot() };
+    return { results: [], attempts: [{ provider, status }], posterior_version: null,
+      provider_budget: status === 'timeout' ? null : snapshot() };
+  }
+  function expireWaiters(entry) {
+    for (const waiter of entry.waiters) {
+      if (performance.now() >= waiter.deadlineAt) waiter.expire();
+    }
   }
   function createFlight(key, provider, input) {
     const controller = new AbortController();
-    const entry = { controller, waiters: new Set(), started: false, operation: null };
+    const entry = { controller, waiters: new Set(), operation: null, started: false };
+    function latestDeadline() {
+      let latest = -Infinity;
+      for (const waiter of entry.waiters) latest = Math.max(latest, waiter.deadlineAt);
+      return latest;
+    }
     const dispatcher = dispatchers.get(provider);
     entry.operation = serial.then(async () => {
-      for (const waiter of entry.waiters) {
-        if (performance.now() >= waiter.deadlineAt) waiter.expire();
-      }
+      expireWaiters(entry);
       if (entry.waiters.size === 0 || controller.signal.aborted) return emptyResult(provider, 'timeout');
       entry.started = true;
+      // Attribute a shared charge once, to the first live waiter at dispatch.
+      // Its own timeout must not transfer the charge to a later joiner.
+      const owner = entry.waiters.values().next().value;
+      owner.reservedCents = undefined; // Unknown until the ledger returns or the cache hits.
+      const providerDeadline = performance.now() + 5000;
       try {
-        const result = await dispatcher({ ...input, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
+        const result = await dispatcher({ ...input, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) }, {
+          deadlineAt: Math.min(providerDeadline, latestDeadline()),
+          onReservation: cents => { owner.reservedCents = cents; },
+          canAccept: () => performance.now() < Math.min(providerDeadline, latestDeadline()),
+        });
         const version = adapters.get(provider).posteriorVersion;
         const attempts = result.attempts.map(attempt => {
           const { diagnostic: incoming, ...fields } = attempt;
@@ -187,45 +205,62 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         });
         return { ...result, attempts,
           posterior_version: result.attempts.some(item => item.status === 'success') &&
-          ['lite', 'standard', 'flagship'].includes(version) ? version : null, provider_budget: snapshot() };
+          ['lite', 'standard', 'flagship'].includes(version) ? version : null,
+          provider_budget: controller.signal.aborted || performance.now() >= latestDeadline() ? null : snapshot() };
       } catch (error) { return emptyResult(provider, error.kind === 'budget_clock_regression' ? error.kind : 'budget_storage_error'); }
-    }).finally(() => inFlight.delete(key));
+    }).finally(() => {
+      if (inFlight.get(key) === entry) inFlight.delete(key);
+    });
     inFlight.set(key, entry);
     serial = entry.operation.then(() => {}, () => {});
     return entry;
   }
   function waitForFlight(entry, callerSignal, provider, deadlineAt) {
     if (callerSignal?.aborted || performance.now() >= deadlineAt) return Promise.resolve(emptyResult(provider, 'timeout'));
-    const waiter = { aborted: false, deadlineAt, expire: null };
+    const waiter = { deadlineAt, expire: null, reservedCents: 0 };
     entry.waiters.add(waiter);
     return new Promise(resolve => {
       let settled = false;
+      let timer;
       const finish = value => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         entry.waiters.delete(waiter);
         callerSignal?.removeEventListener('abort', abort);
-        resolve(value);
+        resolve({ ...value, reserved_cents: waiter.reservedCents ?? value.reserved_cents });
       };
       const abort = () => {
-        waiter.aborted = true;
+        if (settled) return;
         entry.waiters.delete(waiter);
         if (entry.waiters.size === 0) entry.controller.abort();
         finish(emptyResult(provider, 'timeout'));
       };
       waiter.expire = abort;
       callerSignal?.addEventListener('abort', abort, { once: true });
-      entry.operation.then(result => finish(result), () => finish(emptyResult(provider, 'transport_error')));
+      const checkDeadline = () => {
+        const remaining = Math.ceil(deadlineAt - performance.now());
+        if (remaining <= 0) abort();
+        else if (Number.isFinite(remaining)) timer = setTimeout(checkDeadline, Math.min(remaining, 2147483647));
+      };
+      checkDeadline();
+      entry.operation.then(result => {
+        if (performance.now() >= deadlineAt) abort();
+        else finish(result);
+      }, () => finish(emptyResult(provider, 'transport_error')));
     });
   }
   async function dispatchOne({ provider, signal: callerSignal, deadlineAt = performance.now() + 30000, ...input }) {
     const dispatcher = dispatchers.get(provider);
     if (!dispatcher) return emptyResult(provider, unavailable[provider] ?? 'provider_unconfigured');
-    if (callerSignal?.aborted || performance.now() >= deadlineAt) return emptyResult(provider, 'timeout');
+    if (callerSignal?.aborted || !(performance.now() < deadlineAt)) return emptyResult(provider, 'timeout');
     const key = adapters.get(provider).cacheIdentity(input).key;
     let entry = inFlight.get(key);
-    if (!entry) {
-      if (inFlight.size >= 64) return emptyResult(provider, 'provider_capacity_exhausted');
+    // Timers can lag behind a synchronous ledger operation. A fresh caller
+    // cannot extend the cache lifetime of an already abandoned response.
+    if (entry?.started) expireWaiters(entry);
+    if (!entry || (entry.started && entry.controller.signal.aborted)) {
+      if (!entry && inFlight.size >= 64) return emptyResult(provider, 'provider_capacity_exhausted');
       entry = createFlight(key, provider, input);
     }
     if (entry.controller.signal.aborted) return emptyResult(provider, 'timeout');

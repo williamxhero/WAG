@@ -61,8 +61,8 @@ test('canary drops poisoned diagnostic fields without serializing sentinels', as
   assert.equal(JSON.stringify(result).includes('sentinel'), false);
 });
 
-test('canary resolves its projector in native source and runtime layouts and fails closed when absent', async t => {
-  for (const includeProjector of [true, false]) {
+test('canary checks the release diagnostic contract before dispatching and rejects mixed releases', async t => {
+  for (const layout of ['current', 'missing', 'legacy']) {
     const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-layout-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const scripts = path.join(root, 'scripts');
@@ -72,20 +72,23 @@ test('canary resolves its projector in native source and runtime layouts and fai
     const deployed = path.join(scripts, 'provider-canary.mjs');
     await copyFile(script, deployed);
     await writeFile(path.join(runtime, 'provider-routing.mjs'), `export function createSearchProviderRuntime() { return {
-      snapshot: () => null, close() {}, dispatch: async () => ({ results: [], posterior_version: 'lite', provider_budget: null,
+      snapshot: () => null, close() {}, dispatch: async () => (process.stderr.write('dispatched'), { results: [], posterior_version: 'lite', provider_budget: null,
         attempts: [{ status: 'empty', diagnostic: { stage: 'complete', auth_success: true, page_count: 0, parsed_page_count: 0, result_count: 0 } }] })
     }; }`);
-    if (includeProjector) await copyFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'provider-contract.mjs'),
+    if (layout === 'legacy') await writeFile(path.join(runtime, 'provider-contract.mjs'),
+      'export function projectProviderDiagnostic() { return null; }');
+    if (layout === 'current') await copyFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'provider-contract.mjs'),
       path.join(runtime, 'provider-contract.mjs'));
     const child = spawnSync(process.execPath, [deployed, '--provider', 'tencent', '--query', 'offline', '--confirm-send'],
       { env: dummyEnv, encoding: 'utf8' });
-    assert.equal(child.stderr, '');
-    assert.equal(child.status, includeProjector ? 0 : 1);
+    assert.equal(child.stderr, layout === 'current' ? 'dispatched' : '');
+    assert.equal(child.status, layout === 'current' ? 0 : 1);
     const result = JSON.parse(child.stdout);
-    if (includeProjector) assert.deepEqual(result.diagnostic,
+    if (layout === 'current') assert.deepEqual(result.diagnostic,
       { stage: 'complete', auth_success: true, page_count: 0, parsed_page_count: 0, result_count: 0 });
     else {
-      assert.equal(result.status, 'budget_storage_error');
+      assert.equal(result.status, 'provider_configuration_error');
+      assert.equal(result.spend_cents, 0);
       assert.equal(Object.hasOwn(result, 'diagnostic'), false);
       assert.equal(/Error|stack|\.mjs/.test(child.stdout), false);
     }

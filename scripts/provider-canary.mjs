@@ -74,6 +74,15 @@ export async function runProviderCanary(args, { runtimeFactory, initializeBudget
   }
   let input;
   try { input = parse(args); } catch { return { provider: null, status: 'invalid_arguments', resultcount: 0, e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: null, budget: null }; }
+  // A mixed release must fail before a reservation or a paid request.
+  let contract;
+  if (input.provider === 'tencent') {
+    try { contract = await loadDiagnosticContract(); }
+    catch {
+      return { provider: input.provider, status: 'provider_configuration_error', resultcount: 0,
+        e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: 0, budget: null };
+    }
+  }
   let runtime;
   try {
     const factory = runtimeFactory ?? (await loadRuntimeModule()).createSearchProviderRuntime;
@@ -85,7 +94,6 @@ export async function runProviderCanary(args, { runtimeFactory, initializeBudget
     const items = response.results ?? [];
     const claimed = items.filter(item => typeof item.claimed_date === 'string' && item.claimed_date.trim()).length;
     const attempt = response.attempts?.[0];
-    const contract = input.provider === 'tencent' ? await loadDiagnosticContract() : null;
     const diagnostic = contract?.projectProviderDiagnostic(attempt?.diagnostic);
     return { provider: input.provider, status, resultcount: items.length, e4counts: { claimed, unknown: items.length - claimed },
       posterior_version: contract?.isTencentResponseVersion(response.posterior_version) ? response.posterior_version : null,

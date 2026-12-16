@@ -1,7 +1,9 @@
 """Run real ledger migration and access checks on a disposable, isolated store."""
 
 from argparse import ArgumentParser
+from contextlib import closing
 from hashlib import file_digest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 
@@ -20,6 +23,8 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 GROUP = 24151
 READER, WRITER, DENIED = 24152, 24153, 24154
+NATIVE, GATEWAY = 999, 1000
+NATIVE_GID = 988
 
 
 def require_loopback():
@@ -64,32 +69,83 @@ def seed(root):
     return [(f"legacy:{i}", *data) for i, *data in rows], pause
 
 
-def as_uid(uid, script, *args, gid=GROUP):
-    result = subprocess.run(["setpriv", "--reuid", str(uid), "--regid", str(gid), "--clear-groups", "--no-new-privs",
-                             sys.executable, "-I", "-B", str(script), *map(str, args)],
-                            capture_output=True, check=False, text=True, timeout=10)
+def as_uid(uid, script, *args, gid=GROUP, supplementary=False, readonly_mount=None):
+    groups = ["--groups", str(GROUP)] if supplementary else ["--clear-groups"]
+    command = ["setpriv", "--reuid", str(uid), "--regid", str(gid), *groups, "--no-new-privs",
+               sys.executable, "-I", "-B", str(script), *map(str, args)]
+    if readonly_mount is not None:
+        command = ["unshare", "--mount", "--propagation", "private", "--", "sh", "-ec",
+                   'mount --bind "$1" "$1"; mount -o remount,bind,ro "$1"; shift; exec "$@"',
+                   "readonly-fixture", str(readonly_mount), *command]
+    # Isolated Python still reads SearXNG application variables and host settings.
+    env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
+    env.update(SEARXNG_DISABLE_ETC_SETTINGS="1", LC_ALL="C.UTF-8", HOME=str(script.parent))
+    result = subprocess.run(command, env=env, capture_output=True, check=False, text=True, timeout=10)
     if result.returncode != 0:
         raise RuntimeError(f"ledger worker {uid} failed: {result.stderr[-1200:]}")
     return json.loads(result.stdout)
 
 
-def worker(role, manifest_path):
+def loopback_dispatch(store, port):
+    import httpx
+    from searx.network.client import get_loop
+    from searx.network.protected import GuardedTransport
+
+    async def request():
+        async with httpx.AsyncClient(transport=GuardedTransport(), trust_env=False) as client:
+            response = await client.get(f"http://127.0.0.1:{port}/migration", follow_redirects=False)
+            response.raise_for_status()
+            return response.content
+
+    return store.run_engine("bing", caller="native_search", deadline_mono=time.monotonic() + 3,
+                            build=lambda: None, send=lambda ctx, _: ctx.run_async(request, get_loop()),
+                            parse=lambda body: [body] if body == b"charged" else [])
+
+
+def worker(role, manifest_path, port=0):
     import wag_protection
 
-    def prohibit_connect(event, _):
+    connects = []
+
+    def prohibit_connect(event, args):
         if event == "socket.connect":
-            raise RuntimeError("the migration fixture must not send requests")
+            connects.append(args[1])
+            if (role != "loopback" or os.getuid() != NATIVE or os.getgid() != NATIVE_GID
+                    or os.getgroups() != [GROUP] or connects != [("127.0.0.1", port)]):
+                raise RuntimeError("unexpected migration fixture connection")
 
     sys.addaudithook(prohibit_connect)
     os.umask(0o007)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if (role == "loopback" or os.getuid() == GATEWAY) and os.getgroups() != [GROUP]:
+        raise RuntimeError("missing supplementary ledger group")
+    if role == "readonly" and not os.statvfs(manifest["root"]).f_flag & os.ST_RDONLY:
+        raise RuntimeError("migration worker did not enter a read-only mount")
     store = wag_protection.open_store(manifest["root"], manifest=manifest, mode="synthetic", readonly=role == "read")
     result = {"uid": os.getuid(), "gid": os.getgid()}
+    if role in ("denied", "readonly"):
+        if not isinstance(store, wag_protection.Refusal):
+            store = loopback_dispatch(store, port)
+        if not isinstance(store, wag_protection.Refusal) or connects:
+            raise RuntimeError("invalid storage permitted a connection or a dispatch")
+        return {**result, "status": store.reason, "connections": len(connects)}
     if isinstance(store, wag_protection.Refusal):
         return {**result, "status": store.reason}
     if role == "read":
         snapshot = store.public_snapshot(manifest["artifact_digest"], manifest["config_digest"])
+        if os.getuid() == GATEWAY:
+            ledger = Path(manifest["root"]) / "ledger.sqlite"
+            with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True)) as db:
+                result["completed"] = db.execute(
+                    "SELECT dispatch_id FROM attempts WHERE caller='native_search' AND outcome='ok' "
+                    "AND connection_attempted=1 AND http_attempted=1"
+                ).fetchall()
         return {**result, "status": "read", "public_snapshot": snapshot.reason}
+    if role == "loopback":
+        dispatch = loopback_dispatch(store, port)
+        if isinstance(dispatch, wag_protection.Refusal):
+            return {**result, "status": dispatch.reason, "connections": len(connects)}
+        return {**result, "status": dispatch.outcome, "connections": len(connects)}
     build_calls = []
 
     def reserve(engine):
@@ -101,6 +157,98 @@ def worker(role, manifest_path):
         return {**result, "status": bing.reason}
     quark = reserve("quark")
     return {**result, "status": bing.outcome, "paused_status": quark.reason, "build_calls": build_calls}
+
+
+def storage_refusals(executable, manifest_path, ledger, port):
+    saved = digest(ledger)
+    refusals = {}
+
+    def reject(case, reason, uid=NATIVE, gid=GROUP, mount=None):
+        role = "readonly" if mount else "denied"
+        value = as_uid(uid, executable, "--worker", role, manifest_path, port, gid=gid, readonly_mount=mount)
+        if value != {"uid": uid, "gid": gid, "status": reason, "connections": 0} or digest(ledger) != saved:
+            raise RuntimeError(f"{case} failed to refuse before sending or writing: {value}")
+        refusals[case] = value
+
+    root = ledger.parent
+    reject("wrong_member", "provenance_error", uid=DENIED)
+    reject("wrong_group", "storage_error", gid=GROUP + 1)
+    reject("readonly_mount", "storage_error", mount=root)
+    identity = root / "identity"
+    original = root / "saved-identity"
+    identity.rename(original)
+    try:
+        identity.symlink_to(original)
+        reject("symlink", "schema_error")
+        identity.unlink()
+        identity.write_bytes(b"2" * 32)
+        identity.chmod(0o640)
+        if identity.stat().st_ino == original.stat().st_ino:
+            raise RuntimeError("identity replacement did not change inode")
+        reject("replaced_identity", "identity_error")
+        identity.unlink()
+        # Materialize the permissions produced by an overly permissive writer.
+        previous = os.umask(0o022)
+        try:
+            identity.write_bytes(original.read_bytes())
+        finally:
+            os.umask(previous)
+        if stat.S_IMODE(identity.stat().st_mode) != 0o644:
+            raise RuntimeError("permissive umask fixture did not expose the expected mode")
+        reject("permissive_mode", "identity_error")
+    finally:
+        original.replace(identity)
+    return refusals
+
+
+def migrated_loopback(executable, manifest_path, ledger):
+    """Observe the committed reservation from a second connection before replying."""
+    observations = []
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 3
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+                rows = db.execute("SELECT dispatch_id,engine,phase,connection_attempted,http_attempted,outcome "
+                                  "FROM attempts WHERE caller='native_search'").fetchall()
+            observations.append((self.path, rows))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"charged")
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        refusals = storage_refusals(executable, manifest_path, ledger, server.server_port)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        try:
+            args = (executable, "--worker", "loopback", manifest_path, server.server_port)
+            write = as_uid(NATIVE, *args, gid=NATIVE_GID, supplementary=True)
+        finally:
+            server.shutdown()
+            thread.join()
+    if (write != {"uid": NATIVE, "gid": NATIVE_GID, "status": "ok", "connections": 1}
+            or len(observations) != 1 or observations[0][0] != "/migration" or len(observations[0][1]) != 1):
+        raise RuntimeError("expected exactly one successful guarded loopback request")
+    row = observations[0][1][0]
+    if row[1:] != ("bing", "engine_http", 1, 1, None):
+        raise RuntimeError("connection and HTTP charges were not committed before response")
+    with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True)) as db:
+        completed = db.execute("SELECT dispatch_id,outcome FROM attempts WHERE caller='native_search'").fetchall()
+    if completed != [(row[0], "ok")]:
+        raise RuntimeError("guarded response did not finalize the observed reservation")
+    saved = digest(ledger)
+    read = as_uid(GATEWAY, executable, "--worker", "read", manifest_path, gid=GATEWAY, supplementary=True)
+    if (read != {"uid": GATEWAY, "gid": GATEWAY, "status": "read", "public_snapshot": "evidence_unknown",
+                 "completed": [[row[0]]]}
+            or digest(ledger) != saved):
+        raise RuntimeError("gateway could not read the migrated store without mutation")
+    return {"writer_uid": NATIVE, "reader_uid": GATEWAY, "supplementary_gid": GROUP, "connections": write["connections"],
+            "http_attempts": len(observations), "pre_response_charge": True, "outcome": completed[0][1],
+            "reader_confirmed_dispatch": True, "refusals": refusals}
 
 
 def run(fork, wheel):
@@ -128,7 +276,7 @@ def run(fork, wheel):
             raise RuntimeError("migration fixture requires the wheel-installed package")
         support["registry"].__globals__["WORKSPACE"] = origin
         manifest = support["fixture_manifest"](root, support["registry"]())
-        manifest.update(fork_commit=pinned["fork_commit"], allowed_uids=[0, READER, WRITER], shared_gid=GROUP)
+        manifest.update(fork_commit=pinned["fork_commit"], allowed_uids=[0, NATIVE, GATEWAY, READER, WRITER], shared_gid=GROUP)
         with zipfile.ZipFile(wheel) as archive:
             for path, sha in manifest["files"].items():
                 installed = origin / path
@@ -178,6 +326,16 @@ def run(fork, wheel):
                 or rows != [("bing", "probe", "engine_http", "empty", 0)]):
             raise RuntimeError(f"migration native access or ledger rows disagreed: {read}, {denied}, {wrong_group}, {write}, {rows}")
 
+        loopback = migrated_loopback(executable, manifest_path, ledger)
+        if (identity_inode != identity.stat().st_ino or lock_inode != (root / "lock").stat().st_ino
+                or identity.read_bytes() != identity_bytes or anchor.read_bytes() != anchor_bytes):
+            raise RuntimeError("loopback fixture did not preserve the identity and lock")
+        with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True)) as db:
+            if history(db) != before or db.execute("SELECT engine,strikes,until FROM pauses").fetchall() != [pause]:
+                raise RuntimeError("loopback dispatch changed migrated history or pause")
+            total = db.execute("SELECT count(*) FROM attempts WHERE phase!='legacy'").fetchone()[0]
+            if total != len(rows) + 1:
+                raise RuntimeError("unexpected additional reservation")
         bad_root = scratch / "bad-anchor"
         seed(bad_root)
         bad_root.with_suffix(".identity").write_bytes(b"2" * 32)
@@ -195,15 +353,15 @@ def run(fork, wheel):
                 "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"],
                 "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
                 "legacy_rows": len(actual_history), "pause_preserved": True,
-                "identity_preserved": True, "snapshot_status": read["public_snapshot"], "authorized_reservations": len(rows),
+                "identity_preserved": True, "snapshot_status": read["public_snapshot"], "authorized_reservations": total,
                 "denied_status": denied["status"], "wrong_group_status": wrong_group["status"], "denied_ledger_unchanged": True,
-                "mismatched_anchor_refused": True, "http_attempts": 0}
+                "mismatched_anchor_refused": True, "http_attempts": loopback["http_attempts"], "loopback": loopback}
 
 
 if __name__ == "__main__":
     require_loopback()
-    if len(sys.argv) == 4 and sys.argv[1] == "--worker":
-        print(json.dumps(worker(sys.argv[2], Path(sys.argv[3]))))
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "--worker":
+        print(json.dumps(worker(sys.argv[2], Path(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) == 5 else 0)))
     else:
         parser = ArgumentParser(description=__doc__)
         parser.add_argument("--fork-source", type=Path, required=True)

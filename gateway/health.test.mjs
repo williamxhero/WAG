@@ -288,6 +288,7 @@ async function readinessFixture(t, options = {}) {
     const name = req.url === '/config' ? 'config' : req.url === '/readyz' ? 'crawler'
       : req.url === '/search' ? 'search' : 'playwright';
     counts[name]++;
+    if (name === 'config') options.onConfig?.(counts.snapshot);
     if (state[`${name}Hang`]) return;
     if (name === 'crawler') assert.equal(req.headers.authorization, `Bearer ${crawlToken}`);
     res.statusCode = state[`${name}Status`] ?? (name === 'playwright' ? 405 : 200);
@@ -332,6 +333,28 @@ test('readiness rejects a config redirect without following it into search', asy
   const { read, counts } = await readinessFixture(t, { state: { configStatus: 302, configLocation: '/search' } });
   assert.equal((await read()).core_ok, false);
   assert.equal(counts.config, 1);
+  assert.equal(counts.search, 0);
+});
+
+test('protected readiness waits for native admission before opening the same ledger', async t => {
+  let snapshotsAtConfig;
+  const evidence = { ...identity, age_s: 2, search: { status: 'passed' }, egress: { status: 'passed' } };
+  const { read, counts } = await readinessFixture(t, { protectionConfigured: true,
+    onConfig: snapshots => { snapshotsAtConfig = snapshots; }, state: { config: protectedConfig, evidence } });
+  const result = await read();
+  assert.equal(snapshotsAtConfig, 0);
+  assert.equal(result.ok, true);
+  assert.equal(counts.snapshot, 1);
+  assert.equal(counts.search, 0);
+});
+
+test('a timed-out native config never starts a late snapshot', async t => {
+  const { read, counts } = await readinessFixture(t, { protectionConfigured: true,
+    config: { probeTimeoutMs: 100 }, state: { configHang: true } });
+  const result = await read();
+  assert.equal(result.core_ok, false);
+  assert.equal(result.dependencies[0].error.kind, 'dependency_timeout');
+  assert.equal(counts.snapshot, 0);
   assert.equal(counts.search, 0);
 });
 

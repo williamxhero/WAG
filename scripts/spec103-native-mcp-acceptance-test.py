@@ -558,7 +558,7 @@ def check_native_readiness(root, env, observations, wire):
             search, egress = deps["searxng_search"], deps["egress_proxy"]
             if (search["status"] != "passed" or search["result_count"] != 2 or search["responsive_engine_count"] != 2
                     or egress["status"] != "not_checked" or egress.get("public_unknown") is not True):
-                raise RuntimeError("readiness did not reproduce the installed release evidence")
+                raise RuntimeError(f"unexpected installed search or egress evidence: {search}, {egress}")
     reads = configs.read_text().splitlines()
     if reads != ["config"]:
         raise RuntimeError("cold and cached readiness must share a single native config lookup")

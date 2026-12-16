@@ -8,6 +8,8 @@ import { spawn } from 'node:child_process';
 import { createPersistentBudgetLedger, createBudgetedProviderSearch } from './provider-budget.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
 import { createBudgetLedger } from './provider-contract.mjs';
+import { createProviderRouting } from './provider-routing.mjs';
+import { runProviderCanary } from '../scripts/provider-canary.mjs';
 
 const NOW = Date.parse('2026-10-13T04:00:00Z');
 function database(t) {
@@ -70,6 +72,109 @@ test('paid provider/global monthly limits and conservative costs cannot be bypas
   const smaller = database(t).open({ initialize: true, globalMonthlyCents: 3 });
   assert.equal(smaller.reserve('tencent').allowed, true);
   assert.deepEqual(smaller.reserve('tencent'), { allowed: false, reason: 'budget_exhausted' });
+});
+
+function clockBoundary(t, before, after, phase) {
+  const fixture = database(t);
+  let instant = Date.parse(before);
+  const now = () => instant;
+  fixture.open({ initialize: true, now }).close();
+  const ledger = fixture.open({ now, openDatabase(filename) {
+    const db = new DatabaseSync(filename);
+    return {
+      exec(sql) {
+        db.exec(sql);
+        if (sql === phase) instant = Date.parse(after);
+      },
+      prepare: sql => db.prepare(sql), close: () => db.close(),
+    };
+  } });
+  return { fixture, ledger, now };
+}
+
+test('reservation uses the UTC month when the write lock is acquired', t => {
+  const { ledger, now, fixture } = clockBoundary(t, '2026-10-31T23:59:59.999Z', '2026-11-01T00:00:00Z', 'BEGIN IMMEDIATE');
+  assert.equal(ledger.reserve('aliyun', 500).allowed, true);
+  const observer = fixture.open({ now });
+  assert.equal(observer.snapshot().globalMonthlyCents, 500);
+  assert.deepEqual(observer.reserve('aliyun'), { allowed: false, reason: 'budget_exhausted' });
+});
+
+test('a UTC rollover during commit keeps the charge but cannot authorize a new-day send', async t => {
+  const { ledger, now, fixture } = clockBoundary(t, '2026-10-13T23:59:59.999Z', '2026-10-14T00:00:00Z', 'COMMIT');
+  let sends = 0;
+  const provider = createProviderAdapter({ name: 'aliyun', enabled: true, transport: async () => {
+    sends++;
+    return { status: 200, body: JSON.stringify({ pageItems: [] }) };
+  } });
+  const search = createBudgetedProviderSearch({ budget: ledger, providers: [provider], now });
+  const first = await search({ query: 'midnight' });
+  assert.equal(sends, 0);
+  assert.equal(first.reserved_cents, 1);
+  assert.deepEqual(first.attempts, [{ provider: 'aliyun', status: 'budget_period_changed' }]);
+  const observer = fixture.open({ now });
+  assert.deepEqual(observer.snapshot().providers.aliyun, {
+    day: '2026-10-14', month: '2026-10', dailyCalls: 0, monthlyCalls: 1, monthlyCents: 1,
+  });
+  assert.equal((await search({ query: 'midnight' })).attempts[0].status, 'empty');
+  assert.equal(sends, 1);
+  assert.equal(observer.snapshot().globalMonthlyCents, 2);
+});
+
+test('an already queued clock tick cannot intervene between a reservation and transport start', async t => {
+  let instant = Date.parse('2026-10-31T23:59:59.999Z');
+  const now = () => instant;
+  const budget = database(t).open({ initialize: true, now });
+  const calls = [];
+  const provider = createProviderAdapter({ name: 'aliyun', enabled: true, transport: () => {
+    calls.push(budget.snapshot());
+    return { status: 200, body: JSON.stringify({ pageItems: [] }) };
+  } });
+  const search = createBudgetedProviderSearch({ budget, providers: [provider], now });
+  queueMicrotask(() => { instant++; });
+  const result = await search({ query: 'month end' });
+  assert.equal(result.reserved_cents, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].month, '2026-10');
+  assert.equal(calls[0].globalMonthlyCents, 1);
+  assert.equal(budget.snapshot().month, '2026-11');
+});
+
+async function deniedCanary(ledger, now) {
+  let sends = 0;
+  const adapter = createProviderAdapter({ name: 'aliyun', enabled: true, transport: async () => { sends++; } });
+  const router = createProviderRouting({ budget: ledger, now, providers: [adapter] });
+  const report = await runProviderCanary(['--provider', 'aliyun', '--query', 'rollover', '--confirm-send'], {
+    runtimeFactory: () => ({ dispatch: router.dispatch, close: () => ledger.close() }),
+  });
+  assert.equal(sends, 0);
+  return report;
+}
+
+test('canary reports the retained old-month reservation separately from the new balance', async t => {
+  const { ledger, now, fixture } = clockBoundary(t, '2026-10-31T23:59:59.999Z', '2026-11-01T00:00:00Z', 'COMMIT');
+  const report = await deniedCanary(ledger, now);
+  assert.equal(report.status, 'budget_period_changed');
+  assert.equal(report.spend_cents, 1);
+  assert.deepEqual(report.budget, { month: '2026-11', globalMonthlyCents: 0, providers: {} });
+  const prior = fixture.open({ now: () => Date.parse('2026-10-31T23:59:59.999Z') });
+  assert.equal(prior.snapshot().globalMonthlyCents, 1);
+});
+
+test('invalid clock after commit preserves known canary spend without sending', async t => {
+  const { ledger, now, fixture } = clockBoundary(t, '2026-10-13T04:00:00Z', 'invalid', 'COMMIT');
+  const report = await deniedCanary(ledger, now);
+  assert.equal(report.status, 'budget_clock_invalid');
+  assert.equal(report.spend_cents, 1);
+  assert.equal(report.budget, null);
+  assert.equal(fixture.open().snapshot().globalMonthlyCents, 1);
+});
+
+test('clock regression during commit denies permission and preserves the high-water mark', t => {
+  const { ledger, now, fixture } = clockBoundary(t, '2026-10-13T12:00:00Z', '2026-10-13T11:59:59Z', 'COMMIT');
+  assert.deepEqual(ledger.reserve('aliyun'), { allowed: false, reason: 'budget_clock_regression', reservedCents: 1 });
+  assert.throws(() => fixture.open({ now }).reserve('aliyun'), { kind: 'budget_clock_regression' });
+  assert.equal(fixture.open({ now: () => Date.parse('2026-10-13T12:00:00Z') }).snapshot().globalMonthlyCents, 1);
 });
 
 test('clock rollback fails closed across instances and never reopens historical quota', t => {
@@ -146,6 +251,7 @@ test('Tencent safe diagnostic survives budget attempts while failures remain cha
     body: JSON.stringify({ Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'bad record' })] } }) }) });
   const failed = await createBudgetedProviderSearch({ providers: [badProvider], budget, estimateCostCents: () => 3 })({ query: 'one' });
   assert.equal(failed.attempts[0].status, 'invalid_response');
+  assert.equal(failed.reserved_cents, 3);
   assert.equal(failed.attempts[0].diagnostic.stage, 'record_validation');
   assert.equal(failed.attempts[0].diagnostic.auth_success, null);
   assert.equal(budget.snapshot().providers.tencent.monthlyCents, 3);
@@ -159,6 +265,7 @@ test('Tencent safe diagnostic survives budget attempts while failures remain cha
   assert.equal(first.attempts[0].diagnostic.stage, 'complete');
   assert.equal(first.attempts[0].diagnostic.auth_success, true);
   assert.equal(cached.attempts[0].status, 'cache_hit');
+  assert.equal(cached.reserved_cents, 0);
   assert.equal(Object.hasOwn(cached.attempts[0], 'diagnostic'), false);
   assert.equal(budget.snapshot().providers.tencent.monthlyCents, 6);
 });

@@ -22,6 +22,24 @@ const fixtures = {
 const response = value => ({ status: 200, body: JSON.stringify(value) });
 const adapterFor = (name, transport, options = {}) => createProviderAdapter({ name, enabled: true, transport, ...options });
 
+test('Tencent applies site scope to parsed result hosts before limiting, after validating every page', async () => {
+  const page = url => JSON.stringify({ title: '文章', url, site: 'mp.weixin.qq.com' });
+  const pages = [
+    page('https://mp.weixin.qq.com.example.org/s/out'),
+    page('https://news.example.org/?site=mp.weixin.qq.com'),
+    page('https://other.mp.weixin.qq.com/s/out'),
+  ];
+  const transport = async () => response({ Response: { Version: 'lite', Pages: pages } });
+  const adapter = adapterFor('tencent', transport, { site: 'mp.weixin.qq.com', maxResults: 1 });
+  const input = { query: '公众号' };
+  assert.equal((await adapter.search(input)).length, 0);
+  pages.push(page('https://MP.WEIXIN.QQ.COM/s/article'), page('https://mp.weixin.qq.com/s/next'));
+  assert.deepEqual((await adapter.search(input)).map(row => row.url), ['https://mp.weixin.qq.com/s/article']);
+  assert.equal((await adapterFor('tencent', transport).search(input)).length, 5);
+  pages.push(JSON.stringify({ title: 'missing URL' }));
+  await assert.rejects(adapter.search(input), { kind: 'invalid_response' });
+});
+
 test('rejects error/malformed envelopes and classifies failures without leaking upstream text', async () => {
   const cases = [
     ['baidu', response({ code: 216003, message: 'private error', references: [] }), 'upstream_error'],

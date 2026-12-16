@@ -505,7 +505,7 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
             "retained_ledger_attempts": retained}
 
 
-def check_native_readiness(root, env, observations, wire):
+def check_native_readiness(root, env, observations, wire, *, phase="search_only"):
     """Run both staged shell modes after the one-shot search with loopback core peers."""
     proxy_connections = []
 
@@ -525,62 +525,124 @@ def check_native_readiness(root, env, observations, wire):
         def log_message(self, *args):
             pass
 
-    (root / "secrets").mkdir()
+    (root / "secrets").mkdir(exist_ok=True)
     (root / "secrets/gateway.env").touch()
     systemctl = root / "systemctl"
     systemctl.write_text('#!/bin/sh\ncase "$1" in is-active) exit 0;; show) echo 0;; *) exit 1;; esac\n')
     systemctl.chmod(0o700)
     environment = dict(env, WAG_ROOT=str(root), PATH=f"{root}:{env['PATH']}")
     configs = observations.with_suffix(".config")
+    prior_configs = configs.read_text().splitlines() if configs.exists() else []
+    passed = phase in ("fresh", "restarted")
+    proxy_log = observations.parent.parent / "proxy-accepts.txt"
+    initial_accepts = proxy_log.read_bytes() if phase != "search_only" else None
     initial_searches = observations.read_text().splitlines()
     initial_headers = wire.headers
     exits = []
     with ExitStack() as stack:
         # The shell probes these fixed ports only in the isolated loopback namespace.
-        for port, handler in ((11235, CorePeer), (8931, CorePeer), (7895, RejectProxy)):
+        peers = [(11235, CorePeer), (8931, CorePeer)]
+        if phase == "search_only":
+            peers.append((7895, RejectProxy))
+        for port, handler in peers:
             peer = stack.enter_context(HTTPServer(("127.0.0.1", port), handler))
             thread = Thread(target=peer.serve_forever, args=(0.05,), daemon=True)
             thread.start()
             stack.callback(thread.join)
             stack.callback(peer.shutdown)
-        for args, expected in ((["--core-only"], 0), ([], 1)):
+        for args, expected in ((["--core-only"], 0), ([], 0 if passed else 1)):
             result = subprocess.run(["bash", root / "scripts/healthcheck.sh", *args], env=environment,
                                     timeout=15, capture_output=True, text=True)
             exits.append(result.returncode)
             lines = [json.loads(line) for line in (result.stdout + result.stderr).splitlines()]
             ready, = [line for line in lines if line["layer"] == "gateway-ready"]
-            if (result.returncode != expected or ready["http_status"] != 503 or ready.get("core_ok") is not True
-                    or ready.get("public_connectivity_ok") is not False
-                    or (not args and ready.get("error", {}).get("kind") != "public_connectivity")
+            if (result.returncode != expected or ready["http_status"] != (200 if passed else 503)
+                    or ready.get("core_ok") is not True or ready.get("public_connectivity_ok") is not passed
+                    or (expected and ready.get("error", {}).get("kind") != "public_connectivity")
                     or any(not line["ok"] for line in lines if line["layer"] != "gateway-ready")):
                 raise RuntimeError(f"unexpected installed readiness classification: {ready}")
             deps = {item["name"]: item for item in ready["dependencies"]}
             search, egress = deps["searxng_search"], deps["egress_proxy"]
-            if (search["status"] != "passed" or search["result_count"] != 2 or search["responsive_engine_count"] != 2
-                    or egress["status"] != "not_checked" or egress.get("public_unknown") is not True):
+            if phase == "expired":
+                if (any(item.get("public_unknown") is not True for item in (search, egress))
+                        or "result_count" in search or "responsive_engine_count" in search):
+                    raise RuntimeError("expired release retained public results")
+            elif (search["status"] != "passed" or search["result_count"] != 2 or search["responsive_engine_count"] != 2
+                  or egress["status"] != ("passed" if passed else "not_checked")
+                  or egress.get("public_unknown", False) is not (not passed)):
                 raise RuntimeError(f"unexpected installed search or egress evidence: {search}, {egress}")
     reads = configs.read_text().splitlines()
-    if reads != ["config"]:
+    if reads != prior_configs + ["config"]:
         raise RuntimeError("cold and cached readiness must share a single native config lookup")
     searches = len(observations.read_text().splitlines()) - len(initial_searches)
     headers = wire.headers - initial_headers
-    if searches or headers or proxy_connections or (root / "public-lookup").exists():
+    if (searches or headers or proxy_connections or (root / "public-lookup").exists()
+            or (initial_accepts is not None and proxy_log.read_bytes() != initial_accepts)):
         raise RuntimeError("health polling attempted a search, upstream request, or public probe")
     return {"core_only_exit": exits[0], "full_exit": exits[1], "http_status": ready["http_status"],
-            "config_reads": len(reads), "backend_searches": searches, "upstream_headers": headers,
+            "config_reads": len(reads) - len(prior_configs), "backend_searches": searches, "upstream_headers": headers,
             "proxy_connections": len(proxy_connections),
-            "search_status": search["status"], "result_count": search["result_count"],
-            "responsive_engine_count": search["responsive_engine_count"], "egress_status": egress["status"]}
+            "search_status": search["status"], "result_count": search.get("result_count"),
+            "responsive_engine_count": search.get("responsive_engine_count"), "egress_status": egress["status"]}
 
 
-def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
+def release_lifecycle(start_gateway, command, tx, env, observations, wire, manifest_path):
+    """One release, two gateway processes, and natural expiry on the installed ledger."""
+    scratch = observations.parent
+    events = scratch.parent / "events.txt"
+    accepts = scratch.parent / "proxy-accepts.txt"
+    before = events.read_text().splitlines()
+    connections = accepts.read_text().splitlines()
+    root = tx.parents[1]
+    store = env["SEARXNG_PROTECTION_STORE"]
+    node = root / "runtime/node/bin/node"
+    check = [*command, "--check-egress", "--fixture-egress-ca", scratch.parent / "cert.pem"]
+    with start_gateway():
+        result = subprocess.run(check, env=env, capture_output=True, text=True, timeout=13, check=True)
+        finished = time.monotonic()
+        first = json.loads(result.stdout)
+        if (first["status"] != "recorded" or first["backend_transactions"] != 1
+                or first["search_status"] != "passed" or first["egress_status"] != "passed"):
+            raise RuntimeError("the combined release did not record both checks")
+        fresh = check_native_readiness(root, env, observations, wire, phase="fresh")
+    with start_gateway():
+        restarted = check_native_readiness(root, env, observations, wire, phase="restarted")
+        reused = replay(node, root, tx, store, manifest_path, env)
+        if reused != {"backend_transactions": 0, "results": 2}:
+            raise RuntimeError("restarted release did not reuse the original evidence")
+        # Exercise the actual lifetime without changing either the clock or the database.
+        time.sleep(max(0, finished + 61 - time.monotonic()))
+        elapsed_ms = int((time.monotonic() - finished) * 1000)
+        expired = check_native_readiness(root, env, observations, wire, phase="expired")
+        stale = replay(node, root, tx, store, manifest_path, env, unavailable=True)
+        repeat = subprocess.run(check, env=env, capture_output=True, text=True, timeout=8)
+        refused = json.loads(repeat.stdout)
+        if (repeat.returncode != 1 or refused.get("reason") != "release_consumed"
+                or refused.get("backend_transactions") != 0):
+            raise RuntimeError("expiry reopened the release")
+    with sqlite3.connect((Path(store) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True) as db:
+        claims = db.execute("SELECT release_id,state,ingress_used FROM release_checks").fetchall()
+        rows = db.execute("SELECT engine,outcome,http_attempted FROM attempts ORDER BY engine").fetchall()
+    searches = observations.read_text().splitlines()
+    if (claims != [(RELEASE_ID, "complete", 1)] or rows != [("bing", "ok", 1), ("quark", "ok", 1)]
+            or searches != ["search"] or wire.headers != 2
+            or events.read_text().splitlines() != before + ["CONNECT", "HEAD"]
+            or accepts.read_text().splitlines() != connections + ["accept"]):
+        raise RuntimeError("release lifecycle ledger or wire accounting disagreed")
+    return {"fresh": fresh, "restarted": restarted, "expired": expired, "expiry_elapsed_ms": elapsed_ms,
+            "expired_replay": stale["reason"], "repeat_reason": refused["reason"],
+            "backend_searches": len(searches), "upstream_headers": wire.headers, "ledger_rows": len(rows),
+            "egress_connects": 1, "egress_heads": 1, "replay_transactions": reused["backend_transactions"]}
+
+
+def exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lifecycle):
     node = shutil.which("node")
     if node is None:
         raise RuntimeError("the installed native gate requires Node")
     node_version = subprocess.check_output([node, "--version"], text=True, timeout=3).strip()
     root = scratch / "mcp-release"
-    transactions = [stage_release(directory, manifest_path, manifest, node)
-                    for directory in (root, scratch / "competing-mcp-release")]
+    roots = [root] if lifecycle else [root, scratch / "competing-mcp-release"]
+    transactions = [stage_release(directory, manifest_path, manifest, node) for directory in roots]
     interpreter = scratch / "synthetic-python"
     interpreter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@" --synthetic\n', encoding="utf-8")
     interpreter.chmod(0o700)
@@ -625,11 +687,20 @@ dns.lookup = (host, options) => {
   return Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
 };
 """, encoding="utf-8")
-        with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
-            [node, "--import", preload.as_uri(), root / "runtime/gateway/server.mjs"],
-            env=env, stdout=gateway_output, stderr=gateway_output,
-        ) as gateway:
-            wait_for_gateway(gateway, gateway_log)
+        @contextmanager
+        def start_gateway():
+            with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
+                [node, "--import", preload.as_uri(), root / "runtime/gateway/server.mjs"],
+                env=env, stdout=gateway_output, stderr=gateway_output,
+            ) as gateway:
+                wait_for_gateway(gateway, gateway_log)
+                yield gateway
+
+        if lifecycle:
+            resume_search.touch()
+            return release_lifecycle(start_gateway, commands[0], transactions[0], env, observations,
+                                     fixture.tls_server, manifest_path)
+        with start_gateway() as gateway:
             winner, first, duplicates, claim_refusal = simultaneous_check(
                 commands, env, observations, resume_search,
                 lambda: duplicate_mcp_checks(node, root, env))
@@ -692,7 +763,7 @@ dns.lookup = (host, options) => {
             "node_sha256": digest(Path(node).resolve())}
 
 
-def run(fork, template_path, scratch):
+def run(fork, template_path, scratch, *, lifecycle=False):
     import yaml
     from wag_protection import contract
 
@@ -747,14 +818,16 @@ def run(fork, template_path, scratch):
         settings_file = scratch / "native-mcp-settings.yml"
         settings_file.write_text(yaml.safe_dump(config), encoding="utf-8")
         manifest_path = Path(settings["outgoing"]["wag_protection"]["artifact_manifest"])
-        return exercise(fixture, scratch, settings_file, manifest_path, manifest, body)
+        return exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lifecycle)
     finally:
         fixture.doCleanups()
 
 
 if __name__ == "__main__":
     require_loopback()
-    if sys.argv[1] == "--serve-backend":
+    if sys.argv[1] == "--lifecycle":
+        print(json.dumps(run(*(Path(argument) for argument in sys.argv[2:]), lifecycle=True)))
+    elif sys.argv[1] == "--serve-backend":
         serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
     elif sys.argv[1] == "--stall-after-claim":
         sys.exit(stall_after_claim(sys.argv[2], sys.argv[3:]))

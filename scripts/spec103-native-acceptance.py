@@ -187,6 +187,12 @@ def serve(scratch):
             # after this server exits. Completed CONNECTs may still be in TIME_WAIT.
             allow_reuse_address = True
 
+            def get_request(self):
+                connection = super().get_request()
+                with (scratch / "proxy-accepts.txt").open("a", encoding="ascii") as log:
+                    log.write("accept\n")
+                return connection
+
         with FixtureProxy(("127.0.0.1", 7895), Proxy) as proxy:
             threading.Thread(target=origin.serve_forever, daemon=True).start()
             print(origin.server_port, proxy.server_address[1], flush=True)
@@ -351,6 +357,12 @@ def run_gate(fork, wheel, evidence):
                         raise RuntimeError("loopback fixtures did not start")
                 origin, proxy = server.stdout.readline().split()
                 wire = json.loads(run(*child, "--probe-gate", manifest, origin, proxy, capture_output=True).stdout)
+                # Keep the TLS fixture alive for a separate disposable ledger and a real MCP release.
+                lifecycle = scratch / "lifecycle"
+                lifecycle.mkdir()
+                restart = json.loads(run(sys.executable, "-I", "-B", HERE / "spec103-native-mcp-acceptance-test.py",
+                                         "--lifecycle", fork, manifest, lifecycle, stdout=subprocess.PIPE,
+                                         timeout=120).stdout)
             finally:
                 server.terminate()
                 server.wait(timeout=5)
@@ -361,7 +373,8 @@ def run_gate(fork, wheel, evidence):
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel),
                     "python": sys.version.split()[0], "httpx": importlib.metadata.version("httpx"),
                     "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
-                    "python_sha256": digest(Path(sys.executable).resolve()), "release_mcp": mcp, **wire}
+                    "python_sha256": digest(Path(sys.executable).resolve()), "release_mcp": mcp,
+                    "release_lifecycle": restart, **wire}
         with evidence.open("x", encoding="utf-8") as stream:
             json.dump(document, stream, indent=2, sort_keys=True)
             stream.write("\n")

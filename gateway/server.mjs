@@ -22,6 +22,7 @@ import { extractPageEvidence, prependPublishedEvidence, normalizeUrlForDedup } f
 import { searchSearxng } from './search.mjs';
 import { createSearchProviderRuntime } from './provider-routing.mjs';
 import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
+import { boundScienceNetPlaceholder } from './spec82-page-identity.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 import { discoverGdeltCandidates, GDELT_ORIGIN } from './news-gdelt.mjs';
 import { enginePoolConfig, validateStrictPool } from './engine-health.mjs';
@@ -499,8 +500,12 @@ function publisherEvidence(html, finalUrl, headers = {}) {
     const identities = ['@id', 'url'].filter(key => Object.hasOwn(value, key));
     return identities.length > 0 && identities.every(key => samePage(value[key]));
   };
-  let valid = [...dom.window.document.querySelectorAll('link[rel~="canonical"]')].every(node => samePage(node.getAttribute('href'))) &&
-    [...dom.window.document.querySelectorAll('meta[property="og:url" i]')].every(node => samePage(node.getAttribute('content')));
+  const document = dom.window.document;
+  let valid = [...document.querySelectorAll('link[rel~="canonical"]')].every(node => samePage(node.getAttribute('href'))) &&
+    [...document.querySelectorAll('meta[property="og:url" i]')].every(node => {
+      const value = node.getAttribute('content');
+      return boundScienceNetPlaceholder(document, finalUrl, value) || samePage(value);
+    });
   const pending = [];
   for (const script of dom.window.document.querySelectorAll('script[type="application/ld+json"]')) {
     try { pending.push(JSON.parse(script.textContent)); } catch { /* Invalid JSON-LD supplies no extracted proof. */ }

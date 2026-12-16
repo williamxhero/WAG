@@ -2,7 +2,8 @@ import { JSDOM } from 'jsdom';
 
 export const SCIENCENET_ARTICLE_PATH = /^\/htmlnews\/\d{4}\/\d{1,2}\/(\d+)\.shtm$/;
 
-function boundScienceNetPlaceholder(document, finalUrl) {
+export function boundScienceNetPlaceholder(document, finalUrl, value) {
+  if (value !== '[path]') return false;
   const url = new URL(finalUrl);
   if (url.origin !== 'https://news.sciencenet.cn') return false;
   const article = SCIENCENET_ARTICLE_PATH.exec(url.pathname);
@@ -53,7 +54,7 @@ export function mismatchedPageIdentity(html, finalUrl, normalize, { allowTransla
       // The publisher's unexpanded OG placeholder is usable only with both
       // article ID markers. Real canonical and JSON-LD URLs still have to agree.
       if (node.matches('meta[property="og:url"]') && (
-        (value === '[path]' && boundScienceNetPlaceholder(document, finalUrl))
+        boundScienceNetPlaceholder(document, finalUrl, value)
         // Both Census endpoints return the same homepage and declare the root canonical.
         || boundCensusHomepageAlias(document, finalUrl, value)
       )) continue;

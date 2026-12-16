@@ -518,6 +518,8 @@ def prepare(args):
     if protection is not None and any(Path(protection["manifest"]).is_relative_to(directory)
                                       for directory in (root, source, unit_dir)):
         raise ReleaseError("protection manifest must be external to the release trees")
+    if protection is not None:
+        verify_gateway_binding(root, protection)
     revision, entries = inventory(source)
     releases = root / "releases"
     check_parents(releases / "transaction", root)
@@ -546,6 +548,8 @@ def prepare(args):
                       "dependency_manifest_digest": digest(canonical({n: entries[n]["sha256"] for n in MANIFESTS})),
                       "safe_configuration_digest": digest(canonical(safe_config)), "versions": versions,
                       "scope": "runtime-only; overlay and complete release acceptance pending"}
+        if protection is not None:
+            provenance["protection"] = protection
         save(tx / "provenance.json", provenance)
         save(tx / "state.json", {"schema": 1, "status": "prepared", "root": str(root),
                                   "release_id": uuid.uuid4().hex,
@@ -640,6 +644,8 @@ def prior_protection(root, state):
     if old.get("status") != "committed" or not set(ROLLBACK_CALLERS).issubset(old["inventory"]):
         return
     try:
+        if load(previous / "provenance.json").get("protection") != binding:
+            return
         verify(root, old["inventory"])
         prove_native(binding)
     except (ReleaseError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
@@ -848,6 +854,7 @@ def rollback_target(state, root):
         binding = target["protection"]
         previous, old, _, _ = transaction(target["transaction"])
         if (previous.parent != root / "releases" or old.get("status") != "committed"
+                or load(previous / "provenance.json").get("protection") != binding
                 or old.get("protection") != binding or not set(ROLLBACK_CALLERS).issubset(old["inventory"])
                 or protection_binding(binding["manifest"], mode="production") != binding):
             return None
@@ -856,7 +863,7 @@ def rollback_target(state, root):
         return None
 
 
-def gateway_rollback_binding(root):
+def verify_gateway_binding(root, binding):
     values = {}
     keys = ("WAG_PROTECTION_MANIFEST", "ARTIFACT_MANIFEST_PATH", "WAG_PROTECTION_MANIFEST_SHA256",
             "SEARXNG_PROTECTION_STORE")
@@ -865,18 +872,28 @@ def gateway_rollback_binding(root):
         if separator and key.strip() in keys:
             parts = shlex.split(raw, comments=True)
             if len(parts) != 1:
-                raise ReleaseError("invalid rollback gateway protection")
+                raise ReleaseError("invalid gateway protection configuration")
             values[key.strip()] = parts[0]
     if values.get("SEARXNG_PROTECTION_STORE", "/var/lib/wag-route-probe") != "/var/lib/wag-route-probe":
-        raise ReleaseError("rollback gateway store is not canonical")
+        raise ReleaseError("gateway store is not canonical")
     path = values.get("WAG_PROTECTION_MANIFEST", values.get("ARTIFACT_MANIFEST_PATH"))
-    return path, values.get("WAG_PROTECTION_MANIFEST_SHA256")
+    if path != binding["manifest"] or values.get("WAG_PROTECTION_MANIFEST_SHA256") != binding["manifest_sha256"]:
+        raise ReleaseError("gateway manifest does not match the release")
+
+
+def verify_transaction_binding(tx, state, root):
+    binding = state.get("protection")
+    if binding != load(tx / "provenance.json").get("protection"):
+        raise ReleaseError("transaction protection differs from provenance")
+    if binding is not None:
+        if protection_binding(binding["manifest"], mode="production") != binding:
+            raise ReleaseError("protection manifest changed after prepare")
+        verify_gateway_binding(root, binding)
 
 
 def resume_compatible(tx, state, root, unit_dir, binding, inventory):
     verify(root, inventory)
-    if gateway_rollback_binding(root) != (binding["manifest"], binding["manifest_sha256"]):
-        raise ReleaseError("rollback gateway manifest is unverified")
+    verify_gateway_binding(root, binding)
     if state.get("searxng"):
         prove_native(binding, "prove-rollback-settings", tx)
     native = "searxng.service"
@@ -1000,6 +1017,7 @@ def restore(tx, state, root, unit_dir):
 
 
 def validate_candidate(tx, state, root):
+    verify_transaction_binding(tx, state, root)
     candidate = tx / "candidate"
     verify(candidate, state["inventory"])
     provenance = load(tx / "provenance.json")

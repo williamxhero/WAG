@@ -164,6 +164,9 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         value = {"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2", "mode": "production",
                  "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
         manifest.write_text(json.dumps(value))
+        with (self.root / "secrets/gateway.env").open("a") as env:
+            env.write("WAG_PROTECTION_MANIFEST=" + str(manifest) + "\n")
+            env.write("WAG_PROTECTION_MANIFEST_SHA256=" + hashlib.sha256(manifest.read_bytes()).hexdigest() + "\n")
         result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
                               "--protection-manifest", manifest)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -173,6 +176,38 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
             "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
             **{key: value[key] for key in ("artifact_digest", "registry_digest", "config_digest")}})
         self.assertFalse(list(path.rglob(manifest.name)))
+        self.assertEqual(json.loads((path / "provenance.json").read_bytes())["protection"], state["protection"])
+
+    def test_protected_prepare_refuses_reformatted_manifest_with_old_gateway_pin(self):
+        manifest = self.protected_overlay_fixture()
+        manifest.write_bytes(manifest.read_bytes() + b"\n")
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--protection-manifest", manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / ".release-pending").exists())
+
+    def test_protected_activation_refuses_reformatted_manifest_after_prepare(self):
+        manifest = self.protected_overlay_fixture()
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tx = Path(json.loads(result.stdout)["transaction"])
+        manifest.write_bytes(manifest.read_bytes() + b"\n")
+        self.assertNotEqual(self.command("activate", tx).returncode, 0)
+        self.assertFalse((self.root / ".release-current").exists())
+
+    def test_protected_commit_refuses_gateway_pin_drift(self):
+        manifest = self.protected_overlay_fixture()
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tx = Path(json.loads(result.stdout)["transaction"])
+        activated = self.command("activate", tx)
+        self.assertEqual(activated.returncode, 0, activated.stderr)
+        with (self.root / "secrets/gateway.env").open("a") as env:
+            env.write("WAG_PROTECTION_MANIFEST_SHA256=" + "f" * 64 + "\n")
+        self.assertNotEqual(self.command("commit", tx).returncode, 0)
+        self.assertFalse((self.root / ".release-current").exists())
 
     def overlay_fixture(self):
         self.settings = self.base / "searxng" / "settings.yml"
@@ -349,6 +384,22 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         config.write_text(valid)
         proof = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=10, check=True)
         self.assertTrue(json.loads(proof.stdout)["protected"])
+
+    def test_legacy_provenance_without_manifest_pin_cannot_resume_callers(self):
+        manifest = self.protected_overlay_fixture()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        previous = self.activate_protected(manifest)
+        provenance = previous / "provenance.json"
+        old = json.loads(provenance.read_text())
+        old.pop("protection")
+        provenance.write_text(json.dumps(old))
+        tx = self.activate_protected(manifest)
+        self.assertNotIn("rollback_target", json.loads((tx / "state.json").read_text()))
+        self.effects.write_text("")
+        result = self.command("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        self.assertNotIn("service start web-access-gateway.service", self.effects.read_text())
 
     def test_changed_gateway_manifest_pin_holds_rollback_before_resuming_callers(self):
         manifest = self.protected_overlay_fixture()

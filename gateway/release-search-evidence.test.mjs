@@ -23,7 +23,10 @@ async function fixture(t, url = 'https://publisher.test/story', { secondaryEngin
   const search = { query: 'reviewed query', expected_domain: 'publisher.test' };
   const samples = JSON.stringify({ search });
   await writeFile(sample, samples);
-  const state = { schema: 1, status: 'activated', root, release_id: releaseId, protection: descriptor,
+  const manifestPath = path.join(root, 'manifest.json');
+  const manifestDigest = createHash('sha256').update(JSON.stringify(descriptor)).digest('hex');
+  const state = { schema: 1, status: 'activated', root, release_id: releaseId,
+    protection: { ...descriptor, manifest: manifestPath, manifest_sha256: manifestDigest },
     inventory: { 'eval/samples.json': { sha256: createHash('sha256').update(samples).digest('hex') } } };
   await writeFile(path.join(transaction, 'state.json'), JSON.stringify(state));
   await writeFile(path.join(root, '.release-pending'), transaction);
@@ -45,10 +48,23 @@ async function fixture(t, url = 'https://publisher.test/story', { secondaryEngin
     artifact_digest: descriptor.artifact_digest, config_digest: descriptor.config_digest,
     search: { quality_evidence_digest: createHash('sha256').update(bytes).digest('hex'), protection_status: 'complete',
       status: secondaryEngine ? 'passed' : 'degraded', result_count: 1, responsive_engine_count: secondaryEngine ? 2 : 1 } };
-  const protectionState = { snapshot: async () => ({ enabled: true, descriptor, public_snapshot }) };
+  const protectionState = { manifestPath, manifestDigest, snapshot: async () => ({ enabled: true, descriptor, public_snapshot }) };
   return { args: { root, transaction, releaseId, query: search.query, expectedDomain: search.expected_domain, protectionState, now },
     payload, public_snapshot, file, sample };
 }
+
+test('replay rejects a different manifest path or byte digest before reading a snapshot', async t => {
+  const { args } = await fixture(t);
+  const reformatted = createHash('sha256').update(JSON.stringify(descriptor) + '\n').digest('hex');
+  let calls = 0;
+  for (const change of [{ manifestPath: path.join(args.root, 'other.json') },
+    { manifestDigest: reformatted }, { manifestDigest: undefined }]) {
+    const protectionState = { ...args.protectionState, ...change, snapshot() { calls++; } };
+    await assert.rejects(replayReleaseSearch({ ...args, protectionState }),
+      { kind: 'release_evidence_unavailable', retryable: false });
+  }
+  assert.equal(calls, 0);
+});
 
 test('replay returns original results and elapsed time with zero new backend transactions', async t => {
   const { args, payload } = await fixture(t);

@@ -65,6 +65,21 @@ class ReleaseCheckTests(unittest.TestCase):
                    "egress_diagnostic": Mock(return_value={"status": "passed", "reason": None})}
         return state, store, patches, refusal
 
+    def test_gateway_binding_mismatch_stops_before_claim(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            state, store, patches, _ = self.release_fixture(root)
+            patches["HERE"] = root / "scripts"
+            release = patches["release"]
+            verify = Mock(side_effect=release["ReleaseError"]("gateway manifest differs"))
+            release["verify_transaction_binding"] = verify
+            args = SimpleNamespace(transaction=str(root), synthetic=False)
+            with patch.dict(self.scope, patches), self.assertRaises(release["ReleaseError"]):
+                self.scope["check"](args, time.monotonic() + 5, {})
+            verify.assert_called_once_with(root, state, root)
+            store.claim_release.assert_not_called()
+            store.run_release_check.assert_not_called()
+
     def test_deadline_reports_search_count_at_each_native_boundary(self):
         expired = self.scope["DeadlineExceeded"]
         for phase, expected_status, expected_count in (

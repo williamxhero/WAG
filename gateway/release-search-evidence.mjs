@@ -53,6 +53,11 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
     if (!expectedHost || approvedSearch?.query !== query
         || expectedSearchHostname(approvedSearch.expected_domain) !== expectedHost) throw unavailable();
 
+    const binding = state.protection;
+    if (typeof binding?.manifest !== 'string' || !path.isAbsolute(binding.manifest)
+        || typeof binding.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(binding.manifest_sha256)
+        || protectionState.manifestPath !== binding.manifest
+        || protectionState.manifestDigest !== binding.manifest_sha256) throw unavailable();
     const snapshot = await protectionState.snapshot({ signal });
     const evidence = snapshot?.public_snapshot;
     if (snapshot?.enabled !== true || !snapshot.descriptor || evidence?.release_id !== releaseId

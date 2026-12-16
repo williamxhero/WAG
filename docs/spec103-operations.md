@@ -31,9 +31,13 @@ being checked or substitute the manifest's internal `artifact_digest`.
 The gateway passes the digest as `--manifest-digest` on both snapshot and ingress
 consumption. A missing or mismatched production pin fails before importing the package.
 The legacy path variable `ARTIFACT_MANIFEST_PATH` requires the same pin. Leave both
-paths and the pin unset for an unconfigured gateway. Before resuming a protected
+paths and the pin unset for an unconfigured gateway. Protected prepare, activation,
+commit and the production claim check require the configured gateway binding to
+match the transaction. Evidence replay compares the evaluator's path and digest
+with the transaction before requesting a snapshot. Before resuming a protected
 rollback, verify that the gateway environment names the retained manifest and its
-matching digest. A mismatch keeps the senders on hold.
+matching digest. A mismatch or a prior release without the protection binding in
+its provenance keeps the senders on hold.
 
 ## Roll back a release
 

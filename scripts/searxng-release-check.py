@@ -174,7 +174,9 @@ def check(args, deadline, observed):
         if not args.synthetic and HERE != root / 'scripts':
             raise ValueError
         binding = state['protection']
-        if binding != release['protection_binding'](binding['manifest']):
+        if not args.synthetic:
+            release['verify_transaction_binding'](tx, state, root)
+        elif binding != release['protection_binding'](binding['manifest']):
             raise ValueError
         endpoint = endpoint_for(args)
         fixture_ca = fixture_ca_for(args)

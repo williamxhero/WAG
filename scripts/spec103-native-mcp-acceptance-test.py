@@ -164,8 +164,8 @@ import { readFileSync } from 'node:fs';
 import { createOutboundProtectionState } from './outbound-protection.mjs';
 import { replayReleaseSearch } from './release-search-evidence.mjs';
 import { evaluateCase, searchQualityChecks } from './eval-case.mjs';
-const { store, manifestPath, pythonPath, unavailable, ...request } = JSON.parse(readFileSync(0, 'utf8'));
-const protectionState = createOutboundProtectionState({ root: store, manifestPath, pythonPath, synthetic: true });
+const { store, manifestPath, manifestDigest, pythonPath, unavailable, ...request } = JSON.parse(readFileSync(0, 'utf8'));
+const protectionState = createOutboundProtectionState({ root: store, manifestPath, manifestDigest, pythonPath, synthetic: true });
 const run = () => replayReleaseSearch({ ...request, protectionState });
 if (unavailable) {
   try {
@@ -193,6 +193,7 @@ if (unavailable) {
 """
     result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
                             input=json.dumps({"store": str(store), "manifestPath": str(manifest_path),
+                                              "manifestDigest": digest(manifest_path),
                                               "pythonPath": sys.executable, "root": str(root), "transaction": str(tx),
                                               "releaseId": release_id, "unavailable": unavailable,
                                               "query": QUERY, "expectedDomain": DOMAIN}),

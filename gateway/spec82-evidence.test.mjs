@@ -22,7 +22,19 @@ test('a published day can coexist with one same-day unzoned time without proving
   assert.equal(result.precision, 'day');
   assert.equal(result.published_at, null);
   assert.equal(result.conflict_count, 0);
-  assert.equal(evaluateSpec82Evidence(page, rolling).status, 'unknown');
+  const byline = extractPageEvidence(wallTime + '<p class="article_time">发布时间：2026/10/13 来源：测试来源</p>',
+    'https://www.ndrc.gov.cn/xwdt/wszb/example/', {}, CLOCK, { chinesePublicationDates: true });
+  for (const sample of [page, extract(wallTime + day), byline]) {
+    const calendar = evaluateSpec82Evidence(sample, today);
+    const recent = evaluateSpec82Evidence(sample, rolling);
+    assert.equal(recent.status, 'unknown');
+    assert.equal(recent.precision, 'day');
+    assert.equal(recent.published_on, '2026-10-13');
+    assert.equal(recent.published_at, null);
+    assert.equal(recent.source, calendar.source);
+    assert.equal(recent.evidence_level, calendar.evidence_level);
+    assert.ok(recent.diagnostics.some(record => record.precision === 'unknown-timezone'));
+  }
   assert.equal(evaluateSpec82Evidence(extract(wallTime), today).status, 'unknown');
 
   for (const other of ['2026-10-14 10:48', '2026-10-13 10:49']) {

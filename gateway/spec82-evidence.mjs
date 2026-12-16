@@ -59,9 +59,9 @@ export function evaluateSpec82Evidence(pageEvidence = {}, window = {}, { auxilia
     }
   }
   const conflict = conflicts.length > 0 || declarations.some(record => record.conflict);
-  // A labeled civil day can establish the calendar window even if a higher-ranked field
-  // reports only an unzoned time on that day. Keep the time in the diagnostics.
-  const matchingDay = !conflict && window.window === 'calendar_today' && page?.precision === 'unknown-timezone'
+  // Resolve the publication independently of the query window. An explicit day
+  // still cannot prove a rolling-window instant. Keep the unzoned time in diagnostics.
+  const matchingDay = !conflict && page?.precision === 'unknown-timezone'
     ? pageProofs.find(record => record.precision === 'day' && record.on === page.on)
     : null;
   const publication = conflict ? page : matchingInstant ?? matchingDay ?? page;

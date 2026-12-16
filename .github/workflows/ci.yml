@@ -108,6 +108,7 @@ jobs:
 
           spec = json.loads(Path("config/searxng/native-ci-artifact.json").read_text())
           expected = {"fork_repository": r"williamxhero/searxng-ex", "fork_commit": r"[a-f0-9]{40}",
+                      "wheel_code_repository": r"williamxhero/searxng", "wheel_sha256": r"[a-f0-9]{64}",
                       "fork_tree": r"[a-f0-9]{40}", "dependency_lock_sha256": r"[a-f0-9]{64}"}
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               for key, pattern in expected.items():
@@ -127,6 +128,8 @@ jobs:
           FORK_COMMIT: ${{ steps.native.outputs.fork_commit }}
           FORK_TREE: ${{ steps.native.outputs.fork_tree }}
           FORK_LOCK: ${{ steps.native.outputs.dependency_lock_sha256 }}
+          WHEEL_CODE_REPOSITORY: ${{ steps.native.outputs.wheel_code_repository }}
+          WHEEL_SHA256: ${{ steps.native.outputs.wheel_sha256 }}
         run: |
           set -euo pipefail
           stage="$RUNNER_TEMP/wag-native"
@@ -143,9 +146,13 @@ jobs:
             -r "$fork/requirements-protection.lock"
           runtime_lib=$("$stage/runtime/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
           export SOURCE_DATE_EPOCH="$(git -C "$fork" show -s --format=%ct HEAD)"
-          (cd "$fork"; PYTHONPATH="$runtime_lib" "$stage/build/bin/python" setup.py bdist_wheel -d "$stage/wheels")
+          # searx.version uses the Actions repository as the wheel's Code URL.
+          # Preserve the reviewed pre-rename URL only for setup.py, never for checkout.
+          (cd "$fork"; GITHUB_REPOSITORY="$WHEEL_CODE_REPOSITORY" GITHUB_REF_NAME="$FORK_COMMIT" \
+            PYTHONPATH="$runtime_lib" "$stage/build/bin/python" setup.py bdist_wheel -d "$stage/wheels")
           wheels=("$stage"/wheels/*.whl)
           test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
+          printf '%s  %s\n' "$WHEEL_SHA256" "${wheels[0]}" | sha256sum --check -
           "$stage/runtime/bin/python" -m pip install --no-compile --no-index --no-deps "${wheels[0]}"
       - name: Exercise installed native parser, loopback proxy, ledger and MCP release
         run: |

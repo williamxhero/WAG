@@ -134,9 +134,36 @@ def portal_identity_score(query, title, hostname):
     return max(scores, default=0)
 
 
-def github_release_request(text):
+RELEASE_INTENT_SUFFIX = r"(?:的?官方仓库)?(?:(?:发版|发布|版本|更新|预编译)(?:记录|说明|公告|内容|产物)?)?"
+
+
+def matched_projects(text, projects):
+    # A Han name may run directly into a release intent. Keep the full name
+    # when a shorter alias occupies part of the same phrase (Tool / Tool Kit).
+    text = re.sub(r"https?://\S+", " ", text.lower())
+    text = RELEASE_VERSION.sub(" ", text)
+    spans = []
+    for name, target in projects.items():
+        if name not in text:
+            continue
+        pattern = rf"(?<![\w./-]){re.escape(name)}(?={RELEASE_INTENT_SUFFIX}(?![\w./-]))"
+        spans.extend((match.start(), match.end(), target) for match in re.finditer(pattern, text))
+    projects_found = set()
+    last_end = -1
+    for _, end, target in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if end > last_end:
+            projects_found.add(target)
+            last_end = end
+    return projects_found
+
+
+def github_release_request(text, projects=None):
     """Return an exact version lookup only for an explicit GitHub release query."""
-    if len(text) > 256 or "github" not in ascii_words(text):
+    if len(text) > 256:
+        return None
+    github = "github" in ascii_words(text)
+    if not github and (not projects or "官方仓库" not in text or "/" in text
+                       or ascii_words(text) & {"gitee", "gitlab", "bitbucket", "codeberg"}):
         return None
     linked_tags = {tag.groups() for path in GITHUB_TAG_URL.findall(text)
                    if (tag := GITHUB_TAG_PATH.fullmatch(unquote(path)))}
@@ -147,7 +174,13 @@ def github_release_request(text):
         return tag, (owner.lower(), repo.lower()), True
     if not re.search(r"(?<![a-z])(?:releases?|changelog|tags?|version)(?![a-z])|发版|发布|版本|更新|预编译", text, re.I):
         return None
-    versions = set(RELEASE_VERSION.findall(text))
+    repo = re.search(r"github\.com/([a-z0-9_.-]+)/([a-z0-9_.-]+)", text, re.I) or re.search(
+        r"(?<![a-z0-9_./-])([a-z0-9_.-]+)/([a-z0-9_.-]+)(?![a-z0-9_./-])", text, re.I,
+    )
+    repository = tuple(part.lower() for part in repo.groups()) if repo else None
+    # A project slug can itself end in a version. Only parse tag text outside it.
+    version_text = text[:repo.start()] + " " + text[repo.end():] if repo else text
+    versions = set(RELEASE_VERSION.findall(version_text))
     if len(versions) != 1:
         return None
     version, = versions
@@ -156,10 +189,24 @@ def github_release_request(text):
             date.fromisoformat(version)
         except ValueError:
             return None
-    repo = re.search(r"github\.com/([a-z0-9_.-]+)/([a-z0-9_.-]+)", text, re.I) or re.search(
-        r"(?<![a-z0-9_./-])([a-z0-9_.-]+)/([a-z0-9_.-]+)(?![a-z0-9_./-])", text, re.I,
-    )
-    return version, tuple(part.lower() for part in repo.groups()) if repo else None, False
+    # Match only curated project names in the original query. In particular,
+    # expanding a phrase must never replace a caller's owner, tag or version.
+    if projects and not repository:
+        matches = matched_projects(text, projects)
+        if len(matches) > 1:
+            return ()
+        if matches:
+            repository = matches.pop()
+    if not github and not repository:
+        return None
+    if repository:
+        tag = rf"(?<![a-zA-Z0-9_.-])[a-zA-Z0-9_.-]+-{re.escape(version)}(?![a-zA-Z0-9_.+-])"
+        prefixed = set(re.findall(tag, version_text))
+        if len(prefixed) > 1:
+            return ()
+        if prefixed:
+            return prefixed.pop(), repository, True
+    return version, repository, False
 
 
 class PublisherRegistryError(ValueError):
@@ -433,10 +480,12 @@ class OfflineIndex:
                 candidates.append(row)
         return candidates[:20]
 
-    def github_release(self, text, now, source_id=None):
-        request = github_release_request(text)
+    def github_release(self, text, now, source_id=None, *, projects=None):
+        request = github_release_request(text, projects)
         if request is None:
             return None
+        if not request:
+            return []
         version, explicit_repo, exact_tag = request
         candidates = []
         rows = self.db.execute("""

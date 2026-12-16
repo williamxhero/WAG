@@ -171,7 +171,8 @@ python3 scripts/spec82-index-ingest.py --rebuild-from /private/old.sqlite --data
 ```json
 {
   "aliases": [["宁德时代", "CATL", "300750"]],
-  "technology": {"固态电池": "solid-state battery"}
+  "technology": {"固态电池": "solid-state battery"},
+  "github_projects": {"northwind/core": ["Wind", "Wind.js", "北风"]}
 }
 ```
 
@@ -202,6 +203,10 @@ python3 scripts/spec82-index-ingest.py --rebuild-from /private/old.sqlite --data
 可用 `--corpus-rank` 评测跨源融合时保留整个索引的候选顺序。每个转载簇按其中参与排序的最高全库名次增加一次倒数排名分，独立出版者计数继续使用各来源贡献。仅用于证明原发日期的留存页面没有排序分，且 strict 的日期过滤继续先于结果截断。此选项默认关闭。
 
 可用 `--release-lookup` 在留存索引中查找明确指定 GitHub 项目和版本的发版查询。`owner/repo` 限定仓库归属。只写项目名时匹配仓库名，也接受发版标题正文中出现的仓库所有者名称。完整发版 URL 和带仓库前缀的 tag 按原样匹配，普通版本号允许 tag 带 `v` 或仓库前缀。索引中缺少指定版本时返回空结果。查询继续应用来源、留存期限和 strict 日期规则。搜索与离线验收均可启用此选项，默认关闭。
+
+当项目名与仓库名不同，可在 `--expansion-config` 中用 `github_projects` 将维护者核实过的项目别名绑定到完整仓库名。上例为合成示例。启用 `--release-lookup` 后，`GitHub Wind release v1.2.3` 和 `北风官方仓库版本 1.2.3` 仅查询 `northwind/core`。查询必须含发版意图和单一版本。未写 GitHub 时只接受带有“官方仓库”的已登记项目查询。原文中的明确仓库或发版 URL 优先，带前缀的完整 tag 保留大小写。没有找到相应发版时不回退到其他版本。
+
+项目词表最多 256 个仓库，每个仓库 1 至 6 个别名。重复 JSON 键、跨仓库重名和单独作为名称的平台词或版本号会导致配置校验失败。名称不区分 ASCII 大小写，重叠时采用覆盖短名的完整长名。原文独立命中多个不同仓库的别名时返回空结果。维护者应避免使用多义短名。配置只用于本地查询和离线评测，验收报告记录配置摘要，网关不会自动加载实验词表。
 
 可用 `--portal-ranking` 将标题与明确的官网查询相符、且匹配强度最高的留存首页提前。候选来自站点根路径、语言首页或索引入口，继续按注册来源限制。匹配并列时沿用常规排序，普通候选继续参与融合。strict 查询沿用日期排序流程。搜索和离线验收均可启用此选项，默认关闭。
 

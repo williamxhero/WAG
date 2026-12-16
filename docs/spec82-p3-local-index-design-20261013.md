@@ -154,6 +154,82 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 仅测离线导入、查询、批量删除的 wall time、数据库/索引大小、峰值内存和失败可恢复性。这里不先设未经用户确认的硬资源承诺；若任一 arm 需要常驻服务、额外外部网络、未授权凭证或无法在隔离环境清理，直接标记为本阶段不适用。
 
+### 6.6 本地查询扩展
+
+`scripts/spec82-index-search.py` 的 `--convert-chinese` 使用所选 Python 环境中的 OpenCC 提供双向繁简转换。使用 `--expansion-config <JSON 文件>` 传入维护者核对过的实体别名和科技英文查询。 [OpenCC Python API](https://github.com/BYVoid/OpenCC#python)
+
+```json
+{
+  "aliases": [["宁德时代", "CATL", "300750"]],
+  "technology": {"固态电池": "solid-state battery"}
+}
+```
+
+别名按完整索引词元匹配，科技英文映射按完整查询匹配，每次最多追加一个英文查询。检索先处理原查询，再追加最多六个不重复的变体。候选按文档去重，经过同一来源融合、转载聚类和 strict 日期判定。两个选项默认关闭。模型重排待目标机器资源和独立评测确认。
+
+### 6.7 对最终索引结果计分
+
+`python scripts/spec82-index-acceptance.py --plan <labels.json> --database <index.sqlite> --publishers <publishers.json> --now <ISO 时间>` 将现有 SQLite 索引复制为只读评测快照，逐条调用本地索引的正式查询 CLI。快照、来源注册表和计划都记录 SHA-256。
+
+计划的 `queries` 数组为每条查询指定 `id`、`query`、`language`、`category` 和 `expected`。类别使用 `general`、`news`、`strict_day`、`long_tail` 或 `platform`。`expected` 逐条列出期望的规范 URL，strict 查询须另写人工标注的 `published_on`。可选的 `window` 指定日期口径，`source` 限制参与排名的来源。其他来源的留存原文仍可约束同簇的 strict 发布日期。
+
+[Golden v1 候选标注集](../eval/spec82-golden-v1.json) 含 150 条查询。普通、新闻、严格日期、长尾和平台各 30 条，每类含 21 条中文、9 条英文。每条标注一个目标 URL 和核对来源。严格日期依据出版者页面的发布日期字段，保留字段名和原值。部分教育部页面以发布者实际返回的 HTTP URL 标注。发布记录可通过维护者的发布订阅核对，公众号目前只有一条源自既有转载归档的归属标注。其余平台题主要覆盖开源项目发布和技术社区。
+
+历史 `strict_day` 查询用 `window: calendar_today` 和带时区的 `reference_clock` 固定 Asia/Kuala_Lumpur 当天。评测器校验标注日期与回放时钟的当地日期一致，并在每条结果记录 `evaluated_at`。其余查询沿用 `--now`。评测使用匹配日期的留存索引快照，独立的来源覆盖、公众号验收及线上指标仍待核对。
+
+每条结果报告冻结目标 URL 中实际入库的数量和在查询时钟下仍可检索的数量。后者使用同一份快照、保留期限和来源过滤。另报告可检索标注的 Recall@10，便于判断差异来自文档覆盖还是召回排序。总体 Recall@10 仍使用完整冻结标注作为分母。
+
+`reprints` 可为同一查询声明多个 `left`、`right` URL 对，以及它们是否应 `together`。报告分别记录合并正确、误合并、误拆分和未观察。相互矛盾的转载标注会被拒绝。Recall@10、MRR@10 和首条相关率按用户实际看到的前十个位置计分，同一 URL 只在首次出现时获得召回信用。前十条也报告代表出版者数与已标注转载簇的最大露出次数，转载成员和日期见证不增加来源计数。查询超时、执行失败、无效响应及空结果都保留在原分母。报告使用冻结计划作为输入，真实样本覆盖仍需独立审核。
+
+使用 `--expansion-config` 或 `--convert-chinese` 可评测开启扩展的同一计划。报告同时记录词表快照的摘要和繁简选项，用于与关闭扩展的回放比较。
+
+查询或评测命令可用 `--han-fallback` 验证中文片段补充召回。原查询和已配置变体都没有候选时，SQLite FTS5 才查询双字片段。结果须至少匹配查询中两个不相交的片段，每次最多检查 80 个候选并保留 20 个进入既有融合。来源限制、转载聚类和 strict 日期判定继续应用。默认关闭，真实语料的增益和误召回仍需独立评测。 [SQLite FTS5 词组规则](https://www.sqlite.org/fts5.html#fts5_phrases)
+
+`--ascii-fallback` 可对无短语候选的英文或中英混合查询补充检索。过滤常见英语功能词，要求候选命中至少三分之二的不同完整词项，最少命中两个，优先按标题和全文的词项覆盖度排序。只保留前 20 个候选进入同样的来源融合和日期判定。若两种补充模式同时启用，ASCII 词项没有候选时再按中文片段回退。此选项默认关闭。
+
+可用 `--corpus-rank` 评测跨源融合时保留整个索引的候选顺序。每个转载簇按其中参与排序的最高全库名次增加一次倒数排名分，独立出版者计数继续使用各来源贡献。仅用于证明原发日期的留存页面没有排序分，且 strict 的日期过滤继续先于结果截断。此选项默认关闭。
+
+可用 `--release-lookup` 在留存索引中查找明确指定 GitHub 项目和版本的发版查询。`owner/repo` 限定仓库归属。只写项目名时匹配仓库名，也接受发版标题正文中出现的仓库所有者名称。完整发版 URL 和带仓库前缀的 tag 按原样匹配，普通版本号允许 tag 带 `v` 或仓库前缀。索引中缺少指定版本时返回空结果。查询继续应用来源、留存期限和 strict 日期规则。搜索与离线验收均可启用此选项，默认关闭。
+
+可用 `--portal-ranking` 将标题与明确的官网查询相符、且匹配强度最高的留存首页提前。候选来自站点根路径、语言首页或索引入口，继续按注册来源限制。匹配并列时沿用常规排序，普通候选继续参与融合。strict 查询沿用日期排序流程。搜索和离线验收均可启用此选项，默认关闭。
+
+英文机构标题末尾的括号缩写可省略。若首页声明的站点缩写与域名的一段一致，查询可以使用该缩写。使用完整机构名时，还须在页面正文找到与缩写相符的全称。英文首页、门户与官方数据入口均使用这些匹配条件。
+
+中文简称仅用于完整的官网导航查询。可在 `--publishers` 的对应来源记录中增加 `portal` 对象，填写规范首页 `url`、完整首页 `title` 和经核实的 `aliases` 字符串数组。只有来源、首页地址和标题均与登记一致时，登记简称才参与排序。旧注册表可继续使用。明确询问某机构的新闻、公告等发布渠道时，须与首页上的机构全称一致。
+
+启用 `--ascii-fallback` 时，strict 查询在常规 ASCII 补召回为空后，可再用省略英文发布时间短语（如 `published today`）的主题词查找。结果仍使用调用时指定的日期窗口和页面证据判定。
+
+`--field-fallback` 可在短语召回为空时合并完整英文词和二至四字中文片段。SQLite FTS5 的 BM25 对标题赋予较高权重。候选须匹配至少两个不相交的查询片段，纯英文查询还须覆盖至少一半词项。最多检查 80 条并保留 20 条。常规结果为空时可采用新候选，或在非 strict 查询中将匹配得分超过次名两倍的候选提前。原候选继续参加来源融合。strict 查询继续使用页面证据和请求窗口。查询和离线验收均可启用，默认关闭。
+
+同时启用 `--field-fallback` 与查询扩展或繁简转换时，词项召回也使用这些变体，保留繁简转换后的连续汉字。候选需要在同一个查询变体内满足片段匹配条件，词项总数上限为 240。若原文匹配已有明确领先结果，且加入变体后同一页面仍最相关，则保留该优先顺序。
+
+### 6.8 Task Center 定时入库
+
+`scripts/spec82-index-maintenance.sh --inbox ABSOLUTE_INBOX ABSOLUTE_DATABASE` 是 Task Center 的 `shell_file` 入口。它按数据库路径取得互斥锁，读取私有收件目录的 `current.json`，在同一 SQLite 事务中完成快照入库、90 天清理和批次确认。同一数据库发生调度重叠时，后一次返回 75。脚本使用发布目录自带的 Node 运行时和页面证据模块。手工重放可继续直接传入 `ABSOLUTE_MANIFEST ABSOLUTE_DATABASE`。
+
+下列 JSON 按 Task Center 的任务请求结构填写，路径用于说明部署布局。任务启用前由部署验收确认实际工作目录、执行账号、快照生产者和已准入来源。 [Task Center API](https://github.com/williamxhero/task_center/blob/84074f987fd2913bf75b532925d053f7da226b20/docs/README_agent_api.md)
+
+```json
+{
+  "task_id": "wag-spec82-index-maintenance",
+  "name": "WAG 本地索引入库与保留",
+  "enabled": false,
+  "schedule_type": "cron",
+  "schedule_value": "*/15 * * * *",
+  "executor_type": "shell_file",
+  "script_path": "/data/web-access-gateway/scripts/spec82-index-maintenance.sh",
+  "working_directory": "/data/web-access-gateway",
+  "argument_text": "--inbox /data/web-access-gateway/data/local-index/inbox /data/web-access-gateway/data/local-index/index.sqlite",
+  "timeout_seconds": 120
+}
+```
+
+快照生产者在同一 `0700` 收件目录导出批次和 HTML，再调用 `scripts/spec82-index-maintenance.sh --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE`。交接会重新核查快照摘要，并按入库规则校验文档字段和页面 URL，随后原子发布原始 manifest 字节。字段无效时保留原 `current.json`，修正源批次后可重提。只有前一批已在同一数据库完成确认，下一批才可以替换 `current.json`。重复提交已确认的批次返回 `already_acknowledged` 或 `already_current`。
+
+未确认的批次及其 HTML 须保持可读。入库回执中的 `manifest_sha256` 对应该批字节。已确认的当前批次允许清理原快照，随后定时执行继续维护 90 天保留期。首次运行时若没有文档，可先发布 `{"version":1,"documents":[]}`。无效或缺失输入报告失败，入库端只读取本地快照。
+
+批次按到达顺序交接。同一规范 URL 的旧快照晚到时，继续使用最新观测的正文、标题、来源和页面日期证据。身份验证通过的旧快照可以补记更早的首次观测日期，按首次观测计算的保留期随之缩短。按页面发布日期计算的保留期沿用最新证据。
+
 ## 7. 选择、回滚与停止条件
 
 选择规则（仅适用于实验结束后的候选结论）：

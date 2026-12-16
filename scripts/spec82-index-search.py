@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import sys
 
 from spec82_index import GATEWAY, NODE, OfflineIndex, clock, timestamp
 from spec82_query_expansion import query_variants
@@ -105,12 +106,49 @@ def refine_field_recall(index, args, queries, candidates, mode, now):
     return candidates, mode, None
 
 
+def check_gateway_inputs(index, registry, cutoff):
+    if not isinstance(registry, dict) or not registry:
+        raise ValueError("missing publisher registry")
+    tiers = {}
+    for source, entry in registry.items():
+        if not source or not isinstance(entry, dict) or entry["tier"] not in ("T1", "T2", "T3", "T4", "T5"):
+            raise ValueError("invalid publisher entry")
+        name = entry["publisher"]
+        if not isinstance(name, str) or not name or name != name.strip() or tiers.setdefault(name, entry["tier"]) != entry["tier"]:
+            raise ValueError("invalid publisher identity")
+    for source, tier in index.db.execute("""
+        SELECT DISTINCT json_extract(payload, '$.source_id'), json_extract(payload, '$.source_tier')
+        FROM documents WHERE expires_at >= ?
+    """, (cutoff,)):
+        if registry[source]["tier"] != tier:
+            raise ValueError("unregistered index source")
+
+
+def gateway_results(report, request):
+    # A retained witness can be the original publisher. Use its own text and
+    # observation, never the first ranked copy's metadata.
+    by_url = {row["url"]: row for source in request["sources"] for row in source["results"]}
+    by_url.update({item["result"]["url"]: item["result"] for item in request["witnesses"]})
+    for cluster in report["results"]:
+        row = by_url[cluster["url"]]
+        proof = cluster["publication"]
+        if cluster["status"] != "verified" or proof["status"] != "verified":
+            raise ValueError("unverified local result")
+        yield {"url": cluster["url"], "title": row["title"][:500], "content": row["body"][:1500],
+               "retrieved_at": row["pageEvidence"]["retrieved_at"], "publisher": cluster["representative_publisher"],
+               "reprint_count": cluster["reprint_count"],
+               "publication": {key: proof[key] for key in ("status", "source", "evidence_level", "published_at",
+                                                            "published_on", "precision", "evidence_url", "conflict_count")}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, type=Path)
     parser.add_argument("--publishers", required=True, type=Path,
                         help="JSON mapping source IDs to independently registered publisher IDs and tiers.")
-    parser.add_argument("--query", required=True)
+    query = parser.add_mutually_exclusive_group(required=True)
+    query.add_argument("--query")
+    query.add_argument("--gateway", action="store_true", help="Read a strict query as a JSON string on stdin.")
     parser.add_argument("--expansion-config", type=Path,
                         help="Optional JSON with entity alias groups and curated English technology queries.")
     parser.add_argument("--convert-chinese", action="store_true",
@@ -134,6 +172,13 @@ def main():
     parser.add_argument("--limit", type=int, choices=range(1, 21), default=10)
     args = parser.parse_args()
     try:
+        if args.gateway:
+            for path in (args.database, args.publishers):
+                if not path.is_absolute() or path.resolve() != path or not path.is_file():
+                    raise ValueError("invalid local index input")
+            args.query = json.loads(sys.stdin.buffer.read(4097))
+            if not args.strict or not isinstance(args.query, str) or not 0 < len(args.query) <= 500:
+                raise ValueError("invalid local gateway request")
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
         registry = json.loads(args.publishers.read_text(encoding="utf-8"))
         if args.source is not None and args.source not in registry:
@@ -142,6 +187,8 @@ def main():
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
             # Query ranks and publication witnesses must use the same DB snapshot.
             index.db.execute("BEGIN")
+            if args.gateway:
+                check_gateway_inputs(index, registry, timestamp(now))
             candidates, recall_mode = recall(index, args, queries, timestamp(now))
             candidates, recall_mode, preferred = refine_field_recall(index, args, queries, candidates, recall_mode, timestamp(now))
             # An out-of-window alias must not displace a verified Han or field match.
@@ -163,6 +210,8 @@ def main():
                         witnesses.append({**metadata, "result": article})
         request = {"sources": ranked_sources(candidates, registry), "now": timestamp(now),
                    "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
+        if args.gateway:
+            request["gateway"] = True
         if args.corpus_rank or recall_mode == "field_fallback":
             request["corpusOrder"] = [row["canonical_url"] for row in candidates]
         if portal or preferred:
@@ -173,6 +222,8 @@ def main():
             timeout=60, check=True,
         )
         report = json.loads(result.stdout)
+        if args.gateway:
+            report["results"] = list(gateway_results(report, request))
         if args.ascii_fallback or args.han_fallback or args.release_lookup or args.portal_ranking or args.field_fallback:
             report["recall_mode"] = recall_mode
         if portal and report["results"] and report["results"][0]["url"] == portal["canonical_url"]:

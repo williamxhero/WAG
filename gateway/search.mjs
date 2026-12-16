@@ -1,3 +1,4 @@
+import { localDayRequest } from './local-index.mjs';
 import { createProviderRouting } from './provider-routing.mjs';
 import { filterLowQualityResults, normalizeSearchResults, normalizeUrlForDedup, strictTimeRangeCompliance, timeRangeCompliance } from './evidence-metadata.mjs';
 import { applyEnginePool, createEngineHealth, enginePoolConfig, failureClasses } from './engine-health.mjs';
@@ -359,7 +360,7 @@ function readFailureEvidence(candidate, checkedAt, failure) {
   };
 }
 
-export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fetch, signal, qualityFilter, timeWindowStrict, newsMode, engineHealth = defaultEngineHealth, enginePools, now = Date.now, verifyPage, discoverGdelt, evidencePolicy = 'spec78_legacy', providerRouting, protectionState, releaseId, searchTimeoutMs = 30000 } = {}) {
+export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fetch, signal, qualityFilter, timeWindowStrict, newsMode, engineHealth = defaultEngineHealth, enginePools, now = Date.now, verifyPage, discoverGdelt, evidencePolicy = 'spec78_legacy', localIndex, providerRouting, protectionState, releaseId, searchTimeoutMs = 30000 } = {}) {
   if (!Number.isInteger(searchTimeoutMs) || searchTimeoutMs < 1 || searchTimeoutMs > 30000) throw new TypeError('invalid search deadline');
   // Start once, before free recall. Routing and publisher reads inherit the remaining deadline.
   const deadlineAt = performance.now() + searchTimeoutMs;
@@ -368,6 +369,11 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   signal ??= deadline;
   let expectedProtection;
   const release = releaseId !== undefined;
+  // An explicitly local route has no outbound transaction, even on failure.
+  // Release requests always need the protected backend and its receipt.
+  if (!release && localIndex && evidencePolicy === 'spec82_page_only' && localDayRequest(input)) {
+    return localIndex({ input, now, signal: deadlineSignal });
+  }
   const refuseBeforeSearch = reason => {
     const error = protectionRefusal(reason);
     if (release) error.unsentReleaseId = releaseId;

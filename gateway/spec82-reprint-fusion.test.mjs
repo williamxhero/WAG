@@ -152,6 +152,27 @@ test('corpus rank resolves equal publisher ranks without counting witnesses', ()
     { corpusOrder: [original.url, precise.url], witnesses, strict: true }), []);
 });
 
+test('strict replay reads witness bodies only for plausible titles and only once across groups', () => {
+  const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z');
+  const different = article('https://a.test/other', '2026-10-13T02:00:00Z', {
+    body: '全国海洋生态环境监测数据近日正式公布，科研团队介绍了沿海湿地保护与生物多样性方面的新进展。',
+  });
+  const reads = [];
+  function retained(name, fields) {
+    const result = article(`https://archive.test/${name}`, '2026-10-12T01:00:00Z', fields);
+    Object.defineProperty(result, 'body', { get() { reads.push(name); return body; } });
+    return { source: 'archive', publisher: 'city', tier: 'T1', result };
+  }
+  const witnesses = [
+    retained('unrelated', { title: '气象台发布沿海地区强降雨预警' }),
+    retained('original', { title: '发布会全文', cluster_title: title }),
+  ];
+  const results = reprintRankFusion([source('news', 'media', 'T3', different, copy)], window,
+    { strict: true, witnesses });
+  assert.deepEqual(results.map(row => row.url), [different.url]);
+  assert.deepEqual(reads, ['original']);
+});
+
 test('a matching witness can identify the original without adding rank credit or independent results', () => {
   const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z');
   const original = article('https://official.test/original', '2026-10-13T01:00:00Z');

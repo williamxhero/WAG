@@ -20,6 +20,23 @@ from unittest.mock import Mock, patch
 CHECK = Path(__file__).with_name("searxng-release-check.py")
 
 
+class NativeClaimDiagnosticsTests(unittest.TestCase):
+    def test_early_exits_report_only_bounded_claim_fields(self):
+        describe = runpy.run_path(str(CHECK.with_name("spec103-native-mcp-acceptance-test.py")))["claim_exit"]
+        child = Mock(returncode=1)
+        child.communicate.return_value = (json.dumps({
+            "status": "unknown", "reason": "lock_busy", "backend_transactions": 0,
+            "elapsed_ms": 412, "release_id": "not for logs", "payload": "not for logs",
+        }), "not for logs")
+        self.assertEqual(describe(child), {"exit": 1, "status": "unknown", "reason": "lock_busy",
+                                           "backend_transactions": 0, "elapsed_ms": 412})
+        child.returncode = 47
+        for output in ("", "non-json", "[]", '{"status":"detail","reason":"detail","elapsed_ms":true}',
+                       '{"backend_transactions":false}', '{"backend_transactions":0.0}'):
+            child.communicate.return_value = (output, "not for logs")
+            self.assertEqual(describe(child), {"exit": 47})
+
+
 class ReleaseCheckTests(unittest.TestCase):
     def setUp(self):
         self.scope = runpy.run_path(str(CHECK))["check"].__globals__

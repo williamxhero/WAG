@@ -1,7 +1,7 @@
 // Offline bridge only: reuse merged SPEC82 extraction and window policy, never fetch a URL.
 import { readFileSync } from 'node:fs';
 import { extractPageEvidence, normalizeUrlForDedup } from './evidence-metadata.mjs';
-import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
 
@@ -33,7 +33,7 @@ const results = request.records.map(record => {
   const page = request.operation === 'extract'
     ? extractBoundPage(record, canonicalUrl)
     : record.page;
-  const evidence = evaluateSpec82Evidence(page, window, {
+  const evidence = evaluateIndexedEvidence(page, window, {
     auxiliary: record.auxiliary ?? [], checked_at: page.retrieved_at,
   });
   const pageCanonical = page.source?.canonical_url;
@@ -43,7 +43,7 @@ const results = request.records.map(record => {
     evidence.status = 'unknown';
     evidence.reason = 'mismatched_evidence_url';
   }
-  const retentionEvidence = evaluateSpec82Evidence(page, resolveNewsWindow({ now: request.now, window: 'calendar_today' }), {
+  const retentionEvidence = evaluateIndexedEvidence(page, resolveNewsWindow({ now: request.now, window: 'calendar_today' }), {
     auxiliary: record.auxiliary ?? [], checked_at: page.retrieved_at,
   });
   const usable = !evidence.reason && ['E1', 'E2'].includes(retentionEvidence.evidence_level)

@@ -16,6 +16,9 @@ SOURCE_LAYOUT = (SOURCE_GATEWAY / "spec82-index-evidence.mjs").is_file()
 GATEWAY = SOURCE_GATEWAY if SOURCE_LAYOUT else SOURCE / "runtime/gateway"
 NODE = "node" if SOURCE_LAYOUT else str(SOURCE / "runtime/node/bin/node")
 BRIDGE = GATEWAY / "spec82-index-evidence.mjs"
+RETAINED_FIELDS = ("title", "cluster_title", "body", "html", "source_id", "source_name", "source_tier", "route",
+                   "language", "cluster_id", "cluster_role", "auxiliary", "date_case", "expected_date_status",
+                   "snapshot_sha256")
 ASCII_STOP_WORDS = frozenset(
     "about after all also an and are as at be been by can could did do does for from had has have how "
     "in into is it its may of on or our should than that the their them then there these this those to "
@@ -284,10 +287,7 @@ class OfflineIndex:
                 fallback = first_observed or indexed_at
                 basis = proof["publication"] or fallback
                 expires_at = timestamp(clock(basis) + timedelta(days=90))
-                fields = ["title", "cluster_title", "body", "html", "source_id", "source_name", "source_tier", "route",
-                          "language", "cluster_id", "cluster_role", "auxiliary", "date_case", "expected_date_status",
-                          "snapshot_sha256"]
-                payload = {**{field: document[field] for field in fields if field in document}, **proof,
+                payload = {**{field: document[field] for field in RETAINED_FIELDS if field in document}, **proof,
                            "document_id": document_id, "published_at": proof["evidence"]["published_at"],
                            "published_on": proof["evidence"]["published_on"], "precision": proof["evidence"]["precision"],
                            "indexed_at": indexed_at, "expires_at": expires_at,

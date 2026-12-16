@@ -1,0 +1,37 @@
+# Official chromium-bundled image, release v2026.12.4-8820.gacc16e0.
+x-rsshub: &rsshub
+  image: ghcr.io/diygod/rsshub@sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa
+  platform: linux/amd64
+  restart: "no"
+  cap_drop: [NET_RAW]
+  security_opt: [no-new-privileges:true]
+  healthcheck:
+    test: ["CMD", "curl", "--noproxy", "*", "--fail", "--silent", "--max-time", "2", "http://127.0.0.1:1200/healthz"]
+    interval: 5s
+    timeout: 3s
+    retries: 9
+    start_period: 15s
+
+services:
+  offline:
+    <<: *rsshub
+    network_mode: none
+    environment:
+      CACHE_TYPE: memory
+      HOST: 127.0.0.1
+      PORT: "1200"
+
+  # Start only on a dedicated host after reviewing the subscription policy.
+  admitted:
+    <<: *rsshub
+    profiles: [reviewed]
+    environment:
+      CACHE_TYPE: memory
+      HOST: 0.0.0.0
+      PORT: "1200"
+    ports:
+      - "127.0.0.1:18081:1200"
+    networks: [feeds]
+
+networks:
+  feeds: {}

@@ -197,11 +197,71 @@ class AdapterTests(unittest.TestCase):
         context.run_async.assert_not_called()
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux fork watchdog")
+    def test_worker_drops_inherited_lock_descriptors_before_loading_the_adapter(self):
+        import fcntl
+
+        with tempfile.NamedTemporaryFile() as parent, open(parent.name, "rb") as independent:
+            fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            high = fcntl.fcntl(parent, fcntl.F_DUPFD_CLOEXEC, 64)
+            try:
+                def inspect(writer, args, items, **kwargs):
+                    if any(not os.path.samestat(os.fstat(fd), os.stat(os.devnull)) for fd in (0, 1, 2)):
+                        writer.send_bytes(b'["error","inherited_stdio"]')
+                        return
+                    for fd in (parent.fileno(), high):
+                        try:
+                            os.fstat(fd)
+                        except OSError:
+                            continue
+                        writer.send_bytes(b'["error","inherited"]')
+                        return
+                    writer.send_bytes(b'["error","isolated"]')
+
+                with patch.object(self.probe, "probe_worker", inspect):
+                    report = self.probe.watch_probe(None, plan("bing"))
+                self.assertEqual(report["status"], "isolated")
+                self.assertEqual(os.fstat(high).st_ino, os.fstat(parent.fileno()).st_ino)
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(independent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(high)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux fork watchdog")
+    def test_report_pipe_cannot_alias_a_closed_standard_stream(self):
+        code = """
+import os, runpy, sys
+probe = runpy.run_path(sys.argv[1])
+watch = probe["watch_probe"]
+def unexpected(*args, **kwargs):
+    raise AssertionError("must reject before fork")
+os.fork = unexpected
+for fd in map(int, sys.argv[2:]):
+    os.close(fd)
+report = watch(None, probe["corpus_pair"]("bing", "q002"))
+sys.exit(0 if report["status"] == "runtime_contaminated" and report["counts"]["actual_attempted"] == 0 else 1)
+"""
+        for fds in (("0", "1"), ("0", "2"), ("1", "2")):
+            with self.subTest(fds=fds):
+                subprocess.run([sys.executable, "-I", "-B", "-c", code, self.probe.__file__, *fds],
+                               stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=10)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux fork watchdog")
+    def test_descriptor_isolation_failure_stops_before_worker_start(self):
+        def unexpected(writer, args, items, **kwargs):
+            writer.send_bytes(b'["error","unexpected_worker"]')
+
+        with patch.object(self.probe, "probe_worker", unexpected), \
+                patch.object(os, "listdir", side_effect=PermissionError("unavailable")):
+            report = self.probe.watch_probe(None, plan("bing"))
+        self.assertEqual(report["status"], "runtime_contaminated")
+        self.assertEqual(report["counts"], {"planned": 2, "reserved": 0, "actual_attempted": 0,
+                                            "skipped": 2, "unknown": 0})
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux fork watchdog")
     def test_watchdog_preserves_completed_sample_and_marks_in_flight_arm_unknown(self):
         probe = self.probe
 
-        def stuck(reader, writer, args, items, **kwargs):
-            reader.close()
+        def stuck(writer, args, items, **kwargs):
             writer.send_bytes(json.dumps(["result", probe.sample_record(items[0], "direct", "ok",
                                                                          reserved=True, attempted=True)]).encode())
             writer.send_bytes(json.dumps(["arm", 0, "proxy", time.monotonic() + 0.08]).encode())

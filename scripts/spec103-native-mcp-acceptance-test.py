@@ -30,6 +30,7 @@ CLAIM_RELEASE_ID = "f" * 32
 REPORT_RELEASE_ID = "b" * 32
 BODY_RELEASE_ID = "a" * 32
 PREFLIGHT_RELEASE_ID = "9" * 32
+CONTENDED_RELEASE_ID = "8" * 32
 QUERY = "offline synthetic query"
 DOMAIN = "fixture.invalid"
 
@@ -248,6 +249,29 @@ def wait_for_claim_boundary(child, ready):
     raise RuntimeError("native release did not reach the claim boundary")
 
 
+def claim_summary(code, output):
+    """Describe an exited fixture worker without printing its payload or stderr."""
+    try:
+        result = json.loads(output)
+    except (ValueError, RecursionError):
+        result = None
+    info = {"exit": code}
+    if isinstance(result, dict):
+        if result.get("status") in ("refused", "unknown", "recorded", "not_checked"):
+            info["status"] = result["status"]
+        if result.get("reason") in ("lock_busy", "release_consumed", "deadline_exceeded", "storage_error",
+                                    "provenance_error", "evidence_unknown"):
+            info["reason"] = result["reason"]
+        for key in ("backend_transactions", "elapsed_ms"):
+            if type(result.get(key)) is int and 0 <= result[key] <= 60000:
+                info[key] = result[key]
+    return info
+
+
+def claim_exit(child):
+    return claim_summary(child.returncode, child.communicate(timeout=2)[0])
+
+
 def simultaneous_check(commands, environment, observations, resume_search, duplicate_checks):
     release_workers = observations.with_name("start-native-claim")
     with ExitStack() as stack:
@@ -266,7 +290,8 @@ def simultaneous_check(commands, environment, observations, resume_search, dupli
             while time.monotonic() < deadline:
                 exited = [index for index, child in enumerate(children) if child.poll() is not None]
                 if len(exited) == 2:
-                    raise RuntimeError("neither claimant stayed active in the native search")
+                    raise RuntimeError(f"neither claimant stayed active in the native search: "
+                                       f"{[claim_exit(child) for child in children]}")
                 if len(exited) == 1 and observations.exists() and observations.read_bytes() == b"search\n":
                     break
                 time.sleep(0.01)
@@ -359,15 +384,63 @@ def stall_after_claim(script, args):
 
 
 def race_claim(ready, start, script, args):
-    def make_claim(claim, _refusal):
+    def make_claim(claim, refusal):
         def wait_then_claim(self, *args):
             ready.touch()
             while not start.is_file():
                 time.sleep(0.005)
-            return claim(self, *args)
+            receipt = claim(self, *args)
+            # Both processes compete for a fresh ID. Finish arbitration before
+            # the winner reacquires the ledger lock in run_release_check.
+            refused = start.with_suffix(".refused")
+            if isinstance(receipt, refusal):
+                refused.touch()
+            else:
+                while not refused.is_file():
+                    time.sleep(0.005)
+            return receipt
         return wait_then_claim
 
     return run_with_claim_hook(script, args, make_claim)
+
+
+def lock_after_claim(lock, script, args):
+    with ExitStack() as stack:
+        def make_claim(claim, refusal):
+            def claim_then_lock(self, *args):
+                receipt = claim(self, *args)
+                if not isinstance(receipt, refusal):
+                    handle = stack.enter_context(lock.open("rb"))
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return receipt
+            return claim_then_lock
+        return run_with_claim_hook(script, args, make_claim)
+
+
+def contended_claim_check(command, env, tx, observations, ledger, retained_attempts):
+    before = observations.read_bytes()
+    pending, command = stage_attempt(command, tx, "runtime-contended-claim", CONTENDED_RELEASE_ID)
+    locked = [*command[:4], __file__, "--lock-after-claim", ledger.with_name("lock"), *command[4:]]
+    first = subprocess.run(locked, env=env, capture_output=True, text=True, timeout=5)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    result = claim_summary(first.returncode, first.stdout)
+    refused = claim_summary(repeat.returncode, repeat.stdout)
+    if (result.get("status") != "unknown" or result.get("reason") != "lock_busy"
+            or result.get("backend_transactions") != 0 or first.returncode != 1
+            or refused.get("status") != "refused" or refused.get("reason") != "release_consumed"
+            or refused.get("backend_transactions") != 0 or repeat.returncode != 1):
+        raise RuntimeError(f"post-claim contention failed: first={result}, repeat={refused}")
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                         (CONTENDED_RELEASE_ID,)).fetchone()
+        attempts = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    if (json.loads(first.stdout).get("release_id") != CONTENDED_RELEASE_ID
+            or row != ("claimed", 0, None, None) or attempts != retained_attempts
+            or observations.read_bytes() != before or (pending / "search-evidence.json").exists()):
+        raise RuntimeError("post-claim contention must preserve the unused claim without a search or retry")
+    return {"status": result["status"], "reason": result["reason"], "backend_searches": result["backend_transactions"],
+            "repeat_reason": refused["reason"], "same_id_repeat_transactions": refused["backend_transactions"],
+            "ledger_state": row[0], "ingress_used": row[1], "retained_ledger_attempts": attempts}
 
 
 def claim_timeout_check(command, env, tx, observations, ledger, retained_attempts):
@@ -757,6 +830,7 @@ dns.lookup = (host, options) => {
             if fixture.tls_server.headers != 4:
                 raise RuntimeError("the report timeout must preserve the native upstream charge")
             retained = report_expired["retained_ledger_attempts"]
+            contended = contended_claim_check(command, env, tx, observations, ledger, retained)
             expired = timeout_check(command, env, tx, observations, resume_search, ledger, retained)
             claim_expired = claim_timeout_check(command, env, tx, observations, ledger, retained)
             preflight_refused = preflight_refusal_check(command, env, tx, observations, ledger)
@@ -779,6 +853,7 @@ dns.lookup = (host, options) => {
             "readiness": readiness,
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,
+            "contended_claim_fixture": contended,
             "report_deadline_fixture": report_expired,
             "body_deadline_fixture": body_expired,
             "preflight_refusal_fixture": preflight_refused,
@@ -857,6 +932,8 @@ if __name__ == "__main__":
         sys.exit(stall_after_claim(sys.argv[2], sys.argv[3:]))
     elif sys.argv[1] == "--race-claim":
         sys.exit(race_claim(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5:]))
+    elif sys.argv[1] == "--lock-after-claim":
+        sys.exit(lock_after_claim(Path(sys.argv[2]), sys.argv[3], sys.argv[4:]))
     elif sys.argv[1] == "--stall-after-report":
         sys.exit(stall_after_report(sys.argv[2], sys.argv[3:]))
     elif sys.argv[1] == "--lock-before-search":

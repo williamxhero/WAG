@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 
 const PROVIDERS = ['baidu', 'aliyun', 'tencent'];
 const STATUSES = new Set(['success', 'empty', 'cache_hit', 'provider_unconfigured', 'provider_configuration_error',
-  'budget_storage_error', 'budget_clock_regression', 'budget_exhausted', 'authentication', 'rate_limited',
+  'budget_storage_error', 'budget_clock_regression', 'budget_clock_invalid', 'budget_period_changed', 'budget_exhausted',
+  'authentication', 'rate_limited',
   'upstream_error', 'invalid_response', 'transport_error', 'timeout', 'response_too_large',
   'provider_version_mismatch', 'provider_capacity_exhausted']);
 
@@ -77,11 +78,10 @@ export async function runProviderCanary(args, { runtimeFactory, initializeBudget
   try {
     const factory = runtimeFactory ?? (await loadRuntimeModule()).createSearchProviderRuntime;
     runtime = factory();
-    const before = safeBudget(runtime.snapshot());
     const response = await runtime.dispatch({ ...input, signal: AbortSignal.timeout(10000) });
     const status = STATUSES.has(response.attempts?.[0]?.status) ? response.attempts[0].status : 'invalid_response';
     const budget = safeBudget(response.provider_budget);
-    const spend = before && budget && before.month === budget.month ? budget.globalMonthlyCents - before.globalMonthlyCents : null;
+    const spend = response.reserved_cents;
     const items = response.results ?? [];
     const claimed = items.filter(item => typeof item.claimed_date === 'string' && item.claimed_date.trim()).length;
     const attempt = response.attempts?.[0];

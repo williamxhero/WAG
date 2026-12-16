@@ -216,6 +216,23 @@ class AdapterTests(unittest.TestCase):
 
 
 class BaselinePlanTests(unittest.TestCase):
+    def test_single_corpus_pair_has_stable_identity_on_refusal(self):
+        script = ROOT / "scripts/searxng-route-probe.py"
+        with tempfile.TemporaryDirectory() as folder:
+            args = [sys.executable, str(script), "probe", "--isolated-dir", folder,
+                    "--settings", "absent", "--manifest", "absent", "--manifest-digest", "0" * 64,
+                    "--proxy-map", "absent", "--authorized-live", "--baseline-pair", "bing"]
+            for suffix, reason in ((["q026"], "unsafe_interpreter"), (["q043"], "unsupported_historical_date"),
+                                   (["q051"], "baseline_query_invalid"), (["q001", "--samples", "1"], "arguments_invalid")):
+                result = subprocess.run([*args, *suffix], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], reason)
+                if reason == "unsafe_interpreter":
+                    self.assertEqual(report["counts"]["skipped"], 2)
+                    self.assertEqual([row["query_id"] for row in report["samples"]], ["q026", "q026"])
+                    self.assertEqual(report["corpus_sha256"], helper().BASELINE_CORPUS_SHA256)
+
     def test_offline_plan_accounts_for_the_frozen_queries_and_keeps_publisher_dates(self):
         probe = helper()
         root = Path(__file__).resolve().parents[1]

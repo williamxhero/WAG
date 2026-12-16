@@ -131,8 +131,13 @@ class EngineRuntime:
     def __init__(self, package, module, entry, provenance):
         self.package, self.module, self.entry, self.provenance = package, module, entry, provenance
 
-    def build(self, case):
+    def build(self, case, *, query_id=None):
         query, category, time_range = CASES[case]
+        if query_id is not None:
+            row = corpus_query(query_id)
+            if row["type"] != case:
+                raise ProbeError("baseline_query_invalid")
+            query = row["query"]
         if category not in self.entry["categories"]:
             raise ProbeError("unsupported_category")
         if time_range and not getattr(self.module, "time_range_support", False):
@@ -360,7 +365,10 @@ def run_probe(plan, runtimes, store, transport, report):
             started = time.monotonic()
             report("build", index, started + ARM_SECONDS)
             try:
-                request = runtime.build(item["case"])
+                if "query_id" in item:
+                    request = runtime.build(item["case"], query_id=item["query_id"])
+                else:
+                    request = runtime.build(item["case"])
             except ProbeError as error:
                 status = error.code if error.code in ("unsupported_category", "unsupported_time_range") else "runtime_error"
             except Exception:
@@ -398,6 +406,8 @@ def summarize(plan, samples, status=None, provenance=None, *, mode="live"):
         report["status"] = status
     if provenance is not None:
         report["provenance"] = provenance
+    if len(plan) == 1 and "query_id" in plan[0]:
+        report["corpus_sha256"] = BASELINE_CORPUS_SHA256
     return report
 
 
@@ -539,12 +549,33 @@ def read_input(path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def baseline_plan(raw, selected):
+def reviewed_queries(raw):
     # Git checkouts on Windows may add carriage returns without changing the reviewed data.
     normalized = raw.replace(b"\r\n", b"\n")
     if hashlib.sha256(normalized).hexdigest() != BASELINE_CORPUS_SHA256:
         raise ProbeError("baseline_corpus_mismatch")
-    queries = json.loads(normalized)["queries"]
+    return json.loads(normalized)["queries"]
+
+
+def corpus_query(query_id):
+    raw = (Path(__file__).resolve().parents[1] / BASELINE_CORPUS).read_bytes()
+    for row in reviewed_queries(raw):
+        if row["id"] == query_id:
+            return row
+    raise ProbeError("baseline_query_invalid")
+
+
+def corpus_pair(engine, query_id):
+    row = corpus_query(query_id)
+    if engine not in ENGINE_MODULES:
+        raise ProbeError("baseline_engine_invalid")
+    if row["type"] == "strict_day":
+        raise ProbeError("unsupported_historical_date")
+    return [{"engine": engine, "case": row["type"], "sample": 1, "query_id": query_id}]
+
+
+def baseline_plan(raw, selected):
+    queries = reviewed_queries(raw)
     known_ids = {row["id"] for row in queries}
     if len(set(selected)) != len(selected) or set(selected) - known_ids:
         raise ProbeError("baseline_query_invalid")
@@ -591,7 +622,8 @@ def main(argv=None):
             sub.add_argument("--manifest", required=True)
             sub.add_argument("--manifest-digest", required=True, help="SHA-256 of the approved A manifest file")
             sub.add_argument("--proxy-map", required=True)
-            sub.add_argument("--samples", type=int, choices=(1, 2, 3), default=1)
+            sub.add_argument("--samples", type=int, choices=(1, 2, 3))
+            sub.add_argument("--baseline-pair", nargs=2, metavar=("ENGINE", "QUERY_ID"), action="append")
             sub.add_argument("--news-day", action="store_true")
             sub.add_argument("--authorized-live", action="store_true", required=True)
     args = parser.parse_args(argv)
@@ -610,9 +642,14 @@ def main(argv=None):
         validate_candidate(settings, proposal, template)
         return emit_report(proposal, output)
 
-    cases = tuple(CASES) if args.news_day else ("general", "news", "day")
-    plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
-            for case in cases for sample in range(1, args.samples + 1)]
+    if args.baseline_pair:
+        if len(args.baseline_pair) != 1 or args.samples is not None or args.news_day:
+            raise ProbeError("arguments_invalid")
+        plan = corpus_pair(*args.baseline_pair[0])
+    else:
+        cases = tuple(CASES) if args.news_day else ("general", "news", "day")
+        plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
+                for case in cases for sample in range(1, (args.samples or 1) + 1)]
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         report = summarize(plan, [], "unsafe_interpreter")
     elif not sys.platform.startswith("linux"):

@@ -3,7 +3,6 @@ import argparse
 import hashlib
 import json
 import platform
-import re
 import sqlite3
 import subprocess
 import sys
@@ -11,149 +10,8 @@ import tempfile
 from time import perf_counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 
-SOURCE = Path(__file__).resolve().parents[1]
-BRIDGE = SOURCE / "gateway/spec82-index-evidence.mjs"
-
-
-def bridge(operation, records, now, window="rolling_24h"):
-    result = subprocess.run(["node", str(BRIDGE)], input=json.dumps({
-        "operation": operation, "records": records, "now": now, "window": window,
-    }, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", check=True, timeout=60)
-    return json.loads(result.stdout)
-
-
-def clock(value):
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("clock requires timezone")
-    return parsed.astimezone(timezone.utc)
-
-
-def timestamp(value):
-    return value.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def pretokenize(text):
-    # Demonstration only: Han codepoints and contiguous ASCII words, no linguistic segmentation.
-    return " ".join(re.findall(r"[㐀-鿿]|[A-Za-z0-9]+", text))
-
-
-class OfflineIndex:
-    def __init__(self, path, arm="raw"):
-        if arm not in {"raw", "pretokenized"}:
-            raise ValueError("unknown arm")
-        self.arm = arm
-        self.db = sqlite3.connect(path)
-        self.db.row_factory = sqlite3.Row
-        try:
-            self.db.executescript("""
-                CREATE TABLE IF NOT EXISTS metadata (arm TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS documents (
-                    document_id TEXT PRIMARY KEY, canonical_url TEXT UNIQUE NOT NULL,
-                    payload TEXT NOT NULL, expires_at TEXT NOT NULL
-                );
-                CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
-                    document_id UNINDEXED, title, body, tokenize='unicode61'
-                );
-            """)
-            stored = self.db.execute("SELECT arm FROM metadata").fetchone()
-            if stored and stored[0] != arm:
-                raise ValueError("database arm mismatch")
-            if not stored:
-                with self.db:
-                    self.db.execute("INSERT INTO metadata VALUES (?)", (arm,))
-        except Exception:
-            self.db.close()
-            raise
-
-    def close(self):
-        self.db.close()
-
-    def get(self, document_id):
-        row = self.db.execute("SELECT payload FROM documents WHERE document_id=?", (document_id,)).fetchone()
-        return json.loads(row["payload"]) if row else None
-
-    def retention(self, now):
-        now = timestamp(clock(now))
-        with self.db:
-            ids = [row[0] for row in self.db.execute(
-                "SELECT document_id FROM documents WHERE expires_at < ? ORDER BY document_id", (now,))]
-            for document_id in ids:
-                self.db.execute("DELETE FROM documents_fts WHERE document_id=?", (document_id,))
-                self.db.execute("DELETE FROM documents WHERE document_id=?", (document_id,))
-        return ids
-
-    def ingest(self, documents, now):
-        now = timestamp(clock(now))
-        documents = list(documents)
-        for document in documents:
-            for field in ["canonical_url", "page_url"]:
-                if field not in document:
-                    continue
-                url = urlsplit(document[field])
-                if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
-                    raise ValueError("invalid document URL")
-            if not isinstance(document.get("html"), str):
-                raise ValueError("synthetic HTML required")
-        extracted = bridge("extract", documents, now, "calendar_today")
-        with self.db:
-            for document, proof in zip(documents, extracted):
-                if any(not isinstance(document.get(field), str) or not document[field].strip()
-                       for field in ["document_id", "title", "source_id", "source_tier"]):
-                    raise ValueError("invalid document fields")
-                if not isinstance(document.get("body"), str):
-                    raise ValueError("invalid document body")
-                document_id = document["document_id"]
-                owner = self.db.execute("SELECT document_id FROM documents WHERE canonical_url=?",
-                                        (proof["canonical_url"],)).fetchone()
-                if owner and owner[0] != document_id:
-                    if self.get(document_id):
-                        raise ValueError("document ID and URL belong to different records")
-                    document_id = owner[0]
-                previous = self.get(document_id)
-                indexed_at = previous["indexed_at"] if previous else now
-                basis = proof["publication"] or indexed_at
-                expires_at = timestamp(clock(basis) + timedelta(days=90))
-                fields = ["title", "body", "html", "source_id", "source_name", "source_tier", "route",
-                          "language", "cluster_id", "cluster_role", "auxiliary", "date_case", "expected_date_status"]
-                payload = {**{field: document[field] for field in fields if field in document}, **proof,
-                           "document_id": document_id, "published_at": proof["evidence"]["published_at"],
-                           "published_on": proof["evidence"]["published_on"], "precision": proof["evidence"]["precision"],
-                           "indexed_at": indexed_at, "expires_at": expires_at,
-                           "retention_basis": "page_publication" if proof["publication"] else "first_indexed_at"}
-                self.db.execute("DELETE FROM documents_fts WHERE document_id=?", (document_id,))
-                self.db.execute("INSERT OR REPLACE INTO documents VALUES (?,?,?,?)",
-                                (document_id, proof["canonical_url"], json.dumps(payload, ensure_ascii=False), expires_at))
-                transform = pretokenize if self.arm == "pretokenized" else str
-                self.db.execute("INSERT INTO documents_fts VALUES (?,?,?)",
-                                (document_id, transform(document["title"]), transform(document["body"])))
-
-    def query(self, text, now, window="rolling_24h", strict=False, limit=10, source_id=None):
-        now = timestamp(clock(now))
-        if type(limit) is not int or limit < 1:
-            raise ValueError("positive integer limit required")
-        text = pretokenize(text) if self.arm == "pretokenized" else text
-        if not text.strip():
-            return []
-        match = '"' + text.replace('"', '""') + '"'
-        started = perf_counter()
-        rows = self.db.execute("""
-            SELECT d.payload, bm25(documents_fts) AS score
-            FROM documents_fts JOIN documents d USING (document_id)
-            WHERE documents_fts MATCH ? AND d.expires_at >= ? ORDER BY score, document_id
-        """, (match, now)).fetchall()
-        self.last_sqlite_query_ms = (perf_counter() - started) * 1000
-        records = [json.loads(row["payload"]) for row in rows]
-        evaluated = bridge("evaluate", records, now, window) if records else []
-        results = [{**record, "evidence": proof["evidence"], "raw_score": row["score"]}
-                   for record, proof, row in zip(records, evaluated, rows)]
-        if strict:
-            results = [row for row in results if row["evidence"]["status"] == "verified"]
-        if source_id is not None:
-            results = [row for row in results if row["source_id"] == source_id]
-        return results[:limit]
+from spec82_index import BRIDGE, SOURCE, OfflineIndex, bridge, clock, timestamp
 
 
 def load_fixture(path=SOURCE / "fixtures/spec82-fts5-synthetic.json"):
@@ -191,7 +49,8 @@ def run_experiment():
                              "platform": platform.platform()},
                 "fixture_sha256": hashlib.sha256(fixture_path.read_bytes()).hexdigest(),
                 "source_sha256": {str(file.relative_to(SOURCE)).replace("\\", "/"): hashlib.sha256(file.read_bytes()).hexdigest()
-                                  for file in [Path(__file__), BRIDGE, SOURCE / "gateway/evidence-metadata.mjs",
+                                  for file in [Path(__file__), Path(__file__).with_name("spec82_index.py"), BRIDGE,
+                                               SOURCE / "gateway/spec82-page-identity.mjs", SOURCE / "gateway/evidence-metadata.mjs",
                                                SOURCE / "gateway/spec82-evidence.mjs", SOURCE / "gateway/news-verified.mjs"]},
                 "scale": {"documents": len(fixture["documents"]), "queries": len(fixture["queries"]),
                           "arms": 2, "repetitions_per_arm": 3},

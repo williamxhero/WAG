@@ -1,12 +1,16 @@
 """Release browser probe guards; real dependencies/cache require WAG_PROBE_REAL=1."""
 import ast
+from contextlib import redirect_stdout
 import importlib.util
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 SOURCE = Path(__file__).with_name("release.py")
 
@@ -61,12 +65,36 @@ class BrowserProbeTests(unittest.TestCase):
         self.assertEqual([node.items[0].context_expr.func.id for node in contexts],
                          ["sync_playwright", "patch"])
 
+    def test_probe_reports_each_driver_in_order_even_when_versions_match(self):
+        # Both real drivers can point at one Chromium. Give them distinct
+        # paths here so reusing a driver or overwriting a result is observable.
+        modules = {name: MagicMock() for name in ("crawl4ai", "fastapi", "uvicorn")}
+        for name in ("playwright", "patchright"):
+            api = MagicMock()
+            api.sync_playwright.return_value.__enter__.return_value.chromium.executable_path = name
+            modules[f"{name}.sync_api"] = api
+        output = StringIO()
+        with patch.dict(sys.modules, modules), redirect_stdout(output):
+            exec(browser_probe()[0], {})
+        self.assertEqual(json.loads(output.getvalue()), ["playwright", "patchright"])
+        for name in ("playwright", "patchright"):
+            modules[f"{name}.sync_api"].sync_playwright.assert_called_once_with()
+
+    def test_explicit_probe_rejects_empty_cache(self):
+        with tempfile.TemporaryDirectory() as cache:
+            result = subprocess.run(
+                [sys.executable, __file__, "BrowserProbeTests.test_real_probe_exits_zero_and_reports_existing_executables"],
+                env=dict(os.environ, WAG_PROBE_REAL="1", PLAYWRIGHT_BROWSERS_PATH=cache),
+                capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no Chromium browser cache", result.stderr)
+
     @unittest.skipUnless(os.environ.get("WAG_PROBE_REAL") == "1",
                          "real browser probe requires explicit opt-in WAG_PROBE_REAL=1")
     def test_real_probe_exits_zero_and_reports_existing_executables(self):
         cache = browser_cache()
         if cache is None or not cache.is_dir() or not any(cache.glob("chromium-*")):
-            self.skipTest(f"no Chromium browser cache available at {cache}")
+            self.fail(f"no Chromium browser cache available at {cache}")
         source, _ = browser_probe()
         env = dict(os.environ, PLAYWRIGHT_SKIP_BROWSER_GC="1", PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1")
         result = subprocess.run([sys.executable, "-c", source], env=env,
@@ -76,10 +104,20 @@ class BrowserProbeTests(unittest.TestCase):
         paths = json.loads(result.stdout.strip())
         self.assertIsInstance(paths, list)
         self.assertEqual(len(paths), 2)
-        for path in paths:
+        for driver, path in zip(("playwright", "patchright"), paths, strict=True):
             self.assertIsInstance(path, str)
-            self.assertTrue(Path(path).is_file(), f"browser executable missing: {path}")
+            executable = Path(path)
+            self.assertTrue(executable.is_absolute() and executable.is_file() and os.access(executable, os.X_OK),
+                            f"browser executable missing: {path}")
+            if os.environ.get("PLAYWRIGHT_BROWSERS_PATH") != "0":
+                self.assertTrue(executable.resolve().is_relative_to(cache.resolve()), f"outside browser cache: {path}")
+            version = subprocess.check_output([path, "--version"], env=env, text=True, timeout=15).strip()
+            self.assertRegex(version, r"^[A-Za-z ]+ [0-9.]+$")
+            print(f"{driver} release probe: {version}")
 
 
 if __name__ == "__main__":
-    unittest.main()
+    result = unittest.main(exit=False).result
+    if os.environ.get("WAG_PROBE_REAL") == "1" and (not result.testsRun or result.skipped):
+        sys.exit("explicit browser acceptance requires a nonempty run with no skipped tests")
+    sys.exit(not result.wasSuccessful())

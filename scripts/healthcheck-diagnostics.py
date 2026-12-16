@@ -51,17 +51,58 @@ def engines(value):
     return [[sanitize(part) for part in item[:2]] if isinstance(item, list) else sanitize(item) for item in value[:20]]
 
 
+def validate_readiness(data):
+    expected = "failed" if not data["core_ok"] else "passed" if data["public_connectivity_ok"] else "degraded"
+    if data.get("status") != expected:
+        raise ValueError("inconsistent gateway readiness status")
+    remaining = {"searxng_config": "core", "crawl4ai": "core", "playwright": "core",
+                 "searxng_search": "public_connectivity", "egress_proxy": "public_connectivity"}
+    by_scope = {"core": [], "public_connectivity": []}
+    for item in data["dependencies"]:
+        if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                or item["name"] not in remaining or remaining.pop(item["name"]) != item.get("scope")
+                or not isinstance(item.get("ok"), bool)):
+            raise ValueError("invalid gateway readiness dependency")
+        by_scope[item["scope"]].append(item["ok"])
+        if item["scope"] == "public_connectivity":
+            if (item.get("status") not in ("passed", "degraded", "unknown", "not_checked", "refused")
+                    or item["ok"] != (item["status"] == "passed")):
+                raise ValueError("inconsistent public dependency status")
+            if item.get("public_unknown", False) is not (item["status"] in ("unknown", "not_checked")):
+                raise ValueError("inconsistent public uncertainty")
+            if item["ok"] and item.get("reason") is not None:
+                raise ValueError("passed public dependency has a failure reason")
+            if item["name"] == "searxng_search":
+                for field, minimum in (("result_count", 1), ("responsive_engine_count", 2)):
+                    count = item.get(field)
+                    if count is None and not item["ok"]:
+                        continue
+                    if type(count) is not int or count < (minimum if item["ok"] else 0):
+                        raise ValueError("invalid search evidence count")
+    if remaining:
+        raise ValueError("missing gateway readiness dependency")
+    for scope, outcomes in by_scope.items():
+        if all(outcomes) != data[scope + "_ok"]:
+            raise ValueError("inconsistent gateway dependency classification")
+
+
 def dependencies(items):
     result = []
     for item in items[:20]:
         if not isinstance(item, dict):
             continue
         detail = {key: sanitize(item[key]) for key in ("name", "scope", "lifecycle") if key in item}
-        for key in ("ok", "initialized", "http_status", "duration_ms", "result_count"):
+        # B2: Add categories_count, engines_count, status, public_unknown, searxng_search, egress_proxy
+        for key in ("ok", "initialized", "http_status", "duration_ms", "result_count", "responsive_engine_count", "categories_count", "engines_count", "public_unknown"):
             if isinstance(item.get(key), (bool, int, float)):
                 detail[key] = item[key]
+        for key in ("status", "searxng_search", "egress_proxy"):
+            if isinstance(item.get(key), str):
+                detail[key] = sanitize(item[key])
+        if isinstance(item.get("reason"), str) and re.fullmatch(r"[a-z][a-z_]{0,47}", item["reason"]):
+            detail["reason"] = sanitize(item["reason"])
         if isinstance(item.get("error"), dict):
-            detail["error"] = {key: sanitize(item["error"][key]) for key in ("kind", "message", "code", "http_status") if key in item["error"]}
+            detail["error"] = {key: sanitize(item["error"][key]) for key in ("kind", "message", "code", "http_status", "reason") if key in item["error"]}
         if "unresponsive_engines" in item:
             detail["unresponsive_engines"] = engines(item["unresponsive_engines"])
         result.append(detail)
@@ -132,6 +173,7 @@ def main():
                 raise ValueError("gateway response lacks core/public readiness classification")
             if data["ok"] != (data["core_ok"] and data["public_connectivity_ok"]):
                 raise ValueError("inconsistent gateway readiness classification")
+            validate_readiness(data)
             if http_status != (200 if data["ok"] else 503):
                 return finish(1, "dependency_http_status", f"Readiness returned unexpected HTTP {http_status}: {body}")
             report.update(core_ok=data["core_ok"], public_connectivity_ok=data["public_connectivity_ok"], dependencies=dependencies(data["dependencies"]))

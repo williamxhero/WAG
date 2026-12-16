@@ -42,13 +42,69 @@ test('committed reservations survive close/reopen and another ledger instance', 
 test('daily caps persist while UTC day rollover preserves month spend', t => {
   let now = NOW;
   const ledger = database(t).open({ initialize: true, now: () => now });
-  for (const [name, cap] of [['baidu', 100], ['aliyun', 20], ['tencent', 12]]) {
+  for (const [name, cap] of [['baidu', 50], ['aliyun', 20], ['tencent', 12]]) {
     for (let i = 0; i < cap; i++) assert.equal(ledger.reserve(name).allowed, true);
     assert.deepEqual(ledger.reserve(name), { allowed: false, reason: 'budget_exhausted' });
   }
   assert.equal(ledger.snapshot().globalMonthlyCents, 44);
   now = Date.parse('2026-10-14T00:00:00Z');
   assert.deepEqual(ledger.reserve('tencent'), { allowed: true, dayCalls: 1, providerMonthlyCents: 26, globalMonthlyCents: 46 });
+});
+
+test('Baidu stops before a 1501st dispatch even on a fresh UTC day and after reopening', async t => {
+  const fixture = database(t);
+  let instant = Date.parse('2026-10-01T12:00:00Z');
+  const now = () => instant;
+  const memory = createBudgetLedger({ now });
+  fixture.open({ initialize: true, now }).close();
+  const db = new DatabaseSync(fixture.databasePath);
+  try {
+    const insert = db.prepare('INSERT INTO daily_usage VALUES (?,?,?)');
+    for (let day = 1; day <= 30; day++) {
+      instant = Date.UTC(2026, 9, day, 12);
+      const calls = day === 30 ? 49 : 50;
+      insert.run('baidu', new Date(instant).toISOString().slice(0, 10), calls);
+      for (let i = 0; i < calls; i++) assert.equal(memory.reserve('baidu').allowed, true);
+      if (day < 30) assert.equal(memory.reserve('baidu').reason, 'budget_exhausted');
+    }
+    db.prepare('INSERT INTO monthly_usage VALUES (?,?,?,?)').run('baidu', '2026-10', 1499, 0);
+  } finally { db.close(); }
+  const ledger = fixture.open({ now });
+  assert.equal(ledger.reserve('baidu').allowed, true);
+  assert.equal(memory.reserve('baidu').allowed, true);
+  ledger.close();
+  instant = Date.parse('2026-10-31T00:00:00Z');
+  const budget = fixture.open({ now });
+  let sends = 0;
+  const provider = createProviderAdapter({ name: 'baidu', enabled: true, transport: async () => {
+    sends++;
+    return { status: 200, body: '{"references":[]}' };
+  } });
+  const search = createBudgetedProviderSearch({ providers: [provider], budget, now });
+  assert.equal((await search({ query: 'quota' })).attempts[0].status, 'budget_exhausted');
+  assert.equal(memory.reserve('baidu').reason, 'budget_exhausted');
+  assert.equal(sends, 0);
+  assert.equal(budget.snapshot().providers.baidu.monthlyCalls, 1500);
+  assert.equal(budget.snapshot().globalMonthlyCents, 0);
+  instant = Date.parse('2026-11-01T00:00:00Z');
+  assert.equal(memory.reserve('baidu').allowed, true);
+  assert.equal((await search({ query: 'quota' })).attempts[0].status, 'empty');
+  assert.equal(sends, 1);
+  assert.equal(budget.snapshot().providers.baidu.monthlyCalls, 1);
+});
+
+test('historical Baidu counts remain readable but cannot authorize another send above the new cap', t => {
+  const fixture = database(t);
+  const budget = fixture.open({ initialize: true });
+  const db = new DatabaseSync(fixture.databasePath);
+  try {
+    db.exec("INSERT INTO daily_usage VALUES ('baidu','2026-10-13',100); INSERT INTO monthly_usage VALUES ('baidu','2026-10',100,0)");
+    assert.equal(budget.reserve('baidu').reason, 'budget_exhausted');
+    assert.equal(budget.snapshot().providers.baidu.dailyCalls, 100);
+    assert.equal(budget.reserve('aliyun').allowed, true);
+    db.exec("UPDATE daily_usage SET calls=101 WHERE provider='baidu'; UPDATE monthly_usage SET calls=101 WHERE provider='baidu'");
+    assert.throws(() => budget.reserve('aliyun'), { kind: 'budget_storage_error' });
+  } finally { db.close(); }
 });
 
 test('paid provider/global monthly limits and conservative costs cannot be bypassed by reopening', t => {

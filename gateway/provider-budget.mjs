@@ -4,6 +4,9 @@ import path from 'node:path';
 import { cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, DEFAULT_PROVIDER_LIMITS, DEFAULT_GLOBAL_MONTHLY_CENTS } from './provider-contract.mjs';
 
 const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 2 });
+// The previous ledger format permitted 100 Baidu calls per day. Preserve
+// those counts for reconciliation without granting the old allowance.
+const retainedDailyLimit = provider => provider === 'baidu' ? 100 : DEFAULT_PROVIDER_LIMITS[provider].dailyCalls;
 class InvalidBudgetClock extends TypeError {}
 function budgetError(kind = 'budget_storage_error') {
   return Object.assign(new Error(`Provider budget failed: ${kind}`), { kind });
@@ -85,7 +88,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
     for (const row of db.prepare('SELECT * FROM daily_usage WHERE substr(day,1,7)=?').all(month)) {
       if (!Object.hasOwn(COST_CENTS, row.provider)) throw budgetError();
       const calls = integer(row.calls);
-      if (calls === 0 || calls > DEFAULT_PROVIDER_LIMITS[row.provider].dailyCalls) throw budgetError();
+      if (calls === 0 || calls > retainedDailyLimit(row.provider)) throw budgetError();
       dailyTotals.set(row.provider, integer((dailyTotals.get(row.provider) ?? 0) + calls));
     }
     for (const row of db.prepare('SELECT * FROM monthly_usage WHERE month=?').all(month)) {
@@ -93,7 +96,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       const monthlyCents = integer(row.cents);
       const monthlyCalls = integer(row.calls);
       const dailyCalls = integer(db.prepare('SELECT calls FROM daily_usage WHERE provider=? AND day=?').get(row.provider, day)?.calls ?? 0);
-      if (monthlyCalls === 0 || monthlyCalls !== dailyTotals.get(row.provider) || monthlyCents > DEFAULT_PROVIDER_LIMITS[row.provider].monthlyCents || dailyCalls > DEFAULT_PROVIDER_LIMITS[row.provider].dailyCalls || monthlyCents < COST_CENTS[row.provider] * monthlyCalls) throw budgetError();
+      if (monthlyCalls === 0 || monthlyCalls !== dailyTotals.get(row.provider) || monthlyCents > DEFAULT_PROVIDER_LIMITS[row.provider].monthlyCents || dailyCalls > retainedDailyLimit(row.provider) || monthlyCents < COST_CENTS[row.provider] * monthlyCalls) throw budgetError();
       dailyTotals.delete(row.provider);
       globalMonthlyCents = integer(globalMonthlyCents + monthlyCents);
       providers[row.provider] = { day, month, dailyCalls, monthlyCalls, monthlyCents };
@@ -111,12 +114,13 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       if (!Number.isSafeInteger(estimatedCents) || estimatedCents < COST_CENTS[provider] || (provider === 'baidu' && estimatedCents !== 0)) throw new TypeError('invalid conservative cost estimate');
       const { period, result } = transact('BEGIN IMMEDIATE', period => {
         const before = usage(period);
-        const current = before.providers[provider] ?? { dailyCalls: 0, monthlyCents: 0 };
+        const current = before.providers[provider] ?? { dailyCalls: 0, monthlyCalls: 0, monthlyCents: 0 };
         const cap = DEFAULT_PROVIDER_LIMITS[provider];
         // SQLite may have blocked the event loop past the caller's deadline.
         if (!(performance.now() < deadlineAt)) return { allowed: false, reason: 'timeout' };
         db.prepare('UPDATE budget_clock SET highwater=? WHERE id=1').run(period.timestamp);
-        if (current.dailyCalls >= cap.dailyCalls || estimatedCents > cap.monthlyCents - current.monthlyCents || estimatedCents > globalMonthlyCents - before.globalMonthlyCents) {
+        if (current.dailyCalls >= cap.dailyCalls || current.monthlyCalls >= (cap.monthlyCalls ?? Infinity) ||
+            estimatedCents > cap.monthlyCents - current.monthlyCents || estimatedCents > globalMonthlyCents - before.globalMonthlyCents) {
           return { allowed: false, reason: 'budget_exhausted' };
         }
         db.prepare('INSERT INTO daily_usage VALUES(?,?,1) ON CONFLICT(provider,day) DO UPDATE SET calls=calls+1').run(provider, period.day);

@@ -2,6 +2,14 @@
 
 适用于 [SPEC #82](https://github.com/williamxhero/WAG/issues/82) 和 [#133](https://github.com/williamxhero/WAG/issues/133)。接口实现在 [provider-adapters.mjs](../../gateway/provider-adapters.mjs)，结果与诊断规则在 [provider-contract.mjs](../../gateway/provider-contract.mjs)。
 
+## 百度免费额度与阿里云 IQS
+
+2026-12-17 复核的[百度搜索 API](https://cloud.baidu.com/doc/qianfan-api/s/Jmwbl4qxs)列出每月 1,500 次免费额度，按天发放。[接入指南](https://cloud.baidu.com/doc/qianfan/s/nmweljpt3)给出的日额度约为 50 次。WAG 采用 UTC 日 50 次和 UTC 月 1,500 次两道本地上限。发送前扣次数，失败保留预留。旧 SQLite 账本中单日 51 到 100 次的记录继续参与对账，当日不会追加百度预留。无需重置账本。
+
+本地计数无法观察同一账号的其他使用者、平台发放时点或剩余额度。只有确认账号不会转为付费调用，才可启用百度并确认费率。无法确定时保持关闭。测试使用合成账本，不代表平台实际免费余额。
+
+阿里云请求固定为 `CNLiteBasic`，不开启增强摘要。按[联网搜索计费说明](https://help.aliyun.com/zh/document_detail/2862023.html)每千次 8 元计算，每次预留 1 分覆盖目录价。保留每日 20 次及每月 500 分的限制。
+
 ## 腾讯云 SearchPro 版本与费用
 
 2026-12-17 复核的 [SearchPro 响应契约](https://cloud.tencent.com/document/product/1806/121811) 使用 `general` 和 `flagship`。已确认 `documented-max` 费率的适配器也兼容既有 `lite`、`standard` 响应。版本来自返回值，调用时不指定服务档位。传输层和响应正文必须给出相同版本。未知档位、大小写变化和多余空格均拒绝，保留已预留金额。原先只接受 `lite` 的调用方继续只接受 `lite`。

@@ -2,7 +2,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_MS = 30 * DAY_MS;
 
 export const DEFAULT_PROVIDER_LIMITS = Object.freeze({
-  baidu: Object.freeze({ dailyCalls: 100, monthlyCents: 0 }),
+  baidu: Object.freeze({ dailyCalls: 50, monthlyCalls: 1500, monthlyCents: 0 }),
   aliyun: Object.freeze({ dailyCalls: 20, monthlyCents: 500 }),
   tencent: Object.freeze({ dailyCalls: 12, monthlyCents: 500 }),
 });
@@ -161,7 +161,7 @@ export function createBudgetLedger({
     const month = utcMonth(timestamp);
     let state = usage.get(provider);
     if (!state) {
-      state = { day, month, dailyCalls: 0, monthlyCents: 0 };
+      state = { day, month, dailyCalls: 0, monthlyCalls: 0, monthlyCents: 0 };
       usage.set(provider, state);
     }
     if (state.day !== day) {
@@ -170,6 +170,7 @@ export function createBudgetLedger({
     }
     if (state.month !== month) {
       state.month = month;
+      state.monthlyCalls = 0;
       state.monthlyCents = 0;
     }
     if (globalMonth !== month) {
@@ -194,10 +195,12 @@ export function createBudgetLedger({
       const state = period(name, timestamp);
       const dailyCap = limit.dailyCalls ?? Infinity;
       const providerCap = cents(limit.monthlyCents, `${name}.monthlyCents`);
-      if (state.dailyCalls + 1 > dailyCap || state.monthlyCents + cost > providerCap || globalSpent + cost > globalCap) {
+      if (state.dailyCalls + 1 > dailyCap || state.monthlyCalls + 1 > (limit.monthlyCalls ?? Infinity) ||
+          state.monthlyCents + cost > providerCap || globalSpent + cost > globalCap) {
         return { allowed: false, reason: 'budget_exhausted' };
       }
       state.dailyCalls += 1;
+      state.monthlyCalls += 1;
       state.monthlyCents += cost;
       globalSpent += cost;
       return { allowed: true, dayCalls: state.dailyCalls, providerMonthlyCents: state.monthlyCents, globalMonthlyCents: globalSpent };

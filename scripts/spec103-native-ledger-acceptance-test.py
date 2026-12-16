@@ -251,6 +251,51 @@ def migrated_loopback(executable, manifest_path, ledger):
             "reader_confirmed_dispatch": True, "refusals": refusals}
 
 
+def replaced_entry(maintenance, manifest, executable, boundary, name):
+    """Switch one inode without changing content or permissions at a stopped-sender boundary."""
+    import wag_protection
+
+    root = executable.parent / f"replace-{boundary}-{name.replace('.', '-')}"
+    seed(root)
+    ledger = root / "ledger.sqlite"
+    target = root.with_suffix(".identity") if name == "anchor" else root / name
+    fixture = {**manifest, "root": str(root)}
+    path = root.with_suffix(".json")
+    path.write_text(json.dumps(fixture), encoding="utf-8")
+    path.chmod(0o644)
+    checkpoints = []
+
+    def check_stopped():
+        require_loopback()
+        checkpoints.append(digest(ledger))
+        if len(checkpoints) != boundary:
+            return
+        original = target.stat()
+        replacement = root / "replacement"
+        shutil.copyfile(target, replacement)
+        os.chown(replacement, original.st_uid, original.st_gid)
+        replacement.chmod(stat.S_IMODE(original.st_mode))
+        if replacement.stat().st_ino == original.st_ino or digest(replacement) != digest(target):
+            raise RuntimeError("expected a distinct inode with identical bytes")
+        replacement.replace(target)
+
+    try:
+        maintenance["migrate"](wag_protection, fixture, root, "offline:replaced-entry", check_stopped)
+    except maintenance["MaintenanceError"] as error:
+        if str(error) != "identity_error" or len(checkpoints) != boundary:
+            raise RuntimeError("unexpected migration refusal boundary") from error
+    else:
+        raise RuntimeError("migration accepted a replaced ledger entry")
+    if stat.S_IMODE(root.stat().st_mode) != 0o700 or digest(ledger) != checkpoints[-1]:
+        raise RuntimeError("migration published access or changed the ledger after replacement")
+    denied = as_uid(NATIVE, executable, "--worker", "denied", path, gid=NATIVE_GID, supplementary=True)
+    expected = "identity_error" if boundary == 1 else "storage_error"
+    if (denied != {"uid": NATIVE, "gid": NATIVE_GID, "status": expected, "connections": 0}
+            or digest(ledger) != checkpoints[-1]):
+        raise RuntimeError(f"unexpected writer result after {name} replacement: {denied}")
+    return {"boundary": boundary, "entry": name, "migration": "identity_error", "writer": denied}
+
+
 def run(fork, wheel):
     if os.getuid() != 0 or os.geteuid() != 0:
         raise RuntimeError("real ownership transitions require a root fixture coordinator")
@@ -349,7 +394,9 @@ def run(fork, wheel):
                 raise RuntimeError("mismatched anchor changed the original legacy ledger") from error
         else:
             raise RuntimeError("migration accepted a mismatched legacy anchor")
-        return {"scope": "offline-synthetic", "schema_version": schema,
+        replacements = [replaced_entry(maintenance, manifest, executable, boundary, entry)
+                        for boundary in (1, 2) for entry in ("identity", "anchor", "lock", "ledger.sqlite")]
+        return {"scope": "offline-synthetic", "schema_version": schema, "same_byte_replacements": replacements,
                 "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"],
                 "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
                 "legacy_rows": len(actual_history), "pause_preserved": True,

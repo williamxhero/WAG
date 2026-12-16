@@ -636,6 +636,23 @@ class LocalSearchTests(unittest.TestCase):
             self.assertNotIn(CIRCULATED, json.dumps(all_rows, ensure_ascii=False))
             self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), digest)
 
+    def test_golden_v2_changes_only_the_leap_year_reference(self):
+        directory = SCRIPTS.parent / "eval"
+        original = (directory / "spec82-golden-v1.json").read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(hashlib.sha256(original).hexdigest(),
+                         "e733411fac394e5848ce70e2fe864693110e13e19b0c6a6d98b12a941358cf95")
+        expected = json.loads(original)
+        expected["version"] = 2
+        row, = (item for item in expected["queries"] if item["id"] == "long_tail-zh-02")
+        url = "https://www.hko.gov.hk/tc/gts/time/basicterms-leapyear.htm"
+        self.assertFalse(any(target["url"] == url for item in expected["queries"] for target in item["expected"]))
+        row["expected"] = [{"url": url}]
+        row["reference"] = {"kind": "publisher_page", "title": "閏年"}
+        revised = (directory / "spec82-golden-v2.json").read_bytes()
+        self.assertEqual(json.loads(revised), expected)
+        self.assertEqual(hashlib.sha256(revised).hexdigest(),
+                         "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc")
+
     def test_golden_plan_keeps_its_coverage_and_citable_labels(self):
         scorer = runpy.run_path(str(SCRIPTS / "spec82-index-acceptance.py"))
         root = SCRIPTS.parent

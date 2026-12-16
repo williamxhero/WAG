@@ -188,6 +188,10 @@ python3 scripts/spec82-index-ingest.py --rebuild-from /private/old.sqlite --data
 
 [Golden v1 候选标注集](../eval/spec82-golden-v1.json) 含 150 条查询。普通、新闻、严格日期、长尾和平台各 30 条，每类含 21 条中文、9 条英文。每条标注一个目标 URL 和核对来源。严格日期依据出版者页面的发布日期字段，保留字段名和原值。部分教育部页面以发布者实际返回的 HTTP URL 标注。发布记录可通过维护者的发布订阅核对，公众号目前只有一条源自既有转载归档的归属标注。其余平台题主要覆盖开源项目发布和技术社区。
 
+[Golden v2](../eval/spec82-golden-v2.json) 保留原有 150 条查询、顺序和全部日期标注。唯一的标注修订是 `long_tail-zh-02`。香港天文台[《曆法》](https://www.hko.gov.hk/tc/gts/time/calendarinfo.htm)介绍农历闰月，整世纪年份的公历置闰规则见[《閏年》](https://www.hko.gov.hk/tc/gts/time/basicterms-leapyear.htm)。修订版记录后者的 URL 和标题。
+
+新评测使用 `--plan eval/spec82-golden-v2.json`，文件 SHA-256 为 `a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc`。复现原有报告时沿用冻结的 v1 字节及其摘要。即使严格日查询内容相同，也不能把 v2 文件传给绑定 v1 摘要的日期计划。原有 328 篇快照没有收录修订后的目标页，该题在 v2 中仍计入 150 条总分母，计为缺页。对比排序时固定标注版本，避免把留存目标数变化计作检索改进。
+
 历史 `strict_day` 查询用 `window: calendar_today` 和带时区的 `reference_clock` 固定 Asia/Kuala_Lumpur 当天。评测器校验标注日期与回放时钟的当地日期一致，并在每条结果记录 `evaluated_at`。其余查询沿用 `--now`。评测使用匹配日期的留存索引快照，独立的来源覆盖、公众号验收及线上指标仍待核对。
 
 每条结果报告冻结目标 URL 中实际入库的数量和在查询时钟下仍可检索的数量。后者使用同一份快照、保留期限和来源过滤。另报告可检索标注的 Recall@10，便于判断差异来自文档覆盖还是召回排序。总体 Recall@10 仍使用完整冻结标注作为分母。

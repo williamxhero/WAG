@@ -106,6 +106,8 @@ test('Tencent canary uses the real fixed-site transport and reserves three cents
       req.destroy = () => {};
       req.end = payload => {
         calls.push({ body: JSON.parse(payload), usage: budget.snapshot() });
+        // A separate SQLite connection can reserve while the canary waits for its response.
+        assert.equal(budget.reserve('aliyun', 1).allowed, true);
         const res = Readable.from([JSON.stringify({ Response: { Version: 'standard', Pages: [JSON.stringify({ title: 'Secret title', url: 'https://mp.weixin.qq.com/s/private', passage: 'Private passage', date: '2026-10-13' })] } })]);
         res.statusCode = 200;
         res.headers = {};
@@ -120,6 +122,7 @@ test('Tencent canary uses the real fixed-site transport and reserves three cents
   assert.equal(result.resultcount, 1);
   assert.deepEqual(result.e4counts, { claimed: 1, unknown: 0 });
   assert.equal(result.spend_cents, 3);
+  assert.equal(result.budget.globalMonthlyCents, 4);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].body, { Query: 'Private query', Site: 'mp.weixin.qq.com' });
   assert.equal(calls[0].usage.providers.tencent.monthlyCents, 3);

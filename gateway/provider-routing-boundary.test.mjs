@@ -92,7 +92,7 @@ export function createSearchProviderRuntime() {
       req.destroy = () => {};
       req.end = () => {
         const body = JSON.stringify({ Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'Synthetic Tencent page',
-          url: 'https://127.0.0.1:7777/private-article', date: '2026-10-14', passage: 'Synthetic passage', site: 'fixture' })] } });
+          url: 'https://mp.weixin.qq.com:7777/private-article', date: '2026-10-14', passage: 'Synthetic passage', site: 'fixture' })] } });
         const res = Readable.from([body]);
         res.statusCode = 200;
         res.headers = {};

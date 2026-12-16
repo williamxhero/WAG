@@ -1,4 +1,4 @@
-import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateIndexedEvidence, evaluateSpec82Evidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
 import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
@@ -155,6 +155,9 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
   Object.freeze(costs);
   const adapters = new Map(providers.map(provider => [provider.name, provider]));
   if (adapters.size !== providers.length) throw new TypeError('duplicate providers');
+  const available = name => adapters.has(name) && adapters.get(name).enabled !== false;
+  const hasStrictFallback = available('baidu') || available('aliyun');
+  const hasWechatFallback = available('tencent');
   const dispatchers = new Map(providers.map(provider => [provider.name,
     createBudgetedProviderSearch({ providers: [provider], budget, now, estimateCostCents: name => costs[name] })]));
   const pageCache = new Map();
@@ -230,7 +233,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
   }
   return Object.freeze({
     dispatch: dispatchOne,
-    async search({ input, results, signal: callerSignal, deadlineAt = performance.now() + 30000, verifyPage, strict = false, evidencePolicy = 'spec82_page_only', sourceFailures = [] }) {
+    async search({ input, results, signal: callerSignal, deadlineAt = performance.now() + 30000, verifyPage, strict = false, evidencePolicy = 'spec82_page_only', sourceFailures = [], candidateOnly = false }) {
       const signal = callerSignal ?? AbortSignal.timeout(30000);
       const checkedAt = new Date(now()).toISOString();
       const window = resolveNewsWindow({ window: input.news_window ?? 'rolling_24h', now: now() });
@@ -341,7 +344,8 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
                 }
               }
             }
-            const evidence = evaluateSpec82Evidence(page, window, { auxiliary: candidate.temporal_evidence, checked_at: checkedAt });
+            const evaluatePage = evidencePolicy === 'spec82_page_only' ? evaluateIndexedEvidence : evaluateSpec82Evidence;
+            const evidence = evaluatePage(page, window, { auxiliary: candidate.temporal_evidence, checked_at: checkedAt });
             if (evidencePolicy === 'spec78_legacy') {
               evaluated.set(key, { ...candidate, policy: evidencePolicy, date_level: evidence.evidence_level,
                 state: candidate.news_evidence?.status ?? evidence.status });
@@ -414,12 +418,17 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         merge(filterLowQualityResults(items).results, name, share);
         await evaluate();
       }
-      // Leave verification capacity for paid candidates before reserving their quota.
-      merge(results, 'searxng', strict || wechat ? Math.floor(pageLimit / 2) : pageLimit);
+      // Reserve publisher reads only for fallbacks that can add candidates to this query.
+      const reserveFallback = !candidateOnly && ((strict && hasStrictFallback) || (wechat && hasWechatFallback));
+      // Cached publisher evidence uses candidate capacity but does not consume a new read.
+      const initialLimit = strict && !candidateOnly ? maxCandidates : pageLimit;
+      merge(results, 'searxng', reserveFallback ? Math.floor(pageLimit / 2) : initialLimit);
       await evaluate();
-      if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');
-      if (strict && verifiedCount() < 3) await dispatch('aliyun');
-      if (wechat) await dispatch('tencent');
+      if (!candidateOnly) {
+        if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');
+        if (strict && verifiedCount() < 3) await dispatch('aliyun');
+        if (wechat) await dispatch('tencent');
+      }
       const all = fusedResults();
       let providerBudget = null;
       try { providerBudget = budget?.snapshot() ?? null; } catch { /* Unknown is not zero. */ }

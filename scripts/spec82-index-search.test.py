@@ -23,6 +23,33 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_gateway_pins_documents_before_reading_registry_during_source_addition(self):
+        begin = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["begin_query"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "index.sqlite"
+            registry = root / "publishers.json"
+            initial = {"city": {"publisher": "city", "tier": "T1"}}
+            updated = {**initial, "rail": {"publisher": "rail", "tier": "T2"}}
+            registry.write_text(json.dumps(initial))
+            with closing(OfflineIndex(database, "pretokenized")) as writer:
+                writer.db.execute("PRAGMA journal_mode=WAL").fetchone()
+
+                def add_source(encoding):
+                    old = registry.read_text(encoding=encoding)
+                    registry.write_text(json.dumps(updated))
+                    writer.ingest([{"document_id": "rail", "canonical_url": "https://rail.example/news",
+                                    "title": "rail", "body": "new line", "source_id": "rail", "source_tier": "T2",
+                                    "registered_publisher": "rail", "html": "<main>new line</main>"}], NOW)
+                    return old
+
+                with closing(OfflineIndex(database, "pretokenized", read_only=True)) as reader:
+                    self.assertEqual(begin(reader, SimpleNamespace(read_text=add_source), NOW, True), initial)
+                    self.assertIsNone(reader.get("rail"))
+                with closing(OfflineIndex(database, "pretokenized", read_only=True)) as reader:
+                    self.assertEqual(begin(reader, registry, NOW, True), updated)
+                    self.assertEqual(reader.get("rail")["registered_publisher"], "rail")
+
     def test_english_expansions_share_twenty_slots_by_rank_before_fusion(self):
         recall = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["recall"]
         args = SimpleNamespace(query="原词", release_lookup=False, source=None, strict=False,

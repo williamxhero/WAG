@@ -17,6 +17,7 @@ GATEWAY = SOURCE_GATEWAY if SOURCE_LAYOUT else SOURCE / "runtime/gateway"
 NODE = "node" if SOURCE_LAYOUT else str(SOURCE / "runtime/node/bin/node")
 BRIDGE = GATEWAY / "spec82-index-evidence.mjs"
 RETAINED_FIELDS = ("title", "cluster_title", "body", "html", "source_id", "source_name", "source_tier", "route",
+                   "registered_publisher",
                    "language", "cluster_id", "cluster_role", "auxiliary", "date_case", "expected_date_status",
                    "snapshot_sha256")
 ASCII_STOP_WORDS = frozenset(
@@ -161,7 +162,33 @@ def github_release_request(text):
     return version, tuple(part.lower() for part in repo.groups()) if repo else None, False
 
 
+class PublisherRegistryError(ValueError):
+    """A batch or retained source disagrees with the configured registry."""
+
+
+def validate_publishers(registry):
+    if not isinstance(registry, dict) or not registry:
+        raise PublisherRegistryError("missing publisher registry")
+    tiers = {}
+    for source, entry in registry.items():
+        if not source or not isinstance(entry, dict) or entry.get("tier") not in ("T1", "T2", "T3", "T4", "T5"):
+            raise PublisherRegistryError("invalid publisher entry")
+        name = entry.get("publisher")
+        if not isinstance(name, str) or not name or name != name.strip() or tiers.setdefault(name, entry["tier"]) != entry["tier"]:
+            raise PublisherRegistryError("invalid publisher identity")
+
+
+def check_source(registry, source, tier, publisher):
+    registered = registry.get(source)
+    if not registered or registered["tier"] != tier or registered["publisher"] != publisher:
+        raise PublisherRegistryError("index source disagrees with publisher registry")
+
+
 def validate_document(document):
+    if "registered_publisher" in document:
+        publisher = document["registered_publisher"]
+        if not isinstance(publisher, str) or not publisher or publisher != publisher.strip():
+            raise ValueError("invalid registered publisher")
     if any(not isinstance(document.get(field), str) or not document[field].strip()
            for field in ("document_id", "title", "source_id", "source_tier")):
         raise ValueError("invalid document fields")
@@ -248,7 +275,19 @@ class OfflineIndex:
         return bool(table and self.db.execute(
             "SELECT 1 FROM inbox_receipts WHERE inbox=? AND manifest_sha256=?", (inbox, digest)).fetchone())
 
-    def ingest(self, documents, now, *, prune=False, inbox_receipt=None):
+    def check_publishers(self, registry, cutoff):
+        for source, tier, publisher in self.db.execute("""
+            SELECT DISTINCT json_extract(payload, '$.source_id'), json_extract(payload, '$.source_tier'),
+                            json_extract(payload, '$.registered_publisher')
+            FROM documents WHERE expires_at >= ?
+        """, (cutoff,)):
+            # Legacy snapshots predate publisher binding. Preserve their existing
+            # source/tier contract until they expire or are independently refreshed.
+            if publisher is None:
+                publisher = registry.get(source, {}).get("publisher")
+            check_source(registry, source, tier, publisher)
+
+    def ingest(self, documents, now, *, prune=False, inbox_receipt=None, publishers=None):
         now = timestamp(clock(now))
         documents = list(documents)
         for document in documents:
@@ -293,6 +332,11 @@ class OfflineIndex:
                            "indexed_at": indexed_at, "expires_at": expires_at,
                            "retention_basis": "page_publication" if proof["publication"] else
                            "first_observed_at" if first_observed else "first_indexed_at"}
+                if previous and "registered_publisher" in previous and "registered_publisher" not in payload:
+                    # A legacy refresh cannot remove an existing identity binding.
+                    if any(previous[key] != payload[key] for key in ("source_id", "source_tier", "canonical_url")):
+                        raise ValueError("unbound refresh would change source attribution")
+                    payload["registered_publisher"] = previous["registered_publisher"]
                 if first_observed:
                     payload["first_observed_at"] = first_observed
                 self.db.execute("DELETE FROM documents_fts WHERE document_id=?", (document_id,))
@@ -301,6 +345,8 @@ class OfflineIndex:
                 transform = pretokenize if self.arm == "pretokenized" else str
                 self.db.execute("INSERT INTO documents_fts VALUES (?,?,?)",
                                 (document_id, transform(document["title"]), transform(document["body"])))
+            if publishers is not None:
+                self.check_publishers(publishers, now)
             if inbox_receipt is not None:
                 self.db.execute("""CREATE TABLE IF NOT EXISTS inbox_receipts (
                     inbox TEXT NOT NULL, manifest_sha256 TEXT NOT NULL,

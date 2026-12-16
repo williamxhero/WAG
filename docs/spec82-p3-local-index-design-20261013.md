@@ -231,12 +231,16 @@ python3 scripts/spec82-index-ingest.py --rebuild-from /private/old.sqlite --data
   "executor_type": "shell_file",
   "script_path": "/data/web-access-gateway/scripts/spec82-index-maintenance.sh",
   "working_directory": "/data/web-access-gateway",
-  "argument_text": "--inbox /data/web-access-gateway/data/local-index/inbox /data/web-access-gateway/data/local-index/index.sqlite",
+  "argument_text": "--gateway --inbox /data/web-access-gateway/data/local-index/inbox /data/web-access-gateway/data/local-index/index.sqlite",
   "timeout_seconds": 120
 }
 ```
 
-快照生产者在同一 `0700` 收件目录导出批次和 HTML，再调用 `scripts/spec82-index-maintenance.sh --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE`。交接会重新核查快照摘要，并按入库规则校验文档字段和页面 URL，随后原子发布原始 manifest 字节。字段无效时保留原 `current.json`，修正源批次后可重提。只有前一批已在同一数据库完成确认，下一批才可以替换 `current.json`。重复提交已确认的批次返回 `already_acknowledged` 或 `already_current`。
+快照生产者在同一 `0700` 收件目录导出批次和 HTML，再调用 `scripts/spec82-index-maintenance.sh --gateway --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE`。交接会重新核查快照摘要，并按入库规则校验文档字段和页面 URL，随后原子发布原始 manifest 字节。字段无效时保留原 `current.json`，修正源批次后可重提。只有前一批已在同一数据库完成确认，下一批才可以替换 `current.json`。重复提交已确认的批次返回 `already_acknowledged` 或 `already_current`。
+
+网关使用的库在发布和定时消费两端都加 `--gateway`。数据库须为规范绝对路径下的 `index.sqlite`。预先在同目录放置经核准的 `publishers.json`，覆盖所有未到期记录及新来源。生产者按准入策略把 `registered_publisher` 写进每条新文档。发布前及消费时校验来源、出版者和层级，写入事务还会检查留存数据与登记表是否一致。失败不确认新批次。若发布后登记表缺项，核实后恢复完整登记表再重试。更新登记表应与维护任务共用 `index.sqlite.schedule.lock`，以免在同一任务内切换版本。单批导出的登记表可能仅含部分来源，不能直接覆盖全库登记表。
+
+已入库的旧记录仍按来源及层级核验，无法追溯其原出版者。切换前暂停生产者，核实旧批次与登记表一致。已发布到 `current.json` 的旧批次必须先按旧流程完成确认，不能用重新导出的清单顶替。再以 `--gateway --inbox` 运行一次，应返回 `processed: 0`。未发布的旧批次可按原始准入策略重新导出。独立离线实验可沿用不带 `--gateway` 的命令。
 
 未确认的批次及其 HTML 须保持可读。入库回执中的 `manifest_sha256` 对应该批字节。已确认的当前批次允许清理原快照，随后定时执行继续维护 90 天保留期。首次运行时若没有文档，可先发布 `{"version":1,"documents":[]}`。无效或缺失输入报告失败，入库端只读取本地快照。
 

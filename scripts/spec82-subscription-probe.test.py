@@ -458,18 +458,29 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(valid[0]['body'], '面向居民的正式政策原文。')
             self.assertEqual((manifest.parent / valid[0]['snapshot']).read_bytes(), html)
 
-            database = self.directory / 'handoff.sqlite'
-            ingest = [sys.executable, str(ROOT / 'scripts/spec82-index-ingest.py'), '--inbox', str(self.directory),
+            self.assertEqual(valid[0]['registered_publisher'], 'publisher-test')
+            database = self.directory / 'index.sqlite'
+            registry = self.directory / 'publishers.json'
+            registry.write_bytes((self.directory / output['publishers']).read_bytes())
+            ingest = [sys.executable, str(ROOT / 'scripts/spec82-index-ingest.py'), '--gateway', '--inbox', str(self.directory),
                       '--database', str(database), '--now', CLOCK]
             publication = json.loads(subprocess.check_output([*ingest, '--publish-batch', str(manifest)], timeout=30))
             self.assertEqual(publication['manifest_sha256'], output['manifest_sha256'])
             self.assertEqual(json.loads(subprocess.check_output(ingest, timeout=30))['processed'], 1)
             search = [sys.executable, str(ROOT / 'scripts/spec82-index-search.py'), '--database', str(database),
-                      '--publishers', str(self.directory / output['publishers']), '--strict', '--now', CLOCK]
+                      '--publishers', str(registry), '--strict', '--now', CLOCK]
             found = json.loads(subprocess.check_output([*search, '--query', '公共政策'], timeout=30))['results']
             self.assertEqual([(row['url'], row['status']) for row in found], [('https://synthetic.example/valid', 'verified')])
             alias_results = json.loads(subprocess.check_output([*search, '--query', '专题引题验证'], timeout=30))['results']
             self.assertEqual(alias_results, [])
+            local = [*search, '--gateway']
+            query = json.dumps('公共政策').encode()
+            hit = json.loads(subprocess.check_output(local, input=query, timeout=30))['results']
+            self.assertEqual(hit[0]['publisher'], 'publisher-test')
+            registry.write_text(json.dumps({'official-test': {'publisher': 'other', 'tier': 'T1'}}))
+            drift = subprocess.run(local, input=query, capture_output=True, timeout=30)
+            self.assertEqual(drift.returncode, 1)
+            self.assertFalse(drift.stdout)
             before = manifest.read_bytes()
             binding, path = journal.events[0]['binding'], journal.path
             journal.close()

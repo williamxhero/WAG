@@ -16,11 +16,25 @@ if [[ "${1:-}" == --offline ]]; then
   export WAG_ROOT="$2"
   exec "$WAG_ROOT/runtime/node/bin/node" "$WAG_ROOT/runtime/gateway/eval-runner.mjs" release --offline
 fi
-[[ "$#" == 0 ]] || { printf 'Usage: eval-release.sh [--offline ABSOLUTE_DISPOSABLE_ROOT]\n' >&2; exit 2; }
+if [[ "$#" == 4 && "$1" == --transaction && "$3" == --release-id ]]; then
+  transaction="$2"
+  attempt="$4"
+elif [[ "$#" == 0 ]]; then
+  transaction="${WAG_RELEASE_TRANSACTION:-}"
+  attempt="${WAG_RELEASE_ID:-}"
+else
+  printf 'Usage: eval-release.sh --transaction PATH --release-id ID | --offline ABSOLUTE_DISPOSABLE_ROOT\n' >&2
+  exit 2
+fi
+if [[ "$transaction" != /* || ! "$attempt" =~ ^[0-9a-f]{32}$ ]]; then
+  printf 'Release evaluation requires an existing transaction and attempt ID\n' >&2
+  exit 2
+fi
 ROOT=/data/web-access-gateway
 set -a
 source "$ROOT/secrets/gateway.env"
 set +a
+export WAG_RELEASE_TRANSACTION="$transaction" WAG_RELEASE_ID="$attempt"
 "$(dirname "$0")/healthcheck.sh"
 direct_host="$(getent ahostsv4 yosef-server | awk 'NR==1 {print $1}')"
 [[ -n "$direct_host" ]]

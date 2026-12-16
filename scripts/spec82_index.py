@@ -45,6 +45,36 @@ PORTAL_ENGLISH_INTENT = re.compile(
 PORTAL_LABEL = re.compile(r"官方网站|政府门户网站|政府网站|官方入口|网站首页|办事门户|官网|官方|门户|首页|中国国家")
 PORTAL_PATH = re.compile(r"/(?:(?:[a-z]{2}(?:-[a-z]{2})?|web)/)?(?:index\.[a-z]+)?$", re.I)
 PORTAL_WORDS = ASCII_STOP_WORDS | {"official", "website", "homepage", "home", "portal", "welcome"}
+AGENCY_INFORMATION = re.compile(r"([a-z]{2,12}) official ([a-z]+(?:[ -][a-z]+){0,7}) information[.?!]?", re.I | re.ASCII)
+DOCUMENT_DIRECTORY = re.compile(
+    r"([㐀-鿿]{2,24}?)(?:发布|公布|印发)的([㐀-鿿]{2,16}?)[和与及、]([㐀-鿿]{2,16}?)"
+    r"(?:(?:到|在)?(?:哪里|哪儿)|怎么|如何)查[看询]?到?原文[?？。]?"
+)
+
+
+def matches_portal_hints(row, url, agency, directory):
+    hints = json.loads(row["portal_hints"] or "{}")
+    if agency:
+        name = agency[1].lower()
+        topics = ascii_words(agency[2]) - {"and", "of", "the", "on", "for", name}
+        return (url.path == "/" and name in url.hostname.split(".") and row["title"].strip().lower() == name
+                and (row["site_name"] or "").strip().lower() == name and bool(topics)
+                and topics <= ascii_words(hints.get("description", "")))
+    authority, first, second = directory.groups()
+    if first in second or second in first or not any(term in row["title"] for term in (first, second)):
+        return False
+    labels = set(hints.get("labels", []))
+
+    def entries(topic, prefixes):
+        return labels & {prefix + topic + suffix for prefix in prefixes
+                         for suffix in ("库", "文件库", "汇编", "目录")}
+
+    for named, other in ((first, second), (second, first)):
+        named_entries = entries(named, (authority,))
+        other_entries = entries(other, ("", authority, "国家", "地区", "地方", "全国"))
+        if any(a != b for a in named_entries for b in other_entries):
+            return True
+    return False
 
 
 def bridge(operation, records, now, window="rolling_24h"):
@@ -533,13 +563,18 @@ class OfflineIndex:
         english = PORTAL_ENGLISH_INTENT.search(text)
         chinese = PORTAL_INTENT.search(text)
         publication = PUBLICATION_CHANNEL.search(text)
-        if not english and not chinese and not publication:
+        agency = directory = None
+        if not (english or chinese or publication):
+            agency = AGENCY_INFORMATION.fullmatch(text.strip())
+            directory = DOCUMENT_DIRECTORY.fullmatch(text.strip())
+        if not (english or chinese or publication or agency or directory):
             return None
         shorthand = PORTAL_SHORT_NAME.fullmatch(text.strip())
         short_name = shorthand[1] if shorthand else ""
         named_publisher = text[:publication.start()].strip() if publication else ""
         rows = self.db.execute("""
             SELECT canonical_url, document_id, json_extract(payload, '$.title') AS title,
+                   json_extract(payload, '$.portal_hints') AS portal_hints,
                    json_extract(payload, '$.page.source.site_name') AS site_name,
                    json_extract(payload, '$.source_id') AS source_id
             FROM documents WHERE expires_at >= ?
@@ -549,7 +584,15 @@ class OfflineIndex:
         best_rank = (False, 0)
         for row in rows:
             url = urlsplit(row["canonical_url"])
-            if url.query or not PORTAL_PATH.fullmatch(url.path):
+            if url.query:
+                continue
+            if agency or directory:
+                if matches_portal_hints(row, url, agency, directory):
+                    if best_id is not None:
+                        return None
+                    best_id = row["document_id"]
+                continue
+            if not PORTAL_PATH.fullmatch(url.path):
                 continue
             title = row["title"][:256]
             score = portal_identity_score(text, title, url.hostname) if chinese or english else 0

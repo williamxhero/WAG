@@ -450,8 +450,10 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
           engine: null, category: null, retrieved_at: checkedAt, source: { url: item.url, host: new URL(item.url).hostname, search_engine: null },
           temporal_evidence: [...(item.claimed_date ? [{ kind: 'published_at', value: item.claimed_date, precision: 'instant', source: `provider.${name}.claimed_date` }] : []),
             { kind: 'retrieved_at', value: checkedAt, source: 'gateway.clock' }] }));
-        const share = strict && name !== 'tencent'
-          ? Math.max(0, pageLimit - (name === 'baidu' ? Math.ceil(pageLimit / 4) : 0) - (wechat ? 2 : 0)) : pageLimit;
+        // Leave room for enabled later providers without discarding an entire paid response.
+        const forAliyun = name === 'baidu' && available('aliyun') ? Math.ceil(pageLimit / 4) : 0;
+        const forTencent = name !== 'tencent' && wechat && hasWechatFallback ? 2 : 0;
+        const share = strict ? Math.max(candidates.size + 1, pageLimit - forAliyun - forTencent) : pageLimit;
         merge(filterLowQualityResults(items).results, name, share);
         await evaluate();
       }
@@ -459,7 +461,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       const reserveFallback = !candidateOnly && ((strict && hasStrictFallback) || (wechat && hasWechatFallback));
       // Cached publisher evidence uses candidate capacity but does not consume a new read.
       const initialLimit = strict && !candidateOnly ? maxCandidates : pageLimit;
-      merge(results, 'searxng', reserveFallback ? Math.floor(pageLimit / 2) : initialLimit);
+      merge(results, 'searxng', reserveFallback ? Math.min(pageLimit, Math.max(1, Math.floor(pageLimit / 2))) : initialLimit);
       await evaluate();
       if (!candidateOnly) {
         if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');

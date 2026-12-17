@@ -1,8 +1,8 @@
-import { evaluateIndexedEvidence, evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
 import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
-import { isTencentResponseVersion, projectProviderDiagnostic } from './provider-contract.mjs';
+import { projectProviderDiagnostic } from './provider-contract.mjs';
 import { createProviderHttpTransport } from './provider-http-transport.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
 import { lstatSync, realpathSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
@@ -155,9 +155,6 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
   Object.freeze(costs);
   const adapters = new Map(providers.map(provider => [provider.name, provider]));
   if (adapters.size !== providers.length) throw new TypeError('duplicate providers');
-  const available = name => adapters.has(name) && adapters.get(name).enabled !== false;
-  const hasStrictFallback = available('baidu') || available('aliyun');
-  const hasWechatFallback = available('tencent');
   const dispatchers = new Map(providers.map(provider => [provider.name,
     createBudgetedProviderSearch({ providers: [provider], budget, now, estimateCostCents: name => costs[name] })]));
   const pageCache = new Map();
@@ -165,38 +162,20 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
   let serial = Promise.resolve();
   function snapshot() { try { return budget?.snapshot() ?? null; } catch { return null; } }
   function emptyResult(provider, status) {
-    return { results: [], attempts: [{ provider, status }], posterior_version: null,
-      provider_budget: status === 'timeout' ? null : snapshot() };
-  }
-  function expireWaiters(entry) {
-    for (const waiter of entry.waiters) {
-      if (performance.now() >= waiter.deadlineAt) waiter.expire();
-    }
+    return { results: [], attempts: [{ provider, status }], posterior_version: null, provider_budget: snapshot() };
   }
   function createFlight(key, provider, input) {
     const controller = new AbortController();
-    const entry = { controller, waiters: new Set(), operation: null, started: false };
-    function latestDeadline() {
-      let latest = -Infinity;
-      for (const waiter of entry.waiters) latest = Math.max(latest, waiter.deadlineAt);
-      return latest;
-    }
+    const entry = { controller, waiters: new Set(), started: false, operation: null };
     const dispatcher = dispatchers.get(provider);
     entry.operation = serial.then(async () => {
-      expireWaiters(entry);
+      for (const waiter of entry.waiters) {
+        if (performance.now() >= waiter.deadlineAt) waiter.expire();
+      }
       if (entry.waiters.size === 0 || controller.signal.aborted) return emptyResult(provider, 'timeout');
       entry.started = true;
-      // Attribute a shared charge once, to the first live waiter at dispatch.
-      // Its own timeout must not transfer the charge to a later joiner.
-      const owner = entry.waiters.values().next().value;
-      owner.reservedCents = undefined; // Unknown until the ledger returns or the cache hits.
-      const providerDeadline = performance.now() + 5000;
       try {
-        const result = await dispatcher({ ...input, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) }, {
-          deadlineAt: Math.min(providerDeadline, latestDeadline()),
-          onReservation: cents => { owner.reservedCents = cents; },
-          canAccept: () => performance.now() < Math.min(providerDeadline, latestDeadline()),
-        });
+        const result = await dispatcher({ ...input, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
         const version = adapters.get(provider).posteriorVersion;
         const attempts = result.attempts.map(attempt => {
           const { diagnostic: incoming, ...fields } = attempt;
@@ -205,62 +184,45 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         });
         return { ...result, attempts,
           posterior_version: result.attempts.some(item => item.status === 'success') &&
-          isTencentResponseVersion(version) ? version : null,
-          provider_budget: controller.signal.aborted || performance.now() >= latestDeadline() ? null : snapshot() };
+          ['lite', 'standard', 'flagship'].includes(version) ? version : null, provider_budget: snapshot() };
       } catch (error) { return emptyResult(provider, error.kind === 'budget_clock_regression' ? error.kind : 'budget_storage_error'); }
-    }).finally(() => {
-      if (inFlight.get(key) === entry) inFlight.delete(key);
-    });
+    }).finally(() => inFlight.delete(key));
     inFlight.set(key, entry);
     serial = entry.operation.then(() => {}, () => {});
     return entry;
   }
   function waitForFlight(entry, callerSignal, provider, deadlineAt) {
     if (callerSignal?.aborted || performance.now() >= deadlineAt) return Promise.resolve(emptyResult(provider, 'timeout'));
-    const waiter = { deadlineAt, expire: null, reservedCents: 0 };
+    const waiter = { aborted: false, deadlineAt, expire: null };
     entry.waiters.add(waiter);
     return new Promise(resolve => {
       let settled = false;
-      let timer;
       const finish = value => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
         entry.waiters.delete(waiter);
         callerSignal?.removeEventListener('abort', abort);
-        resolve({ ...value, reserved_cents: waiter.reservedCents ?? value.reserved_cents });
+        resolve(value);
       };
       const abort = () => {
-        if (settled) return;
+        waiter.aborted = true;
         entry.waiters.delete(waiter);
         if (entry.waiters.size === 0) entry.controller.abort();
         finish(emptyResult(provider, 'timeout'));
       };
       waiter.expire = abort;
       callerSignal?.addEventListener('abort', abort, { once: true });
-      const checkDeadline = () => {
-        const remaining = Math.ceil(deadlineAt - performance.now());
-        if (remaining <= 0) abort();
-        else if (Number.isFinite(remaining)) timer = setTimeout(checkDeadline, Math.min(remaining, 2147483647));
-      };
-      checkDeadline();
-      entry.operation.then(result => {
-        if (performance.now() >= deadlineAt) abort();
-        else finish(result);
-      }, () => finish(emptyResult(provider, 'transport_error')));
+      entry.operation.then(result => finish(result), () => finish(emptyResult(provider, 'transport_error')));
     });
   }
   async function dispatchOne({ provider, signal: callerSignal, deadlineAt = performance.now() + 30000, ...input }) {
     const dispatcher = dispatchers.get(provider);
     if (!dispatcher) return emptyResult(provider, unavailable[provider] ?? 'provider_unconfigured');
-    if (callerSignal?.aborted || !(performance.now() < deadlineAt)) return emptyResult(provider, 'timeout');
+    if (callerSignal?.aborted || performance.now() >= deadlineAt) return emptyResult(provider, 'timeout');
     const key = adapters.get(provider).cacheIdentity(input).key;
     let entry = inFlight.get(key);
-    // Timers can lag behind a synchronous ledger operation. A fresh caller
-    // cannot extend the cache lifetime of an already abandoned response.
-    if (entry?.started) expireWaiters(entry);
-    if (!entry || (entry.started && entry.controller.signal.aborted)) {
-      if (!entry && inFlight.size >= 64) return emptyResult(provider, 'provider_capacity_exhausted');
+    if (!entry) {
+      if (inFlight.size >= 64) return emptyResult(provider, 'provider_capacity_exhausted');
       entry = createFlight(key, provider, input);
     }
     if (entry.controller.signal.aborted) return emptyResult(provider, 'timeout');
@@ -268,18 +230,16 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
   }
   return Object.freeze({
     dispatch: dispatchOne,
-    async search({ input, results, signal: callerSignal, deadlineAt = performance.now() + 30000, verifyPage, strict = false, evidencePolicy = 'spec82_page_only', sourceFailures = [], candidateOnly = false }) {
+    async search({ input, results, signal: callerSignal, deadlineAt = performance.now() + 30000, verifyPage, strict = false, evidencePolicy = 'spec82_page_only', sourceFailures = [] }) {
       const signal = callerSignal ?? AbortSignal.timeout(30000);
-      const evaluatedAt = now();
-      const checkedAt = new Date(evaluatedAt).toISOString();
-      const window = resolveNewsWindow({ window: input.news_window ?? 'rolling_24h', now: evaluatedAt });
+      const checkedAt = new Date(now()).toISOString();
+      const window = resolveNewsWindow({ window: input.news_window ?? 'rolling_24h', now: now() });
       const days = { week: 7, month: 31, year: 366 }[input.time_range];
-      // In verified news, week guides discovery while news_window governs publication proof.
-      if (days && !(input.time_range === 'week' && input.news_mode === 'verified')) {
+      if (days) {
         window.window = 'rolling_24h';
         window.window_timezone = 'UTC';
         window.window_date = null;
-        window.start = new Date(evaluatedAt - days * 86400000).toISOString();
+        window.start = new Date(now() - days * 86400000).toISOString();
       }
       const candidates = new Map();
       const evaluated = new Map();
@@ -381,8 +341,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
                 }
               }
             }
-            const evaluatePage = evidencePolicy === 'spec82_page_only' ? evaluateIndexedEvidence : evaluateSpec82Evidence;
-            const evidence = evaluatePage(page, window, { auxiliary: candidate.temporal_evidence, checked_at: checkedAt });
+            const evidence = evaluateSpec82Evidence(page, window, { auxiliary: candidate.temporal_evidence, checked_at: checkedAt });
             if (evidencePolicy === 'spec78_legacy') {
               evaluated.set(key, { ...candidate, policy: evidencePolicy, date_level: evidence.evidence_level,
                 state: candidate.news_evidence?.status ?? evidence.status });
@@ -455,17 +414,12 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         merge(filterLowQualityResults(items).results, name, share);
         await evaluate();
       }
-      // Reserve publisher reads only for fallbacks that can add candidates to this query.
-      const reserveFallback = !candidateOnly && ((strict && hasStrictFallback) || (wechat && hasWechatFallback));
-      // Cached publisher evidence uses candidate capacity but does not consume a new read.
-      const initialLimit = strict && !candidateOnly ? maxCandidates : pageLimit;
-      merge(results, 'searxng', reserveFallback ? Math.floor(pageLimit / 2) : initialLimit);
+      // Leave verification capacity for paid candidates before reserving their quota.
+      merge(results, 'searxng', strict || wechat ? Math.floor(pageLimit / 2) : pageLimit);
       await evaluate();
-      if (!candidateOnly) {
-        if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');
-        if (strict && verifiedCount() < 3) await dispatch('aliyun');
-        if (wechat) await dispatch('tencent');
-      }
+      if (candidates.size === 0 || (strict && verifiedCount() < 3)) await dispatch('baidu');
+      if (strict && verifiedCount() < 3) await dispatch('aliyun');
+      if (wechat) await dispatch('tencent');
       const all = fusedResults();
       let providerBudget = null;
       try { providerBudget = budget?.snapshot() ?? null; } catch { /* Unknown is not zero. */ }

@@ -16,7 +16,6 @@ import stat
 import sys
 import tempfile
 import time
-import uuid
 from urllib.parse import urlsplit
 
 # CLI imports must not create caches in installation or inherited package roots.
@@ -24,7 +23,7 @@ sys.dont_write_bytecode = True
 import yaml
 
 from release import (ReleaseError, Interrupted, canonical, digest, load, run,
-                     save, safe_root, interrupt, valid_release_id, protection_binding)
+                     save, safe_root, interrupt)
 
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
@@ -147,7 +146,7 @@ def provenance(projection):
             "outgoing_digest": digest(canonical(projection["outgoing"]))}
 
 
-def prepare(settings, overlay, backup, transaction=None):
+def prepare(settings, overlay, backup):
     settings = Path(settings)
     if (not settings.is_absolute() or settings.resolve() != settings or
             not settings.is_file() or settings.is_symlink()):
@@ -160,14 +159,6 @@ def prepare(settings, overlay, backup, transaction=None):
     projection = effective(merged, names)
     backup = Path(backup)
     safe_root(str(backup.parent))
-    release_id = uuid.uuid4().hex if transaction is None else None
-    if transaction is not None:
-        tx = safe_root(str(transaction))
-        if backup != tx / "searxng":
-            raise ReleaseError("overlay backup does not belong to the release transaction")
-        release_id = load(tx / "state.json").get("release_id")
-        if not valid_release_id(release_id):
-            raise ReleaseError("release transaction requires a valid attempt ID")
     # Exclusive creation: a same-stamp backup is never reused or overwritten.
     backup.mkdir(mode=0o750)
     info = settings.stat()
@@ -186,7 +177,6 @@ def prepare(settings, overlay, backup, transaction=None):
     if active not in {"active", "inactive", "failed", "unknown"}:
         raise ReleaseError("unsupported prior overlay service state")
     save(backup / "state.json", {"schema": 1, "status": "prepared", "settings": str(settings),
-                                "release_id": release_id,
                                 "active": active == "active", "names": names,
                                 "overlay": str(Path(overlay).resolve()),
                                 "expected": projection, "provenance": provenance(projection)})
@@ -214,14 +204,7 @@ def replace(source, target):
         tmp.unlink(missing_ok=True)
 
 
-def unique_config_fields(pairs):
-    value = dict(pairs)
-    if len(value) != len(pairs):
-        raise ReleaseError("duplicate native config field")
-    return value
-
-
-def healthy(expected_protection=None):
+def healthy():
     attempts = int(os.environ.get("WAG_OVERLAY_ATTEMPTS", "30"))
     delay = float(os.environ.get("WAG_OVERLAY_DELAY", "1"))
     if not (1 <= attempts <= 30 and 0 <= delay <= 1):
@@ -233,28 +216,19 @@ def healthy(expected_protection=None):
                 listeners, _ = run(["ss", "-ltn"], "overlay listener", timeout=10)
                 if not re.search(r"(?:^|\s)\S*:8801(?:\s|$)", listeners):
                     raise ReleaseError("overlay listener missing")
-                run(["curl", "--silent", "--show-error", "--fail", "--max-time", "10",
-                     "--max-filesize", str(4 * 1024 * 1024), "--noproxy", "*",
-                     "http://yosef-server:8801/config", "--output", response], "overlay config", timeout=12)
+                run(["curl", "--silent", "--show-error", "--fail", "--max-time", "10", "--get",
+                     "http://yosef-server:8801/search", "--data-urlencode", "q=test", "--data", "format=json",
+                     "--output", response], "overlay search", timeout=12)
                 if response.stat().st_size > 4 * 1024 * 1024:
                     raise ReleaseError("overlay response too large")
-                body = (json.loads(response.read_bytes(), object_pairs_hook=unique_config_fields)
-                        if expected_protection is not None else load(response))
-                if (not isinstance(body, dict) or not isinstance(body.get("categories"), list)
-                        or any(not isinstance(category, str) or not category for category in body["categories"])
-                        or not isinstance(body.get("engines"), list)
-                        or any(not isinstance(engine, dict) or not isinstance(engine.get("name"), str)
-                               or not engine["name"] for engine in body["engines"])):
-                    raise ReleaseError("invalid overlay config response")
-                if expected_protection is not None:
-                    # An available v2 descriptor must explicitly clear the refusal reason.
-                    # Canonical JSON also distinguishes true from the integer 1.
-                    expected = {"enabled": True, "version": 2, "contract": "wag.outbound.v2",
-                                "admission": "available", "reason": None,
-                                **{key: expected_protection[key] for key in
-                                   ("artifact_digest", "registry_digest", "config_digest")}}
-                    if canonical(body.get("outbound_protection")) != canonical(expected):
-                        raise ReleaseError("native rollback protection is unavailable")
+                body = load(response)
+                if not isinstance(body, dict) or not isinstance(body.get("results"), list) or not body["results"]:
+                    raise ReleaseError("overlay search empty")
+                unresponsive = body.get("unresponsive_engines") or []
+                if not isinstance(unresponsive, list):
+                    raise ReleaseError("invalid overlay engine diagnostics")
+                if sum(bool(re.search(r"timeout|timed\s+out|time\s+out", str(e), re.I)) for e in unresponsive) >= 3:
+                    raise ReleaseError("overlay timeout cluster")
                 return
             except (ReleaseError, OSError, ValueError):
                 if attempt + 1 < attempts:
@@ -271,7 +245,7 @@ def verify(backup, state, service=True):
     return state["provenance"]
 
 
-def operate(command, backup, *, hold_native=False, expected_protection=None):
+def operate(command, backup):
     backup = safe_root(str(backup))
     state = load(backup / "state.json")
     settings = Path(state["settings"])
@@ -279,14 +253,7 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
             or (settings.exists() and not settings.is_file())
             or (command != "restore" and not settings.is_file())):
         raise ReleaseError("unsafe overlay settings target")
-    if command == "prove-rollback-settings":
-        if settings.read_bytes() != (backup / "settings.yml").read_bytes():
-            raise ReleaseError("rollback settings differ from their snapshot")
-        protection = mapping(settings).get("outgoing", {}).get("wag_protection")
-        if protection != {"enabled": True, "root": "/var/lib/wag-route-probe",
-                          "artifact_manifest": expected_protection["manifest"]}:
-            raise ReleaseError("rollback settings do not enable the approved native artifact")
-    elif command == "restore":
+    if command == "restore":
         if state["status"] == "restored":
             return state["provenance"]
         if state["status"] == "prepared":
@@ -298,12 +265,11 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
         stage = "snapshot_copy"
         try:
             replace(backup / "settings.yml", settings)
-            if not hold_native:
-                stage = "service_restore"
-                run(["systemctl", "restart" if state["active"] else "stop", UNIT], "overlay service restore")
-                if state["active"]:
-                    stage = "readiness_restore"
-                    healthy()
+            stage = "service_restore"
+            run(["systemctl", "restart" if state["active"] else "stop", UNIT], "overlay service restore")
+            if state["active"]:
+                stage = "readiness_restore"
+                healthy()
         except BaseException:
             state["status"] = "restore_failed"
             state["restore_errors"] = [stage]
@@ -345,34 +311,12 @@ def main():
     stage.add_argument("settings")
     stage.add_argument("overlay")
     stage.add_argument("--backup", required=True)
-    stage.add_argument("--transaction")
     for name in ("apply", "verify", "restore"):
-        command = sub.add_parser(name)
-        command.add_argument("backup")
-        if name == "restore":
-            command.add_argument("--hold-native", action="store_true")
-    for name in ("prove-protection", "prove-rollback-settings"):
-        command = sub.add_parser(name)
-        if name == "prove-rollback-settings":
-            command.add_argument("backup")
-        command.add_argument("--manifest", required=True)
-        command.add_argument("--manifest-digest", required=True)
+        sub.add_parser(name).add_argument("backup")
     args = parser.parse_args()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, interrupt)
-    if args.command in ("prove-protection", "prove-rollback-settings"):
-        binding = protection_binding(args.manifest, mode="production")
-        if binding["manifest_sha256"] != args.manifest_digest:
-            raise ReleaseError("rollback protection manifest changed")
-        if args.command == "prove-protection":
-            healthy(binding)
-            result = {"protected": True}
-        else:
-            result = operate(args.command, args.backup, expected_protection=binding)
-    elif args.command == "prepare":
-        result = prepare(args.settings, args.overlay, args.backup, args.transaction)
-    else:
-        result = operate(args.command, args.backup, hold_native=getattr(args, "hold_native", False))
+    result = prepare(args.settings, args.overlay, args.backup) if args.command == "prepare" else operate(args.command, args.backup)
     print(json.dumps(result, sort_keys=True))
 
 

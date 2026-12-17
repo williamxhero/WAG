@@ -4,8 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const PROVIDERS = ['baidu', 'aliyun', 'tencent'];
 const STATUSES = new Set(['success', 'empty', 'cache_hit', 'provider_unconfigured', 'provider_configuration_error',
-  'budget_storage_error', 'budget_clock_regression', 'budget_clock_invalid', 'budget_period_changed', 'budget_exhausted',
-  'authentication', 'rate_limited',
+  'budget_storage_error', 'budget_clock_regression', 'budget_exhausted', 'authentication', 'rate_limited',
   'upstream_error', 'invalid_response', 'transport_error', 'timeout', 'response_too_large',
   'provider_version_mismatch', 'provider_capacity_exhausted']);
 
@@ -18,12 +17,12 @@ export async function loadRuntimeModule() {
   throw new Error('runtime_unavailable');
 }
 
-async function loadDiagnosticContract() {
+async function loadDiagnosticProjector() {
   for (const relative of ['../gateway/provider-contract.mjs', '../runtime/gateway/provider-contract.mjs']) {
     const url = new URL(relative, import.meta.url);
     try { await access(url); } catch { continue; }
     const module = await import(url.href);
-    if (typeof module.projectProviderDiagnostic === 'function' && typeof module.isTencentResponseVersion === 'function') return module;
+    if (typeof module.projectProviderDiagnostic === 'function') return module.projectProviderDiagnostic;
   }
   throw new Error('diagnostics_unavailable');
 }
@@ -63,46 +62,33 @@ function safeBudget(snapshot) {
   return { month: snapshot.month, globalMonthlyCents: snapshot.globalMonthlyCents, providers };
 }
 
-function configurationError(provider) {
-  return { provider, status: 'provider_configuration_error', resultcount: 0,
-    e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: 0, budget: null };
-}
-
 // The factory seam is for offline tests. CLI arguments cannot select credentials, paths or endpoints.
 export async function runProviderCanary(args, { runtimeFactory, initializeBudget } = {}) {
   if (args.length === 2 && args.includes('--initialize-budget') && args.includes('--confirm-initialize')) {
-    let initialize;
-    try { initialize = initializeBudget ?? (await loadRuntimeModule()).initializeSearchProviderBudget; }
-    catch { return configurationError(null); }
-    if (typeof initialize !== 'function') return configurationError(null);
     try {
+      const initialize = initializeBudget ?? (await loadRuntimeModule()).initializeSearchProviderBudget;
       const budget = safeBudget(initialize());
       return { provider: null, status: 'initialized', resultcount: 0, e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: 0, budget };
     } catch { return { provider: null, status: 'budget_storage_error', resultcount: 0, e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: null, budget: null }; }
   }
   let input;
   try { input = parse(args); } catch { return { provider: null, status: 'invalid_arguments', resultcount: 0, e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: null, budget: null }; }
-  // A mixed release must fail before a reservation or a paid request.
-  let contract;
-  let factory;
-  try {
-    if (input.provider === 'tencent') contract = await loadDiagnosticContract();
-    factory = runtimeFactory ?? (await loadRuntimeModule()).createSearchProviderRuntime;
-  } catch { return configurationError(input.provider); }
-  if (typeof factory !== 'function') return configurationError(input.provider);
   let runtime;
   try {
+    const factory = runtimeFactory ?? (await loadRuntimeModule()).createSearchProviderRuntime;
     runtime = factory();
+    const before = safeBudget(runtime.snapshot());
     const response = await runtime.dispatch({ ...input, signal: AbortSignal.timeout(10000) });
     const status = STATUSES.has(response.attempts?.[0]?.status) ? response.attempts[0].status : 'invalid_response';
     const budget = safeBudget(response.provider_budget);
-    const spend = response.reserved_cents;
+    const spend = before && budget && before.month === budget.month ? budget.globalMonthlyCents - before.globalMonthlyCents : null;
     const items = response.results ?? [];
     const claimed = items.filter(item => typeof item.claimed_date === 'string' && item.claimed_date.trim()).length;
     const attempt = response.attempts?.[0];
-    const diagnostic = contract?.projectProviderDiagnostic(attempt?.diagnostic);
+    const projectDiagnostic = input.provider === 'tencent' ? await loadDiagnosticProjector() : null;
+    const diagnostic = projectDiagnostic ? projectDiagnostic(attempt?.diagnostic) : null;
     return { provider: input.provider, status, resultcount: items.length, e4counts: { claimed, unknown: items.length - claimed },
-      posterior_version: contract?.isTencentResponseVersion(response.posterior_version) ? response.posterior_version : null,
+      posterior_version: ['lite', 'standard', 'flagship'].includes(response.posterior_version) ? response.posterior_version : null,
       ...(diagnostic ? { diagnostic } : {}),
       spend_cents: Number.isSafeInteger(spend) && spend >= 0 ? spend : null, budget };
   } catch { return { provider: input.provider, status: 'budget_storage_error', resultcount: 0, e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: null, budget: null }; }

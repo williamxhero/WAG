@@ -1,5 +1,4 @@
 *.sh text eol=lf
-eval/spec82-golden-v2.json text eol=lf
 
 # SPEC #119 receipt harness verifies its own sources by exact byte SHA-256
 # (receipt_model.FIELDS hashing, pure_test_runner FROZEN, observe_once.py).

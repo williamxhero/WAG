@@ -61,22 +61,6 @@ test('a time-range query uses the strict layer and rejects non-time_range engine
   assert.deepEqual(result.engine_pool.rejected, ['yandex', 'bing'], 'engines SearXNG would silently skip are never asked');
 });
 
-test('week uses the strict pool for news and keeps the filter even when no configured engine qualifies', async () => {
-  for (const strict of [['bing', 'quark'], ['bing']]) {
-    const { result, requests } = await searchFixture([{ results: [] }], {
-      input: { query: 'report', categories: 'news', time_range: 'week' },
-      timeWindowStrict: true, enginePools: { ...EMPTY_POOLS, strict },
-    });
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].searchParams.get('time_range'), 'week');
-    assert.equal(requests[0].searchParams.get('categories'), 'news');
-    assert.equal(requests[0].searchParams.get('engines'), strict.includes('quark') ? 'quark' : null);
-    assert.equal(result.engine_pool.layer, 'strict');
-    assert.deepEqual(result.engine_pool.rejected, ['bing']);
-    assert.equal(result.time_range_enforced, false);
-  }
-});
-
 test('a caller-supplied engines list always wins over a configured pool', async () => {
   const { result, requests } = await searchFixture([ONE_RESULT], {
     input: { query: 'gold price', engines: 'google' },

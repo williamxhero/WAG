@@ -250,7 +250,7 @@ test('Tencent documented-max requires confirmed integer three-cent bound and fre
 });
 
 test('documented-max returns only a bounded posterior Tencent version without selecting it on the wire', async () => {
-  for (const version of ['general', 'flagship', 'lite', 'standard']) {
+  for (const version of ['lite', 'standard', 'flagship']) {
     const body = JSON.stringify({ Response: { Version: version, Pages: [] } });
     const mock = mockRequest({ chunks: [body] });
     const tariff = { confirmed: true, version: 'documented-max', costCents: 3 };
@@ -278,7 +278,7 @@ test('documented-max preserves Tencent API error classification without diagnosi
 });
 
 test('documented-max rejects unknown or malformed result versions and retains every Tencent request guard', async () => {
-  for (const version of ['unknown-private-tier', 'General', 'general ', '', 'Lite', null, 3, [], { lite: true }, 'x'.repeat(4096), undefined]) {
+  for (const version of ['unknown-private-tier', '', 'Lite', null, 3, [], { lite: true }, 'x'.repeat(4096), undefined]) {
     const mock = mockRequest({ chunks: [JSON.stringify({ Response: { Version: version, Pages: [] } })] });
     const signal = new AbortController().signal;
     await assert.rejects(createProviderHttpTransport({ ...options('tencent'), request: mock.request,
@@ -372,9 +372,7 @@ test('real TLS adapters use the transport estimate in durable dispatch, cache sk
     const observer = createPersistentBudgetLedger({ databasePath, now });
     t.after(async () => { observer.close(); budget.close(); await rm(directory, { recursive: true, force: true }); });
     const item = { title: '合成政策', url: 'https://example.cn/a', link: 'https://example.cn/a', date: '2026-10-13', publishedTime: '2026-10-13' };
-    const reply = name === 'baidu' ? { references: [item] } : name === 'aliyun' ? { pageItems: [item] } : { Response: {
-      Version: 'lite', Pages: [JSON.stringify(item), JSON.stringify({ ...item, url: 'https://mp.weixin.qq.com/s/a' })],
-    } };
+    const reply = name === 'baidu' ? { references: [item] } : name === 'aliyun' ? { pageItems: [item] } : { Response: { Version: 'lite', Pages: [JSON.stringify(item)] } };
     let mode = 'success';
     const fixture = await tlsFixture(t, await certificate(t, new URL(endpoints[name]).hostname), (req, res) => {
       if (mode === 'failure') return res.writeHead(503).end('private dummy-key upstream');
@@ -393,7 +391,6 @@ test('real TLS adapters use the transport estimate in durable dispatch, cache sk
     const first = await search({ query: '政策', mode: 'strict', timeWindow: 'day' });
     assert.equal(first.attempts[0].status, 'success');
     assert.equal(first.results[0].date_status, 'claimed', 'E4 is not page-verified');
-    if (name === 'tencent') assert.deepEqual(first.results.map(row => row.url), ['https://mp.weixin.qq.com/s/a']);
     assert.equal((await search({ query: ' 政策 ', mode: 'strict', timeWindow: 'day' })).attempts[0].status, 'cache_hit');
     assert.equal(fixture.calls.length, 1);
     assert.equal(observations[0].providers[name].dailyCalls, 1, 'committed before request creation');
@@ -429,7 +426,7 @@ test('real TLS documented-max reserves first three cents, diagnoses versions and
   const observer = createPersistentBudgetLedger({ databasePath, now });
   t.after(async () => { observer.close(); budget.close(); await rm(directory, { recursive: true, force: true }); });
   let version = 'lite';
-  const item = { title: '合成政策', url: 'https://mp.weixin.qq.com/s/a', date: '2026-10-13' };
+  const item = { title: '合成政策', url: 'https://example.cn/a', date: '2026-10-13' };
   const fixture = await tlsFixture(t, await certificate(t, 'wsa.tencentcloudapi.com'), (req, res) =>
     res.end(JSON.stringify({ Response: { Version: version, Pages: [JSON.stringify(item)] } })));
   const observations = [];
@@ -455,7 +452,7 @@ test('real TLS documented-max reserves first three cents, diagnoses versions and
   assert.equal((await search({ query: ' 政策 ', mode: 'strict', timeWindow: 'day' })).attempts[0].status, 'cache_hit');
   assert.equal(fixture.calls.length, 1);
   assert.equal(budget.snapshot().globalMonthlyCents, 3);
-  for (const known of ['general', 'standard', 'flagship']) {
+  for (const known of ['standard', 'flagship']) {
     version = known;
     const result = await search({ query: `诊断${known}` });
     assert.equal(result.attempts[0].status, 'provider_version_mismatch', 'UNCHANGED adapter still rejects known nonlite results');
@@ -467,12 +464,12 @@ test('real TLS documented-max reserves first three cents, diagnoses versions and
   assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'transport_error');
   assert.equal(failures.at(-1).kind, 'provider_version_mismatch');
   assert.doesNotMatch(String(failures.at(-1).stack), /unknown-private-tier|dummy-secret/);
-  assert.equal(fixture.calls.length, 5, 'no retry on posterior failure');
-  assert.equal(budget.snapshot().globalMonthlyCents, 15, 'unknown version consumed reservation; never refund');
+  assert.equal(fixture.calls.length, 4, 'no retry on posterior failure');
+  assert.equal(budget.snapshot().globalMonthlyCents, 12, 'unknown version consumed reservation; never refund');
   assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'transport_error');
-  assert.equal(fixture.calls.length, 6, 'failures are not cached');
+  assert.equal(fixture.calls.length, 5, 'failures are not cached');
   version = 'lite';
-  for (let index = 6; index < 12; index++) assert.equal((await search({ query: `填满日限额${index}` })).attempts[0].status, 'success');
+  for (let index = 5; index < 12; index++) assert.equal((await search({ query: `填满日限额${index}` })).attempts[0].status, 'success');
   assert.equal((await search({ query: '日限额已满' })).attempts[0].status, 'budget_exhausted');
   assert.equal(fixture.calls.length, 12, '12/day cap rejects before networking');
   assert.equal(observations.length, 12);

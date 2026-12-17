@@ -36,32 +36,6 @@ jobs:
           requirements = [line for line in Path('config/crawl4ai-requirements.lock').read_text().splitlines() if line.split('==')[0] in packages]
           subprocess.run([sys.executable, '-m', 'pip', 'install', '--constraint', 'config/crawl4ai-requirements.lock', *requirements], check=True)
           PY
-      - name: Provision locked release browser drivers and isolated Chromium
-        run: |
-          set -euo pipefail
-          stage="$RUNNER_TEMP/wag-release-browser"
-          python -m venv "$stage/venv"
-          py="$stage/venv/bin/python"
-          "$py" -m pip install --no-deps --requirement config/crawl4ai-requirements.lock
-          "$py" -m pip check
-          export PLAYWRIGHT_BROWSERS_PATH="$stage/browsers"
-          "$py" -m playwright install --no-shell chromium
-          "$py" -m patchright install --no-shell chromium
-      - name: Verify both release browser drivers offline
-        run: |
-          set -euo pipefail
-          stage="$RUNNER_TEMP/wag-release-browser"
-          mkdir "$stage/home"
-          git rev-parse HEAD
-          sudo -n unshare --net --fork -- bash -c '
-            set -euo pipefail
-            ip link set lo up
-            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
-              env -i PATH=/usr/bin:/bin LD_LIBRARY_PATH="$3" HOME="$4/home" \
-              PLAYWRIGHT_BROWSERS_PATH="$4/browsers" PLAYWRIGHT_SKIP_BROWSER_GC=1 \
-              PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 WAG_PROBE_REAL=1 \
-              "$4/venv/bin/python" -B scripts/release.test.py -v
-          ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$stage"
       - name: Syntax-check every tracked shell and JavaScript file
         run: |
           set -euo pipefail
@@ -88,7 +62,6 @@ jobs:
           for test in scripts/*.test.py; do
             case "$test" in
               scripts/descendant_preflight.test.py) continue ;;
-              scripts/release.test.py) continue ;; # Ran above in the isolated release venv.
             esac
             python3 "$test"
           done
@@ -102,120 +75,5 @@ jobs:
         with:
           name: wag-offline-release-evidence
           path: reports/offline-release
-          if-no-files-found: error
-          retention-days: 30
-
-  spec103-native:
-    name: SPEC103 installed native acceptance
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Provision locked gateway packages for native MCP
-        run: npm --prefix gateway ci --ignore-scripts --no-audit --no-fund
-      - name: Read the pinned native build inputs
-        id: native
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import re
-
-          spec = json.loads(Path("config/searxng/native-ci-artifact.json").read_text())
-          expected = {"fork_repository": r"williamxhero/searxng-ex", "fork_commit": r"[a-f0-9]{40}",
-                      "wheel_code_repository": r"williamxhero/searxng", "wheel_sha256": r"[a-f0-9]{64}",
-                      "fork_tree": r"[a-f0-9]{40}", "dependency_lock_sha256": r"[a-f0-9]{64}"}
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              for key, pattern in expected.items():
-                  value = spec[key]
-                  if not re.fullmatch(pattern, value):
-                      raise SystemExit(f"invalid pinned input {key}")
-                  print(f"{key}={value}", file=out)
-          PY
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ steps.native.outputs.fork_repository }}
-          ref: ${{ steps.native.outputs.fork_commit }}
-          path: .native-fork
-          persist-credentials: false
-      - name: Build and install the exact pinned fork wheel
-        env:
-          FORK_COMMIT: ${{ steps.native.outputs.fork_commit }}
-          FORK_TREE: ${{ steps.native.outputs.fork_tree }}
-          FORK_LOCK: ${{ steps.native.outputs.dependency_lock_sha256 }}
-          WHEEL_CODE_REPOSITORY: ${{ steps.native.outputs.wheel_code_repository }}
-          WHEEL_SHA256: ${{ steps.native.outputs.wheel_sha256 }}
-        run: |
-          set -euo pipefail
-          stage="$RUNNER_TEMP/wag-native"
-          fork="$GITHUB_WORKSPACE/.native-fork"
-          test "$(git -C "$fork" rev-parse HEAD)" = "$FORK_COMMIT"
-          test "$(git -C "$fork" rev-parse HEAD^{tree})" = "$FORK_TREE"
-          git -C "$fork" diff --quiet HEAD --
-          printf '%s  %s\n' "$FORK_LOCK" "$fork/requirements-protection.lock" | sha256sum --check -
-          python -m venv "$stage/build"
-          python -m venv "$stage/runtime"
-          "$stage/build/bin/python" -m pip install --require-hashes --only-binary=:all: \
-            -r config/searxng/native-ci-build-requirements.lock
-          "$stage/runtime/bin/python" -m pip install --no-compile --require-hashes --only-binary=:all: \
-            -r "$fork/requirements-protection.lock"
-          runtime_lib=$("$stage/runtime/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
-          export SOURCE_DATE_EPOCH="$(git -C "$fork" show -s --format=%ct HEAD)"
-          # searx.version uses the Actions repository as the wheel's Code URL.
-          # Preserve the reviewed pre-rename URL only for setup.py, never for checkout.
-          (cd "$fork"; GITHUB_REPOSITORY="$WHEEL_CODE_REPOSITORY" GITHUB_REF_NAME="$FORK_COMMIT" \
-            PYTHONPATH="$runtime_lib" "$stage/build/bin/python" setup.py bdist_wheel -d "$stage/wheels")
-          wheels=("$stage"/wheels/*.whl)
-          test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
-          printf '%s  %s\n' "$WHEEL_SHA256" "${wheels[0]}" | sha256sum --check -
-          "$stage/runtime/bin/python" -m pip install --no-compile --no-index --no-deps "${wheels[0]}"
-      - name: Exercise installed native parser, loopback proxy, ledger and MCP release
-        run: |
-          set -euo pipefail
-          stage="$RUNNER_TEMP/wag-native"
-          sudo -n /usr/bin/python3 -B scripts/searxng-ledger-maintenance.test.py
-          sudo -n unshare --net --fork -- bash -c '
-            set -euo pipefail
-            ip link set lo up
-            uid="$1"; gid="$2"; libraries="$3"; home="$4"; runtime_path="$5"; shift 5
-            exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
-              env PATH="$runtime_path" LD_LIBRARY_PATH="$libraries" HOME="$home" "$@"
-          ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" "$PATH" \
-            "$stage/runtime/bin/python" -B scripts/spec103-native-acceptance.py \
-            --fork-source .native-fork --wheel "$stage"/wheels/*.whl --evidence "$stage/native-evidence.json"
-      - name: Migrate a disposable ledger and verify cross-UID access
-        run: |
-          set -euo pipefail
-          stage="$RUNNER_TEMP/wag-native"
-          cross="$(mktemp -d /tmp/wag-native-cross-uid.XXXXXXXX)"
-          trap 'rm -rf -- "$cross"' EXIT
-          chmod 0755 "$cross"
-          cp -a "$stage/runtime" "$cross/runtime"
-          sudo -n unshare --net --fork -- bash -c '
-            set -euo pipefail
-            ip link set lo up
-            libraries="$1"; shift
-            exec env LD_LIBRARY_PATH="$libraries" "$@"
-          ' _ "${LD_LIBRARY_PATH:-}" "$cross/runtime/bin/python" -I -B scripts/spec103-native-ledger-acceptance-test.py \
-            --fork-source .native-fork --wheel "$stage"/wheels/*.whl --evidence "$stage/native-ledger-migration.json"
-      - name: Retain real native offline evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: wag-spec103-native-evidence
-          path: |
-            ${{ runner.temp }}/wag-native/native-evidence.json
-            ${{ runner.temp }}/wag-native/native-ledger-migration.json
           if-no-files-found: error
           retention-days: 30

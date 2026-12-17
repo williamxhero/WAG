@@ -1,5 +1,4 @@
 import https from 'node:https';
-import { isTencentResponseVersion } from './provider-contract.mjs';
 import { createHash, createHmac } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 
@@ -162,7 +161,7 @@ export function createProviderHttpTransport(config = {}) {
                   return finish(null, { status, body });
                 }
                 const tencentVersion = response?.Version;
-                if (!isTencentResponseVersion(tencentVersion)) return finish('provider_version_mismatch');
+                if (!['lite', 'standard', 'flagship'].includes(tencentVersion)) return finish('provider_version_mismatch');
                 finish(null, { status, body, tencentVersion });
               } else finish(null, { status, body });
             } catch { finish('invalid_response'); }

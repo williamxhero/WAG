@@ -268,50 +268,6 @@ test('page policy uses successful rendered HTML and validated final identity for
   }
 });
 
-test('ScienceNet OG placeholder needs both article markers and agreement from every other identity', { timeout: 30000 }, async t => {
-  const gateway = await fixture(t, { evidencePolicy: 'spec82_page_only' });
-  const alias = 'http://publisher.example.test/alias';
-  const url = 'https://news.sciencenet.cn/htmlnews/2026/10/123.shtm';
-  const instant = new Date(Date.now() - 60000).toISOString();
-  const field = '<input id="myurl" name="myurl" type="hidden" value="123">';
-  const link = '<a href="/html/comment.aspx?id=123">讨论</a>';
-  const markers = field + link;
-  gateway.setOrigin({ status: 200, headers: { 'content-type': 'text/html' }, body: '<article>Shell</article>' });
-  const render = (body, finalUrl = url, date = `<meta property="article:published_time" content="${instant}">`) => {
-    const html = `<meta property="og:url" content="[path]">${date}${body}`;
-    gateway.setCrawl({ status: 200, body: JSON.stringify({ results: [{
-      status_code: 200, url: alias, redirected_url: finalUrl, html, markdown: 'Publisher report',
-    }] }) });
-  };
-  render(markers);
-  const { payload } = await gateway.read(alias, 'always');
-  assert.equal(payload.state, 'verified');
-  assert.equal(payload.spec82_evidence.evidence_url, url);
-  gateway.setRecall([{ title: 'Publisher report', url: alias, content: 'Recall claim' }]);
-  const search = await gateway.search({ query: 'report', news_mode: 'verified', news_render: 'auto', news_min_sources: 1 });
-  assert.equal(search.payload.news_verification.verified_count, 1);
-  assert.equal(search.payload.results[0].spec82_evidence.evidence_url, url);
-  render(markers, url, '<table id="content"><tr><td><div>来源：测试来源 发布时间：2026/10/13 9:26:14</div></td></tr></table>');
-  const byline = await gateway.read(alias, 'always');
-  assert.equal(byline.payload.precision, 'unknown-timezone');
-  assert.equal(byline.payload.published_on, '2026-10-13');
-  assert.equal(byline.payload.state, 'unknown');
-  for (const [body, finalUrl] of [
-    [field], [link], [markers + field], [markers + link], [markers, url.replace('123.', '456.')],
-    [markers, url.replace('news.sciencenet.cn', 'other.example.test')],
-    [markers + '<link rel="canonical" href="/other">'],
-    [markers + '<meta property="OG:URL" content="/other">'],
-    [markers + `<script type="application/ld+json">${JSON.stringify({
-      datePublished: instant, mainEntityOfPage: { '@id': url, url: '/other' },
-    })}</script>`],
-  ]) {
-    render(body, finalUrl);
-    const rejected = await gateway.read(alias, 'always');
-    assert.equal(rejected.payload.spec82_evidence.reason, 'publication_identity_mismatch');
-    assert.equal(rejected.payload.state, 'unknown');
-  }
-});
-
 test('page-only verified MCP search actually renders auto candidates without relaxing publisher identity', { timeout: 20000 }, async t => {
   const gateway = await fixture(t, { evidencePolicy: 'spec82_page_only' });
   const url = 'http://publisher.example.test/article';

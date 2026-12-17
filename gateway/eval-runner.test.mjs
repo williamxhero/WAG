@@ -277,13 +277,10 @@ globalThis.fetch = async (url, init) => {
 };
 `);
   const config = await samplesWithThresholds(f, { concurrency_degradation_pct: threshold });
-  const { report } = await runEvaluator(t, f, config, ['--import', pathToFileURL(clock).href], 1, 'release');
+  const { report } = await runEvaluator(t, f, config, ['--import', pathToFileURL(clock).href], code, 'release');
   assert.equal(report.cases.find(item => item.id === 'concurrency-two').metrics.degradation_pct, 100);
   assert.equal(report.gates.concurrency_degradation_pct.passed, code === 0);
-  const search = report.cases.find(item => item.id === 'search-public');
-  assert.equal(search.error.kind, 'release_evidence_unavailable');
-  assert.equal(search.backend_transactions, 0);
-  assert.equal(search.evidence_reused, false);
+  assert.equal(report.status, code === 0 ? 'passed' : 'failed');
 });
 
 test('unreachable gateway publishes a failed startup report and exits without hanging', async t => {

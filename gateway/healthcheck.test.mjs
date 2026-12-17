@@ -13,39 +13,6 @@ const gatewayToken = 'offline-shell-gateway-secret-'.repeat(2);
 const crawlerToken = 'offline-shell-crawler-secret-'.repeat(2);
 const posix = value => value.replaceAll('\\', '/').replace(/^([a-z]):/i, (_, drive) => `/${drive.toLowerCase()}`);
 
-function readinessBody(mode = 'healthy') {
-  const crawler = { name: 'crawl4ai', scope: 'core', ok: true };
-  const search = { name: 'searxng_search', scope: 'public_connectivity', ok: true, status: 'passed',
-    result_count: 3, responsive_engine_count: 2 };
-  const body = { ok: true, core_ok: true, public_connectivity_ok: true, status: 'passed', dependencies: [
-    { name: 'searxng_config', scope: 'core', ok: true }, crawler, { name: 'playwright', scope: 'core', ok: true },
-    search, { name: 'egress_proxy', scope: 'public_connectivity', ok: true, status: 'passed' },
-  ] };
-  if (mode === 'core') {
-    Object.assign(body, { ok: false, core_ok: false, status: 'failed' });
-    Object.assign(crawler, { ok: false, error: { kind: 'crawler_uninitialized', message: 'crawler starting' } });
-  }
-  if (['public', 'zero-hit'].includes(mode)) {
-    Object.assign(body, { ok: false, public_connectivity_ok: false, status: 'degraded' });
-    Object.assign(search, mode === 'zero-hit'
-      ? { ok: false, status: 'degraded', reason: 'empty', result_count: 0, responsive_engine_count: 1 }
-      : { ok: false, status: 'unknown', public_unknown: true });
-  }
-  if (mode === 'bad-status') body.status = 'failed';
-  if (mode === 'missing-status') delete body.status;
-  if (mode === 'missing-egress') body.dependencies.pop();
-  if (mode === 'duplicate') body.dependencies[4] = search;
-  if (mode === 'no-evidence') body.dependencies = [];
-  if (mode === 'bad-core') crawler.ok = false;
-  if (mode === 'bad-public') Object.assign(search, { ok: false, status: 'unknown', public_unknown: true });
-  if (mode === 'bad-pass') search.status = 'refused';
-  if (mode === 'zero-pass') search.result_count = 0;
-  if (mode === 'single-pass') search.responsive_engine_count = 1;
-  if (mode === 'failed-pass') search.reason = 'empty';
-  if (mode === 'missing-public-status') delete search.status;
-  return body;
-}
-
 async function fixture(t, { gatewayEnv, realGateway = false, search = {} } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'wag-shell-health-'));
   await Promise.all(['scripts', 'bin', 'secrets'].map(name => mkdir(path.join(root, name))));
@@ -76,9 +43,10 @@ body='{"ok":true,"status":"ok"}'
 case "$url" in
   */mcp) status=405; body='{}';;
   */readyz)
-    body="$FIXTURE_READY_BODY"
+    body='{"ok":true,"core_ok":true,"public_connectivity_ok":true,"status":"passed","dependencies":[]}'
     case "$FIXTURE_MODE" in
-      public|core|zero-hit) status=503;;
+      core) status=503; body='{"ok":false,"core_ok":false,"public_connectivity_ok":true,"status":"failed","dependencies":[{"name":"crawl4ai","scope":"core","ok":false,"error":{"kind":"crawler_uninitialized","message":"crawler starting"}}]}';;
+      public) status=503; body='{"ok":false,"core_ok":true,"public_connectivity_ok":false,"status":"degraded","dependencies":[{"name":"searxng","scope":"public_connectivity","ok":false,"error":{"kind":"search_empty","message":"engine timeout"}}]}';;
       malformed) body='<html>invalid readiness</html>';;
     esac;;
   */search*) body='{"results":[{"url":"https://example.com/","title":"Example","content":"Example"}]}'
@@ -111,7 +79,7 @@ if [[ "$writeout" == true ]]; then printf '%s' "$status"; fi
     delete environment.MSYS_NO_PATHCONV;
     delete environment.MSYS2_ARG_CONV_EXCL;
     const child = spawn(bash, [...(extra.trace ? ['-x'] : []), posix(path.join(root, 'scripts/healthcheck.sh')), ...args], {
-      env: { ...environment, PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}`, WAG_ROOT: posix(root), TMPDIR: posix(root), BASH_ENV: posix(path.join(root, 'shell-env')), FIXTURE_MODE: mode, FIXTURE_READY_BODY: JSON.stringify(readinessBody(mode)), FIXTURE_SEARCH_BODY: typeof search.body === 'string' ? search.body : search.body === undefined ? '' : JSON.stringify(search.body), FIXTURE_SEARCH_STATUS: String(search.status ?? 200), FIXTURE_SEARCH_CODE: String(search.code ?? 0), FIXTURE_SEARCH_HEADERS: search.headers ?? `Server-Timing: ${search.timing ?? ''}`, FIXTURE_REAL_GATEWAY: realGateway ? '1' : '0', FIXTURE_REAL_CURL: process.platform === 'win32' ? posix(path.join(process.env.SystemRoot, 'System32/curl.exe')) : '/usr/bin/curl', WAG_HEALTHCHECK_TIMEOUT_SECONDS: extra.deadline ?? '45' }, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...environment, PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}`, WAG_ROOT: posix(root), TMPDIR: posix(root), BASH_ENV: posix(path.join(root, 'shell-env')), FIXTURE_MODE: mode, FIXTURE_SEARCH_BODY: typeof search.body === 'string' ? search.body : search.body === undefined ? '' : JSON.stringify(search.body), FIXTURE_SEARCH_STATUS: String(search.status ?? 200), FIXTURE_SEARCH_CODE: String(search.code ?? 0), FIXTURE_SEARCH_HEADERS: search.headers ?? `Server-Timing: ${search.timing ?? ''}`, FIXTURE_REAL_GATEWAY: realGateway ? '1' : '0', FIXTURE_REAL_CURL: process.platform === 'win32' ? posix(path.join(process.env.SystemRoot, 'System32/curl.exe')) : '/usr/bin/curl', WAG_HEALTHCHECK_TIMEOUT_SECONDS: extra.deadline ?? '45' }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = ''; let stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
@@ -142,7 +110,7 @@ test('shell probes the local bind independently of the default logical Host, inc
         seen.push({ path: req.url, host: req.headers.host });
         res.setHeader('content-type', 'application/json');
         if (req.headers.host !== `yosef-server:${server.address().port}`) { res.writeHead(403); res.end('{}'); return; }
-        res.end(JSON.stringify(readinessBody()));
+        res.end(JSON.stringify({ ok: true, core_ok: true, public_connectivity_ok: true, dependencies: [] }));
       });
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, listenHost, resolve); });
       t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
@@ -162,7 +130,7 @@ test('shell probes the local bind independently of the default logical Host, inc
 async function delayedGateway(t, { delayMs, probeMs } = {}) {
   const timers = new Set();
   const server = http.createServer((req, res) => {
-    const respond = () => res.end(JSON.stringify(readinessBody()));
+    const respond = () => res.end(JSON.stringify({ ok: true, core_ok: true, public_connectivity_ok: true, dependencies: [] }));
     if (req.url !== '/readyz') { respond(); return; }
     if (delayMs === undefined) return;
     const timer = setTimeout(() => { timers.delete(timer); respond(); }, delayMs);
@@ -295,35 +263,68 @@ test('shell preserves healthy core versus degraded public deployment outcomes', 
   const full = await run('public');
   assert.equal(full.code, 1);
   assert.equal(full.lines.find(line => line.layer === 'gateway-ready').error.kind, 'public_connectivity');
+  const empty = await run('empty');
+  assert.equal(empty.code, 1);
+  assert.equal(empty.lines.find(line => line.layer === 'public-search').error.kind, 'search_empty');
+  assert.deepEqual(empty.lines.find(line => line.layer === 'public-search').unresponsive_engines, [['bing', 'timeout']]);
 });
 
-test('shell rejects contradictory readiness and retains real zero-hit diagnostics', async t => {
-  const run = await fixture(t);
-  for (const mode of ['bad-status', 'bad-core', 'bad-public', 'bad-pass', 'missing-status', 'missing-egress',
-    'duplicate', 'no-evidence', 'zero-pass', 'single-pass', 'failed-pass', 'missing-public-status']) {
-    const result = await run(mode, mode === 'bad-public' ? [] : ['--core-only']);
-    assert.equal(result.code, 1);
-    assert.equal(result.lines.find(line => line.layer === 'gateway-ready').error.kind, 'dependency_invalid_data');
+test('shell full search repeatedly reports completed zero hits as nonfatal degradation', async t => {
+  const blocked = [['google', 'CAPTCHA'], ['brave', 'rate limited'], ['yandex', 'timeout']];
+  const run = await fixture(t, { search: {
+    body: { results: [], unresponsive_engines: blocked },
+    timing: 'total;dur=8000, render;dur=1, total_0_bing;dur=0, total_1_bing;dur=1, total_2_other_engine name;dur=1.25',
+  } });
+  for (let i = 0; i < 3; i++) {
+    const result = await run('healthy');
+    assert.equal(result.code, 0, JSON.stringify(result));
+    const search = result.lines.find(line => line.layer === 'public-search');
+    assert.equal(search.ok, true);
+    assert.equal(search.status, 'degraded');
+    assert.equal(search.result_count, 0);
+    assert.equal(search.responsive_engine_count, 2);
+    assert.deepEqual(search.unresponsive_engines, blocked);
+    assert.equal(result.lines.find(line => line.layer === 'proxy-restarts').ok, true);
   }
-  const result = await run('zero-hit', ['--core-only']);
-  assert.equal(result.code, 0);
-  const search = result.lines.find(line => line.layer === 'gateway-ready').dependencies.find(item => item.name === 'searxng_search');
-  assert.equal(search.reason, 'empty');
-  assert.equal(search.result_count, 0);
-  assert.equal(search.responsive_engine_count, 1);
+  const core = await run('healthy', ['--core-only']);
+  assert.equal(core.code, 0);
+  assert.ok(!core.lines.some(line => line.layer === 'public-search'));
 });
 
-test('shell full and core healthchecks consume readiness without direct public requests', async t => {
-  const run = await fixture(t);
-  for (const [mode, args, exit] of [
-    ['healthy', [], 0], ['public', [], 1], ['public', ['--core-only'], 0],
+test('shell search rejects dead-but-200, failed engines and malformed evidence like readiness', async t => {
+  for (const search of [
+    { body: { results: [] } },
+    { body: { results: [], unresponsive_engines: [] }, timing: '' },
+    { body: { results: [], unresponsive_engines: [] }, timing: 'total;dur=1, render;dur=1, load_0_bing;dur=1' },
+    { body: { results: [], unresponsive_engines: [] }, timing: 'total_0_bing;dur=NaN, total_1_google;dur=-1, total_2_brave;dur=Infinity' },
+    { body: { results: [], unresponsive_engines: [['bing', 'timeout'], ['google', 'CAPTCHA']] }, timing: 'total_0_bing;dur=1, total_1_google;dur=2' },
+    { body: { results: [], unresponsive_engines: [] }, headers: 'Server-Timing: total_0_bing;dur=1\r\n\r\nHTTP/1.1 200 OK\r\nServer-Timing: total;dur=1' },
+    { body: { results: [{ url: 'javascript:alert(1)', title: 'Bad' }], unresponsive_engines: [] } },
+    { body: { results: [{ url: 'https://example.com/', title: 'Example', engine: 'bing' }], unresponsive_engines: [['bing', 'timeout']] } },
+    ...[null, 'invalid', [[]], [['bing']], [[42, 'timeout']]].map(unresponsive_engines => ({ body: { results: [], unresponsive_engines } })),
+    { body: '<html>invalid search</html>' },
+    { body: {} },
+    { body: { results: 'invalid' } },
   ]) {
-    for (let repeat = 0; repeat < 2; repeat++) {
-      const result = await run(mode, args);
-      assert.equal(result.code, exit, JSON.stringify(result));
-      assert.equal(result.requests.filter(({ url }) => url.endsWith('/readyz')).length, 1);
-      assert.ok(!result.requests.some(({ url }) => url.includes('/search') || url.includes('example.com')));
-    }
+    const run = await fixture(t, { search: { timing: 'total_0_bing;dur=1', ...search } });
+    const result = await run('healthy');
+    assert.equal(result.code, 1, JSON.stringify({ search, result }));
+    assert.equal(result.lines.find(line => line.layer === 'public-search').ok, false);
+  }
+});
+
+test('shell full search keeps unreachable SearXNG and non-200 responses fatal', async t => {
+  for (const [search, kind] of [
+    [{ code: 7 }, 'curl_connect'], [{ code: 28 }, 'curl_timeout'],
+    [{ status: 503 }, 'dependency_http_status'], [{ status: 201 }, 'dependency_http_status'],
+  ]) {
+    const run = await fixture(t, { search });
+    const result = await run('healthy');
+    assert.equal(result.code, 1, JSON.stringify(result));
+    assert.equal(result.lines.find(line => line.layer === 'public-search').error.kind, kind);
+    const core = await run('healthy', ['--core-only']);
+    assert.equal(core.code, 0);
+    assert.ok(!core.requests.some(request => request.url.includes('/search')));
   }
 });
 

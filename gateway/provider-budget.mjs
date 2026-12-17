@@ -4,10 +4,6 @@ import path from 'node:path';
 import { cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, DEFAULT_PROVIDER_LIMITS, DEFAULT_GLOBAL_MONTHLY_CENTS } from './provider-contract.mjs';
 
 const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 2 });
-// The previous ledger format permitted 100 Baidu calls per day. Preserve
-// those counts for reconciliation without granting the old allowance.
-const retainedDailyLimit = provider => provider === 'baidu' ? 100 : DEFAULT_PROVIDER_LIMITS[provider].dailyCalls;
-class InvalidBudgetClock extends TypeError {}
 function budgetError(kind = 'budget_storage_error') {
   return Object.assign(new Error(`Provider budget failed: ${kind}`), { kind });
 }
@@ -52,11 +48,11 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
   }
   function clock() {
     const timestamp = now();
-    if (!Number.isSafeInteger(timestamp) || timestamp < 0 || !Number.isFinite(new Date(timestamp).getTime())) throw new InvalidBudgetClock('invalid budget clock');
+    if (!Number.isSafeInteger(timestamp) || timestamp < 0 || !Number.isFinite(new Date(timestamp).getTime())) throw new TypeError('invalid budget clock');
     const day = new Date(timestamp).toISOString().slice(0, 10);
     return { timestamp, day, month: day.slice(0, 7) };
   }
-  function transact(begin, job) {
+  function transact(begin, period, job) {
     let active = false;
     try {
       const current = lstatSync(databasePath);
@@ -64,18 +60,15 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       db.exec(begin);
       active = true;
       const highwater = integer(db.prepare('SELECT highwater FROM budget_clock WHERE id=1').get()?.highwater);
-      // BEGIN IMMEDIATE may wait for a writer. A deferred BEGIN takes its
-      // snapshot only at the first read. Choose the UTC period after both.
-      const period = clock();
       // A backward wall clock freezes dispatch rather than reopening a previously consumed period.
       if (period.timestamp < highwater) throw budgetError('budget_clock_regression');
-      const result = job(period);
+      const result = job();
       db.exec('COMMIT');
       active = false;
-      return { period, result };
+      return result;
     } catch (error) {
       if (active) { try { db.exec('ROLLBACK'); } catch { /* Never authorize after an ambiguous commit. */ } }
-      if (error instanceof InvalidBudgetClock || error.kind === 'budget_clock_regression') throw error;
+      if (error.kind === 'budget_clock_regression') throw error;
       throw budgetError();
     }
   }
@@ -88,7 +81,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
     for (const row of db.prepare('SELECT * FROM daily_usage WHERE substr(day,1,7)=?').all(month)) {
       if (!Object.hasOwn(COST_CENTS, row.provider)) throw budgetError();
       const calls = integer(row.calls);
-      if (calls === 0 || calls > retainedDailyLimit(row.provider)) throw budgetError();
+      if (calls === 0 || calls > DEFAULT_PROVIDER_LIMITS[row.provider].dailyCalls) throw budgetError();
       dailyTotals.set(row.provider, integer((dailyTotals.get(row.provider) ?? 0) + calls));
     }
     for (const row of db.prepare('SELECT * FROM monthly_usage WHERE month=?').all(month)) {
@@ -96,7 +89,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       const monthlyCents = integer(row.cents);
       const monthlyCalls = integer(row.calls);
       const dailyCalls = integer(db.prepare('SELECT calls FROM daily_usage WHERE provider=? AND day=?').get(row.provider, day)?.calls ?? 0);
-      if (monthlyCalls === 0 || monthlyCalls !== dailyTotals.get(row.provider) || monthlyCents > DEFAULT_PROVIDER_LIMITS[row.provider].monthlyCents || dailyCalls > retainedDailyLimit(row.provider) || monthlyCents < COST_CENTS[row.provider] * monthlyCalls) throw budgetError();
+      if (monthlyCalls === 0 || monthlyCalls !== dailyTotals.get(row.provider) || monthlyCents > DEFAULT_PROVIDER_LIMITS[row.provider].monthlyCents || dailyCalls > DEFAULT_PROVIDER_LIMITS[row.provider].dailyCalls || monthlyCents < COST_CENTS[row.provider] * monthlyCalls) throw budgetError();
       dailyTotals.delete(row.provider);
       globalMonthlyCents = integer(globalMonthlyCents + monthlyCents);
       providers[row.provider] = { day, month, dailyCalls, monthlyCalls, monthlyCents };
@@ -106,44 +99,29 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
   }
   return Object.freeze({
     kind: 'persistent_sqlite',
-    reserve(provider, estimatedCents, deadlineAt = Infinity) {
+    reserve(provider, estimatedCents) {
       if (typeof provider !== 'string' || !provider.trim()) throw new TypeError('invalid provider');
       provider = provider.trim();
       if (!Object.hasOwn(COST_CENTS, provider)) return { allowed: false, reason: 'provider_unconfigured' };
       if (estimatedCents === undefined) estimatedCents = COST_CENTS[provider];
       if (!Number.isSafeInteger(estimatedCents) || estimatedCents < COST_CENTS[provider] || (provider === 'baidu' && estimatedCents !== 0)) throw new TypeError('invalid conservative cost estimate');
-      const { period, result } = transact('BEGIN IMMEDIATE', period => {
+      const period = clock();
+      return transact('BEGIN IMMEDIATE', period, () => {
         const before = usage(period);
-        const current = before.providers[provider] ?? { dailyCalls: 0, monthlyCalls: 0, monthlyCents: 0 };
+        const current = before.providers[provider] ?? { dailyCalls: 0, monthlyCents: 0 };
         const cap = DEFAULT_PROVIDER_LIMITS[provider];
-        // SQLite may have blocked the event loop past the caller's deadline.
-        if (!(performance.now() < deadlineAt)) return { allowed: false, reason: 'timeout' };
         db.prepare('UPDATE budget_clock SET highwater=? WHERE id=1').run(period.timestamp);
-        if (current.dailyCalls >= cap.dailyCalls || current.monthlyCalls >= (cap.monthlyCalls ?? Infinity) ||
-            estimatedCents > cap.monthlyCents - current.monthlyCents || estimatedCents > globalMonthlyCents - before.globalMonthlyCents) {
+        if (current.dailyCalls >= cap.dailyCalls || estimatedCents > cap.monthlyCents - current.monthlyCents || estimatedCents > globalMonthlyCents - before.globalMonthlyCents) {
           return { allowed: false, reason: 'budget_exhausted' };
         }
         db.prepare('INSERT INTO daily_usage VALUES(?,?,1) ON CONFLICT(provider,day) DO UPDATE SET calls=calls+1').run(provider, period.day);
         db.prepare('INSERT INTO monthly_usage VALUES(?,?,1,?) ON CONFLICT(provider,month) DO UPDATE SET calls=calls+1,cents=cents+excluded.cents').run(provider, period.month, estimatedCents);
         return { allowed: true, dayCalls: current.dailyCalls + 1, providerMonthlyCents: current.monthlyCents + estimatedCents, globalMonthlyCents: before.globalMonthlyCents + estimatedCents };
       });
-      if (!result.allowed) return result;
-      // A blocked COMMIT can cross midnight too. Never refund the durable
-      // reservation or use yesterday's quota to dispatch today.
-      let committed;
-      try {
-        committed = clock();
-      } catch {
-        return { allowed: false, reason: 'budget_clock_invalid', reservedCents: estimatedCents };
-      }
-      if (committed.timestamp < period.timestamp || committed.day !== period.day) {
-        const reason = committed.timestamp < period.timestamp ? 'budget_clock_regression' : 'budget_period_changed';
-        return { allowed: false, reason, reservedCents: estimatedCents };
-      }
-      return result;
     },
     snapshot() {
-      return transact('BEGIN', usage).result;
+      const period = clock();
+      return transact('BEGIN', period, () => usage(period));
     },
     close() { if (!closed) { db.close(); closed = true; } },
   });
@@ -163,9 +141,8 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       (estimateCostCents !== undefined && typeof estimateCostCents !== 'function')) throw new TypeError('invalid dispatch options');
   const ordered = [...providers];
   const cache = new Map();
-  return async (input, { deadlineAt = Infinity, onReservation, canAccept } = {}) => {
+  return async input => {
     const attempts = [];
-    let reservedCents = 0;
     for (const provider of ordered) {
       if (provider.enabled === false) {
         attempts.push({ provider: provider.name, status: 'provider_unconfigured' });
@@ -177,30 +154,20 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       const cached = cache.get(key);
       if (cacheEntryIsFresh(cached, timestamp)) {
         attempts.push({ provider: provider.name, status: 'cache_hit' });
-        if (cached.results.length) return { results: [...cached.results], attempts, reserved_cents: reservedCents };
+        if (cached.results.length) return { results: [...cached.results], attempts };
         continue;
       }
       cache.delete(key);
       // Storage/configuration failures escape. Only upstream failures may trigger fallback.
-      const estimate = estimateCostCents?.(provider.name);
-      const cost = estimate === undefined ? COST_CENTS[provider.name] : estimate;
-      const reservation = budget.reserve(provider.name, cost, deadlineAt);
-      const charged = reservation.allowed ? cost : reservation.reservedCents ?? 0;
-      reservedCents += charged;
-      onReservation?.(charged);
+      const reservation = budget.reserve(provider.name, estimateCostCents?.(provider.name));
       if (!reservation.allowed) {
         attempts.push({ provider: provider.name, status: reservation.reason });
         continue;
-      }
-      if (input.signal?.aborted || performance.now() >= deadlineAt) {
-        attempts.push({ provider: provider.name, status: 'timeout' });
-        break;
       }
       let results;
       let diagnostic = null;
       try {
         const items = await provider.search(input);
-        if (input.signal?.aborted || (canAccept && !canAccept())) throw budgetError('timeout');
         if (!Array.isArray(items)) throw budgetError('invalid_response');
         diagnostic = provider.name === 'tencent' ? projectProviderDiagnostic(items.diagnostic) : null;
         results = Object.freeze(items.map(item => normalizeProviderResult(item, provider.name)));
@@ -214,8 +181,8 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       cache.set(key, { createdAt: timestamp, ttlMs, results });
       attempts.push({ provider: provider.name, status: results.length ? 'success' : 'empty',
         ...(diagnostic ? { diagnostic } : {}) });
-      if (results.length) return { results: [...results], attempts, reserved_cents: reservedCents };
+      if (results.length) return { results: [...results], attempts };
     }
-    return { results: [], attempts, reserved_cents: reservedCents };
+    return { results: [], attempts };
   };
 }

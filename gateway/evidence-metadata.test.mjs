@@ -305,6 +305,19 @@ test('fixed page fixtures: no publisher date means no publication date, even wit
   assert.equal(prependPublishedEvidence('Company homepage', evidence), 'Company homepage');
 });
 
+test('HTTP Last-Modified is retained as modification evidence, never publication evidence', () => {
+  const modifiedAt = 'Thu, 17 Dec 2026 14:45:55 GMT';
+  const evidence = extractPageEvidence('<!doctype html><html><body><article><h1>News</h1></article></body></html>',
+    'https://example.org/news/item', { 'last-modified': modifiedAt }, RETRIEVED_AT);
+
+  assert.equal(evidence.published_at, null);
+  assert.equal(evidence.published_on, null);
+  assert.equal(evidence.modified_at, '2026-12-17T14:45:55.000Z');
+  assert.equal(evidence.temporal_evidence.some(item => item.kind === 'published_at'), false);
+  assert.equal(publisherPublicationInstant(evidence), null);
+  assert.equal(strictTimeRangeCompliance(evidence, 'week', RETRIEVED_AT), 'unverified');
+});
+
 test('fixed page fixtures: article time and JSON-LD datePublished are extracted', () => {
   const body = extractPageEvidence(fixture('body-time.html'), 'https://example.org/news/body', {}, RETRIEVED_AT);
   assert.equal(body.published_at, '2026-10-08T13:30:00.000Z');

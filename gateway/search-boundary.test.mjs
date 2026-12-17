@@ -109,6 +109,50 @@ test('web_search preserves the selected SearXNG contract through HTTP/MCP', { ti
     assert.equal(value.results[0].retrieved_at, value.results[0].temporal_evidence.at(-1).value);
   });
 
+  await t.test('rolling week is forwarded and strict empty results do not relax it', async () => {
+    const recent = { ...selected, publishedDate: new Date(Date.now() - 60 * 60 * 1000).toISOString() };
+    const verified = await search([{ results: [recent], number_of_results: 1 }],
+      { query: 'week boundary', categories: 'general', engines: 'bing', time_range: 'week', time_window_strict: true });
+    assert.deepEqual(Object.fromEntries(requests[0].searchParams), {
+      q: 'week boundary', format: 'json', categories: 'general', engines: 'bing', time_range: 'week',
+    });
+    assert.equal(verified.time_range, 'week');
+    assert.equal(verified.time_range_applied, true);
+    assert.equal(verified.time_range_enforced, true);
+    assert.equal(verified.results[0].time_range_status, 'within');
+
+    const news = await search([{ results: [selected], number_of_results: 1 }],
+      { query: 'week news', categories: 'news', time_range: 'week' });
+    assert.equal(requests[0].searchParams.get('categories'), 'news');
+    assert.equal(requests[0].searchParams.get('time_range'), 'week');
+    assert.equal(news.news_mode, true);
+
+    const empty = await search([{ results: [], number_of_results: 0 }],
+      { query: 'week without results', time_range: 'week', time_window_strict: true });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].searchParams.get('time_range'), 'week');
+    assert.equal(empty.time_range_applied, true);
+    assert.equal(empty.time_range_enforced, false);
+    assert.match(empty.time_range_note, /filter was not relaxed/);
+  });
+
+  await t.test('relaxed week preserves category and engines and discloses the dropped filter', async () => {
+    const value = await search([{ results: [] }, { results: [selected] }],
+      { query: 'report', categories: 'news', engines: 'quark', time_range: 'week' });
+    const expected = { q: 'report', format: 'json', categories: 'news', engines: 'quark' };
+    assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [{ ...expected, time_range: 'week' }, expected]);
+    assert.equal(value.time_range_applied, false);
+    assert.equal(value.time_range_enforced, false);
+    assert.match(value.time_range_note, /week.*retry dropped/);
+  });
+
+  await t.test('unsupported time ranges remain rejected before search dispatch', async () => {
+    requests.length = 0;
+    const invalid = await client.callTool({ name: 'web_search', arguments: { query: 'example', time_range: 'fortnight' } });
+    assert.equal(invalid.isError, true);
+    assert.deepEqual(requests, []);
+  });
+
   await t.test('fallback removes only the time filter and exposes only the selected failures', async () => {
     const value = await search([
       { results: [], number_of_results: 0, unresponsive_engines: [['google', 'timeout']] },

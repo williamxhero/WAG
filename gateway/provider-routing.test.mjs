@@ -972,7 +972,32 @@ test('bounded page cache re-evaluates current windows and wider strict week uses
   assert.equal((await search('week')).results.length, 1, 'week is evaluated with a seven-day instant window');
   assert.equal((await search('day')).results.length, 0);
   assert.equal(reads, 1, 'cache holds page evidence, not a window-relative verdict');
-  clock += 7 * 86400000 + 1;
+  clock = Date.parse('2026-10-17T10:00:00.000Z');
+  assert.equal((await search('week')).results.length, 1);
+  clock++;
+  assert.equal((await search('week')).results.length, 0);
+  assert.equal(reads, 1, 'publication ages out while its page is still cached');
+  clock = NOW + 7 * 86400000 + 1;
   assert.equal((await search('week')).results.length, 0);
   assert.equal(reads, 2, 'seven-day evidence TTL expires');
+});
+
+test('week discovery respects verified news windows and discloses relaxed PAGE retries', async () => {
+  const options = { baseUrl: 'http://searxng.test', now: () => NOW, evidencePolicy: 'spec82_page_only',
+    verifyPage: candidate => extractPageEvidence('<meta property="article:published_time" content="2026-10-12T14:00:00Z">',
+      candidate.url, {}, new Date(NOW).toISOString(), { chinesePublicationDates: true }) };
+  const input = { query: 'report', time_range: 'week' };
+  for (const news_window of ['rolling_24h', 'calendar_today']) {
+    const result = await searchSearxng({ ...options, fetchImpl: fetchRecall,
+      input: { ...input, news_mode: 'verified', news_window } });
+    assert.equal(result.news_verification.window, news_window);
+    assert.equal(result.results.length, news_window === 'rolling_24h' ? 1 : 0);
+  }
+  let attempts = 0;
+  const relaxed = await searchSearxng({ ...options, input,
+    fetchImpl: async () => ++attempts === 1 ? { ok: true, json: async () => ({ results: [] }) } : fetchRecall() });
+  assert.equal(attempts, 2);
+  assert.equal(relaxed.time_range_applied, false);
+  assert.equal(relaxed.time_range_enforced, false);
+  assert.match(relaxed.time_range_note, /week.*retry dropped/);
 });

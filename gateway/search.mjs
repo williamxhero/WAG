@@ -662,6 +662,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       ? { unresponsive_engines: body.unresponsive_engines, failure_classes: failureClasses(body.unresponsive_engines) }
       : {}),
     ...(routed ?? {}),
+    // Preserve disclosure when the retry dropped the discovery filter.
+    ...(temporalFields.time_range_applied === false ? temporalFields : {}),
     ...(routed ? { number_of_results: routed.results.length } : {}),
     ...(cooldownSnapshot && cooldownSnapshot.cooldown_engines.length
       ? { cooldown_engines: cooldownSnapshot.cooldown_engines }

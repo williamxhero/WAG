@@ -270,14 +270,16 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
     dispatch: dispatchOne,
     async search({ input, results, signal: callerSignal, deadlineAt = performance.now() + 30000, verifyPage, strict = false, evidencePolicy = 'spec82_page_only', sourceFailures = [], candidateOnly = false }) {
       const signal = callerSignal ?? AbortSignal.timeout(30000);
-      const checkedAt = new Date(now()).toISOString();
-      const window = resolveNewsWindow({ window: input.news_window ?? 'rolling_24h', now: now() });
+      const evaluatedAt = now();
+      const checkedAt = new Date(evaluatedAt).toISOString();
+      const window = resolveNewsWindow({ window: input.news_window ?? 'rolling_24h', now: evaluatedAt });
       const days = { week: 7, month: 31, year: 366 }[input.time_range];
-      if (days) {
+      // In verified news, week guides discovery while news_window governs publication proof.
+      if (days && !(input.time_range === 'week' && input.news_mode === 'verified')) {
         window.window = 'rolling_24h';
         window.window_timezone = 'UTC';
         window.window_date = null;
-        window.start = new Date(now() - days * 86400000).toISOString();
+        window.start = new Date(evaluatedAt - days * 86400000).toISOString();
       }
       const candidates = new Map();
       const evaluated = new Map();

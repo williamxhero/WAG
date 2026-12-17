@@ -108,6 +108,30 @@ test('builds documented requests and stable provider-separated cache identities'
     adapterFor('tencent', async () => {}).cacheIdentity({ query: 'x' }).key);
 });
 
+test('maps the public rolling week window to each existing provider hint', async () => {
+  const expected = {
+    baidu: { messages: [{ role: 'user', content: '政策' }], search_source: 'baidu_search_v2',
+      resource_type_filter: [{ type: 'web', top_k: 10 }], search_recency_filter: 'week' },
+    aliyun: { query: '政策', engineType: 'CNLiteBasic', timeRange: 'OneWeek',
+      advancedParams: { numResults: '10' }, contents: { mainText: false, markdownText: false, summary: false } },
+    tencent: { Query: '政策', Freshness: 'd7' },
+  };
+  for (const name of Object.keys(fixtures)) {
+    let request;
+    const adapter = adapterFor(name, async value => {
+      request = value;
+      return response(fixtures[name]);
+    });
+    await adapter.search({ query: '政策', mode: 'general', timeWindow: 'week' });
+    assert.equal(request.endpoint, {
+      baidu: 'https://qianfan.baidubce.com/v2/ai_search/web_search',
+      aliyun: 'https://cloud-iqs.aliyuncs.com/search/unified',
+      tencent: 'https://wsa.tencentcloudapi.com/',
+    }[name]);
+    assert.deepEqual(request.body, expected[name]);
+  }
+});
+
 test('deadline aborts even an uncooperative transport and observes late rejection', async () => {
   let signal;
   const adapter = adapterFor('baidu', request => {

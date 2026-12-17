@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyLowQualityResult, extractPageEvidence, filterLowQualityResults, normalizeSearchResult, normalizeSearchResults, normalizeUrlForDedup, prependPublishedEvidence, publisherPublicationInstant, timeRangeCompliance } from './evidence-metadata.mjs';
+import { classifyLowQualityResult, extractPageEvidence, filterLowQualityResults, normalizeSearchResult, normalizeSearchResults, normalizeUrlForDedup, prependPublishedEvidence, publisherPublicationInstant, strictTimeRangeCompliance, timeRangeCompliance } from './evidence-metadata.mjs';
 
 const TODAY_HEADER = { date: 'Fri, 09 Oct 2026 00:00:00 GMT' };
 const RETRIEVED_AT = '2026-10-09T01:00:00.000Z';
@@ -259,6 +259,22 @@ test('time range compliance distinguishes within, outside, and unverified eviden
   assert.equal(month.precision, 'month');
   assert.equal(timeRangeCompliance(month, 'day', retrievedAt), 'unverified');
   assert.equal(timeRangeCompliance(month, 'year', retrievedAt), 'within');
+});
+
+test('strict rolling week includes the exact seven-day boundary and rejects future timestamps', () => {
+  const retrievedAt = '2026-10-09T12:00:00.000Z';
+  const boundary = Date.parse(retrievedAt) - 7 * 24 * 60 * 60 * 1000;
+  const dated = instant => ({
+    temporal_evidence: [{ kind: 'published_at', value: new Date(instant).toISOString(), precision: 'instant', source: 'html.meta' }],
+  });
+  assert.equal(strictTimeRangeCompliance(dated(boundary), 'week', retrievedAt), 'within');
+  for (const publishedDate of ['2026-10-08', '2026-10-08T12:00:00', '2026-10-08T12:00:00Z']) {
+    const result = normalizeSearchResult({ url: 'https://example.org/news', publishedDate }, retrievedAt);
+    assert.equal(strictTimeRangeCompliance(result, 'week', retrievedAt), publishedDate.endsWith('Z') ? 'within' : 'unverified');
+  }
+  assert.equal(strictTimeRangeCompliance(dated(boundary - 1), 'week', retrievedAt), 'outside');
+  assert.equal(strictTimeRangeCompliance(dated(Date.parse(retrievedAt) + 1), 'week', retrievedAt), 'unverified');
+  assert.equal(strictTimeRangeCompliance({ temporal_evidence: [] }, 'week', retrievedAt), 'unverified');
 });
 
 // --- SPEC issue #73: publisher date extraction on fixed page HTML fixtures ---------------------------------

@@ -192,16 +192,6 @@ class OverlayReviewTests(unittest.TestCase):
         self.assertEqual(dump(once), dump(again))
         self.assertEqual(once, self.merged)
 
-    def test_readiness_probe_only_needs_one_answered_engine(self):
-        # healthy() only fails on an all-empty response or a cluster of timeouts;
-        # the reviewed pool answers from yandex/quark/chinaso news, so the apply
-        # gate stays meaningful instead of failing on the disabled engines.
-        body = {"results": [{"url": "https://example.com/", "title": "fixture"}],
-                "unresponsive_engines": [["bing", "timeout"]]}
-        self.assertTrue(body["results"])
-        self.assertLess(sum("timeout" in str(e) for e in body["unresponsive_engines"]), 3)
-
-
 class OverlayCliTests(unittest.TestCase):
     """Apply the reviewed overlay twice over a disposable file, with stubs only."""
 
@@ -222,9 +212,11 @@ class OverlayCliTests(unittest.TestCase):
         self.stub("systemctl", 'printf "systemctl %s\\n" "$*" >> "$WAG_TEST_EFFECTS"\n'
                                'if [[ "$1" == "is-active" ]]; then printf "active\\n"; fi\nexit 0\n')
         self.stub("ss", "printf 'LISTEN 0 128 127.0.0.1:8801 0.0.0.0:*\\n'\n")
-        self.stub("curl", 'out=""\nwhile (($#)); do case "$1" in --output) out="$2"; shift 2;; *) shift;; esac; done\n'
-                          'printf \'%s\\n\' \'{"results":[{"url":"https://example.com/","title":"fixture"}],'
-                          '"unresponsive_engines":[]}\' > "$out"\nexit 0\n')
+        self.stub("curl", 'out=""\nconfig=0\nwhile (($#)); do case "$1" in '
+                          '--output) out="$2"; shift 2;; */config) config=1; shift;; */search*) exit 19;; *) shift;; esac; done\n'
+                          '[[ "$config" == 1 ]] || exit 20\n'
+                          'printf \'config\\n\' >> "$WAG_TEST_EFFECTS"\n'
+                          'printf \'%s\\n\' \'{"categories":["general"],"engines":[{"name":"bing"}]}\' > "$out"\n')
         self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
                     "WAG_TEST_EFFECTS": str(self.effects), "WAG_OVERLAY_ATTEMPTS": "1", "WAG_OVERLAY_DELAY": "0"}
         self.settings = root / "settings.yml"
@@ -262,6 +254,25 @@ class OverlayCliTests(unittest.TestCase):
         self.assertIn("systemctl restart searxng.service", self.effects.read_text())
         self.apply("t2")
         self.assertEqual(self.settings.read_bytes(), first, "a repeated apply must produce identical settings")
+        attempts = []
+        for stamp in ("t1", "t2"):
+            state = Path(self.temp.name) / f"backups-{stamp}" / f"overlay-{stamp}" / "state.json"
+            attempts.append(json.loads(state.read_text())["release_id"])
+        for attempt in attempts:
+            self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        self.assertNotEqual(*attempts)
+        self.assertIn("config", self.effects.read_text().splitlines())
+
+    def test_nested_overlay_requires_parent_attempt_before_creating_backup(self):
+        tx = Path(self.temp.name) / "runtime-transaction"
+        tx.mkdir()
+        (tx / "state.json").write_text('{"schema":1,"status":"prepared"}')
+        command = [sys.executable, str(HELPER), "prepare", str(self.settings), str(OVERLAY),
+                   "--backup", str(tx / "searxng"), "--transaction", str(tx)]
+        result = subprocess.run(command, capture_output=True, text=True, env=self.env, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("valid attempt ID", result.stderr)
+        self.assertFalse((tx / "searxng").exists())
 
 
 if __name__ == "__main__":

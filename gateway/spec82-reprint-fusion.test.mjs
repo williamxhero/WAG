@@ -155,6 +155,7 @@ test('corpus rank resolves equal publisher ranks without counting witnesses', ()
 test('strict replay reads witness bodies only for plausible titles and only once across groups', () => {
   const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z');
   const different = article('https://a.test/other', '2026-10-13T02:00:00Z', {
+    title,
     body: '全国海洋生态环境监测数据近日正式公布，科研团队介绍了沿海湿地保护与生物多样性方面的新进展。',
   });
   const reads = [];
@@ -165,7 +166,9 @@ test('strict replay reads witness bodies only for plausible titles and only once
   }
   const witnesses = [
     retained('unrelated', { title: '气象台发布沿海地区强降雨预警' }),
-    retained('original', { title: '发布会全文', cluster_title: title }),
+    // Both candidate groups pass the title check. The body misses the first
+    // group and matches the second, so this also checks cross-group memoization.
+    retained('original', { title }),
   ];
   const results = reprintRankFusion([source('news', 'media', 'T3', different, copy)], window,
     { strict: true, witnesses });

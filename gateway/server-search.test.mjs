@@ -460,6 +460,7 @@ test('web_search advertises the news_mode union and the verified-only controls i
   const { client } = await searchFixture(t);
   const { tools } = await client.listTools();
   const schema = tools.find(tool => tool.name === 'web_search').inputSchema;
+  assert.deepEqual(schema.properties.time_range.enum, ['day', 'week', 'month', 'year']);
 
   // SPEC #78: `news_mode` is a backward-compatible union, not a bare boolean — the old boolean
   // contract stays accepted while "ranked"/"verified" select the explicit modes.

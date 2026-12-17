@@ -359,6 +359,19 @@ test('MCP projects a native refusal on a non-2xx response without retrying or le
   assert.equal(fixture.calls(), 1);
 });
 
+test('MCP honors an enabled backend refusal when the gateway protection mode is off', async t => {
+  const native = summary('refused', [engine('refused', { reason: 'storage_error' })]);
+  const fixture = await searchFixture(t, () => ({ ...SEARCH_BODY, outbound_protection: native }));
+  const result = await fixture.search({ query: 'ordinary search' });
+
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredContent.error.kind, 'outbound_protection_refused');
+  assert.equal(result.structuredContent.blocked_reason, 'storage_error');
+  assert.equal(result.structuredContent.retryable, false);
+  assert.deepEqual(result.structuredContent.outbound_protection, native);
+  assert.equal(fixture.calls(), 1);
+});
+
 test('MCP preserves partial native results and keeps protected supply marked degraded', async t => {
   const native = summary('partial', [engine('admitted', { outcome: 'ok', reservations: 1, result_count: 1 }),
     engine('refused', { engine: 'yandex', reason: 'clock_error' })]);

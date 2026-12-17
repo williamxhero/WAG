@@ -14,6 +14,29 @@ import test from 'node:test';
 const script = fileURLToPath(new URL('../scripts/provider-canary.mjs', import.meta.url));
 const dummyEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
 
+test('canary reports missing dependencies and incompatible exports before sending or initializing', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-preflight-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const deployed = path.join(root, 'scripts', 'provider-canary.mjs');
+  const routing = path.join(root, 'runtime', 'gateway', 'provider-routing.mjs');
+  await mkdir(path.dirname(deployed));
+  await mkdir(path.dirname(routing), { recursive: true });
+  await copyFile(script, deployed);
+  for (const source of ["import './missing-private-dependency.mjs';", 'export const createSearchProviderRuntime = 42;']) {
+    await writeFile(routing, source);
+    for (const [provider, args] of [
+      ['baidu', ['--provider', 'baidu', '--query', 'private-query', '--confirm-send']],
+      [null, ['--initialize-budget', '--confirm-initialize']],
+    ]) {
+      const child = spawnSync(process.execPath, [deployed, ...args], { env: dummyEnv, encoding: 'utf8' });
+      assert.equal(child.status, 1);
+      assert.equal(child.stderr, '');
+      assert.deepEqual(JSON.parse(child.stdout), { provider, status: 'provider_configuration_error', resultcount: 0,
+        e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: 0, budget: null });
+    }
+  }
+});
+
 test('canary executable selects one disabled provider and emits only sanitized diagnostics', () => {
   const child = spawnSync(process.execPath, [script, '--provider', 'baidu', '--query', 'private-query-do-not-print', '--confirm-send'], { env: dummyEnv, encoding: 'utf8' });
   assert.equal(child.stderr, '');

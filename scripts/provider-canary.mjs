@@ -63,11 +63,19 @@ function safeBudget(snapshot) {
   return { month: snapshot.month, globalMonthlyCents: snapshot.globalMonthlyCents, providers };
 }
 
+function configurationError(provider) {
+  return { provider, status: 'provider_configuration_error', resultcount: 0,
+    e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: 0, budget: null };
+}
+
 // The factory seam is for offline tests. CLI arguments cannot select credentials, paths or endpoints.
 export async function runProviderCanary(args, { runtimeFactory, initializeBudget } = {}) {
   if (args.length === 2 && args.includes('--initialize-budget') && args.includes('--confirm-initialize')) {
+    let initialize;
+    try { initialize = initializeBudget ?? (await loadRuntimeModule()).initializeSearchProviderBudget; }
+    catch { return configurationError(null); }
+    if (typeof initialize !== 'function') return configurationError(null);
     try {
-      const initialize = initializeBudget ?? (await loadRuntimeModule()).initializeSearchProviderBudget;
       const budget = safeBudget(initialize());
       return { provider: null, status: 'initialized', resultcount: 0, e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: 0, budget };
     } catch { return { provider: null, status: 'budget_storage_error', resultcount: 0, e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: null, budget: null }; }
@@ -76,16 +84,14 @@ export async function runProviderCanary(args, { runtimeFactory, initializeBudget
   try { input = parse(args); } catch { return { provider: null, status: 'invalid_arguments', resultcount: 0, e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: null, budget: null }; }
   // A mixed release must fail before a reservation or a paid request.
   let contract;
-  if (input.provider === 'tencent') {
-    try { contract = await loadDiagnosticContract(); }
-    catch {
-      return { provider: input.provider, status: 'provider_configuration_error', resultcount: 0,
-        e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: 0, budget: null };
-    }
-  }
+  let factory;
+  try {
+    if (input.provider === 'tencent') contract = await loadDiagnosticContract();
+    factory = runtimeFactory ?? (await loadRuntimeModule()).createSearchProviderRuntime;
+  } catch { return configurationError(input.provider); }
+  if (typeof factory !== 'function') return configurationError(input.provider);
   let runtime;
   try {
-    const factory = runtimeFactory ?? (await loadRuntimeModule()).createSearchProviderRuntime;
     runtime = factory();
     const response = await runtime.dispatch({ ...input, signal: AbortSignal.timeout(10000) });
     const status = STATUSES.has(response.attempts?.[0]?.status) ? response.attempts[0].status : 'invalid_response';

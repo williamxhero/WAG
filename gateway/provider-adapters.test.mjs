@@ -22,11 +22,30 @@ const fixtures = {
 const response = value => ({ status: 200, body: JSON.stringify(value) });
 const adapterFor = (name, transport, options = {}) => createProviderAdapter({ name, enabled: true, transport, ...options });
 
+test('Tencent applies site scope to parsed result hosts before limiting, after validating every page', async () => {
+  const page = url => JSON.stringify({ title: '文章', url, site: 'mp.weixin.qq.com' });
+  const pages = [
+    page('https://mp.weixin.qq.com.example.org/s/out'),
+    page('https://news.example.org/?site=mp.weixin.qq.com'),
+    page('https://other.mp.weixin.qq.com/s/out'),
+  ];
+  const transport = async () => response({ Response: { Version: 'lite', Pages: pages } });
+  const adapter = adapterFor('tencent', transport, { site: 'mp.weixin.qq.com', maxResults: 1 });
+  const input = { query: '公众号' };
+  assert.equal((await adapter.search(input)).length, 0);
+  pages.push(page('https://MP.WEIXIN.QQ.COM/s/article'), page('https://mp.weixin.qq.com/s/next'));
+  assert.deepEqual((await adapter.search(input)).map(row => row.url), ['https://mp.weixin.qq.com/s/article']);
+  assert.equal((await adapterFor('tencent', transport).search(input)).length, 5);
+  pages.push(JSON.stringify({ title: 'missing URL' }));
+  await assert.rejects(adapter.search(input), { kind: 'invalid_response' });
+});
+
 test('rejects error/malformed envelopes and classifies failures without leaking upstream text', async () => {
   const cases = [
     ['baidu', response({ code: 216003, message: 'private error', references: [] }), 'upstream_error'],
     ['aliyun', response({ code: 'Retrieval.Arrears', message: 'private error', pageItems: [] }), 'upstream_error'],
     ['tencent', response({ Response: { Error: { Code: 'UnauthorizedOperation', Message: 'private error' }, Pages: [] } }), 'authentication'],
+    ['tencent', response({ Response: { Version: 'general', Pages: [] } }), 'provider_version_mismatch'],
     ['tencent', response({ Response: { Version: 'flagship', Pages: [] } }), 'provider_version_mismatch'],
     ...[{}, 'bad', { Message: 'failure' }, null].map(Error => ['tencent', response({ Response: { Version: 'lite', Pages: [], Error } }), 'invalid_response']),
     ['baidu', response({}), 'invalid_response'],
@@ -89,6 +108,30 @@ test('builds documented requests and stable provider-separated cache identities'
     adapterFor('tencent', async () => {}).cacheIdentity({ query: 'x' }).key);
 });
 
+test('maps the public rolling week window to each existing provider hint', async () => {
+  const expected = {
+    baidu: { messages: [{ role: 'user', content: '政策' }], search_source: 'baidu_search_v2',
+      resource_type_filter: [{ type: 'web', top_k: 10 }], search_recency_filter: 'week' },
+    aliyun: { query: '政策', engineType: 'CNLiteBasic', timeRange: 'OneWeek',
+      advancedParams: { numResults: '10' }, contents: { mainText: false, markdownText: false, summary: false } },
+    tencent: { Query: '政策', Freshness: 'd7' },
+  };
+  for (const name of Object.keys(fixtures)) {
+    let request;
+    const adapter = adapterFor(name, async value => {
+      request = value;
+      return response(fixtures[name]);
+    });
+    await adapter.search({ query: '政策', mode: 'general', timeWindow: 'week' });
+    assert.equal(request.endpoint, {
+      baidu: 'https://qianfan.baidubce.com/v2/ai_search/web_search',
+      aliyun: 'https://cloud-iqs.aliyuncs.com/search/unified',
+      tencent: 'https://wsa.tencentcloudapi.com/',
+    }[name]);
+    assert.deepEqual(request.body, expected[name]);
+  }
+});
+
 test('deadline aborts even an uncooperative transport and observes late rejection', async () => {
   let signal;
   const adapter = adapterFor('baidu', request => {
@@ -100,7 +143,7 @@ test('deadline aborts even an uncooperative transport and observes late rejectio
 });
 
 test('explicit frozen documented-max binding accepts only matching known Tencent posterior versions', async () => {
-  for (const version of ['lite', 'standard', 'flagship']) {
+  for (const version of ['general', 'flagship', 'lite', 'standard']) {
     const transport = Object.freeze(Object.assign(async () => ({ ...response({ Response: { Version: version, Pages: fixtures.tencent.Response.Pages } }), tencentVersion: version }), { estimatedCostCents: 3 }));
     const tencentCostPolicy = Object.freeze({ transport, version: 'documented-max', costCents: 3 });
     const adapter = adapterFor('tencent', transport, { tencentCostPolicy });

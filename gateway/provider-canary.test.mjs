@@ -14,6 +14,29 @@ import test from 'node:test';
 const script = fileURLToPath(new URL('../scripts/provider-canary.mjs', import.meta.url));
 const dummyEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
 
+test('canary reports missing dependencies and incompatible exports before sending or initializing', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-preflight-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const deployed = path.join(root, 'scripts', 'provider-canary.mjs');
+  const routing = path.join(root, 'runtime', 'gateway', 'provider-routing.mjs');
+  await mkdir(path.dirname(deployed));
+  await mkdir(path.dirname(routing), { recursive: true });
+  await copyFile(script, deployed);
+  for (const source of ["import './missing-private-dependency.mjs';", 'export const createSearchProviderRuntime = 42;']) {
+    await writeFile(routing, source);
+    for (const [provider, args] of [
+      ['baidu', ['--provider', 'baidu', '--query', 'private-query', '--confirm-send']],
+      [null, ['--initialize-budget', '--confirm-initialize']],
+    ]) {
+      const child = spawnSync(process.execPath, [deployed, ...args], { env: dummyEnv, encoding: 'utf8' });
+      assert.equal(child.status, 1);
+      assert.equal(child.stderr, '');
+      assert.deepEqual(JSON.parse(child.stdout), { provider, status: 'provider_configuration_error', resultcount: 0,
+        e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: 0, budget: null });
+    }
+  }
+});
+
 test('canary executable selects one disabled provider and emits only sanitized diagnostics', () => {
   const child = spawnSync(process.execPath, [script, '--provider', 'baidu', '--query', 'private-query-do-not-print', '--confirm-send'], { env: dummyEnv, encoding: 'utf8' });
   assert.equal(child.stderr, '');
@@ -61,8 +84,8 @@ test('canary drops poisoned diagnostic fields without serializing sentinels', as
   assert.equal(JSON.stringify(result).includes('sentinel'), false);
 });
 
-test('canary resolves its projector in native source and runtime layouts and fails closed when absent', async t => {
-  for (const includeProjector of [true, false]) {
+test('canary checks the release diagnostic contract before dispatching and rejects mixed releases', async t => {
+  for (const layout of ['current', 'missing', 'legacy']) {
     const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-layout-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const scripts = path.join(root, 'scripts');
@@ -72,59 +95,67 @@ test('canary resolves its projector in native source and runtime layouts and fai
     const deployed = path.join(scripts, 'provider-canary.mjs');
     await copyFile(script, deployed);
     await writeFile(path.join(runtime, 'provider-routing.mjs'), `export function createSearchProviderRuntime() { return {
-      snapshot: () => null, close() {}, dispatch: async () => ({ results: [], posterior_version: 'lite', provider_budget: null,
+      snapshot: () => null, close() {}, dispatch: async () => (process.stderr.write('dispatched'), { results: [], posterior_version: 'lite', provider_budget: null,
         attempts: [{ status: 'empty', diagnostic: { stage: 'complete', auth_success: true, page_count: 0, parsed_page_count: 0, result_count: 0 } }] })
     }; }`);
-    if (includeProjector) await copyFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'provider-contract.mjs'),
+    if (layout === 'legacy') await writeFile(path.join(runtime, 'provider-contract.mjs'),
+      'export function projectProviderDiagnostic() { return null; }');
+    if (layout === 'current') await copyFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'provider-contract.mjs'),
       path.join(runtime, 'provider-contract.mjs'));
     const child = spawnSync(process.execPath, [deployed, '--provider', 'tencent', '--query', 'offline', '--confirm-send'],
       { env: dummyEnv, encoding: 'utf8' });
-    assert.equal(child.stderr, '');
-    assert.equal(child.status, includeProjector ? 0 : 1);
+    assert.equal(child.stderr, layout === 'current' ? 'dispatched' : '');
+    assert.equal(child.status, layout === 'current' ? 0 : 1);
     const result = JSON.parse(child.stdout);
-    if (includeProjector) assert.deepEqual(result.diagnostic,
+    if (layout === 'current') assert.deepEqual(result.diagnostic,
       { stage: 'complete', auth_success: true, page_count: 0, parsed_page_count: 0, result_count: 0 });
     else {
-      assert.equal(result.status, 'budget_storage_error');
+      assert.equal(result.status, 'provider_configuration_error');
+      assert.equal(result.spend_cents, 0);
       assert.equal(Object.hasOwn(result, 'diagnostic'), false);
       assert.equal(/Error|stack|\.mjs/.test(child.stdout), false);
     }
   }
 });
 
-test('Tencent canary uses the real fixed-site transport and reserves three cents before its only send', async t => {
-  const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-'));
-  const databasePath = path.join(root, 'budget.sqlite');
-  const now = () => Date.parse('2026-10-13T12:00:00Z');
-  const budget = createPersistentBudgetLedger({ databasePath, initialize: true, now });
-  t.after(() => { budget.close(); return rm(root, { recursive: true, force: true }); });
-  const calls = [];
-  const runtimeFactory = () => createSearchProviderRuntime({ databasePath, now,
-    env: { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1', TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' },
-    request: (url, options, callback) => {
-      const req = new EventEmitter();
-      req.destroy = () => {};
-      req.end = payload => {
-        calls.push({ body: JSON.parse(payload), usage: budget.snapshot() });
-        const res = Readable.from([JSON.stringify({ Response: { Version: 'standard', Pages: [JSON.stringify({ title: 'Secret title', url: 'https://mp.weixin.qq.com/s/private', passage: 'Private passage', date: '2026-10-13' })] } })]);
-        res.statusCode = 200;
-        res.headers = {};
-        queueMicrotask(() => callback(res));
-      };
-      return req;
-    } });
-  const result = await runProviderCanary(['--provider', 'tencent', '--query', 'Private query', '--confirm-send'], { runtimeFactory });
-  assert.equal(result.status, 'success');
-  assert.equal(result.posterior_version, 'standard');
-  assert.deepEqual(result.diagnostic, { stage: 'complete', auth_success: true, page_count: 1, parsed_page_count: 1, result_count: 1 });
-  assert.equal(result.resultcount, 1);
-  assert.deepEqual(result.e4counts, { claimed: 1, unknown: 0 });
-  assert.equal(result.spend_cents, 3);
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].body, { Query: 'Private query', Site: 'mp.weixin.qq.com' });
-  assert.equal(calls[0].usage.providers.tencent.monthlyCents, 3);
-  assert.equal(/Private|Secret|weixin|dummy/.test(JSON.stringify(result)), false);
-});
+for (const version of ['standard', 'general']) {
+  test(`Tencent ${version} canary keeps the fixed site and reserves three cents before its only send`, async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-'));
+    const databasePath = path.join(root, 'budget.sqlite');
+    const now = () => Date.parse('2026-10-13T12:00:00Z');
+    const budget = createPersistentBudgetLedger({ databasePath, initialize: true, now });
+    t.after(() => { budget.close(); return rm(root, { recursive: true, force: true }); });
+    const calls = [];
+    const runtimeFactory = () => createSearchProviderRuntime({ databasePath, now,
+      env: { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1', TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' },
+      request: (url, options, callback) => {
+        const req = new EventEmitter();
+        req.destroy = () => {};
+        req.end = payload => {
+          calls.push({ body: JSON.parse(payload), usage: budget.snapshot() });
+          // A separate SQLite connection can reserve while the canary waits for its response.
+          assert.equal(budget.reserve('aliyun', 1).allowed, true);
+          const res = Readable.from([JSON.stringify({ Response: { Version: version, Pages: [JSON.stringify({ title: 'Secret title', url: 'https://mp.weixin.qq.com/s/private', passage: 'Private passage', date: '2026-10-13' })] } })]);
+          res.statusCode = 200;
+          res.headers = {};
+          queueMicrotask(() => callback(res));
+        };
+        return req;
+      } });
+    const result = await runProviderCanary(['--provider', 'tencent', '--query', 'Private query', '--confirm-send'], { runtimeFactory });
+    assert.equal(result.status, 'success');
+    assert.equal(result.posterior_version, version);
+    assert.deepEqual(result.diagnostic, { stage: 'complete', auth_success: true, page_count: 1, parsed_page_count: 1, result_count: 1 });
+    assert.equal(result.resultcount, 1);
+    assert.deepEqual(result.e4counts, { claimed: 1, unknown: 0 });
+    assert.equal(result.spend_cents, 3);
+    assert.equal(result.budget.globalMonthlyCents, 4);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].body, { Query: 'Private query', Site: 'mp.weixin.qq.com' });
+    assert.equal(calls[0].usage.providers.tencent.monthlyCents, 3);
+    assert.equal(/Private|Secret|weixin|dummy/.test(JSON.stringify(result)), false);
+  });
+}
 
 test('explicit ledger initialization is exclusive and zero-network, and never resets an existing ledger', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-init-'));

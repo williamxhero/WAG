@@ -311,6 +311,40 @@ test('strict small recall fuses Baidu then Ali with durable reserve-before-send 
   assert.equal(budget.snapshot().globalMonthlyCents, 1);
 });
 
+test('strict fallback spends available reads on configured providers even for WeChat queries', async t => {
+  for (const name of ['baidu', 'aliyun']) {
+    const { budget } = await ledgerFixture(t);
+    const calls = [];
+    const urls = [1, 2, 3].map(i => `https://publisher.example/${name}/${i}`);
+    const router = createProviderRouting({ providers: [providerFixture(name, budget, calls, urls)], budget, now: () => NOW });
+    const result = await router.search({
+      input: { query: '微信文章 report', time_range: 'day', news_max_reads: 3 },
+      results: [], strict: true, verifyPage: publisherPage,
+    });
+    assert.deepEqual(calls.map(call => call.name), [name]);
+    assert.deepEqual(result.results.map(item => item.url), urls);
+    assert.equal(result.page_verification.read_attempts, 3);
+  }
+});
+
+test('one strict read goes to free recall first, then the first usable fallback if recall is empty', async t => {
+  const { budget } = await ledgerFixture(t);
+  const calls = [];
+  const providers = ['baidu', 'aliyun'].map(name =>
+    providerFixture(name, budget, calls, [`https://publisher.example/${name}`]));
+  const router = createProviderRouting({ providers, budget, now: () => NOW });
+  const search = (results, news_max_reads) => router.search({
+    input: { query: 'report', time_range: 'day', news_max_reads },
+    results, strict: true, verifyPage: publisherPage,
+  });
+  assert.equal((await search([], 0)).page_verification.read_attempts, 0);
+  assert.deepEqual((await search(recall, 1)).results.map(item => item.url), [recall[0].url]);
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await search([], 1)).results.map(item => item.url), ['https://publisher.example/baidu']);
+  assert.deepEqual(calls.map(call => call.name), ['baidu']);
+  assert.equal(budget.snapshot().globalMonthlyCents, 0);
+});
+
 test('strict free recall uses the requested PAGE budget when no fallback can add candidates', async () => {
   const free = Array.from({ length: 10 }, (_, index) => ({ ...recall[0], url: `https://publisher.example/free/${index}` }));
   const reads = [];

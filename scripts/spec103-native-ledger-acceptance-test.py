@@ -398,7 +398,8 @@ def run(fork, wheel):
         replacements = [replaced_entry(maintenance, manifest, executable, boundary, entry)
                         for boundary in (1, 2) for entry in ("identity", "anchor", "lock", "ledger.sqlite")]
         return {"scope": "offline-synthetic", "schema_version": schema, "same_byte_replacements": replacements,
-                **checks["runtime_identity"](), "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"],
+                **checks["runtime_identity"](), "dependency_lock_sha256": pinned["dependency_lock_sha256"],
+                "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"],
                 "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
                 "legacy_rows": len(actual_history), "pause_preserved": True,
                 "identity_preserved": True, "snapshot_status": read["public_snapshot"], "authorized_reservations": total,

@@ -214,7 +214,7 @@ jobs:
         run: |
           stage="$RUNNER_TEMP/wag-native"
           "$stage/runtime/bin/python" -I -B scripts/spec103-wheel.test.py
-          "$stage/runtime/bin/python" -I -B scripts/spec103-wheel.py "$stage" "$(git rev-parse HEAD)"
+          "$stage/runtime/bin/python" -I -B scripts/spec103-wheel.py "$stage" "$(git rev-parse HEAD)" /tmp
       - name: Retain real native offline evidence
         uses: actions/upload-artifact@v4
         with:

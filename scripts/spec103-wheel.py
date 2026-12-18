@@ -15,18 +15,39 @@ def runtime_identity():
         raise RuntimeError("native Python SOABI is unavailable")
     with Path(sys.executable).resolve(strict=True).open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return {"python": sys.version.split()[0], "python_soabi": abi, "python_sha256": digest}
+    return {"python": sys.version.split()[0], "python_soabi": abi, "python_sha256": digest,
+            "module_root": str(Path(sysconfig.get_path("purelib")).resolve(strict=True))}
 
 
-def verify_receipts(stage, wag_commit):
+def verify_receipts(stage, wag_commit, migration_base):
     pin = json.loads((Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json").read_text(encoding="utf-8"))
     expected = {**runtime_identity(), "wag_commit": wag_commit,
-                "fork_commit": pin["fork_commit"], "wheel_sha256": pin["wheel_sha256"]}
+                "fork_commit": pin["fork_commit"], "wheel_sha256": pin["wheel_sha256"],
+                "dependency_lock_sha256": pin["dependency_lock_sha256"]}
+    migration_base = Path(migration_base).resolve(strict=True)
     for name in ("native-evidence.json", "native-ledger-migration.json"):
         receipt = json.loads((stage / name).read_text(encoding="utf-8"))
-        for field, value in expected.items():
+        fields = expected if name == "native-evidence.json" else {
+            key: value for key, value in expected.items() if key != "module_root"}
+        for field, value in fields.items():
             if receipt.get(field) != value:
                 raise RuntimeError(f"{name} differs from CI runtime or artifact: {field}")
+        module_root = Path(receipt.get("module_root", ""))
+        if not module_root.is_absolute():
+            raise RuntimeError(f"{name} has no absolute installed package path: module_root")
+        if module_root.resolve(strict=False) != module_root:
+            raise RuntimeError(f"{name} package path is not canonical: module_root")
+        if name == "native-evidence.json":
+            if module_root != Path(expected["module_root"]):
+                raise RuntimeError(f"{name} install path differs from the active native venv: module_root")
+        else:
+            version = ".".join(receipt["python"].split(".")[:2])
+            if (len(module_root.parents) < 5 or module_root.parts[-3:] !=
+                    ("lib", f"python{version}", "site-packages") or
+                    module_root.parents[2].name != "runtime" or
+                    not module_root.parents[3].name.startswith("wag-native-cross-uid.") or
+                    module_root.parents[4] != migration_base):
+                raise RuntimeError(f"{name} install path is outside the pinned cross-UID venv: module_root")
 
 
 def verify_wheel(wheel, expected_sha256):
@@ -55,4 +76,4 @@ def verify_wheel(wheel, expected_sha256):
 
 
 if __name__ == "__main__":
-    verify_receipts(Path(sys.argv[1]), sys.argv[2])
+    verify_receipts(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))

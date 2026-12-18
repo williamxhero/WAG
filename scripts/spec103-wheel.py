@@ -2,9 +2,31 @@
 
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
+import sys
 import sysconfig
 import zipfile
+
+
+def runtime_identity():
+    abi = sysconfig.get_config_var("SOABI")
+    if not isinstance(abi, str) or not abi.strip():
+        raise RuntimeError("native Python SOABI is unavailable")
+    with Path(sys.executable).resolve(strict=True).open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"python": sys.version.split()[0], "python_soabi": abi, "python_sha256": digest}
+
+
+def verify_receipts(stage, wag_commit):
+    pin = json.loads((Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json").read_text(encoding="utf-8"))
+    expected = {**runtime_identity(), "wag_commit": wag_commit,
+                "fork_commit": pin["fork_commit"], "wheel_sha256": pin["wheel_sha256"]}
+    for name in ("native-evidence.json", "native-ledger-migration.json"):
+        receipt = json.loads((stage / name).read_text(encoding="utf-8"))
+        for field, value in expected.items():
+            if receipt.get(field) != value:
+                raise RuntimeError(f"{name} differs from CI runtime or artifact: {field}")
 
 
 def verify_wheel(wheel, expected_sha256):
@@ -30,3 +52,7 @@ def verify_wheel(wheel, expected_sha256):
             if path.is_symlink() or (not path.is_dir() and path.relative_to(root).as_posix() not in members):
                 raise RuntimeError("unexpected file in the installed native package")
     return len(members)
+
+
+if __name__ == "__main__":
+    verify_receipts(Path(sys.argv[1]), sys.argv[2])

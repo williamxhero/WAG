@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -11,7 +12,33 @@ from unittest.mock import patch
 import zipfile
 
 
-verify = runpy.run_path(str(Path(__file__).with_name("spec103-wheel.py")))["verify_wheel"]
+checks = runpy.run_path(str(Path(__file__).with_name("spec103-wheel.py")))
+verify = checks["verify_wheel"]
+
+
+class ReceiptTests(unittest.TestCase):
+    def test_missing_abi(self):
+        with patch("sysconfig.get_config_var", return_value=None), self.assertRaisesRegex(RuntimeError, "SOABI"):
+            checks["runtime_identity"]()
+
+    def test_each_receipt_must_match_runtime_and_pin(self):
+        pin = Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json"
+        data = json.loads(pin.read_text(encoding="utf-8"))
+        receipt = {**checks["runtime_identity"](), "wag_commit": "a" * 40,
+                   "fork_commit": data["fork_commit"], "wheel_sha256": data["wheel_sha256"]}
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            paths = [stage / name for name in ("native-evidence.json", "native-ledger-migration.json")]
+            for path in paths:
+                path.write_text(json.dumps(receipt), encoding="utf-8")
+            checks["verify_receipts"](stage, receipt["wag_commit"])
+            for path in paths:
+                for key in receipt:
+                    with self.subTest(name=path.name, key=key):
+                        path.write_text(json.dumps({**receipt, key: "mismatch"}), encoding="utf-8")
+                        with self.assertRaisesRegex(RuntimeError, key):
+                            checks["verify_receipts"](stage, receipt["wag_commit"])
+                path.write_text(json.dumps(receipt), encoding="utf-8")
 
 
 class WheelTests(unittest.TestCase):

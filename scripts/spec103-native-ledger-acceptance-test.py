@@ -303,7 +303,8 @@ def run(fork, wheel):
     if (git_head(fork) != pinned["fork_commit"] or git_head(fork, "HEAD^{tree}") != pinned["fork_tree"]
             or digest(fork / "requirements-protection.lock") != pinned["dependency_lock_sha256"]):
         raise RuntimeError("migration fixture requires the pinned fork checkout")
-    verified = runpy.run_path(str(HERE / "spec103-wheel.py"))["verify_wheel"](wheel, pinned["wheel_sha256"])
+    checks = runpy.run_path(str(HERE / "spec103-wheel.py"))
+    verified = checks["verify_wheel"](wheel, pinned["wheel_sha256"])
     import wag_protection
     from wag_protection import contract
 
@@ -397,7 +398,7 @@ def run(fork, wheel):
         replacements = [replaced_entry(maintenance, manifest, executable, boundary, entry)
                         for boundary in (1, 2) for entry in ("identity", "anchor", "lock", "ledger.sqlite")]
         return {"scope": "offline-synthetic", "schema_version": schema, "same_byte_replacements": replacements,
-                "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"],
+                **checks["runtime_identity"](), "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"],
                 "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
                 "legacy_rows": len(actual_history), "pause_preserved": True,
                 "identity_preserved": True, "snapshot_status": read["public_snapshot"], "authorized_reservations": total,

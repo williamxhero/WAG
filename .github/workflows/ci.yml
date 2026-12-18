@@ -217,5 +217,6 @@ jobs:
           path: |
             ${{ runner.temp }}/wag-native/native-evidence.json
             ${{ runner.temp }}/wag-native/native-ledger-migration.json
+            ${{ runner.temp }}/wag-native/wheels/*.whl
           if-no-files-found: error
           retention-days: 30

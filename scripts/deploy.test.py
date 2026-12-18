@@ -162,6 +162,7 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         import hashlib
         manifest = self.base / "approved-protection.json"
         value = {"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2", "mode": "production",
+                 "module_root": "/opt/wag-searxng/artifacts/" + "a" * 64 + "/runtime",
                  "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
         manifest.write_text(json.dumps(value))
         with (self.root / "secrets/gateway.env").open("a") as env:
@@ -179,6 +180,19 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         provenance = json.loads((path / "provenance.json").read_bytes())
         self.assertEqual(provenance["protection"], state["protection"])
         self.assertEqual(provenance["verified_cli_pin"], ["snapshot", "consume-release-ingress"])
+
+    def test_binding_rejects_unpinned_production_module_root(self):
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        manifest = self.protected_overlay_fixture()
+        value = json.loads(manifest.read_bytes())
+        base = "/opt/wag-searxng/artifacts/"
+        for suffix in (None, "latest/runtime", "a" * 40 + "/runtime", "b" * 64 + "/runtime",
+                       "a" * 64, "a" * 64 + "/../other", "a" * 64 + "//runtime"):
+            with self.subTest(suffix=suffix):
+                value["module_root"] = base + suffix if suffix else None
+                manifest.write_text(json.dumps(value))
+                with self.assertRaisesRegex(release["ReleaseError"], "module root"):
+                    release["protection_binding"](manifest, mode="production")
 
     def test_new_coordinator_refuses_legacy_source_without_cli_pin_enforcement(self):
         manifest = self.protected_overlay_fixture()
@@ -307,7 +321,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         manifest = self.base / "rollback-manifest.json"
         fingerprints = {"artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
         manifest.write_text(json.dumps({"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2",
-                                        "mode": "production", **fingerprints}))
+                                        "mode": "production", "module_root": "/opt/wag-searxng/artifacts/" + "a" * 64 + "/runtime", **fingerprints}))
         settings = yaml.safe_load(self.settings.read_text())
         settings["outgoing"]["wag_protection"] = {
             "enabled": True, "root": "/var/lib/wag-route-probe", "artifact_manifest": str(manifest),

@@ -12,6 +12,7 @@ import sys
 
 CONTRACT = 'wag.outbound.v2'
 PRODUCTION_ROOT = Path('/var/lib/wag-route-probe')
+ARTIFACT_ROOT = Path('/opt/wag-searxng/artifacts')
 MAX_MANIFEST = 128 * 1024
 MAX_OUTPUT = 16 * 1024
 SHA256 = re.compile(r'[0-9a-f]{64}')
@@ -42,6 +43,19 @@ def pairs(entries):
 def file_digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def production_module_root(value, artifact_digest):
+    """Require installed code to live below the digest-pinned artifact root."""
+    module_root = canonical(value)
+    try:
+        relative = module_root.relative_to(ARTIFACT_ROOT)
+    except ValueError:
+        raise AdapterError('provenance_error')
+    parts = relative.parts
+    if len(parts) < 2 or parts[0] != artifact_digest:
+        raise AdapterError('provenance_error')
+    return module_root
 
 
 class ManifestSource(importlib.machinery.SourceFileLoader):
@@ -105,10 +119,14 @@ def load_package(args, *, manifest_digest=None):
             or manifest['mode'] != mode or manifest['root'] != str(root)):
         raise AdapterError('provenance_error')
 
+    artifact_digest = manifest.get('artifact_digest')
+    if not isinstance(artifact_digest, str) or SHA256.fullmatch(artifact_digest) is None:
+        raise AdapterError('provenance_error')
     interpreter = canonical(manifest['python_executable'])
     if interpreter != Path(sys.executable).resolve() or file_digest(interpreter) != manifest['python_digest']:
         raise AdapterError('provenance_error')
-    module_root = canonical(manifest['module_root'])
+    module_root = (production_module_root(manifest['module_root'], artifact_digest)
+                   if mode == 'production' else canonical(manifest['module_root']))
     files = manifest['files']
     package = module_root / 'wag_protection' / '__init__.py'
     if not isinstance(files, dict) or not module_root.is_dir() or not package.is_file():

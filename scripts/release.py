@@ -138,6 +138,13 @@ def protection_binding(value, mode=None):
     if not all(isinstance(manifest.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", manifest[key])
                for key in fields):
         raise ReleaseError("invalid protection manifest fingerprints")
+    if manifest.get("mode") == "production":
+        value = manifest.get("module_root")
+        base = Path("/opt/wag-searxng/artifacts") / manifest["artifact_digest"]
+        module = Path(value) if isinstance(value, str) else None
+        if (module is None or base not in module.parents or str(module) != value
+                or module.resolve() != module):
+            raise ReleaseError("invalid production artifact module root")
     return {"manifest": str(file), "manifest_sha256": digest(raw), **{key: manifest[key] for key in fields}}
 
 
@@ -517,9 +524,9 @@ def verify_cli_pin(candidate):
         interpreter = Path(sys.executable).resolve()
         file = directory / "manifest.json"
         raw = canonical({"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2",
-                         "mode": "production", "root": "/var/lib/wag-route-probe",
+                         "mode": "production", "root": "/var/lib/wag-route-probe", "artifact_digest": "a" * 64,
                          "python_executable": str(interpreter), "python_digest": digest(interpreter.read_bytes()),
-                         "module_root": str(directory), "files": {}})
+                         "module_root": "/opt/wag-searxng/artifacts/" + "a" * 64 + "/pin-check", "files": {}})
         file.write_bytes(raw)
         for command in CLI_PIN_COMMANDS:
             args = [interpreter, "-I", "-S", "-B", cli, command, "--root", "/var/lib/wag-route-probe",

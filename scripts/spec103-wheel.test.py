@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -11,7 +12,54 @@ from unittest.mock import patch
 import zipfile
 
 
-verify = runpy.run_path(str(Path(__file__).with_name("spec103-wheel.py")))["verify_wheel"]
+checks = runpy.run_path(str(Path(__file__).with_name("spec103-wheel.py")))
+verify = checks["verify_wheel"]
+
+
+class ReceiptTests(unittest.TestCase):
+    def test_missing_abi(self):
+        with patch("sysconfig.get_config_var", return_value=None), self.assertRaisesRegex(RuntimeError, "SOABI"):
+            checks["runtime_identity"]()
+
+    def test_each_receipt_must_match_runtime_and_pin(self):
+        pin = Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json"
+        data = json.loads(pin.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            migration_base = stage / "tmp"
+            migration_root = migration_base / "wag-native-cross-uid.test/runtime/lib/python3.13/site-packages"
+            migration_root.mkdir(parents=True)
+            common = {**checks["runtime_identity"](), "wag_commit": "a" * 40,
+                      "fork_commit": data["fork_commit"], "wheel_sha256": data["wheel_sha256"],
+                      "dependency_lock_sha256": data["dependency_lock_sha256"]}
+            paths = [stage / name for name in ("native-evidence.json", "native-ledger-migration.json")]
+            receipts = [common, {**common, "module_root": str(migration_root)}]
+            for path, receipt in zip(paths, receipts):
+                path.write_text(json.dumps(receipt), encoding="utf-8")
+            checks["verify_receipts"](stage, common["wag_commit"], migration_base)
+            for path, receipt in zip(paths, receipts):
+                for key in receipt:
+                    with self.subTest(name=path.name, key=key):
+                        path.write_text(json.dumps({**receipt, key: "mismatch"}), encoding="utf-8")
+                        with self.assertRaisesRegex(RuntimeError, key):
+                            checks["verify_receipts"](stage, common["wag_commit"], migration_base)
+                path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    def test_migration_module_root_must_stay_under_cross_uid_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            stage = base / "stage"
+            stage.mkdir()
+            pin = json.loads((Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json").read_text())
+            identity = {**checks["runtime_identity"](), "wag_commit": "a" * 40,
+                        "fork_commit": pin["fork_commit"], "wheel_sha256": pin["wheel_sha256"],
+                        "dependency_lock_sha256": pin["dependency_lock_sha256"]}
+            (stage / "native-evidence.json").write_text(json.dumps(identity), encoding="utf-8")
+            (stage / "native-ledger-migration.json").write_text(json.dumps({
+                **identity, "module_root": str(base / "elsewhere/runtime/lib/python3.12/site-packages")}),
+                encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "module_root"):
+                checks["verify_receipts"](stage, identity["wag_commit"], base)
 
 
 class WheelTests(unittest.TestCase):

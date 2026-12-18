@@ -365,7 +365,8 @@ def run_gate(fork, wheel, evidence):
     if (git_head(fork) != pinned["fork_commit"] or tree != pinned["fork_tree"]
             or lock != pinned["dependency_lock_sha256"]):
         raise RuntimeError("fork or lock differs from the pinned native acceptance input")
-    verified = runpy.run_path(str(HERE / "spec103-wheel.py"))["verify_wheel"](wheel, pinned["wheel_sha256"])
+    checks = runpy.run_path(str(HERE / "spec103-wheel.py"))
+    verified = checks["verify_wheel"](wheel, pinned["wheel_sha256"])
     run("git", "-C", fork, "diff", "--quiet", "HEAD", "--")
     evidence = evidence.absolute()
     os.chdir(fork)
@@ -397,9 +398,9 @@ def run_gate(fork, wheel, evidence):
         document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
-                    "python": sys.version.split()[0], "httpx": importlib.metadata.version("httpx"),
+                    **checks["runtime_identity"](), "httpx": importlib.metadata.version("httpx"),
                     "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
-                    "python_sha256": digest(Path(sys.executable).resolve()), "release_mcp": mcp,
+                    "release_mcp": mcp,
                     "release_lifecycle": restart, **wire}
         with evidence.open("x", encoding="utf-8") as stream:
             json.dump(document, stream, indent=2, sort_keys=True)

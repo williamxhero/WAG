@@ -53,4 +53,4 @@ p95 使用最近秩定义。每组 20 次请求时，p95 是排序后的第 19 �
 
 已有逐对报告时，执行 `python scripts/spec82-p0-baseline-score.py --batch bing-q001.json bing-q002.json`。输入为各次保存的原始 `wag.route-probe.v1`，每份最多 1 MiB。命令只读本地文件，不启动探针。相同引擎和查询 ID 只能出现一次。混合 live 和 synthetic、不同工件、同一引擎不同解析器、非固定语料或不完整的出口对都会导致整批拒收。
 
-输出 `wag.baseline-batch.v1` 的 `sources` 保留每份输入的 SHA-256、查询 ID、引擎和脱敏状态。`engines` 与 `strata` 分别按引擎、引擎与类别汇总两个出口，从实际尝试的原始记录重算非空率、验证码率和 P95。核算请求量时查看各出口的 `wire`，未知次数不能当作零。`missing_general_news` 仅列缺少报告的 ID，已有报告的跳过或中止需查看 `sources`。即使四个引擎均有 40 份报告，仍缺 10 条历史日期的网页证据，因此总表始终标记 `partial: true`。该汇总不能证明采样获准或时间窗口合规。
+输出 `wag.baseline-batch.v1` 的 `sources` 保留每份输入的 SHA-256、查询 ID、引擎和脱敏状态。`engines` 与 `strata` 分别按引擎、引擎与类别汇总两个出口，从实际尝试的原始记录重算非空率、验证码率和 P95。核算请求量时查看各出口的 `wire`，未知次数不能当作零。`missing_general_news` 仅列缺少报告的 ID，已有报告的跳过或中止需查看 `sources`。`coverage.strict_day` 明确列出未评估的十个历史日期 ID。即使四个引擎均有 40 份报告，仍缺历史日期的网页证据，因此总表始终标记 `partial: true`。该汇总不能证明采样获准或时间窗口合规。

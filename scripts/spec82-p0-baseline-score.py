@@ -214,6 +214,10 @@ def score_batch(inputs):
             "counts": dict(totals), "provenance": provenance,
             "partial": True, "limitations": ["strict_day excluded; no publisher date proof", "single-parser"],
             "sources": sorted(sources, key=lambda row: (row["engine"], row["query_id"])),
+            "coverage": {"general_news_queries_per_engine": {name: sum(
+                (name, f"q{i:03}") in seen for i in range(1, 41)) for name in sorted(ENGINES)},
+                         "strict_day": {"evaluated": False, "query_ids": [f"q{i:03}" for i in range(41, 51)],
+                                        "reason": "fixed historical dates require publisher-page evidence"}},
             "missing_general_news": {name: [f"q{i:03}" for i in range(1, 41) if (name, f"q{i:03}") not in seen]
                                      for name in sorted(ENGINES)},
             "engines": {name: group_metrics(items) for name, items in sorted(engines.items())},

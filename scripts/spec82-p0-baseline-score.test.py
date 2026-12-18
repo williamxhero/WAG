@@ -52,6 +52,11 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(len(result["strata"]), 3)
         self.assertEqual(len(result["missing_general_news"]["quark"]), 19)
         self.assertEqual(result["missing_general_news"]["bing"][0], "q002")
+        self.assertEqual(result["coverage"]["general_news_queries_per_engine"], {"bing": 1, "chinaso news": 0,
+                                                                                  "quark": 21, "yandex": 0})
+        self.assertEqual(result["coverage"]["strict_day"], {
+            "evaluated": False, "query_ids": [f"q{i:03}" for i in range(41, 51)],
+            "reason": "fixed historical dates require publisher-page evidence"})
         self.assertTrue(result["partial"])
 
     def test_rejects_mixed_origins_modes_duplicate_pairs_and_non_corpus_inputs(self):

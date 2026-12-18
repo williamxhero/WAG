@@ -7,7 +7,8 @@ import runpy
 import unittest
 
 
-score = runpy.run_path(str(Path(__file__).with_name("spec82-p0-baseline-score.py")))["score"]
+module = runpy.run_path(str(Path(__file__).with_name("spec82-p0-baseline-score.py")))
+score, score_batch = module["score"], module["score_batch"]
 
 
 def arm(side, number, status, attempted=True, **details):
@@ -21,6 +22,59 @@ def report(samples, **overrides):
                        "actual_attempted": sum(row["attempted"] is True for row in samples),
                        "skipped": sum(row["attempted"] is False for row in samples),
                        "unknown": sum(row["attempted"] is None for row in samples)}, **overrides}
+
+
+def fixed(number, engine="quark", **overrides):
+    rows = [arm(side, 1, "ok", query_id=f"q{number:03}", result_count=1, elapsed=number / 100,
+                engine=engine, case="general" if number <= 25 else "news") for side in ("direct", "proxy")]
+    return report(rows, corpus_sha256="cb5465f450cdaf4d19db5a2ac6727a62fd280229d03eea6a6685e94659de77c2",
+                  **overrides)
+
+
+def batch(*items):
+    return score_batch(json.dumps(item).encode() for item in items)
+
+
+class BatchTests(unittest.TestCase):
+    def test_pools_observed_latencies_and_keeps_distinct_engine_and_case_denominators(self):
+        items = [fixed(i) for i in range(1, 21)] + [fixed(26), fixed(1, "bing")]
+        items[0]["samples"][0].update(status="captcha", result_count=0)
+        items[1]["samples"][1].update(status="cooldown", result_count=0, reserved=False, attempted=False)
+        items[1]["counts"].update(reserved=1, actual_attempted=1, skipped=1)
+        result = batch(*items)
+        self.assertEqual(result, batch(*reversed(items)))
+        self.assertEqual(result["counts"]["actual_attempted"], 43)
+        quark = result["engines"]["quark"]
+        self.assertEqual(quark["arms"]["direct"]["p95_ms"], 200)
+        self.assertEqual(quark["arms"]["direct"]["captcha_rate"], 1 / 21)
+        self.assertEqual(quark["arms"]["proxy"]["actual_attempted"], 20)
+        self.assertEqual(quark["pairs"]["both_attempted"], 20)
+        self.assertEqual(len(result["strata"]), 3)
+        self.assertEqual(len(result["missing_general_news"]["quark"]), 19)
+        self.assertEqual(result["missing_general_news"]["bing"][0], "q002")
+        self.assertTrue(result["partial"])
+
+    def test_rejects_mixed_origins_modes_duplicate_pairs_and_non_corpus_inputs(self):
+        origin = {"revision": "a" * 40, "artifact_digest": "b" * 64, "parser_sha256": "c" * 64}
+        item = fixed(1, provenance={"quark": origin})
+        for other in (item, fixed(2, mode="live", provenance={"quark": origin}),
+                      fixed(2, provenance={"quark": {**origin, "parser_sha256": "d" * 64}}),
+                      fixed(2, "bing", provenance={"bing": {**origin, "artifact_digest": "e" * 64}}),
+                      report([arm(side, 1, "timeout") for side in ("direct", "proxy")])):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                batch(item, other)
+        with self.assertRaises(ValueError):
+            batch()
+
+    def test_retains_abort_evidence_and_hash_without_echoing_unknown_details(self):
+        item = fixed(2, status="private-message")
+        item["samples"][0].update(status="interrupted")
+        result = batch(item)
+        source = result["sources"][0]
+        self.assertEqual(source["source_sha256"], hashlib.sha256(json.dumps(item).encode()).hexdigest())
+        self.assertTrue(source["partial"])
+        self.assertEqual(source["outcomes"]["direct"], "interrupted")
+        self.assertNotIn("private-message", json.dumps(result))
 
 
 class BaselineScoreTests(unittest.TestCase):

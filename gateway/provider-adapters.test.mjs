@@ -22,6 +22,47 @@ const fixtures = {
 const response = value => ({ status: 200, body: JSON.stringify(value) });
 const adapterFor = (name, transport, options = {}) => createProviderAdapter({ name, enabled: true, transport, ...options });
 
+test('Tencent parses the documented SearchPro success envelope and page JSON strings', async () => {
+  // Field names and envelope shape follow Tencent's public SearchPro example.
+  // Values are synthetic and are not a captured provider response.
+  const version = 'flagship';
+  const transport = Object.freeze(Object.assign(async () => ({
+    ...response({ Response: {
+      Pages: [JSON.stringify({
+        title: '合成公众号文章',
+        url: 'https://mp.weixin.qq.com/s/synthetic-article',
+        date: '2026/12/17 09:37:00',
+        passage: '合成标准摘要',
+        content: '合成动态摘要',
+        site: '合成公众号',
+        favicon: 'https://example.cn/favicon.ico',
+        score: 0.84,
+        authority_level: 4,
+        pics: [{ caption: '合成图片', origin_url: 'https://example.cn/image.jpg' }],
+        deeplinks: [{ title: '合成附件', url: 'https://example.cn/attachment.pdf' }],
+      })],
+      Query: '合成查询', Version: version, Msg: 'synthetic', RequestId: 'synthetic-request-id',
+    } }),
+    tencentVersion: version,
+  }), { estimatedCostCents: 3 }));
+  const tencentCostPolicy = Object.freeze({ transport, version: 'documented-max', costCents: 3 });
+  const adapter = adapterFor('tencent', transport, { site: 'mp.weixin.qq.com', tencentCostPolicy });
+
+  assert.deepEqual(await adapter.search({ query: '合成查询' }), [{
+    title: '合成公众号文章',
+    url: 'https://mp.weixin.qq.com/s/synthetic-article',
+    snippet: '合成标准摘要',
+    source: '合成公众号',
+    claimed_date: '2026/12/17 09:37:00',
+    provider: 'tencent',
+    date_status: 'claimed',
+  }]);
+  assert.equal(adapter.posteriorVersion, version);
+  assert.deepEqual(adapter.diagnostic, {
+    stage: 'complete', auth_success: true, page_count: 1, parsed_page_count: 1, result_count: 1,
+  });
+});
+
 test('Tencent applies site scope to parsed result hosts before limiting, after validating every page', async () => {
   const page = url => JSON.stringify({ title: '文章', url, site: 'mp.weixin.qq.com' });
   const pages = [

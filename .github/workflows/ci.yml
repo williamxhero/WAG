@@ -210,6 +210,11 @@ jobs:
             exec env LD_LIBRARY_PATH="$libraries" "$@"
           ' _ "${LD_LIBRARY_PATH:-}" "$cross/runtime/bin/python" -I -B scripts/spec103-native-ledger-acceptance-test.py \
             --fork-source .native-fork --wheel "$stage"/wheels/*.whl --evidence "$stage/native-ledger-migration.json"
+      - name: Check both receipts against the installed Python and pinned wheel
+        run: |
+          stage="$RUNNER_TEMP/wag-native"
+          "$stage/runtime/bin/python" -I -B scripts/spec103-wheel.test.py
+          "$stage/runtime/bin/python" -I -B scripts/spec103-wheel.py "$stage" "$(git rev-parse HEAD)" /tmp
       - name: Retain real native offline evidence
         uses: actions/upload-artifact@v4
         with:

@@ -12,6 +12,26 @@ import re
 
 
 SCRIPT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+ARTIFACT_DIGEST = re.compile(r"[a-f0-9]{64}\Z")
+PYTHON_ABI = re.compile(r"python3\.\d+\Z")
+
+
+def _validate_layout(module_root, scripts_root):
+    """Require the documented sibling artifact and launcher-runtime layout."""
+    if (len(module_root.parents) < 6
+            or module_root.name != "site-packages"
+            or not PYTHON_ABI.fullmatch(module_root.parent.name)
+            or module_root.parents[1].name != "lib"
+            or module_root.parents[2].name != "runtime"
+            or not ARTIFACT_DIGEST.fullmatch(module_root.parents[3].name)
+            or module_root.parents[4].name != "artifacts"):
+        raise ValueError("module root must be below artifacts/<digest>/runtime/lib/pythonX.Y/site-packages")
+    if (len(scripts_root.parents) < 3
+            or scripts_root.name != "bin"
+            or not ARTIFACT_DIGEST.fullmatch(scripts_root.parent.name)
+            or scripts_root.parents[1].name != "launcher-runtimes"
+            or scripts_root.parents[2] != module_root.parents[5]):
+        raise ValueError("scripts root must be a versioned launcher runtime beside artifacts")
 
 
 def _console_scripts(entry_points):
@@ -64,6 +84,7 @@ def rewrite_launcher_records(module_root, scripts_root):
     scripts_root = Path(scripts_root).resolve(strict=True)
     if not module_root.is_dir() or not scripts_root.is_dir():
         raise ValueError("module and scripts roots must be directories")
+    _validate_layout(module_root, scripts_root)
 
     updated = 0
     for entry_points in sorted(module_root.glob("*.dist-info/entry_points.txt")):

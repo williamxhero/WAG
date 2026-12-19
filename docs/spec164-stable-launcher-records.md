@@ -17,6 +17,9 @@ RECORD files. It verifies launcher bytes against each existing RECORD hash and
 size, and leaves those byte pins unchanged. The relative path remains stable
 when the candidate's digest directory name changes, provided the two roots
 share the same installation parent.
+The helper requires the `artifacts/<digest>/runtime/lib/pythonX.Y/site-packages`
+and sibling `launcher-runtimes/<digest>/bin` layouts and rejects paths outside
+that shared parent before rewriting any RECORD file.
 
 Build the artifact digest only after this rewrite. Copy the package tree into
 the digest selected by that digest and validate the resulting manifest with the

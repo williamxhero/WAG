@@ -22,7 +22,7 @@ class LauncherRecordTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        self.scripts = self.base / "launcher-runtimes/runtime-v1/bin"
+        self.scripts = self.base / "launcher-runtimes" / ("c" * 64) / "bin"
         self.scripts.mkdir(parents=True)
         self.launcher = b"#!/opt/wag-searxng/launcher-runtimes/runtime-v1/bin/python\nprint('ok')\n"
         (self.scripts / "searxng-run").write_bytes(self.launcher)
@@ -50,7 +50,7 @@ class LauncherRecordTests(unittest.TestCase):
         self.assertEqual(rewrite(self.roots[1], self.scripts), 1)
         first, second = (self.read_record(root) for root in self.roots)
         self.assertEqual(first, second)
-        self.assertEqual(first[0][0], "../../../../../../launcher-runtimes/runtime-v1/bin/searxng-run")
+        self.assertEqual(first[0][0], "../../../../../../launcher-runtimes/" + "c" * 64 + "/bin/searxng-run")
         self.assertEqual(first[0][1:], row(first[0][0], self.launcher)[1:])
         self.assertEqual(rewrite(self.roots[0], self.scripts), 1)
         self.assertEqual(self.read_record(self.roots[0]), first)
@@ -71,6 +71,18 @@ class LauncherRecordTests(unittest.TestCase):
         (self.scripts / "searxng-run").unlink()
         with self.assertRaisesRegex(ValueError, "missing regular console launcher"):
             rewrite(self.roots[0], self.scripts)
+
+    def test_scripts_root_outside_sibling_launcher_runtimes_is_rejected(self):
+        external = self.base / "external" / ("d" * 64) / "bin"
+        external.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "beside artifacts"):
+            rewrite(self.roots[0], external)
+
+    def test_module_root_outside_digest_artifact_layout_is_rejected(self):
+        malformed = self.base / "artifacts" / "current" / "runtime/lib/python3.12/site-packages"
+        malformed.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "module root must be below"):
+            rewrite(malformed, self.scripts)
 
 
 if __name__ == "__main__":

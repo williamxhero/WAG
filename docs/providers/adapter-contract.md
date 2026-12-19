@@ -27,7 +27,9 @@
 | 百度千帆 | 百度搜索 API，`success`，10 条结果；E4 claimed 10、unknown 0 | ¥0 | 请求前后页面均显示每日赠送及剩余 50 次，后付费未开通。页面没有即时反映 canary，不能据此确认结算状态。 | [#134](https://github.com/williamxhero/WAG/issues/134#issuecomment-7872164116) |
 | 阿里云 IQS | `CNLiteBasic` / `search/unified`，`success`，10 条结果；E4 claimed 10、unknown 0 | ¥0.01 保守预留 | 上海 OpenSearch 行业算法版页面没有实例。该产品页不能证明 IQS 费用；API 请求成功也不替代账单核对。 | [#135](https://github.com/williamxhero/WAG/issues/135#issuecomment-7872197745) |
 
-调用后的 2026-12 账本读回为百度 1 次 / ¥0，阿里 1 次 / ¥0.01，既有腾讯 1 次 / ¥0.03，全局累计预留 ¥0.04。预留额不是供应商实际账单。此证据只覆盖每个 Provider 的一次 API 连通性与解析路径；E4 结果仍需按页面证据流程核验，不代表日期精度、长期供给质量、月账单或 #128 SearXNG 出口对照通过。腾讯真实 canary 仍是 `Response.Pages` 阶段失败，不在本次重放。
+按 #135 的 `timeRange=OneDay` 验收又执行 1 次阿里请求，返回 `success`、5 条结果，E4 claimed 5、unknown 0，账本再预留 ¥0.01。该请求证明 OneDay 请求映射和真实响应路径，不能扩大为日期质量或长期供给结论。[OneDay 收据](https://github.com/williamxhero/WAG/issues/135#issuecomment-7872536869)
+
+调用后的 2026-12 账本读回为百度 1 次 / ¥0，阿里 2 次 / ¥0.02，既有腾讯 1 次 / ¥0.03，全局累计预留 ¥0.05。预留额不是供应商实际账单。此证据只覆盖有限 API 连通性、OneDay 请求映射与解析路径；E4 结果仍需按页面证据流程核验，不代表日期精度、长期供给质量、月账单或 #128 SearXNG 出口对照通过。腾讯真实 canary 仍是 `Response.Pages` 阶段失败，不在本次重放。
 
 ## 调用接口
 

@@ -122,7 +122,8 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
         required = next(node.value for node in module.body if isinstance(node, ast.Assign)
                         and any(isinstance(target, ast.Name) and target.id == "REQUIRED"
                                 for target in node.targets))
-        names = ast.literal_eval(required)
+        names = {node.value for node in ast.walk(required)
+                 if isinstance(node, ast.Constant) and isinstance(node.value, str)}
         self.assertIn("scripts/provider-release-gate.mjs", names)
         self.assertIn("scripts/provider-release-gate.sh", names)
 

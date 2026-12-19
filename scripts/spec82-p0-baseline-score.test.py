@@ -71,6 +71,13 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             batch()
 
+    def test_rejects_incomplete_or_wrong_engine_provenance(self):
+        origin = {"revision": "a" * 40, "artifact_digest": "b" * 64, "parser_sha256": "c" * 64}
+        with self.assertRaises(ValueError):
+            batch(fixed(1, provenance={"quark": origin}), fixed(2))
+        with self.assertRaises(ValueError):
+            batch(fixed(1, provenance={"bing": origin}))
+
     def test_retains_abort_evidence_and_hash_without_echoing_unknown_details(self):
         item = fixed(2, status="private-message")
         item["samples"][0].update(status="interrupted")

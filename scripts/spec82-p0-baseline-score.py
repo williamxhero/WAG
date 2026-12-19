@@ -176,7 +176,7 @@ def score(raw):
 
 def score_batch(inputs):
     """Pool individual protected pairs, never averages of per-file rates or percentiles."""
-    modes, artifacts, seen = set(), set(), set()
+    modes, artifacts, provenance_presence, seen = set(), set(), set(), set()
     provenance, sources = {}, []
     grouped, engines = defaultdict(list), defaultdict(list)
     totals = Counter()
@@ -190,11 +190,17 @@ def score_batch(inputs):
             raise ValueError("duplicate engine/query pair")
         seen.add(key)
         modes.add(report["mode"])
+        if origins:
+            if engine not in origins:
+                raise ValueError("sample engine provenance required")
+            provenance_presence.add(True)
+        else:
+            provenance_presence.add(False)
         for name, origin in origins.items():
             artifacts.add((origin["revision"], origin["artifact_digest"]))
             if provenance.setdefault(name, origin) != origin:
                 raise ValueError("inconsistent parser provenance")
-        if len(modes) > 1 or len(artifacts) > 1:
+        if len(modes) > 1 or len(artifacts) > 1 or len(provenance_presence) > 1:
             raise ValueError("mixed report modes or artifacts")
         totals.update(counts)
         grouped[engine, case].append(pair)

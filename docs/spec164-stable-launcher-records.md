@@ -8,8 +8,9 @@ interpreter also lives below it.
 `scripts/spec164-stable-launchers.py` supports a versioned, root-owned launcher
 runtime outside the digest directory. Install the exact locked wheels into
 that runtime first. Keep it immutable for its full lifetime and derive its
-path from the Python ABI and locked dependency inputs. New inputs receive a
-new runtime path. Copy the installed site-packages tree into a candidate at the
+path from the Python ABI, project wheel and locked dependency inputs. New
+inputs receive a new runtime path under `launcher-runtimes/`. Copy the installed
+site-packages tree into a candidate at the
 final digest-root depth, then run the helper with that site's path and the launcher's
 `bin` directory. The helper rewrites only launcher path fields in installed
 RECORD files. It verifies launcher bytes against each existing RECORD hash and

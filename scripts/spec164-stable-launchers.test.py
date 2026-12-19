@@ -22,9 +22,9 @@ class LauncherRecordTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        self.scripts = self.base / "launcher-runtime/bin"
+        self.scripts = self.base / "launcher-runtimes/runtime-v1/bin"
         self.scripts.mkdir(parents=True)
-        self.launcher = b"#!/opt/wag-searxng/launcher-runtime/bin/python\nprint('ok')\n"
+        self.launcher = b"#!/opt/wag-searxng/launcher-runtimes/runtime-v1/bin/python\nprint('ok')\n"
         (self.scripts / "searxng-run").write_bytes(self.launcher)
         self.roots = []
         for digest in ("a" * 64, "b" * 64):
@@ -50,7 +50,7 @@ class LauncherRecordTests(unittest.TestCase):
         self.assertEqual(rewrite(self.roots[1], self.scripts), 1)
         first, second = (self.read_record(root) for root in self.roots)
         self.assertEqual(first, second)
-        self.assertEqual(first[0][0], "../../../../../../launcher-runtime/bin/searxng-run")
+        self.assertEqual(first[0][0], "../../../../../../launcher-runtimes/runtime-v1/bin/searxng-run")
         self.assertEqual(first[0][1:], row(first[0][0], self.launcher)[1:])
         self.assertEqual(rewrite(self.roots[0], self.scripts), 1)
         self.assertEqual(self.read_record(self.roots[0]), first)

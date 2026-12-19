@@ -18,6 +18,9 @@ for (const [name, provider] of providers.entries()) {
   const single = await runOrderedFallback({ providers: [provider], budget: isolated, query: `offline-${name}`, estimateCostCents: providerName => providerName === 'baidu' ? 0 : providerName === 'aliyun' ? 1 : 3 });
   assert.equal(single.results.length, 1, `${name} synthetic response must parse`);
   assert.equal(single.attempts.at(-1).status, 'success', `${name} synthetic response must succeed`);
+  assert.equal(single.results[0].provider, name, `${name} result must retain provider attribution`);
+  assert.equal(single.results[0].date_status, 'claimed', `${name} result date must remain claimed-only`);
+  assert.match(single.results[0].url, /^https:\/\//, `${name} result must retain an HTTPS source URL`);
 }
 const budget = createBudgetLedger({ limits: {
   ...DEFAULT_PROVIDER_LIMITS,

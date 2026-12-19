@@ -18,12 +18,12 @@ const report = await runOrderedFallback({ providers, budget, query: 'offline', e
 assert.equal(report.results.length, 1);
 assert.equal(report.attempts.at(-1).status, 'success');
 assert.equal(budget.snapshot().globalMonthlyCents, 0);
-for (let i = 0; i < 500; i++) assert.equal(budget.reserve('aliyun').allowed, true);
-assert.equal(budget.reserve('aliyun').reason, 'budget_exhausted');
+for (let i = 0; i < 500; i++) assert.equal(budget.reserve('aliyun', 1).allowed, true);
+assert.equal(budget.reserve('aliyun', 1).reason, 'budget_exhausted');
 assert.equal(budget.snapshot().globalMonthlyCents, 500);
-for (let i = 0; i < 166; i++) assert.equal(budget.reserve('tencent').allowed, true);
+for (let i = 0; i < 166; i++) assert.equal(budget.reserve('tencent', 3).allowed, true);
 assert.equal(budget.snapshot().globalMonthlyCents, 998);
-assert.equal(budget.reserve('tencent').allowed, false);
+assert.equal(budget.reserve('tencent', 3).allowed, false);
 assert.equal(DEFAULT_GLOBAL_MONTHLY_CENTS, 1000);
 let now = Date.parse('2026-12-31T23:59:59.999Z');
 const boundary = createBudgetLedger({ now: () => now });

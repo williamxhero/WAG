@@ -27,7 +27,8 @@ class ReceiptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
             migration_base = stage / "tmp"
-            migration_root = migration_base / "wag-native-cross-uid.test/runtime/lib/python3.13/site-packages"
+            version = ".".join(checks["runtime_identity"]()["python"].split(".")[:2])
+            migration_root = migration_base / f"wag-native-cross-uid.test/runtime/lib/python{version}/site-packages"
             migration_root.mkdir(parents=True)
             common = {**checks["runtime_identity"](), "wag_commit": "a" * 40,
                       "fork_commit": data["fork_commit"], "wheel_sha256": data["wheel_sha256"],
@@ -44,6 +45,12 @@ class ReceiptTests(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, key):
                             checks["verify_receipts"](stage, common["wag_commit"], migration_base)
                 path.write_text(json.dumps(receipt), encoding="utf-8")
+
+            wrong_version = "3.99" if version != "3.99" else "3.98"
+            incompatible = migration_base / f"wag-native-cross-uid.test/runtime/lib/python{wrong_version}/site-packages"
+            paths[1].write_text(json.dumps({**receipts[1], "module_root": str(incompatible)}), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Python .* venv"):
+                checks["verify_receipts"](stage, common["wag_commit"], migration_base)
 
     def test_migration_module_root_must_stay_under_cross_uid_root(self):
         with tempfile.TemporaryDirectory() as directory:

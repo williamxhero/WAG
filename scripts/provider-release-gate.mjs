@@ -13,7 +13,8 @@ const providers = Object.entries(fixtures).map(([name, body]) => createProviderA
   name, enabled: true, site: name === 'tencent' ? 'mp.weixin.qq.com' : undefined,
   transport: async () => reply(body),
 }));
-for (const [name, provider] of providers.entries()) {
+for (const provider of providers) {
+  const name = provider.name;
   const isolated = createBudgetLedger();
   const single = await runOrderedFallback({ providers: [provider], budget: isolated, query: `offline-${name}`, estimateCostCents: providerName => providerName === 'baidu' ? 0 : providerName === 'aliyun' ? 1 : 3 });
   assert.equal(single.results.length, 1, `${name} synthetic response must parse`);

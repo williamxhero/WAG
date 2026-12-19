@@ -17,7 +17,8 @@ PARSED = {"ok", "empty"}
 RECOGNIZED = PARSED | {"captcha", "challenge_unknown", "access_denied", "rate_limited", "timeout", "error",
                        "parser_error", "response_limit", "unfinished_attempt", "disabled", "aborted", "cooldown",
                        "unsupported_category", "unsupported_time_range", "engine_rate", "domestic_rate", "operator_hold",
-                       "lock_busy", "storage_error", "clock_error", "deadline_exceeded", "runtime_error"}
+                       "lock_busy", "storage_error", "clock_error", "deadline_exceeded", "runtime_error",
+                       "request_refused", "interrupted", "provenance_error"}
 
 
 def p95_seconds(values):
@@ -136,7 +137,7 @@ def corpus_identity(report):
     return {"corpus_sha256": digest, "query_id": query_id}
 
 
-def score(raw):
+def validated_report(raw):
     report = json.loads(raw)
     if report.get("schema") != "wag.route-probe.v1" or report.get("mode") not in {"live", "synthetic"}:
         raise ValueError("unsupported report schema or mode")
@@ -155,6 +156,12 @@ def score(raw):
     if len(artifacts) > 1 or (report["mode"] == "live" and any(
             row["attempted"] is True and row["engine"] not in provenance for row in samples)):
         raise ValueError("attempted live arms require consistent artifact provenance")
+    return report, pairs, identity, counts, provenance
+
+
+def score(raw):
+    report, pairs, identity, counts, provenance = validated_report(raw)
+    samples = report["samples"]
     grouped = defaultdict(list)
     for (engine, case, _), pair in pairs.items():
         grouped[engine, case].append(pair)
@@ -167,16 +174,81 @@ def score(raw):
                        for (engine, case), items in sorted(grouped.items())]}
 
 
+def score_batch(inputs):
+    """Pool individual protected pairs, never averages of per-file rates or percentiles."""
+    modes, artifacts, provenance_presence, seen = set(), set(), set(), set()
+    provenance, sources = {}, []
+    grouped, engines = defaultdict(list), defaultdict(list)
+    totals = Counter()
+    for raw in inputs:
+        report, pairs, identity, counts, origins = validated_report(raw)
+        if not identity:
+            raise ValueError("fixed corpus pair required")
+        (engine, case, _), pair = next(iter(pairs.items()))
+        key = engine, identity["query_id"]
+        if key in seen:
+            raise ValueError("duplicate engine/query pair")
+        seen.add(key)
+        modes.add(report["mode"])
+        if origins:
+            if engine not in origins:
+                raise ValueError("sample engine provenance required")
+            provenance_presence.add(True)
+        else:
+            provenance_presence.add(False)
+        for name, origin in origins.items():
+            artifacts.add((origin["revision"], origin["artifact_digest"]))
+            if provenance.setdefault(name, origin) != origin:
+                raise ValueError("inconsistent parser provenance")
+        if len(modes) > 1 or len(artifacts) > 1 or len(provenance_presence) > 1:
+            raise ValueError("mixed report modes or artifacts")
+        totals.update(counts)
+        grouped[engine, case].append(pair)
+        engines[engine].append(pair)
+        status = report.get("status")
+        if status is not None and (not isinstance(status, str) or not status):
+            raise ValueError("invalid report status")
+        sources.append({"engine": engine, "query_id": key[1], "source_sha256": hashlib.sha256(raw).hexdigest(),
+                        "status": status if status is None or status in RECOGNIZED else "other",
+                        "outcomes": {arm: row["status"] if row["status"] in RECOGNIZED else "other"
+                                     for arm, row in pair.items()},
+                        "partial": report["partial"] or bool(status) or any(
+                            row["status"] not in PARSED for row in pair.values())})
+    if not sources:
+        raise ValueError("empty batch")
+    return {"schema": "wag.baseline-batch.v1", "mode": modes.pop(), "corpus_sha256": identity["corpus_sha256"],
+            "counts": dict(totals), "provenance": provenance,
+            "partial": True, "limitations": ["strict_day excluded; no publisher date proof", "single-parser"],
+            "sources": sorted(sources, key=lambda row: (row["engine"], row["query_id"])),
+            "coverage": {"general_news_queries_per_engine": {name: sum(
+                (name, f"q{i:03}") in seen for i in range(1, 41)) for name in sorted(ENGINES)},
+                         "strict_day": {"evaluated": False, "query_ids": [f"q{i:03}" for i in range(41, 51)],
+                                        "reason": "fixed historical dates require publisher-page evidence"}},
+            "missing_general_news": {name: [f"q{i:03}" for i in range(1, 41) if (name, f"q{i:03}") not in seen]
+                                     for name in sorted(ENGINES)},
+            "engines": {name: group_metrics(items) for name, items in sorted(engines.items())},
+            "strata": [{"engine": name, "case": case, **group_metrics(items)}
+                       for (name, case), items in sorted(grouped.items())]}
+
+
+def read_report(path):
+    with path.open("rb") as stream:
+        raw = stream.read(1048577)
+    if len(raw) > 1048576:
+        raise ValueError("saved report exceeds 1 MiB")
+    return raw
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("report", type=Path)
+    parser.add_argument("--batch", action="store_true", help="pool distinct fixed corpus pairs")
+    parser.add_argument("reports", type=Path, nargs="+")
     args = parser.parse_args()
+    if not args.batch and len(args.reports) != 1:
+        parser.error("multiple reports require --batch")
     try:
-        with args.report.open("rb") as stream:
-            raw = stream.read(1048577)
-        if len(raw) > 1048576:
-            raise ValueError("saved report exceeds 1 MiB")
-        print(json.dumps(score(raw), indent=2))
+        inputs = map(read_report, args.reports)
+        print(json.dumps(score_batch(inputs) if args.batch else score(next(inputs)), indent=2, sort_keys=args.batch))
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
         parser.exit(1, f"Protected probe report could not be scored ({type(error).__name__}).\n")
 

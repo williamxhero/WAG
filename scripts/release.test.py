@@ -116,6 +116,17 @@ class BrowserProbeTests(unittest.TestCase):
             print(f"{driver} release probe: {version}")
 
 
+class ProviderReleaseGateInventoryTests(unittest.TestCase):
+    def test_offline_provider_gate_and_entrypoint_are_required_release_files(self):
+        module = ast.parse(SOURCE.read_text())
+        required = next(node.value for node in module.body if isinstance(node, ast.Assign)
+                        and any(isinstance(target, ast.Name) and target.id == "REQUIRED"
+                                for target in node.targets))
+        names = ast.literal_eval(required)
+        self.assertIn("scripts/provider-release-gate.mjs", names)
+        self.assertIn("scripts/provider-release-gate.sh", names)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False).result
     if os.environ.get("WAG_PROBE_REAL") == "1" and (not result.testsRun or result.skipped):

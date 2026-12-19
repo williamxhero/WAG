@@ -13,14 +13,17 @@ const providers = Object.entries(fixtures).map(([name, body]) => createProviderA
   name, enabled: true, site: name === 'tencent' ? 'mp.weixin.qq.com' : undefined,
   transport: async () => reply(body),
 }));
+for (const [name, provider] of providers.entries()) {
+  const isolated = createBudgetLedger();
+  const single = await runOrderedFallback({ providers: [provider], budget: isolated, query: `offline-${name}`, estimateCostCents: providerName => providerName === 'baidu' ? 0 : providerName === 'aliyun' ? 1 : 3 });
+  assert.equal(single.results.length, 1, `${name} synthetic response must parse`);
+  assert.equal(single.attempts.at(-1).status, 'success', `${name} synthetic response must succeed`);
+}
 const budget = createBudgetLedger({ limits: {
   ...DEFAULT_PROVIDER_LIMITS,
   aliyun: { ...DEFAULT_PROVIDER_LIMITS.aliyun, dailyCalls: 500 },
   tencent: { ...DEFAULT_PROVIDER_LIMITS.tencent, dailyCalls: 166 },
 } });
-const report = await runOrderedFallback({ providers, budget, query: 'offline', estimateCostCents: name => name === 'baidu' ? 0 : name === 'aliyun' ? 1 : 3 });
-assert.equal(report.results.length, 1);
-assert.equal(report.attempts.at(-1).status, 'success');
 assert.equal(budget.snapshot().globalMonthlyCents, 0);
 for (let i = 0; i < 500; i++) assert.equal(budget.reserve('aliyun', 1).allowed, true);
 assert.equal(budget.reserve('aliyun', 1).reason, 'budget_exhausted');

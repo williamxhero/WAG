@@ -20,12 +20,12 @@
 
 ## 有限真实 canary（2026-12-20）
 
-百度和阿里分别执行了 1 次受项目预算账本保护的真实 API canary。两次均使用公开查询“中国国家统计局官网”，由隔离 Node 22.23.2 进程运行；凭证从主机权限 `0600` 的固定密钥文件读取，没有打印凭证或保留原始响应正文。WAG 常驻服务保持 active/running，配置中三个 Provider 仍默认关闭；canary 只在独立子进程中临时启用对应 Provider。临时源码目录已清理。
+百度执行 1 次、阿里执行 2 次真实 API canary，均受项目预算账本保护。百度和阿里 OneDay 查询“中国国家统计局官网”，阿里默认请求查询“中华人民共和国国家统计局官网”。三次请求由隔离 Node 22.23.2 进程运行；凭证从主机权限 `0600` 的固定密钥文件读取，没有打印凭证或保留原始响应正文。WAG 常驻服务保持 active/running，配置中三个 Provider 仍默认关闭；canary 只在独立子进程中临时启用对应 Provider。临时源码目录已清理。
 
 | Provider | 请求与结果 | WAG 账本预留 | 账号页面观察 | 跟踪记录 |
 | --- | --- | ---: | --- | --- |
-| 百度千帆 | 百度搜索 API，`success`，10 条结果；E4 claimed 10、unknown 0 | ¥0 | 请求前后页面均显示每日赠送及剩余 50 次，后付费未开通。页面没有即时反映 canary，不能据此确认结算状态。 | [#134](https://github.com/williamxhero/WAG/issues/134#issuecomment-7872164116) |
-| 阿里云 IQS | `CNLiteBasic` / `search/unified`，`success`，10 条结果；E4 claimed 10、unknown 0 | ¥0.01 保守预留 | 上海 OpenSearch 行业算法版页面没有实例。该产品页不能证明 IQS 费用；API 请求成功也不替代账单核对。 | [#135](https://github.com/williamxhero/WAG/issues/135#issuecomment-7872197745) |
+| 百度千帆 | 百度搜索 API，`success`，10 条结果；E4 claimed 10、unknown 0 | ¥0 | 请求前每日赠送剩余 50/50。首次刷新时页面尚未加载完成，随后复核显示剩余 49/50，未开通付费。 | [#134](https://github.com/williamxhero/WAG/issues/134#issuecomment-7872164116) |
+| 阿里云 IQS | `CNLiteBasic` / `search/unified`，`success`，10 条结果；E4 claimed 10、unknown 0 | ¥0.01 保守预留 | 子进程按公开目录价设置了费率确认开关。账单尚未显示 IQS 专属条目，账号实际费率和结算金额待核实。 | [#135](https://github.com/williamxhero/WAG/issues/135#issuecomment-7872197745) |
 
 按 #135 的 `timeRange=OneDay` 验收又执行 1 次阿里请求，返回 `success`、5 条结果，E4 claimed 5、unknown 0，账本再预留 ¥0.01。该请求证明 OneDay 请求映射和真实响应路径，不能扩大为日期质量或长期供给结论。[OneDay 收据](https://github.com/williamxhero/WAG/issues/135#issuecomment-7872536869)
 

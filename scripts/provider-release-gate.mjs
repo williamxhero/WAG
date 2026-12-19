@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { createProviderAdapter } from '../gateway/provider-adapters.mjs';
+import { createBudgetLedger, runOrderedFallback, DEFAULT_GLOBAL_MONTHLY_CENTS } from '../gateway/provider-contract.mjs';
+
+const reply = value => ({ status: 200, body: JSON.stringify(value) });
+const fixtures = {
+  baidu: { references: [{ title: 'synthetic', url: 'https://example.test/a', content: 'offline', date: '2026-12-20' }] },
+  aliyun: { pageItems: [{ title: 'synthetic', link: 'https://example.test/a', snippet: 'offline', publishedTime: '2026-12-20' }] },
+  tencent: { Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'synthetic', url: 'https://mp.weixin.qq.com/s/a', passage: 'offline', date: '2026-12-20' })] } },
+};
+const providers = Object.entries(fixtures).map(([name, body]) => createProviderAdapter({
+  name, enabled: true, site: name === 'tencent' ? 'mp.weixin.qq.com' : undefined,
+  transport: async () => reply(body),
+}));
+const budget = createBudgetLedger();
+const report = await runOrderedFallback({ providers, budget, query: 'offline', estimateCostCents: name => name === 'baidu' ? 0 : name === 'aliyun' ? 1 : 3 });
+assert.equal(report.results.length, 1);
+assert.equal(report.attempts.at(-1).status, 'success');
+assert.equal(budget.snapshot().globalMonthlyCents, 0);
+for (let i = 0; i < 500; i++) assert.equal(budget.reserve('aliyun').allowed, true);
+assert.equal(budget.reserve('aliyun').reason, 'budget_exhausted');
+assert.equal(budget.snapshot().globalMonthlyCents, 500);
+for (let i = 0; i < 166; i++) assert.equal(budget.reserve('tencent').allowed, true);
+assert.equal(budget.snapshot().globalMonthlyCents, 998);
+assert.equal(budget.reserve('tencent').allowed, false);
+assert.equal(DEFAULT_GLOBAL_MONTHLY_CENTS, 1000);
+let now = Date.parse('2026-12-31T23:59:59.999Z');
+const boundary = createBudgetLedger({ now: () => now });
+assert.equal(boundary.reserve('aliyun', 500).allowed, true);
+now = Date.parse('2027-01-01T00:00:00Z');
+assert.equal(boundary.reserve('aliyun', 500).allowed, true);
+assert.equal(boundary.snapshot().month, '2027-01');
+console.log(JSON.stringify({ gate: 'provider-contract', providers: 3, offline: true, monthly_upper_bound_cents: 998, skipped: 0 }));

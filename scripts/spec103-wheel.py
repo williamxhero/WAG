@@ -41,13 +41,15 @@ def verify_receipts(stage, wag_commit, migration_base):
             if module_root != Path(expected["module_root"]):
                 raise RuntimeError(f"{name} install path differs from the active native venv: module_root")
         else:
+            version = ".".join(receipt["python"].split(".")[:2])
             under_cross_uid_venv = any(
                 parent.name == "runtime" and parent.parent.name.startswith("wag-native-cross-uid.") and
                 parent.parent.parent == migration_base
                 for parent in module_root.parents)
-            if module_root.name != "site-packages" or not under_cross_uid_venv:
+            if (module_root.name != "site-packages" or len(module_root.parts) < 4 or
+                    module_root.parts[-3:-1] != ("lib", f"python{version}") or not under_cross_uid_venv):
                 raise RuntimeError(
-                    f"{name} install path is outside the pinned cross-UID venv: module_root={module_root}")
+                    f"{name} install path is outside the pinned cross-UID Python {version} venv: module_root={module_root}")
 
 
 def verify_wheel(wheel, expected_sha256):

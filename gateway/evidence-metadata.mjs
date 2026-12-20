@@ -464,6 +464,12 @@ const PUBLICATION_BYLINES = {
     selector: 'div.main.m_main > div.xl > h2.xl_title + h2.xl_title_sub + div.xl_title2 > div.fl_all > span:first-child',
     pattern: ['publication_label', /^(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)$/g],
   },
+  'https://www.stats.gov.cn': {
+    path: /^\/sj\/zxfb\/\d{6}\/t\d{8}_\d+\.html$/,
+    selector: 'div.detail-content > div.detail-text-content > div.txt-content > div.trs_editor_view > div > p:first-child',
+    nextLabel: /^国家统计局$/,
+    pattern: ['publication_label', /^[（(]\s*(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)\s*[）)]$/g],
+  },
   'https://www.forestry.gov.cn': {
     path: /^\/lyj\/1\/(?:mrtt|tpxw)\/\d{8}\/\d+\.html$/,
     selector: 'div.in_box > div.new_name > p',
@@ -506,7 +512,8 @@ function chinesePublicationCandidates(document, byline) {
   const candidates = [];
   for (const node of document.querySelectorAll(blocks)) {
     const siteByline = siteSelector && node.matches(siteSelector)
-      && (!byline.previousLabel || byline.previousLabel.test(text(node.previousElementSibling?.textContent)));
+      && (!byline.previousLabel || byline.previousLabel.test(text(node.previousElementSibling?.textContent)))
+      && (!byline.nextLabel || byline.nextLabel.test(text(node.nextElementSibling?.textContent)));
     if (!siteByline && siteSelector && byline.beforeNestedBlocks && node.closest(siteSelector)) continue;
     if (!node.closest('article, main') && !siteByline) continue;
     const nestedBlock = node.querySelector(blocks);

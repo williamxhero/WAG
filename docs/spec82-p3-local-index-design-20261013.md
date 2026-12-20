@@ -193,6 +193,8 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 可用 `--portal-ranking` 将标题与明确的官网查询相符、且匹配强度最高的留存首页提前。候选来自站点根路径、语言首页或索引入口，继续按注册来源限制。匹配并列时沿用常规排序，普通候选继续参与融合。strict 查询沿用日期排序流程。搜索和离线验收均可启用此选项，默认关闭。
 
+启用 `--ascii-fallback` 时，strict 查询在常规 ASCII 补召回为空后，可再用省略英文发布时间短语（如 `published today`）的主题词查找。结果仍使用调用时指定的日期窗口和页面证据判定。
+
 ### 6.8 Task Center 定时入库
 
 `scripts/spec82-index-maintenance.sh ABSOLUTE_MANIFEST ABSOLUTE_DATABASE` 是 Task Center 的 `shell_file` 入口。它按数据库路径取得互斥锁，调用已有的快照入库和 90 天保留事务。同一数据库发生调度重叠时，后一次返回 75。脚本使用发布目录自带的 Node 运行时和页面证据模块。

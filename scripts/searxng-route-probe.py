@@ -7,6 +7,8 @@ ledger. Reports carry bounded outcomes and known accounting counters.
 import argparse
 import asyncio
 import copy
+from datetime import date
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -36,6 +38,8 @@ ARM_SECONDS = 3
 PREFLIGHT_SECONDS = 15
 MAX_MESSAGE = 16384
 PAUSE_OUTCOMES = frozenset(("captcha", "access_denied", "rate_limited", "challenge_unknown"))
+BASELINE_CORPUS = Path("reports/spec82-p0-baseline-20261028/test-queries.json")
+BASELINE_CORPUS_SHA256 = "cb5465f450cdaf4d19db5a2ac6727a62fd280229d03eea6a6685e94659de77c2"
 
 
 def _audit(event, args):
@@ -127,8 +131,13 @@ class EngineRuntime:
     def __init__(self, package, module, entry, provenance):
         self.package, self.module, self.entry, self.provenance = package, module, entry, provenance
 
-    def build(self, case):
+    def build(self, case, *, query_id=None):
         query, category, time_range = CASES[case]
+        if query_id is not None:
+            row = corpus_query(query_id)
+            if row["type"] != case:
+                raise ProbeError("baseline_query_invalid")
+            query = row["query"]
         if category not in self.entry["categories"]:
             raise ProbeError("unsupported_category")
         if time_range and not getattr(self.module, "time_range_support", False):
@@ -356,7 +365,10 @@ def run_probe(plan, runtimes, store, transport, report):
             started = time.monotonic()
             report("build", index, started + ARM_SECONDS)
             try:
-                request = runtime.build(item["case"])
+                if "query_id" in item:
+                    request = runtime.build(item["case"], query_id=item["query_id"])
+                else:
+                    request = runtime.build(item["case"])
             except ProbeError as error:
                 status = error.code if error.code in ("unsupported_category", "unsupported_time_range") else "runtime_error"
             except Exception:
@@ -394,6 +406,8 @@ def summarize(plan, samples, status=None, provenance=None, *, mode="live"):
         report["status"] = status
     if provenance is not None:
         report["provenance"] = provenance
+    if len(plan) == 1 and "query_id" in plan[0]:
+        report["corpus_sha256"] = BASELINE_CORPUS_SHA256
     return report
 
 
@@ -535,6 +549,58 @@ def read_input(path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
+def reviewed_queries(raw):
+    # Git checkouts on Windows may add carriage returns without changing the reviewed data.
+    normalized = raw.replace(b"\r\n", b"\n")
+    if hashlib.sha256(normalized).hexdigest() != BASELINE_CORPUS_SHA256:
+        raise ProbeError("baseline_corpus_mismatch")
+    return json.loads(normalized)["queries"]
+
+
+def corpus_query(query_id):
+    raw = (Path(__file__).resolve().parents[1] / BASELINE_CORPUS).read_bytes()
+    for row in reviewed_queries(raw):
+        if row["id"] == query_id:
+            return row
+    raise ProbeError("baseline_query_invalid")
+
+
+def corpus_pair(engine, query_id):
+    row = corpus_query(query_id)
+    if engine not in ENGINE_MODULES:
+        raise ProbeError("baseline_engine_invalid")
+    if row["type"] == "strict_day":
+        raise ProbeError("unsupported_historical_date")
+    return [{"engine": engine, "case": row["type"], "sample": 1, "query_id": query_id}]
+
+
+def baseline_plan(raw, selected):
+    queries = reviewed_queries(raw)
+    known_ids = {row["id"] for row in queries}
+    if len(set(selected)) != len(selected) or set(selected) - known_ids:
+        raise ProbeError("baseline_query_invalid")
+    included = set(selected) or known_ids
+    rows = []
+    for row in queries:
+        if row["id"] not in included:
+            continue
+        query_type = row["type"]
+        historical = query_type == "strict_day"
+        day = date.fromisoformat(row["query"].rsplit(" ", 1)[1]).isoformat() if historical else None
+        rows.append({"id": row["id"], "type": query_type, "native_case": None if historical else query_type,
+                     "reference_date": day, "requires_publisher_proof": historical})
+    native_query_count = sum(row["native_case"] is not None for row in rows)
+    # A direct GET and a proxy CONNECT plus GET require three reservations per pair.
+    ceiling_per_engine = 3 * native_query_count
+    return {"schema": "wag.route-probe.baseline-plan.v1", "mode": "offline",
+            "corpus_sha256": BASELINE_CORPUS_SHA256, "corpus_bytes_sha256": hashlib.sha256(raw).hexdigest(),
+            "engines": list(ENGINE_MODULES), "arms": ["direct", "proxy"], "queries": rows,
+            "coverage": {"selected": len(rows), "native_category_queries": native_query_count,
+                         "historical_date_queries": len(rows) - native_query_count},
+            "design_reservation_ceiling": {"per_engine": ceiling_per_engine,
+                                           "total": ceiling_per_engine * len(ENGINE_MODULES)}}
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv == ["init-ledger"] or "--initialize" in argv:
@@ -543,6 +609,8 @@ def main(argv=None):
         return 2
     parser = SafeArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True, parser_class=SafeArgumentParser)
+    offline = commands.add_parser("baseline-plan", help="describe the reviewed baseline corpus without network")
+    offline.add_argument("--query-id", action="append", default=[])
     for command in ("candidate", "probe"):
         sub = commands.add_parser(command)
         sub.add_argument("--isolated-dir", required=True)
@@ -554,10 +622,14 @@ def main(argv=None):
             sub.add_argument("--manifest", required=True)
             sub.add_argument("--manifest-digest", required=True, help="SHA-256 of the approved A manifest file")
             sub.add_argument("--proxy-map", required=True)
-            sub.add_argument("--samples", type=int, choices=(1, 2, 3), default=1)
+            sub.add_argument("--samples", type=int, choices=(1, 2, 3))
+            sub.add_argument("--baseline-pair", nargs=2, metavar=("ENGINE", "QUERY_ID"), action="append")
             sub.add_argument("--news-day", action="store_true")
             sub.add_argument("--authorized-live", action="store_true", required=True)
     args = parser.parse_args(argv)
+    if args.command == "baseline-plan":
+        corpus = Path(__file__).resolve().parents[1] / BASELINE_CORPUS
+        return emit_report(baseline_plan(corpus.read_bytes(), args.query_id))
     output = isolated_path(args.output, args.isolated_dir) if args.output else None
     if output and output.exists():
         raise ProbeError("output_exists")
@@ -570,9 +642,14 @@ def main(argv=None):
         validate_candidate(settings, proposal, template)
         return emit_report(proposal, output)
 
-    cases = tuple(CASES) if args.news_day else ("general", "news", "day")
-    plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
-            for case in cases for sample in range(1, args.samples + 1)]
+    if args.baseline_pair:
+        if len(args.baseline_pair) != 1 or args.samples is not None or args.news_day:
+            raise ProbeError("arguments_invalid")
+        plan = corpus_pair(*args.baseline_pair[0])
+    else:
+        cases = tuple(CASES) if args.news_day else ("general", "news", "day")
+        plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
+                for case in cases for sample in range(1, (args.samples or 1) + 1)]
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         report = summarize(plan, [], "unsafe_interpreter")
     elif not sys.platform.startswith("linux"):

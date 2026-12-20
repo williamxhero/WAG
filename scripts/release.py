@@ -763,25 +763,36 @@ def overlay_command(tx, command, *flags):
 
 
 def hold_senders(unit_dir, units, enabled):
+    first_error = None
     for unit in units:
-        file = unit_dir / (unit + ".d") / "90-wag-protection-rollback.conf"
-        check_parents(file, unit_dir)
-        if exists(file):
-            if file.is_symlink() or not file.is_file() or file.read_text() != ROLLBACK_HOLD + "\n":
-                raise ReleaseError("unknown rollback hold file")
+        try:
+            file = unit_dir / (unit + ".d") / "90-wag-protection-rollback.conf"
+            check_parents(file, unit_dir)
+            if exists(file):
+                if (file.is_symlink() or not file.is_file()
+                        or file.read_text(encoding="ascii", errors="replace") != ROLLBACK_HOLD + "\n"):
+                    raise ReleaseError("unknown rollback hold file")
+                if not enabled:
+                    file.unlink()
+            elif enabled:
+                file.parent.mkdir(exist_ok=True)
+                text(file, ROLLBACK_HOLD)
+            if file.parent.exists():
+                for directory in (file.parent, unit_dir):
+                    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+        except (ReleaseError, OSError) as error:
             if not enabled:
-                file.unlink()
-        elif enabled:
-            file.parent.mkdir(exist_ok=True)
-            text(file, ROLLBACK_HOLD)
-        if file.parent.exists():
-            for directory in (file.parent, unit_dir):
-                fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+                raise
+            # A bad drop-in must not leave the other search senders unguarded.
+            if first_error is None:
+                first_error = error
     run(["systemctl", "daemon-reload"], "rollback hold reload")
+    if first_error is not None:
+        raise first_error
 
 
 def stop_senders():
@@ -897,7 +908,7 @@ def restore_protected(tx, state, root, unit_dir):
         except (ReleaseError, OSError, ValueError, Interrupted, subprocess.TimeoutExpired):
             try:
                 establish_hold(unit_dir)
-            except (ReleaseError, OSError, Interrupted):
+            except (ReleaseError, OSError, Interrupted, subprocess.TimeoutExpired):
                 state["restore_errors"] = ["compatibility_hold"]
                 write_state(tx, state, "restore_failed")
                 raise

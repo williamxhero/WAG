@@ -205,7 +205,7 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 ### 6.8 Task Center 定时入库
 
-`scripts/spec82-index-maintenance.sh ABSOLUTE_MANIFEST ABSOLUTE_DATABASE` 是 Task Center 的 `shell_file` 入口。它按数据库路径取得互斥锁，调用已有的快照入库和 90 天保留事务。同一数据库发生调度重叠时，后一次返回 75。脚本使用发布目录自带的 Node 运行时和页面证据模块。
+`scripts/spec82-index-maintenance.sh --inbox ABSOLUTE_INBOX ABSOLUTE_DATABASE` 是 Task Center 的 `shell_file` 入口。它按数据库路径取得互斥锁，读取私有收件目录的 `current.json`，在同一 SQLite 事务中完成快照入库、90 天清理和批次确认。同一数据库发生调度重叠时，后一次返回 75。脚本使用发布目录自带的 Node 运行时和页面证据模块。手工重放可继续直接传入 `ABSOLUTE_MANIFEST ABSOLUTE_DATABASE`。
 
 下列 JSON 按 Task Center 的任务请求结构填写，路径用于说明部署布局。任务启用前由部署验收确认实际工作目录、执行账号、快照生产者和已准入来源。 [Task Center API](https://github.com/williamxhero/task_center/blob/84074f987fd2913bf75b532925d053f7da226b20/docs/README_agent_api.md)
 
@@ -219,12 +219,14 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
   "executor_type": "shell_file",
   "script_path": "/data/web-access-gateway/scripts/spec82-index-maintenance.sh",
   "working_directory": "/data/web-access-gateway",
-  "argument_text": "/data/web-access-gateway/data/local-index/inbox/current.json /data/web-access-gateway/data/local-index/index.sqlite",
+  "argument_text": "--inbox /data/web-access-gateway/data/local-index/inbox /data/web-access-gateway/data/local-index/index.sqlite",
   "timeout_seconds": 120
 }
 ```
 
-快照生产者先写入本批 HTML 并计算摘要，再原子替换 `current.json`。未被成功回执确认的文档须留在待处理批次，并保持其 HTML 引用可读。成功输出中的 `manifest_sha256` 绑定本次实际读取的 manifest 字节。没有待入库文档时，可发布 `{"version":1,"documents":[]}` 来执行保留期清理。无效或缺失输入会报告失败。入库端只读取本地快照。
+快照生产者在同一 `0700` 收件目录导出批次和 HTML，再调用 `scripts/spec82-index-maintenance.sh --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE`。交接会重新核查快照摘要，并原子发布原始 manifest 字节。只有前一批已在同一数据库完成确认，下一批才可以替换 `current.json`。重复提交已确认的批次返回 `already_acknowledged` 或 `already_current`。
+
+未确认的批次及其 HTML 须保持可读。入库回执中的 `manifest_sha256` 对应该批字节。已确认的当前批次允许清理原快照，随后定时执行继续维护 90 天保留期。首次运行时若没有文档，可先发布 `{"version":1,"documents":[]}`。无效或缺失输入报告失败，入库端只读取本地快照。
 
 ## 7. 选择、回滚与停止条件
 

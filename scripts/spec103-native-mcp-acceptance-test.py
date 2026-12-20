@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import fcntl
 import hashlib
 import ipaddress
@@ -13,10 +14,11 @@ import selectors
 import shlex
 import shutil
 import socket
+from socketserver import BaseRequestHandler
 import sqlite3
 import subprocess
 import sys
-from threading import Event
+from threading import Event, Thread
 import time
 from types import SimpleNamespace
 
@@ -67,6 +69,9 @@ def serve_backend(settings_file, upstream_port, observations, resume_search):
         raise RuntimeError("native MCP backend was not loaded from the installed wheel")
 
     def observe(environ, start_response):
+        if environ["PATH_INFO"] == "/config":
+            with observations.with_suffix(".config").open("a", encoding="utf-8") as file:
+                file.write("config\n")
         if environ["PATH_INFO"] == "/search":
             with observations.open("a", encoding="utf-8") as file:
                 file.write("search\n")
@@ -132,7 +137,8 @@ def stage_release(root, manifest_path, manifest, node):
     paths = ["runtime/gateway/release-search-once.mjs", "runtime/gateway/server.mjs",
              "runtime/gateway/outbound-protection.mjs", "runtime/gateway/release-search-evidence.mjs",
              "runtime/proxy/public-address.mjs"]
-    for name in ("searxng-release-check.py", "searxng-protection-state.py", "release.py"):
+    for name in ("searxng-release-check.py", "searxng-protection-state.py", "release.py",
+                 "healthcheck.sh", "healthcheck-diagnostics.py"):
         shutil.copyfile(SOURCE / "scripts" / name, root / "scripts" / name)
         paths.append(f"scripts/{name}")
     (root / "eval").mkdir()
@@ -156,15 +162,32 @@ def replay(node, root, tx, store, manifest_path, environment, *, release_id=RELE
 import { readFileSync } from 'node:fs';
 import { createOutboundProtectionState } from './outbound-protection.mjs';
 import { replayReleaseSearch } from './release-search-evidence.mjs';
+import { evaluateCase, searchQualityChecks } from './eval-case.mjs';
 const { store, manifestPath, pythonPath, unavailable, ...request } = JSON.parse(readFileSync(0, 'utf8'));
 const protectionState = createOutboundProtectionState({ root: store, manifestPath, pythonPath, synthetic: true });
-try {
-  const answer = await replayReleaseSearch({ ...request, protectionState });
-  if (unavailable || !answer.evidence_reused || answer.release_search_status !== 'passed') throw new Error('invalid replay');
-  process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_transactions, results: answer.payload.results.length }));
-} catch (error) {
-  if (!unavailable || error?.kind !== 'release_evidence_unavailable' || error.retryable !== false) throw error;
-  process.stdout.write(JSON.stringify({ reason: error.kind }));
+const run = () => replayReleaseSearch({ ...request, protectionState });
+if (unavailable) {
+  try {
+    await run();
+    throw new Error('unexpected replay');
+  } catch (error) {
+    if (error?.kind !== 'release_evidence_unavailable' || error.retryable !== false) throw error;
+    process.stdout.write(JSON.stringify({ reason: error.kind }));
+  }
+} else {
+  let results;
+  const answer = await evaluateCase({
+    retry: false, retryQuality: false, run,
+    quality(payload) {
+      results = payload.results.length;
+      const checks = searchQualityChecks(payload, request.expectedDomain);
+      return { passed: checks.every(check => check.passed), checks };
+    },
+  });
+  if (answer.status !== 'passed' || answer.attempts !== 1 || !answer.evidence_reused
+      || answer.release_search_status !== 'passed') throw new Error('invalid replay');
+  process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_transactions, results,
+    quality_checks: answer.quality.checks.filter(check => check.passed).map(check => check.name) }));
 }
 """
     result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
@@ -173,7 +196,12 @@ try {
                                               "releaseId": release_id, "unavailable": unavailable,
                                               "query": QUERY, "expectedDomain": DOMAIN}),
                             env=environment, capture_output=True, text=True, check=True, timeout=8)
-    return json.loads(result.stdout)
+    value = json.loads(result.stdout)
+    if not unavailable and (value.get("backend_transactions") != 0 or value.get("results") != 2
+                            or set(value["quality_checks"]) != {"has-results", "expected-domain",
+                                                               "search-provenance", "recorded-release-supply"}):
+        raise RuntimeError("replay did not recheck the sealed results without new transactions")
+    return value
 
 
 def duplicate_mcp_checks(node, root, environment):
@@ -499,14 +527,147 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
             "retained_ledger_attempts": retained}
 
 
-def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
+def check_native_readiness(root, env, observations, wire, *, phase="search_only"):
+    """Run both staged shell modes after the one-shot search with loopback core peers."""
+    proxy_connections = []
+
+    class RejectProxy(BaseRequestHandler):
+        def handle(self):
+            proxy_connections.append(1)
+
+    class CorePeer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path not in ("/readyz", "/healthz", "/mcp"):
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true,"initialized":true,"lifecycle":"ready"}')
+
+        def log_message(self, *args):
+            pass
+
+    (root / "secrets").mkdir(exist_ok=True)
+    (root / "secrets/gateway.env").touch()
+    systemctl = root / "systemctl"
+    systemctl.write_text('#!/bin/sh\ncase "$1" in is-active) exit 0;; show) echo 0;; *) exit 1;; esac\n')
+    systemctl.chmod(0o700)
+    environment = dict(env, WAG_ROOT=str(root), PATH=f"{root}:{env['PATH']}")
+    configs = observations.with_suffix(".config")
+    prior_configs = configs.read_text().splitlines() if configs.exists() else []
+    passed = phase in ("fresh", "restarted")
+    proxy_log = observations.parent.parent / "proxy-accepts.txt"
+    initial_accepts = proxy_log.read_bytes() if phase != "search_only" else None
+    initial_searches = observations.read_text().splitlines()
+    initial_connections = wire.accepts
+    initial_headers = wire.headers
+    exits = []
+    with ExitStack() as stack:
+        # The shell probes these fixed ports only in the isolated loopback namespace.
+        peers = [(11235, CorePeer), (8931, CorePeer)]
+        if phase == "search_only":
+            peers.append((7895, RejectProxy))
+        for port, handler in peers:
+            peer = stack.enter_context(HTTPServer(("127.0.0.1", port), handler))
+            thread = Thread(target=peer.serve_forever, args=(0.05,), daemon=True)
+            thread.start()
+            stack.callback(thread.join)
+            stack.callback(peer.shutdown)
+        for args, expected in ((["--core-only"], 0), ([], 0 if passed else 1)):
+            result = subprocess.run(["bash", root / "scripts/healthcheck.sh", *args], env=environment,
+                                    timeout=15, capture_output=True, text=True)
+            exits.append(result.returncode)
+            lines = [json.loads(line) for line in (result.stdout + result.stderr).splitlines()]
+            ready, = [line for line in lines if line["layer"] == "gateway-ready"]
+            if (result.returncode != expected or ready["http_status"] != (200 if passed else 503)
+                    or ready.get("core_ok") is not True or ready.get("public_connectivity_ok") is not passed
+                    or (expected and ready.get("error", {}).get("kind") != "public_connectivity")
+                    or any(not line["ok"] for line in lines if line["layer"] != "gateway-ready")):
+                raise RuntimeError(f"unexpected installed readiness classification: {ready}")
+            deps = {item["name"]: item for item in ready["dependencies"]}
+            search, egress = deps["searxng_search"], deps["egress_proxy"]
+            if phase == "expired":
+                if (any(item.get("public_unknown") is not True for item in (search, egress))
+                        or "result_count" in search or "responsive_engine_count" in search):
+                    raise RuntimeError("expired release retained public results")
+            elif (search["status"] != "passed" or search["result_count"] != 2 or search["responsive_engine_count"] != 2
+                  or egress["status"] != ("passed" if passed else "not_checked")
+                  or egress.get("public_unknown", False) is not (not passed)):
+                raise RuntimeError(f"unexpected installed search or egress evidence: {search}, {egress}")
+    reads = configs.read_text().splitlines()
+    if reads != prior_configs + ["config"]:
+        raise RuntimeError("cold and cached readiness must share a single native config lookup")
+    searches = len(observations.read_text().splitlines()) - len(initial_searches)
+    connections = wire.accepts - initial_connections
+    headers = wire.headers - initial_headers
+    if (searches or connections or headers or proxy_connections or (root / "public-lookup").exists()
+            or (initial_accepts is not None and proxy_log.read_bytes() != initial_accepts)):
+        raise RuntimeError("health polling attempted a search, upstream request, or public probe")
+    return {"core_only_exit": exits[0], "full_exit": exits[1], "http_status": ready["http_status"],
+            "config_reads": len(reads) - len(prior_configs), "backend_searches": searches, "upstream_headers": headers,
+            "upstream_connections": connections, "proxy_connections": len(proxy_connections),
+            "search_status": search["status"], "result_count": search.get("result_count"),
+            "responsive_engine_count": search.get("responsive_engine_count"), "egress_status": egress["status"]}
+
+
+def release_lifecycle(start_gateway, command, tx, env, observations, wire, manifest_path):
+    """One release, two gateway processes, and natural expiry on the installed ledger."""
+    scratch = observations.parent
+    events = scratch.parent / "events.txt"
+    accepts = scratch.parent / "proxy-accepts.txt"
+    before = events.read_text().splitlines()
+    connections = accepts.read_text().splitlines()
+    root = tx.parents[1]
+    store = env["SEARXNG_PROTECTION_STORE"]
+    node = root / "runtime/node/bin/node"
+    check = [*command, "--check-egress", "--fixture-egress-ca", scratch.parent / "cert.pem"]
+    with start_gateway():
+        result = subprocess.run(check, env=env, capture_output=True, text=True, timeout=13, check=True)
+        finished = time.monotonic()
+        first = json.loads(result.stdout)
+        if (first["status"] != "recorded" or first["backend_transactions"] != 1
+                or first["search_status"] != "passed" or first["egress_status"] != "passed"):
+            raise RuntimeError("the combined release did not record both checks")
+        fresh = check_native_readiness(root, env, observations, wire, phase="fresh")
+    with start_gateway():
+        restarted = check_native_readiness(root, env, observations, wire, phase="restarted")
+        reused = replay(node, root, tx, store, manifest_path, env)
+        # Exercise the actual lifetime without changing either the clock or the database.
+        time.sleep(max(0, finished + 61 - time.monotonic()))
+        elapsed_ms = int((time.monotonic() - finished) * 1000)
+        expired = check_native_readiness(root, env, observations, wire, phase="expired")
+        stale = replay(node, root, tx, store, manifest_path, env, unavailable=True)
+        repeat = subprocess.run(check, env=env, capture_output=True, text=True, timeout=8)
+        refused = json.loads(repeat.stdout)
+        if (repeat.returncode != 1 or refused.get("reason") != "release_consumed"
+                or refused.get("backend_transactions") != 0):
+            raise RuntimeError("expiry reopened the release")
+    with sqlite3.connect((Path(store) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True) as db:
+        claims = db.execute("SELECT release_id,state,ingress_used FROM release_checks").fetchall()
+        rows = db.execute("SELECT engine,outcome,connection_attempted,http_attempted FROM attempts ORDER BY engine").fetchall()
+    searches = observations.read_text().splitlines()
+    if (claims != [(RELEASE_ID, "complete", 1)] or rows != [("bing", "ok", 1, 1), ("quark", "ok", 1, 1)]
+            or searches != ["search"] or wire.accepts != sum(row[2] for row in rows)
+            or wire.headers != sum(row[3] for row in rows)
+            or events.read_text().splitlines() != before + ["CONNECT", "HEAD"]
+            or accepts.read_text().splitlines() != connections + ["accept"]):
+        raise RuntimeError("release lifecycle ledger or wire accounting disagreed")
+    return {"fresh": fresh, "restarted": restarted, "expired": expired, "expiry_elapsed_ms": elapsed_ms,
+            "expired_replay": stale["reason"], "repeat_reason": refused["reason"],
+            "backend_searches": len(searches), "upstream_headers": wire.headers, "ledger_rows": len(rows),
+            "connection_attempts": sum(row[2] for row in rows), "upstream_connections": wire.accepts,
+            "quality_checks": reused["quality_checks"],
+            "egress_connects": 1, "egress_heads": 1, "replay_transactions": reused["backend_transactions"]}
+
+
+def exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lifecycle):
     node = shutil.which("node")
     if node is None:
         raise RuntimeError("the installed native gate requires Node")
     node_version = subprocess.check_output([node, "--version"], text=True, timeout=3).strip()
     root = scratch / "mcp-release"
-    transactions = [stage_release(directory, manifest_path, manifest, node)
-                    for directory in (root, scratch / "competing-mcp-release")]
+    roots = [root] if lifecycle else [root, scratch / "competing-mcp-release"]
+    transactions = [stage_release(directory, manifest_path, manifest, node) for directory in roots]
     interpreter = scratch / "synthetic-python"
     interpreter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@" --synthetic\n', encoding="utf-8")
     interpreter.chmod(0o700)
@@ -533,19 +694,43 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
         env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "HOME") if key in os.environ}
         env.update(GATEWAY_HOST="127.0.0.1", GATEWAY_BIND_HOST="127.0.0.1", GATEWAY_ALLOWED_HOSTS="127.0.0.1",
                    GATEWAY_PORT=str(port), GATEWAY_TOKEN="synthetic-native-mcp-acceptance-token",
+                   PLAYWRIGHT_MCP_URL="http://127.0.0.1:8931/mcp", CRAWL4AI_TOKEN="synthetic-crawler",
+                   EGRESS_PROXY="http://127.0.0.1:7895",
                    GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp", ARTIFACT_DIR=str(root / "artifacts"),
                    WAG_PROTECTION_MANIFEST=str(manifest_path), SEARXNG_PYTHON=str(interpreter),
                    SEARXNG_PROTECTION_STORE=store, SEARXNG_URL=f"http://127.0.0.1:{backend_port}")
         commands = [[sys.executable, "-I", "-S", "-B", str(tx.parents[1] / "scripts/searxng-release-check.py"),
                      str(tx), "--store", store, "--synthetic"] for tx in transactions]
-        with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
-            [node, root / "runtime/gateway/server.mjs"], env=env, stdout=gateway_output, stderr=gateway_output,
-        ) as gateway:
-            wait_for_gateway(gateway, gateway_log)
+        # Observe the legacy public readiness target even if DNS would fail before CONNECT.
+        preload = root / "observe-dns.mjs"
+        preload.write_text("""import dns from 'node:dns/promises';
+import { writeFileSync } from 'node:fs';
+const lookup = dns.lookup;
+dns.lookup = (host, options) => {
+  if (host !== 'example.com') return lookup(host, options);
+  writeFileSync(new URL('./public-lookup', import.meta.url), 'attempt');
+  return Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+};
+""", encoding="utf-8")
+        @contextmanager
+        def start_gateway():
+            with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
+                [node, "--import", preload.as_uri(), root / "runtime/gateway/server.mjs"],
+                env=env, stdout=gateway_output, stderr=gateway_output,
+            ) as gateway:
+                wait_for_gateway(gateway, gateway_log)
+                yield gateway
+
+        if lifecycle:
+            resume_search.touch()
+            return release_lifecycle(start_gateway, commands[0], transactions[0], env, observations,
+                                     fixture.tls_server, manifest_path)
+        with start_gateway() as gateway:
             winner, first, duplicates, claim_refusal = simultaneous_check(
                 commands, env, observations, resume_search,
                 lambda: duplicate_mcp_checks(node, root, env))
             tx, command = transactions[winner], commands[winner]
+            readiness = check_native_readiness(root, env, observations, fixture.tls_server)
             reused = replay(node, tx.parents[1], tx, store, manifest_path, env)
             for worker_command in commands:
                 repeat = subprocess.run(worker_command, env=env, capture_output=True, text=True, timeout=8)
@@ -560,7 +745,6 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
             if (first["status"] != "recorded" or first["search_status"] != "passed"
                     or first["backend_transactions"] != 1 or first["egress_status"] != "not_checked"
                     or claims != [("complete", 1)] or (transactions[1 - winner] / "search-evidence.json").exists()
-                    or reused != {"backend_transactions": 0, "results": 2}
                     or backend.poll() is not None or gateway.poll() is not None
                     or observations.read_text(encoding="utf-8").splitlines() != ["search"]
                     or fixture.tls_server.headers != 2 or rows != [("bing", "ok", 1), ("quark", "ok", 1)]):
@@ -592,6 +776,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
                                     "winner_transactions": first["backend_transactions"], "loser_transactions": 0,
                                     "loser_reason": claim_refusal, "same_id_refusals": len(commands)},
             "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
+            "readiness": readiness,
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,
             "report_deadline_fixture": report_expired,
@@ -602,7 +787,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
             "node_sha256": digest(Path(node).resolve())}
 
 
-def run(fork, template_path, scratch):
+def run(fork, template_path, scratch, *, lifecycle=False):
     import yaml
     from wag_protection import contract
 
@@ -657,14 +842,16 @@ def run(fork, template_path, scratch):
         settings_file = scratch / "native-mcp-settings.yml"
         settings_file.write_text(yaml.safe_dump(config), encoding="utf-8")
         manifest_path = Path(settings["outgoing"]["wag_protection"]["artifact_manifest"])
-        return exercise(fixture, scratch, settings_file, manifest_path, manifest, body)
+        return exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lifecycle)
     finally:
         fixture.doCleanups()
 
 
 if __name__ == "__main__":
     require_loopback()
-    if sys.argv[1] == "--serve-backend":
+    if sys.argv[1] == "--lifecycle":
+        print(json.dumps(run(*(Path(argument) for argument in sys.argv[2:]), lifecycle=True)))
+    elif sys.argv[1] == "--serve-backend":
         serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
     elif sys.argv[1] == "--stall-after-claim":
         sys.exit(stall_after_claim(sys.argv[2], sys.argv[3:]))

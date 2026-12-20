@@ -110,21 +110,22 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
   }
   async function check() {
     const started = now();
+    const configProbe = probe('searxng_config', 'core', async signal => {
+      const { body, http_status } = await probeJson(`${searxUrl.replace(/\/+$/, '')}/config`, { signal }, 'SearXNG config');
+      const nonemptyString = value => typeof value === 'string' && value.trim().length > 0;
+      if (!Array.isArray(body?.categories) || !body.categories.every(nonemptyString)
+          || !Array.isArray(body?.engines) || !body.engines.every(engine =>
+            nonemptyString(engine?.name) && Array.isArray(engine.categories) && engine.categories.every(nonemptyString))) {
+        throw failure('dependency_invalid_data', 'SearXNG config has invalid categories or engines', { httpStatus: http_status });
+      }
+      const descriptor = body.outbound_protection;
+      if (descriptor !== undefined && !validDescriptor(descriptor)) {
+        throw failure('dependency_invalid_data', 'SearXNG protection descriptor is invalid', { httpStatus: http_status });
+      }
+      return { http_status, categories_count: body.categories.length, engines_count: body.engines.length, descriptor };
+    });
     const [config, crawler, playwright, snapshot] = await Promise.all([
-      probe('searxng_config', 'core', async signal => {
-        const { body, http_status } = await probeJson(`${searxUrl.replace(/\/+$/, '')}/config`, { signal }, 'SearXNG config');
-        const nonemptyString = value => typeof value === 'string' && value.trim().length > 0;
-        if (!Array.isArray(body?.categories) || !body.categories.every(nonemptyString)
-            || !Array.isArray(body?.engines) || !body.engines.every(engine =>
-              nonemptyString(engine?.name) && Array.isArray(engine.categories) && engine.categories.every(nonemptyString))) {
-          throw failure('dependency_invalid_data', 'SearXNG config has invalid categories or engines', { httpStatus: http_status });
-        }
-        const descriptor = body.outbound_protection;
-        if (descriptor !== undefined && !validDescriptor(descriptor)) {
-          throw failure('dependency_invalid_data', 'SearXNG protection descriptor is invalid', { httpStatus: http_status });
-        }
-        return { http_status, categories_count: body.categories.length, engines_count: body.engines.length, descriptor };
-      }),
+      configProbe,
       probe('crawl4ai', 'core', async signal => {
         const { body, http_status } = await probeJson(`${crawlUrl.replace(/\/+$/, '')}/readyz`, { headers: { authorization: `Bearer ${crawlToken}` }, signal }, 'Crawl4AI');
         if (body?.ok !== true || body?.initialized !== true || body?.lifecycle !== 'ready') throw failure('crawler_uninitialized', 'Crawl4AI lifecycle is not ready', { httpStatus: http_status });
@@ -138,6 +139,12 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
       }),
       probe('protection_snapshot', 'public_connectivity', async signal => {
         if (!protectionState) return {};
+        // Native /config and the CLI both take the same nonblocking exclusive
+        // ledger lock. Sequence those reads inside the existing probe deadline.
+        if (protectionState.configured) {
+          const native = await configProbe;
+          if (!native.ok || signal.aborted) return {};
+        }
         try {
           const result = await protectionState.snapshot({ signal });
           return { available: result?.enabled === true, evidence: result?.public_snapshot, identity: result?.descriptor };

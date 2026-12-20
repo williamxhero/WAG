@@ -78,6 +78,30 @@ class IndexIngestTests(unittest.TestCase):
             self.assertIsNotNone(index.get("saved"))
             self.assertIsNone(index.get("new"))
 
+    def test_late_arriving_snapshot_keeps_newer_content_and_earliest_retention(self):
+        newer_at = "2026-01-03T00:00:00.000Z"
+        latest = {**self.document("report", "<article>Updated content</article>"),
+                  "title": "Revised bulletin", "retrieved_at": newer_at}
+        verified = self.document("dated", '<meta name="pubdate" content="2026-01-02T12:00:00Z">')
+        self.run_batch([latest, {**verified, "retrieved_at": newer_at}], newer_at)
+        unrelated = self.document("report", '<link rel="canonical" href="https://source.example/unrelated">')
+        self.run_batch([unrelated], newer_at)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertEqual(index.get("report")["first_observed_at"], newer_at)
+        older = {**self.document("report", "<article>Original content</article>"), "title": "Retired headline"}
+        self.run_batch([older, self.document("dated", "<article>Earlier undated copy</article>")], newer_at)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            row = index.get("report")
+            self.assertEqual((row["title"], row["snapshot_sha256"], row["page"]["retrieved_at"]),
+                             (latest["title"], latest["sha256"], newer_at))
+            self.assertEqual((row["first_observed_at"], row["expires_at"]), (OBSERVED, EXPIRES))
+            self.assertEqual([hit["document_id"] for hit in index.candidates("revised bulletin", newer_at)], ["report"])
+            self.assertEqual(index.candidates("retired headline", newer_at), [])
+            dated = index.get("dated")
+            self.assertEqual((dated["published_at"], dated["retention_basis"], dated["expires_at"], dated["first_observed_at"]),
+                             ("2026-01-02T12:00:00.000Z", "page_publication", "2026-04-02T12:00:00.000Z", OBSERVED))
+        self.assertEqual(self.run_batch([], AFTER_EXPIRY)["removed"], ["report"])
+
     @unittest.skipUnless(sys.platform == "linux", "managed inbox uses POSIX spool locking")
     def test_managed_inbox_publishes_only_after_ack_and_preserves_expiry(self):
         def batch(name, documents):

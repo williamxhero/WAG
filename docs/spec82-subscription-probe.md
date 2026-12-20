@@ -172,6 +172,8 @@ Freeze the query plan before collecting responses. The plan contains a `queries`
 
 The report counts every planned query, including refusals, empty results and missing captures. Coverage requires at least one returned publisher-verified result per qualifying query. The numerical gate requires a complete capture, at least 80% coverage, and zero non-verified results. The report contains counts and query IDs. Keep captures and independent annotations as evidence of how the queries were selected and run.
 
+Save the original result URL, publication fields, and both evidence records in each strict capture. The scorer requires those records to agree with the returned publisher URL and publication date. It checks that date against the response's recorded evaluation time and requested window. Result rows inside a tool error count as non-verified.
+
 ## Offline acceptance / handoff
 
 ```sh

@@ -12,6 +12,7 @@ import re
 ARMS = ("direct", "proxy")
 ENGINES = {"quark", "chinaso news", "yandex", "bing"}
 CASES = {"general", "news", "day", "news-day"}
+WIRE_COUNTERS = ("reservations", "connection_attempts", "http_attempts")
 PARSED = {"ok", "empty"}
 RECOGNIZED = PARSED | {"captcha", "challenge_unknown", "access_denied", "rate_limited", "timeout", "error",
                        "parser_error", "response_limit", "unfinished_attempt", "disabled", "aborted", "cooldown",
@@ -25,6 +26,27 @@ def p95_seconds(values):
     return round(sorted(values)[math.ceil(0.95 * len(values)) - 1] * 1000, 3)
 
 
+def wire_counts(row):
+    defaults = (row["reserved"], row["attempted"], row["reserved"])
+    counts = tuple(row.get(name, 0 if flag is False else None) for name, flag in zip(WIRE_COUNTERS, defaults))
+    if any(value is not None and (type(value) is not int or value < 0) for value in counts):
+        raise ValueError("invalid wire count")
+    reserved, connections, http = counts
+    for flag, count in ((row["reserved"], reserved), (row["attempted"], connections)):
+        if count is not None and flag is not bool(count):
+            raise ValueError("wire count disagrees with arm state")
+    if reserved is not None and any(value is not None and value > reserved for value in (connections, http)):
+        raise ValueError("attempts exceed reservations")
+    return counts
+
+
+def wire_metrics(rows):
+    columns = zip(*(wire_counts(row) for row in rows))
+    return {name: {"confirmed": sum(value for value in values if value is not None),
+                   "unknown_arms": values.count(None)}
+            for name, values in zip(WIRE_COUNTERS, columns)}
+
+
 def arm_metrics(rows):
     attempted = [row for row in rows if row["attempted"] is True]
     measured = [row for row in attempted if row.get("elapsed") is not None]
@@ -34,6 +56,7 @@ def arm_metrics(rows):
     unknown = sum(row["attempted"] is None for row in rows)
     return {"planned": len(rows), "actual_attempted": len(attempted), "not_attempted": len(rows) - len(attempted) - unknown,
             "attempt_unknown": unknown, "parsed": sum(row["status"] in PARSED for row in attempted),
+            "wire": wire_metrics(rows),
             "nonempty": len(nonempty), "captcha": captcha,
             "nonempty_rate": len(nonempty) / len(attempted) if attempted else None,
             "captcha_rate": captcha / len(attempted) if attempted else None,
@@ -97,12 +120,29 @@ def provenance_fields(report):
     return result
 
 
+def corpus_identity(report):
+    samples = report["samples"]
+    if "corpus_sha256" not in report and not any("query_id" in row for row in samples):
+        return {}
+    digest = "cb5465f450cdaf4d19db5a2ac6727a62fd280229d03eea6a6685e94659de77c2"
+    if report.get("corpus_sha256") != digest or len(samples) != 2:
+        raise ValueError("invalid baseline corpus or pair size")
+    query_id = samples[0].get("query_id")
+    if not isinstance(query_id, str) or not re.fullmatch(r"q0(?:0[1-9]|[1-3][0-9]|40)", query_id):
+        raise ValueError("unsupported baseline query")
+    case = "general" if int(query_id[1:]) <= 25 else "news"
+    if any(row.get("query_id") != query_id or row["case"] != case or row["sample"] != 1 for row in samples):
+        raise ValueError("mismatched baseline pair")
+    return {"corpus_sha256": digest, "query_id": query_id}
+
+
 def score(raw):
     report = json.loads(raw)
     if report.get("schema") != "wag.route-probe.v1" or report.get("mode") not in {"live", "synthetic"}:
         raise ValueError("unsupported report schema or mode")
     samples = report["samples"]
     pairs = paired_rows(samples)
+    identity = corpus_identity(report)
     counts = {"planned": len(samples), "reserved": sum(row["reserved"] is True for row in samples),
               "actual_attempted": sum(row["attempted"] is True for row in samples),
               "skipped": sum(row["attempted"] is False for row in samples),
@@ -121,7 +161,7 @@ def score(raw):
     limits = ["fixed query per case; repeats do not expand query coverage", "single-parser, no publisher date proof"]
     return {"source_sha256": hashlib.sha256(raw).hexdigest(), "mode": report["mode"], "counts": counts,
             "partial": report["partial"] or bool(report.get("status")) or any(row["status"] not in PARSED for row in samples),
-            "provenance": provenance, "limitations": limits,
+            "provenance": provenance, "limitations": limits, **identity,
             **group_metrics(list(pairs.values())),
             "strata": [{"engine": engine, "case": case, **group_metrics(items)}
                        for (engine, case), items in sorted(grouped.items())]}

@@ -24,6 +24,17 @@ def report(samples, **overrides):
 
 
 class BaselineScoreTests(unittest.TestCase):
+    def test_corpus_pair_requires_identical_reviewed_query_ids_and_categories(self):
+        rows = [arm(side, 1, "ok", query_id="q026", result_count=1) for side in ("direct", "proxy")]
+        digest = "cb5465f450cdaf4d19db5a2ac6727a62fd280229d03eea6a6685e94659de77c2"
+        item = report(rows, corpus_sha256=digest)
+        self.assertEqual(score(json.dumps(item).encode())["query_id"], "q026")
+        for changed in ({"query_id": "q027"}, {"query_id": "q002"}, {"query_id": "q041"}, {"query_id": None}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                score(json.dumps({**item, "samples": [rows[0], {**rows[1], **changed}]}).encode())
+        with self.assertRaises(ValueError):
+            score(json.dumps({**item, "corpus_sha256": "0" * 64}).encode())
+
     def test_reports_only_observed_attempts_in_rates_latency_and_pairs(self):
         samples = [arm("direct", 1, "ok", result_count=2, elapsed=0.150),
                    arm("proxy", 1, "empty", result_count=0, elapsed=0.080),
@@ -60,6 +71,28 @@ class BaselineScoreTests(unittest.TestCase):
         self.assertNotIn("private-value", json.dumps(result))
         self.assertEqual(result["arms"]["direct"]["outcomes"], {"other": 1})
 
+    def test_counts_connect_http_and_reserved_rows_with_separate_unknown_denominators(self):
+        samples = [arm("direct", 1, "ok", result_count=1, reservations=1, connection_attempts=1, http_attempts=1),
+                   arm("proxy", 1, "ok", result_count=1, reservations=2, connection_attempts=1, http_attempts=2),
+                   arm("direct", 2, "request_refused", attempted=False, reserved=True,
+                       reservations=1, connection_attempts=0, http_attempts=0),
+                   arm("proxy", 2, "unfinished_attempt", attempted=None, reserved=True,
+                       reservations=1, connection_attempts=None, http_attempts=None),
+                   arm("direct", 3, "disabled", attempted=False),
+                   arm("proxy", 3, "unfinished_attempt", attempted=None)]
+        result = score(json.dumps(report(samples)).encode())
+        self.assertEqual(result["arms"]["direct"]["wire"], {
+            "reservations": {"confirmed": 2, "unknown_arms": 0},
+            "connection_attempts": {"confirmed": 1, "unknown_arms": 0},
+            "http_attempts": {"confirmed": 1, "unknown_arms": 0},
+        })
+        self.assertEqual(result["arms"]["proxy"]["wire"], {
+            "reservations": {"confirmed": 3, "unknown_arms": 1},
+            "connection_attempts": {"confirmed": 1, "unknown_arms": 2},
+            "http_attempts": {"confirmed": 2, "unknown_arms": 2},
+        })
+        self.assertEqual(result["strata"][0]["arms"]["proxy"]["wire"], result["arms"]["proxy"]["wire"])
+
     def test_rejects_fabricated_counts_duplicate_arms_and_parser_success_without_results(self):
         direct = arm("direct", 1, "ok", result_count=1)
         proxy = arm("proxy", 1, "empty", result_count=0)
@@ -73,6 +106,14 @@ class BaselineScoreTests(unittest.TestCase):
                 score(json.dumps(item).encode())
         # A report-level failure remains partial even when both observed arms parsed.
         self.assertTrue(score(json.dumps({**good, "status": "runtime_error"}).encode())["partial"])
+
+    def test_refuses_contradictory_or_invalid_wire_counts(self):
+        proxy = arm("proxy", 1, "empty", result_count=0)
+        direct = arm("direct", 1, "ok", result_count=1, reservations=1)
+        for fields in ({"http_attempts": 2}, {"connection_attempts": 0}, {"reservations": 0},
+                       {"connection_attempts": True}, {"http_attempts": -1}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                score(json.dumps(report([{**direct, **fields}, proxy])).encode())
 
 
 if __name__ == "__main__":

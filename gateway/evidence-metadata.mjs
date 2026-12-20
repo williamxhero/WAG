@@ -109,10 +109,14 @@ function authorName(value) {
 // unaffected because it calls temporalValue without these options.
 const PAGE_TEMPORAL_OPTIONS = { month: true, unanchored: true };
 
+export function pagePublicationDateText(value) {
+  return text(value).replace(/^(\d{4})\/(\d{2})\/(\d{2})(?=$|[T ])/, '$1-$2-$3');
+}
+
 // Strict opt-in validation before the shared parser: Date.parse can roll an invalid civil day into
 // the next month or accept 24:00. Keep that permissive legacy behaviour out of SPEC82 page proof.
 export function normalizePagePublicationDate(value) {
-  const raw = text(value);
+  const raw = pagePublicationDateText(value);
   if (/^\d{4}-\d{2}(?:-\d{2})?$/.test(raw)) return temporalValue(raw, PAGE_TEMPORAL_OPTIONS);
   const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(raw);
   if (!match || !civilDate(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4] ?? 0) > 59) return null;
@@ -234,7 +238,8 @@ function declaredCandidates(document, jsonLd, kind, { all = false } = {}) {
 // Report incompatible declarations. SPEC82 retains compatible declarations in publication_candidates.
 function declaredConflicts(candidates, allowMatchingDay) {
   const primary = candidates[0] ?? null;
-  const keyFor = candidate => candidate.value ?? (candidate.precision === 'unknown-timezone' && candidate.raw ? candidate.raw : candidate.on);
+  const keyFor = candidate => candidate.value
+    ?? (candidate.precision === 'unknown-timezone' && candidate.raw ? pagePublicationDateText(candidate.raw) : candidate.on);
   const primaryKey = primary ? keyFor(primary) : null;
   // A civil day and one unzoned wall time on that day can describe the same publication.
   // Compare any additional wall times to the first so two differing times still conflict.

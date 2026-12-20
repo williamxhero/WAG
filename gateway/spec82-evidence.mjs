@@ -1,6 +1,6 @@
 // SPEC82 offline page-only policy. No route integration, I/O, credentials or provider calls.
 // SPEC78's separate controlled-feed policy is intentionally unchanged.
-import { normalizePagePublicationDate, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
+import { normalizePagePublicationDate, pagePublicationDateText, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
 import { classifyVerifiedWindow } from './news-verified.mjs';
 
 function evidenceLevel(record, allowPage) {
@@ -27,7 +27,7 @@ export function evaluateSpec82Evidence(pageEvidence = {}, window = {}, { auxilia
   if (page) {
     for (const record of diagnostics.filter(record => ['E1', 'E2', 'E3'].includes(record.evidence_level))) {
       const same = page.value && record.value ? page.value === record.value
-        : page.precision === 'unknown-timezone' && record.precision === 'unknown-timezone' ? page.raw === record.raw
+        : page.precision === 'unknown-timezone' && record.precision === 'unknown-timezone' ? pagePublicationDateText(page.raw) === pagePublicationDateText(record.raw)
           : page.on && record.on ? page.on === record.on : true;
       if (!same && !conflicts.some(conflict => conflict.source === record.source && conflict.value === record.value && conflict.on === record.on && conflict.raw === record.raw)) conflicts.push(record);
     }

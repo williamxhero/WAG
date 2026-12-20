@@ -171,7 +171,8 @@ python3 scripts/spec82-index-ingest.py --rebuild-from /private/old.sqlite --data
 ```json
 {
   "aliases": [["宁德时代", "CATL", "300750"]],
-  "technology": {"固态电池": "solid-state battery"}
+  "technology": {"固态电池": "solid-state battery"},
+  "github_projects": {"northwind/core": ["Wind", "Wind.js", "北风"]}
 }
 ```
 
@@ -203,9 +204,17 @@ python3 scripts/spec82-index-ingest.py --rebuild-from /private/old.sqlite --data
 
 可用 `--release-lookup` 在留存索引中查找明确指定 GitHub 项目和版本的发版查询。`owner/repo` 限定仓库归属。只写项目名时匹配仓库名，也接受发版标题正文中出现的仓库所有者名称。完整发版 URL 和带仓库前缀的 tag 按原样匹配，普通版本号允许 tag 带 `v` 或仓库前缀。索引中缺少指定版本时返回空结果。查询继续应用来源、留存期限和 strict 日期规则。搜索与离线验收均可启用此选项，默认关闭。
 
+当项目名与仓库名不同，可在 `--expansion-config` 中用 `github_projects` 将维护者核实过的项目别名绑定到完整仓库名。上例为合成示例。启用 `--release-lookup` 后，`GitHub Wind release v1.2.3` 和 `北风官方仓库版本 1.2.3` 仅查询 `northwind/core`。查询必须含发版意图和单一版本。未写 GitHub 时只接受带有“官方仓库”的已登记项目查询。原文中的明确仓库或发版 URL 优先，带前缀的完整 tag 保留大小写。没有找到相应发版时不回退到其他版本。
+
+项目词表最多 256 个仓库，每个仓库 1 至 6 个别名。重复 JSON 键、跨仓库重名和单独作为名称的平台词或版本号会导致配置校验失败。名称不区分 ASCII 大小写，重叠时采用覆盖短名的完整长名。原文独立命中多个不同仓库的别名时返回空结果。维护者应避免使用多义短名。配置只用于本地查询和离线评测，验收报告记录配置摘要，网关不会自动加载实验词表。
+
 可用 `--portal-ranking` 将标题与明确的官网查询相符、且匹配强度最高的留存首页提前。候选来自站点根路径、语言首页或索引入口，继续按注册来源限制。匹配并列时沿用常规排序，普通候选继续参与融合。strict 查询沿用日期排序流程。搜索和离线验收均可启用此选项，默认关闭。
 
 英文机构标题末尾的括号缩写可省略。若首页声明的站点缩写与域名的一段一致，查询可以使用该缩写。使用完整机构名时，还须在页面正文找到与缩写相符的全称。英文首页、门户与官方数据入口均使用这些匹配条件。
+
+另有两类查询可使用新入库或从归档重建的 `portal_hints`。英文机构缩写加 official … information 的查询要求根首页标题、站点名和域名分段同时匹配缩写，全部主题词命中唯一首页描述的前 512 个字符。中文询问某机构发布的两类文件在哪里查原文时，首页或一级目录标题须包含一个主题，两个不同的图片链接标签分别包含两个主题，标签须完整匹配机构名、主题和入口后缀（库、文件库、汇编或目录），其中一个标签可省略机构名或改用国家、地区、地方、全国。仅保留同协议、同端口、本站或其子域的库、汇编或目录标签，最多 32 个，每个最多 80 个字符。
+
+这些提示只参与非严格查询的可选排序。入库不访问链接，不将提示写入正文、全文索引、转载特征或日期证据。旧索引缺少提示时仍可查询。命中页面仅表示找到相关入口，无法据此验证目标文件的内容、日期或发布方身份。
 
 中文简称仅用于完整的官网导航查询。可在 `--publishers` 的对应来源记录中增加 `portal` 对象，填写规范首页 `url`、完整首页 `title` 和经核实的 `aliases` 字符串数组。只有来源、首页地址和标题均与登记一致时，登记简称才参与排序。旧注册表可继续使用。明确询问某机构的新闻、公告等发布渠道时，须与首页上的机构全称一致。
 
@@ -231,12 +240,16 @@ python3 scripts/spec82-index-ingest.py --rebuild-from /private/old.sqlite --data
   "executor_type": "shell_file",
   "script_path": "/data/web-access-gateway/scripts/spec82-index-maintenance.sh",
   "working_directory": "/data/web-access-gateway",
-  "argument_text": "--inbox /data/web-access-gateway/data/local-index/inbox /data/web-access-gateway/data/local-index/index.sqlite",
+  "argument_text": "--gateway --inbox /data/web-access-gateway/data/local-index/inbox /data/web-access-gateway/data/local-index/index.sqlite",
   "timeout_seconds": 120
 }
 ```
 
-快照生产者在同一 `0700` 收件目录导出批次和 HTML，再调用 `scripts/spec82-index-maintenance.sh --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE`。交接会重新核查快照摘要，并按入库规则校验文档字段和页面 URL，随后原子发布原始 manifest 字节。字段无效时保留原 `current.json`，修正源批次后可重提。只有前一批已在同一数据库完成确认，下一批才可以替换 `current.json`。重复提交已确认的批次返回 `already_acknowledged` 或 `already_current`。
+快照生产者在同一 `0700` 收件目录导出批次和 HTML，再调用 `scripts/spec82-index-maintenance.sh --gateway --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE`。交接会重新核查快照摘要，并按入库规则校验文档字段和页面 URL，随后原子发布原始 manifest 字节。字段无效时保留原 `current.json`，修正源批次后可重提。只有前一批已在同一数据库完成确认，下一批才可以替换 `current.json`。重复提交已确认的批次返回 `already_acknowledged` 或 `already_current`。
+
+网关使用的库在发布和定时消费两端都加 `--gateway`。数据库须为规范绝对路径下的 `index.sqlite`。预先在同目录放置经核准的 `publishers.json`，覆盖所有未到期记录及新来源。生产者按准入策略把 `registered_publisher` 写进每条新文档。发布前及消费时校验来源、出版者和层级，写入事务还会检查留存数据与登记表是否一致。失败不确认新批次。若发布后登记表缺项，核实后恢复完整登记表再重试。更新登记表应与维护任务共用 `index.sqlite.schedule.lock`，以免在同一任务内切换版本。单批导出的登记表可能仅含部分来源，不能直接覆盖全库登记表。
+
+已入库的旧记录仍按来源及层级核验，无法追溯其原出版者。切换前暂停生产者，核实旧批次与登记表一致。已发布到 `current.json` 的旧批次必须先按旧流程完成确认，不能用重新导出的清单顶替。再以 `--gateway --inbox` 运行一次，应返回 `processed: 0`。未发布的旧批次可按原始准入策略重新导出。独立离线实验可沿用不带 `--gateway` 的命令。
 
 未确认的批次及其 HTML 须保持可读。入库回执中的 `manifest_sha256` 对应该批字节。已确认的当前批次允许清理原快照，随后定时执行继续维护 90 天保留期。首次运行时若没有文档，可先发布 `{"version":1,"documents":[]}`。无效或缺失输入报告失败，入库端只读取本地快照。
 

@@ -11,15 +11,14 @@ import sqlite3
 import subprocess
 import sys
 
-from spec82_index import GATEWAY, NODE, OfflineIndex, clock, timestamp
-from spec82_query_expansion import query_variants
+from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, timestamp, validate_publishers
+from spec82_query_expansion import expand_query
 
 
 def source_article(row, registry):
     source = row["source_id"]
     publisher = registry[source]
-    if publisher["tier"] != row["source_tier"]:
-        raise ValueError("index row disagrees with registered source tier")
+    check_source(registry, source, row["source_tier"], row.get("registered_publisher", publisher["publisher"]))
     return {"source": source, "publisher": publisher["publisher"], "tier": publisher["tier"]}, {
         "document_id": row["document_id"], "url": row["canonical_url"],
         "title": row["title"], "body": row["body"], "pageEvidence": row["page"],
@@ -48,9 +47,9 @@ def english_expansions(index, variants, now, source):
     return list(expanded.values())
 
 
-def recall(index, args, queries, now):
+def recall(index, args, queries, now, projects=None):
     if args.release_lookup:
-        releases = index.github_release(args.query, now, args.source)
+        releases = index.github_release(args.query, now, args.source, projects=projects)
         if releases is not None:
             return releases, "github_release" if releases else "github_release_missing"
     by_document = {}
@@ -106,22 +105,17 @@ def refine_field_recall(index, args, queries, candidates, mode, now):
     return candidates, mode, None
 
 
-def check_gateway_inputs(index, registry, cutoff):
-    if not isinstance(registry, dict) or not registry:
-        raise ValueError("missing publisher registry")
-    tiers = {}
-    for source, entry in registry.items():
-        if not source or not isinstance(entry, dict) or entry["tier"] not in ("T1", "T2", "T3", "T4", "T5"):
-            raise ValueError("invalid publisher entry")
-        name = entry["publisher"]
-        if not isinstance(name, str) or not name or name != name.strip() or tiers.setdefault(name, entry["tier"]) != entry["tier"]:
-            raise ValueError("invalid publisher identity")
-    for source, tier in index.db.execute("""
-        SELECT DISTINCT json_extract(payload, '$.source_id'), json_extract(payload, '$.source_tier')
-        FROM documents WHERE expires_at >= ?
-    """, (cutoff,)):
-        if registry[source]["tier"] != tier:
-            raise ValueError("unregistered index source")
+def begin_query(index, path, cutoff, gateway):
+    # BEGIN is deferred. Pin the SQLite snapshot before reading the registry:
+    # an approved source is registered before its first documents are committed.
+    index.db.execute("BEGIN")
+    if gateway:
+        index.db.execute("SELECT arm FROM metadata").fetchone()
+    registry = json.loads(path.read_text(encoding="utf-8"))
+    if gateway:
+        validate_publishers(registry)
+        index.check_publishers(registry, cutoff)
+    return registry
 
 
 def gateway_results(report, request):
@@ -150,7 +144,7 @@ def main():
     query.add_argument("--query")
     query.add_argument("--gateway", action="store_true", help="Read a strict query as a JSON string on stdin.")
     parser.add_argument("--expansion-config", type=Path,
-                        help="Optional JSON with entity alias groups and curated English technology queries.")
+                        help="Optional JSON with entity aliases, English technology queries and GitHub project names.")
     parser.add_argument("--convert-chinese", action="store_true",
                         help="Include simplified and traditional forms using the optional OpenCC Python package.")
     parser.add_argument("--source", help="Restrict ranked candidates to one registered source ID.")
@@ -180,16 +174,12 @@ def main():
             if not args.strict or not isinstance(args.query, str) or not 0 < len(args.query) <= 500:
                 raise ValueError("invalid local gateway request")
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
-        registry = json.loads(args.publishers.read_text(encoding="utf-8"))
-        if args.source is not None and args.source not in registry:
-            raise ValueError("unknown source ID")
-        queries = query_variants(args.query, args.expansion_config, convert_chinese=args.convert_chinese)
+        queries, projects = expand_query(args.query, args.expansion_config, convert_chinese=args.convert_chinese)
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
-            # Query ranks and publication witnesses must use the same DB snapshot.
-            index.db.execute("BEGIN")
-            if args.gateway:
-                check_gateway_inputs(index, registry, timestamp(now))
-            candidates, recall_mode = recall(index, args, queries, timestamp(now))
+            registry = begin_query(index, args.publishers, timestamp(now), args.gateway)
+            if args.source is not None and args.source not in registry:
+                raise ValueError("unknown source ID")
+            candidates, recall_mode = recall(index, args, queries, timestamp(now), projects)
             candidates, recall_mode, preferred = refine_field_recall(index, args, queries, candidates, recall_mode, timestamp(now))
             # An out-of-window alias must not displace a verified Han or field match.
             if args.strict and args.ascii_fallback and recall_mode == "empty":

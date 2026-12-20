@@ -4,11 +4,13 @@ import json
 import re
 from itertools import islice
 
-from spec82_index import pretokenize
+from spec82_index import RELEASE_INTENT_SUFFIX, RELEASE_VERSION, pretokenize
 
 
 MAX_VARIANTS = 6
 MAX_TERM_LENGTH = 256
+RELEASE_TERMS = {"github", "github.com", "gitlab", "gitee", "release", "releases", "changelog", "tag", "tags",
+                 "version", "official", "官方仓库", "版本", "发布", "发版", "预编译", "更新"}
 
 
 def tokens(value):
@@ -21,13 +23,22 @@ def configured_term(value):
     return tokens(value)
 
 
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate query expansion field")
+        result[key] = value
+    return result
+
+
 def load_expansion(path):
     with path.open("rb") as stream:
         raw = stream.read(65537)
     if len(raw) > 65536:
         raise ValueError("query expansion configuration exceeds 64 KiB")
-    data = json.loads(raw)
-    if not isinstance(data, dict) or data.keys() - {"aliases", "technology"}:
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    if not isinstance(data, dict) or data.keys() - {"aliases", "technology", "github_projects"}:
         raise ValueError("invalid query expansion configuration")
 
     aliases = {}
@@ -52,7 +63,27 @@ def load_expansion(path):
         if phrase in translations or not isinstance(target, str) or not re.fullmatch(r"[a-zA-Z0-9 -]+", target):
             raise ValueError("invalid technology query mapping")
         translations[phrase] = configured_term(target)
-    return aliases, translations
+    return aliases, translations, project_aliases(data.get("github_projects", {}))
+
+
+def project_aliases(repositories):
+    projects = {}
+    if not isinstance(repositories, dict) or len(repositories) > 256:
+        raise ValueError("invalid GitHub project mappings")
+    seen = set()
+    for repository, names in repositories.items():
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", repository)
+                or repository.lower() in seen or not isinstance(names, list) or not 1 <= len(names) <= MAX_VARIANTS):
+            raise ValueError("invalid GitHub project")
+        seen.add(repository.lower())
+        for name in names:
+            if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z㐀-鿿][A-Za-z0-9㐀-鿿_. -]{0,62}[A-Za-z0-9㐀-鿿]", name)
+                    or RELEASE_VERSION.search(name) or name.lower() in projects
+                    or all(term in RELEASE_TERMS or re.fullmatch(RELEASE_INTENT_SUFFIX, term)
+                           for term in name.lower().split())):
+                raise ValueError("invalid GitHub project alias")
+            projects[name.lower()] = tuple(repository.lower().split("/"))
+    return projects
 
 
 def alias_variants(query, aliases):
@@ -83,12 +114,12 @@ def unique_phrases(forms, aliases, translations):
                 yield phrase
 
 
-def query_variants(query, path=None, *, convert_chinese=False):
+def expand_query(query, path=None, *, convert_chinese=False):
     if not path and not convert_chinese:
-        return [query]
+        return [query], {}
     if len(query) > MAX_TERM_LENGTH:
         raise ValueError("query expansion input exceeds 256 characters")
-    aliases, translations = load_expansion(path) if path else ({}, {})
+    aliases, translations, projects = load_expansion(path) if path else ({}, {}, {})
     raw_forms = {tokens(query): query}
     if convert_chinese and re.search(r"[㐀-鿿]", query):
         from opencc import OpenCC
@@ -98,6 +129,10 @@ def query_variants(query, path=None, *, convert_chinese=False):
             raw_forms.setdefault(tokens(converted), converted)
     forms = list(raw_forms)
     if not forms[0]:
-        return [query]
+        return [query], projects
     supplemental = islice(unique_phrases(forms, aliases, translations), 1, MAX_VARIANTS + 1)
-    return [query, *(raw_forms.get(phrase, " ".join(phrase)) for phrase in supplemental)]
+    return [query, *(raw_forms.get(phrase, " ".join(phrase)) for phrase in supplemental)], projects
+
+
+def query_variants(query, path=None, *, convert_chinese=False):
+    return expand_query(query, path, convert_chinese=convert_chinese)[0]

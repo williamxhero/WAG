@@ -1,3 +1,5 @@
+import { isNativeRefusalReason } from './outbound-protection.mjs';
+
 export const DEFAULT_PROBE_TIMEOUT_MS = 10000;
 const PUBLIC_EVIDENCE_LIFETIME_MS = 60000;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -27,7 +29,20 @@ function publicDependency(name, evidence, supportedStatuses, lookupStatus, durat
   const status = supportedStatuses.includes(evidence?.status) ? evidence.status : lookupStatus;
   const ok = status === 'passed';
   return { name, scope: 'public_connectivity', ok, status, duration_ms: durationMs,
+    ...(evidence?.reason != null ? { reason: evidence.reason } : {}),
+    ...(evidence?.result_count != null ? { result_count: evidence.result_count } : {}),
+    ...(evidence?.responsive_engine_count != null ? { responsive_engine_count: evidence.responsive_engine_count } : {}),
     ...(status === 'unknown' || status === 'not_checked' ? { public_unknown: true } : {}) };
+}
+
+function validDescriptor(value) {
+  if (value?.version !== 2 || value.contract !== 'wag.outbound.v2' || typeof value.enabled !== 'boolean') return false;
+  if (!value.enabled) return Object.keys(value).length === 3;
+  if (Object.keys(value).length !== 8) return false;
+  if (!['artifact_digest', 'registry_digest', 'config_digest'].every(key =>
+    typeof value[key] === 'string' && SHA256.test(value[key]))) return false;
+  return value.admission === 'available' ? value.reason === null
+    : value.admission === 'blocked' && isNativeRefusalReason(value.reason);
 }
 
 function evidenceLifetime(evidence, descriptor, elapsed) {
@@ -69,7 +84,7 @@ async function probeJson(url, options, label) {
 }
 
 // Deadlines include DNS, connection establishment and response-body consumption.
-export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl, protectionState, secrets = [], cacheMs = 10000, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS, now = Date.now }) {
+export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl, protectionState, secrets = [], cacheMs = 10000, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS, now = () => Math.floor(performance.now()), wallNow = Date.now }) {
   let cached;
   let cacheExpiresAt = 0;
   let inFlight;
@@ -105,8 +120,7 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
           throw failure('dependency_invalid_data', 'SearXNG config has invalid categories or engines', { httpStatus: http_status });
         }
         const descriptor = body.outbound_protection;
-        if (descriptor !== undefined && (descriptor?.version !== 2 || descriptor.contract !== 'wag.outbound.v2'
-            || typeof descriptor.enabled !== 'boolean')) {
+        if (descriptor !== undefined && !validDescriptor(descriptor)) {
           throw failure('dependency_invalid_data', 'SearXNG protection descriptor is invalid', { httpStatus: http_status });
         }
         return { http_status, categories_count: body.categories.length, engines_count: body.engines.length, descriptor };
@@ -150,6 +164,9 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
     if (searxng.ok && localConfigured && (!nativeEnabled || snapshot.identity && !identityMatches)) {
       searxng.ok = false;
       searxng.error = { kind: 'protection_identity_mismatch', message: 'SearXNG protection identity differs from WAG configuration' };
+    } else if (searxng.ok && descriptor?.admission === 'blocked' && !PUBLIC_SNAPSHOT_REFUSALS.has(descriptor.reason)) {
+      searxng.ok = false;
+      searxng.error = { kind: 'protection_unavailable', message: 'Native protection unavailable', reason: descriptor.reason };
     } else if (searxng.ok && (localConfigured || nativeEnabled) && !snapshot.available) {
       searxng.ok = false;
       searxng.error = { kind: 'protection_unavailable', message: 'SearXNG protection runtime could not be verified' };
@@ -157,7 +174,7 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
     const core_ok = searxng.ok && crawler.ok && playwright.ok;
     const public_connectivity_ok = search.ok && egress.ok;
     cacheExpiresAt = finished + (remaining > 0 ? Math.min(cacheMs, remaining) : cacheMs);
-    return { checked_at: new Date(finished).toISOString(), ok: core_ok && public_connectivity_ok, core_ok, public_connectivity_ok,
+    return { checked_at: new Date(wallNow()).toISOString(), ok: core_ok && public_connectivity_ok, core_ok, public_connectivity_ok,
       status: !core_ok ? 'failed' : public_connectivity_ok ? 'passed' : 'degraded',
       dependencies: [searxng, crawler, playwright, search, egress] };
   }

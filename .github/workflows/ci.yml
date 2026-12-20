@@ -161,10 +161,27 @@ jobs:
           ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" "$PATH" \
             "$stage/runtime/bin/python" -B scripts/spec103-native-acceptance.py \
             --fork-source .native-fork --wheel "$stage"/wheels/*.whl --evidence "$stage/native-evidence.json"
+      - name: Migrate a disposable ledger and verify cross-UID access
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/wag-native"
+          cross="$(mktemp -d /tmp/wag-native-cross-uid.XXXXXXXX)"
+          trap 'rm -rf -- "$cross"' EXIT
+          chmod 0755 "$cross"
+          cp -a "$stage/runtime" "$cross/runtime"
+          sudo -n unshare --net --fork -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            libraries="$1"; shift
+            exec env LD_LIBRARY_PATH="$libraries" "$@"
+          ' _ "${LD_LIBRARY_PATH:-}" "$cross/runtime/bin/python" -I -B scripts/spec103-native-ledger-acceptance-test.py \
+            --fork-source .native-fork --wheel "$stage"/wheels/*.whl --evidence "$stage/native-ledger-migration.json"
       - name: Retain real native offline evidence
         uses: actions/upload-artifact@v4
         with:
           name: wag-spec103-native-evidence
-          path: ${{ runner.temp }}/wag-native/native-evidence.json
+          path: |
+            ${{ runner.temp }}/wag-native/native-evidence.json
+            ${{ runner.temp }}/wag-native/native-ledger-migration.json
           if-no-files-found: error
           retention-days: 30

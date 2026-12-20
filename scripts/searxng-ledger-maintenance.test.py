@@ -29,14 +29,168 @@ class SenderTests(unittest.TestCase):
                 fields += "MainPID=0\nControlPID=0\n"
             return SimpleNamespace(returncode=0, stdout=fields)
 
-        with patch("subprocess.run", side_effect=response) as command:
-            maintenance["verify_stopped"]()
+        original_discover = maintenance["verify_stopped"].__globals__["discover_units"]
+        maintenance["verify_stopped"].__globals__["discover_units"] = lambda: maintenance["UNITS"]
+        try:
+            with patch("subprocess.run", side_effect=response) as command:
+                maintenance["verify_stopped"]()
+        finally:
+            maintenance["verify_stopped"].__globals__["discover_units"] = original_discover
         self.assertEqual([call.args[0][-1] for call in command.call_args_list], list(maintenance["UNITS"]))
+
+    def test_stopped_check_includes_installed_relevant_extra_units(self):
+        extra = "web-access-crawl4ai.service"
+
+        def response(args, **kwargs):
+            fields = "LoadState=loaded\nActiveState=inactive\n"
+            if args[-1].endswith(".service"):
+                fields += "MainPID=0\nControlPID=0\n"
+            return SimpleNamespace(returncode=0, stdout=fields)
+
+        units = (*maintenance["UNITS"], extra)
+        original_discover = maintenance["verify_stopped"].__globals__["discover_units"]
+        maintenance["verify_stopped"].__globals__["discover_units"] = lambda: units
+        try:
+            with patch("subprocess.run", side_effect=response) as command:
+                maintenance["verify_stopped"]()
+        finally:
+            maintenance["verify_stopped"].__globals__["discover_units"] = original_discover
+        self.assertIn(extra, [call.args[0][-1] for call in command.call_args_list])
+
+    def test_discover_units_binds_relevant_inventory_and_requires_core_units(self):
+        inventory = "\n".join(f"{unit} enabled" for unit in (
+            *maintenance["UNITS"], "web-access-crawl4ai.service"
+        ))
+        with patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=inventory)):
+            self.assertIn("web-access-crawl4ai.service", maintenance["discover_units"]())
+        missing = "\n".join(f"{unit} enabled" for unit in maintenance["UNITS"][1:])
+        with patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=missing)), \
+                self.assertRaisesRegex(Failure, "senders_not_stopped"):
+            maintenance["discover_units"]()
+
+    def test_discover_units_unions_transient_inventory(self):
+        core = "\n".join(f"{unit} enabled" for unit in maintenance["UNITS"])
+        transient = core + "\nweb-access-transient.service active running\n"
+        responses = [
+            SimpleNamespace(returncode=0, stdout=core),
+            SimpleNamespace(returncode=0, stdout=transient),
+        ]
+        with patch("subprocess.run", side_effect=responses):
+            self.assertIn(
+                "web-access-transient.service", maintenance["discover_units"]()
+            )
 
     def test_inactive_unit_with_surviving_pid_is_refused(self):
         response = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=inactive\nMainPID=42\nControlPID=0\n")
         with patch("subprocess.run", return_value=response), self.assertRaisesRegex(Failure, "senders_not_stopped"):
             maintenance["verify_stopped"]()
+
+
+class ClockReanchorTests(unittest.TestCase):
+    class Refusal:
+        def __init__(self, reason):
+            self.reason = reason
+
+    class Session:
+        def __init__(self, selections=(), failure=None):
+            self.selections = selections
+            self.failure = failure
+            self.proof = object()
+            self.closed = False
+
+        def clock_reanchor_poison(self):
+            if self.failure:
+                raise self.failure
+            return self.selections
+
+        def seal(self, *, clear_poison):
+            if clear_poison != self.selections:
+                raise AssertionError("proof selection changed")
+            return self.proof
+
+        def close(self):
+            self.closed = True
+
+    def package(self, session, result):
+        calls = []
+
+        def begin(root, *, manifest, authorization, decision):
+            calls.append(("begin", root, manifest, authorization, decision))
+            return session
+
+        def recover(root, *, authorization, decision, proof):
+            calls.append(("recover", root, authorization, decision, proof))
+            return result
+
+        return SimpleNamespace(begin_production_maintenance=begin, recover=recover,
+                               Refusal=self.Refusal), calls
+
+    def test_legacy_package_without_clock_api_fails_closed_before_recovery(self):
+        package = SimpleNamespace()
+        stopped = Mock()
+
+        with self.assertRaisesRegex(Failure, "maintenance_refused"):
+            maintenance["clock_reanchor"](
+                package, {}, Path("/fixture"), "window-legacy", stopped
+            )
+
+        stopped.assert_not_called()
+
+    def test_clock_reanchor_checks_hold_and_consumes_one_proof(self):
+        session = self.Session(selections=((7, "clock_error"),))
+        result = SimpleNamespace(recovery_id=12)
+        package, calls = self.package(session, result)
+        stopped = Mock()
+
+        actual = maintenance["clock_reanchor"](
+            package, {"artifact_digest": "a" * 64}, Path("/fixture"), "window-12", stopped
+        )
+
+        self.assertIs(actual, result)
+        self.assertEqual(stopped.call_count, 2)
+        self.assertTrue(session.closed)
+        self.assertEqual(calls, [
+            ("begin", Path("/fixture"), {"artifact_digest": "a" * 64}, "window-12", "clock_reanchor"),
+            ("recover", Path("/fixture"), "window-12", "clock_reanchor", session.proof),
+        ])
+
+    def test_clock_reanchor_refusal_keeps_hold_and_closes_proof_session(self):
+        session = self.Session(failure=Failure("evidence_unknown"))
+        package, calls = self.package(session, None)
+        stopped = Mock()
+
+        with self.assertRaisesRegex(Failure, "evidence_unknown"):
+            maintenance["clock_reanchor"](
+                package, {}, Path("/fixture"), "window-refused", stopped
+            )
+
+        self.assertEqual(stopped.call_count, 1)
+        self.assertTrue(session.closed)
+        self.assertEqual([call[0] for call in calls], ["begin"])
+
+    def test_clock_reanchor_native_refusal_is_not_reported_as_success(self):
+        session = self.Session(selections=((8, "clock_error"),))
+        package, calls = self.package(session, self.Refusal("storage_error"))
+
+        with self.assertRaisesRegex(Failure, "storage_error"):
+            maintenance["clock_reanchor"](
+                package, {}, Path("/fixture"), "window-storage", Mock()
+            )
+
+        self.assertTrue(session.closed)
+        self.assertEqual([call[0] for call in calls], ["begin", "recover"])
+
+    def test_package_without_session_selection_api_fails_closed_and_closes_session(self):
+        session = SimpleNamespace(close=Mock())
+        package, calls = self.package(session, None)
+
+        with self.assertRaisesRegex(Failure, "maintenance_refused"):
+            maintenance["clock_reanchor"](
+                package, {}, Path("/fixture"), "window-legacy-session", Mock()
+            )
+
+        session.close.assert_called_once_with()
+        self.assertEqual([call[0] for call in calls], ["begin"])
 
 
 @unittest.skipUnless(os.geteuid() == 0, "needs real Linux root for ownership and permission transitions")

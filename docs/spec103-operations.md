@@ -19,6 +19,23 @@ The protection artifact and its approved, nonsecret manifest live outside WAG re
 
 If the command returns a refusal or is interrupted, keep the senders stopped. Review the refusal with the maintenance owner before proceeding. Retain any SQLite journal, completion marker, poison and clock information for A's offline recovery. Recovery uses A's sender termination and authorization proof. A forensic copy is evidence only and must never become an admission ledger or rollback source.
 
+## Reanchor a legacy clock checkpoint
+
+Use this only when the approved maintenance decision explicitly selects `clock_reanchor` for the canonical ledger. The installed A package must export `begin_production_maintenance`, `ProductionRecoveryProof`, and the clock-poison selection API, and its exact artifact and manifest must already pass their independent approval gate. This command does not install or promote an A artifact.
+
+Keep the SearXNG, WAG gateway, healthcheck service and timers, standalone probes, evaluators and release callers stopped and held. Invoke the maintenance command from the installed WAG release using the approved interpreter and manifest pin:
+
+```sh
+"$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-ledger-maintenance.py" \
+    --action clock-reanchor \
+    --manifest "$APPROVED_MANIFEST" --manifest-digest "$APPROVED_MANIFEST_SHA256" \
+    --authorization "$MAINTENANCE_REF" --senders-stopped
+```
+
+The operation binds a single in-process proof to the boot, complete recorded systemd sender inventory, stopped cgroups and captured PID lifetimes, canonical ledger snapshot, identity files and inode tuple. It rechecks those facts at the recovery transaction boundary. Only selected `clock_error` poison rows can be cleared. Mixed or unknown poison, a missing or unexpected unit, a sender restart, a changed boot, ledger or identity, or uncertain storage state refuses the operation. The transaction records the old checkpoint and recovery decision atomically with the new checkpoint.
+
+The command leaves every sender held and does not restart services. After success, verify the read-only native snapshot through the approved installed artifact and record the recovery receipt. A refusal or interrupted command leaves the hold in place. Do not edit the SQLite checkpoint or poison rows manually, and do not retry with a new authorization until the previous transaction outcome has been reconciled.
+
 ## Bind gateway reads to the approved manifest
 
 For protected operation, configure the gateway and release evaluator with the same absolute

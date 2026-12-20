@@ -68,6 +68,16 @@ class SenderTests(unittest.TestCase):
                 self.assertRaisesRegex(Failure, "senders_not_stopped"):
             maintenance["discover_units"]()
 
+    def test_discover_units_unions_transient_inventory(self):
+        core = "\n".join(f"{unit} enabled" for unit in maintenance["UNITS"])
+        transient = core + "\nweb-access-transient.service active running\n"
+        responses = [
+            SimpleNamespace(returncode=0, stdout=core),
+            SimpleNamespace(returncode=0, stdout=transient),
+        ]
+        with patch("subprocess.run", side_effect=responses):
+            self.assertIn("web-access-transient.service", maintenance["discover_units"]())
+
     def test_inactive_unit_with_surviving_pid_is_refused(self):
         response = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=inactive\nMainPID=42\nControlPID=0\n")
         with patch("subprocess.run", return_value=response), self.assertRaisesRegex(Failure, "senders_not_stopped"):

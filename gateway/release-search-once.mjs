@@ -6,6 +6,9 @@ import { isReleaseId, parseSearchProtection, responsiveEngineCount } from './out
 
 const MAX_RESPONSE = 2 * 1024 * 1024;
 const MAX_OUTPUT = 1024 * 1024;
+const DEADLINE_EXIT = 124;
+
+class ReleaseDeadline extends Error {}
 
 async function run({ endpoint, releaseId, expected, budgetMs, search }) {
   const url = new URL(endpoint);
@@ -37,10 +40,10 @@ async function run({ endpoint, releaseId, expected, budgetMs, search }) {
   });
   const client = new Client({ name: 'wag-release-search-check', version: '1.0.0' });
   try {
-    await client.connect(transport, { signal, timeout: budgetMs });
+    await client.connect(transport, { signal });
     signal.throwIfAborted();
     const result = await client.callTool({ name: 'web_search', arguments: { query: search.query } },
-      undefined, { signal, timeout: Math.max(1, budgetMs - Math.ceil(performance.now() - started)) });
+      undefined, { signal });
     signal.throwIfAborted();
     const payload = result.structuredContent;
     const summary = parseSearchProtection(payload, expected);
@@ -62,6 +65,9 @@ async function run({ endpoint, releaseId, expected, budgetMs, search }) {
     return { payload, total_ms: Math.round(performance.now() - started),
       search: { status: passed ? 'passed' : 'degraded', result_count: count, responsive_engine_count: responsive,
         protection_status: status, reason: passed ? null : count === 0 ? 'empty' : 'quality_failed' } };
+  } catch (error) {
+    if (signal.aborted || performance.now() - started >= budgetMs) throw new ReleaseDeadline();
+    throw error;
   } finally {
     await client.close();
   }
@@ -73,6 +79,6 @@ try {
   const output = JSON.stringify(result);
   if (Buffer.byteLength(output) > MAX_OUTPUT) throw new Error();
   process.stdout.write(output);
-} catch {
-  process.exitCode = 1;
+} catch (error) {
+  process.exitCode = error instanceof ReleaseDeadline ? DEADLINE_EXIT : 1;
 }

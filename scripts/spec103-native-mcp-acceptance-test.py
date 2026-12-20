@@ -20,6 +20,7 @@ import time
 
 SOURCE = Path(__file__).resolve().parent.parent
 RELEASE_ID = "d" * 32
+TIMEOUT_RELEASE_ID = "e" * 32
 QUERY = "offline synthetic query"
 DOMAIN = "fixture.invalid"
 
@@ -62,8 +63,8 @@ def serve_backend(settings_file, upstream_port, observations, resume_search):
         if environ["PATH_INFO"] == "/search":
             with observations.open("a", encoding="utf-8") as file:
                 file.write("search\n")
-            # Keep the admitted request in flight until both direct MCP contenders answer.
-            deadline = time.monotonic() + 8
+            # The fixture can park a search beyond the coordinator's ten-second deadline.
+            deadline = time.monotonic() + 15
             while not resume_search.exists():
                 if time.monotonic() >= deadline:
                     raise RuntimeError("overlapping MCP calls did not finish before the fixture deadline")
@@ -228,6 +229,35 @@ def simultaneous_check(command, environment, lock, observations, resume_search, 
         return json.loads(output), json.loads(second.stdout), duplicate_reasons
 
 
+def timeout_check(command, env, tx, observations, resume_search, ledger):
+    pending = tx.parent / "runtime-timeout"
+    pending.mkdir()
+    state = json.loads((tx / "state.json").read_text(encoding="utf-8"))
+    write_json(pending / "state.json", {**state, "release_id": TIMEOUT_RELEASE_ID})
+    (tx.parent.parent / ".release-pending").write_text(f"{pending}\n", encoding="utf-8")
+    resume_search.unlink()
+    command = [str(pending) if argument == str(tx) else argument for argument in command]
+
+    first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=14)
+    expired = json.loads(first.stdout)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    refused = json.loads(repeat.stdout)
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                         (TIMEOUT_RELEASE_ID,)).fetchone()
+        attempts = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    if (first.returncode != 1 or expired.get("reason") != "deadline_exceeded" or expired.get("status") != "unknown"
+            or expired.get("release_id") != TIMEOUT_RELEASE_ID or expired["backend_transactions"] is not None
+            or not 9000 <= expired["elapsed_ms"] <= 11500
+            or repeat.returncode != 1 or refused.get("reason") != "release_consumed"
+            or refused["backend_transactions"] != 0 or row != ("unknown", 1, None, None) or attempts != 2
+            or observations.read_text(encoding="utf-8").splitlines() != ["search", "search"]
+            or (pending / "search-evidence.json").exists()):
+        raise RuntimeError(f"native deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
+    return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
+            "backend_searches": 1, "same_id_repeat_transactions": refused["backend_transactions"]}
+
+
 def exercise(fixture, scratch, settings_file, manifest_path, manifest):
     node = shutil.which("node")
     if node is None:
@@ -287,9 +317,13 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
                     or observations.read_text(encoding="utf-8").splitlines() != ["search"]
                     or fixture.tls_server.headers != 2 or rows != [("bing", "ok", 1), ("quark", "ok", 1)]):
                 raise RuntimeError("native MCP release search, wire, ledger, or reentry disagreed")
+            expired = timeout_check(command, env, tx, observations, resume_search, Path(store) / "ledger.sqlite")
+            if fixture.tls_server.headers != 2:
+                raise RuntimeError("the parked timeout request must not reach an upstream engine")
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
             "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
+            "deadline_fixture": expired,
             "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
             "evidence_sha256": digest(tx / "search-evidence.json"), "node": node_version,
             "node_sha256": digest(Path(node).resolve())}

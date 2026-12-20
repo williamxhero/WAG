@@ -1,9 +1,13 @@
-"""Focused checks for the explicit egress phase of a one-shot release check."""
+"""Focused checks for the transport and egress phases of a one-shot release check."""
 from contextlib import nullcontext
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
 import tempfile
+from threading import Event, Thread
 import time
 from types import SimpleNamespace
 import unittest
@@ -16,6 +20,57 @@ CHECK = Path(__file__).with_name("searxng-release-check.py")
 class ReleaseCheckTests(unittest.TestCase):
     def setUp(self):
         self.scope = runpy.run_path(str(CHECK))["check"].__globals__
+
+    def test_mcp_timeout_escapes_the_native_callback_exception_handler(self):
+        expired = self.scope["DeadlineExceeded"]
+        for child_outcome in (Mock(side_effect=subprocess.TimeoutExpired("node", 0.5)),
+                              Mock(return_value=(124, b""))):
+            with self.subTest(child_outcome=child_outcome), patch.dict(self.scope, {"run_bounded": child_outcome}):
+                with patch.dict("os.environ", {"GATEWAY_TOKEN": "fixture-release-token"}), self.assertRaises(expired):
+                    try:
+                        self.scope["one_search"]("node", "client.mjs", {}, time.monotonic() + 1)
+                    except Exception as error:
+                        self.fail(f"Native release callback would swallow {type(error).__name__}")
+                child_outcome.assert_called_once()
+
+    def test_mcp_process_reports_deadline_separately_from_http_failure(self):
+        release_response = Event()
+        request_received = Event()
+
+        class Fixture(BaseHTTPRequestHandler):
+            def do_POST(self):
+                request_received.set()
+                if self.server.stall:
+                    release_response.wait(timeout=5)
+                    return
+                self.send_error(403)
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                client = CHECK.parent.parent / "gateway/release-search-once.mjs"
+                for stall, code in ((True, 124), (False, 1)):
+                    with self.subTest(stall=stall):
+                        server.stall = stall
+                        request_received.clear()
+                        result = subprocess.run(["node", str(client)], input=json.dumps({
+                            "endpoint": f"http://127.0.0.1:{server.server_port}/mcp",
+                            "releaseId": "f" * 32, "budgetMs": 700,
+                            "search": {"query": "fixture", "expected_domain": "example.invalid"},
+                        }), capture_output=True, text=True, timeout=6,
+                            env={**os.environ, "GATEWAY_TOKEN": "synthetic-native-mcp-acceptance-token"})
+                        self.assertTrue(request_received.is_set())
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        self.assertEqual(result.stdout, "")
+                        release_response.set()
+            finally:
+                release_response.set()
+                server.shutdown()
+                thread.join()
 
     def test_egress_is_one_fixed_https_head_with_its_own_bounded_deadline(self):
         method = self.scope["egress_diagnostic"]

@@ -1,3 +1,4 @@
+import { domainToASCII } from 'node:url';
 import { deadlineKind, noProtectionRetry, runWithRetries } from './eval-core.mjs';
 
 export function evaluationErrorInfo(error, sanitizeMessage = message => message) {
@@ -16,15 +17,46 @@ export function evaluationErrorInfo(error, sanitizeMessage = message => message)
 
 const qualityResult = checks => ({ passed: checks.every(check => check.passed), checks });
 
+const canonicalHostname = value => value.toLowerCase().replace(/\.$/, '');
+
+export function expectedSearchHostname(value) {
+  if (typeof value !== 'string' || /[\s/@:?#%\\]/u.test(value.trim())) return null;
+  const hostname = canonicalHostname(domainToASCII(value.trim()));
+  return hostname.length <= 253 && hostname.split('.').every(label =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? hostname : null;
+}
+
+function resultHostname(value) {
+  if (typeof value !== 'string' || value !== value.trim()) return null;
+  try {
+    const url = new URL(value);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+      return canonicalHostname(url.hostname);
+    }
+  } catch { /* malformed results fail provenance */ }
+  return null;
+}
+
+function retrievedByGateway(item) {
+  const at = item?.retrieved_at;
+  if (typeof at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(at)) return false;
+  const milliseconds = Date.parse(at);
+  const normalized = at.length === 20 ? at.slice(0, -1) + '.000Z' : at;
+  if (!Number.isFinite(milliseconds) || new Date(milliseconds).toISOString() !== normalized) return false;
+  return Array.isArray(item.temporal_evidence) && item.temporal_evidence.some(record =>
+    record?.kind === 'retrieved_at' && record.value === at && record.source === 'gateway.clock');
+}
+
 export function searchQualityChecks(payload, expectedDomain) {
   const results = Array.isArray(payload?.results) ? payload.results : [];
+  const hosts = results.map(item => resultHostname(item?.url));
+  const expected = expectedSearchHostname(expectedDomain);
   return [
     { name: 'has-results', passed: results.length > 0 },
-    { name: 'expected-domain', passed: results.some(item => String(item?.url ?? '').includes(expectedDomain)) },
-    { name: 'search-provenance', passed: results.length > 0 && results.every(item => item?.source?.url === item?.url
-      && Boolean(item?.source?.host) && Boolean(item.retrieved_at) && Array.isArray(item.temporal_evidence)
-      && item.temporal_evidence.some(record => record?.kind === 'retrieved_at' && record.value === item.retrieved_at
-        && record.source === 'gateway.clock')) },
+    { name: 'expected-domain', passed: expected !== null && hosts.some(host => host === expected || host?.endsWith('.' + expected)) },
+    { name: 'search-provenance', passed: results.length > 0 && results.every((item, index) =>
+      hosts[index] !== null && item?.source?.url === item?.url && typeof item.source.host === 'string'
+      && canonicalHostname(item.source.host) === hosts[index] && retrievedByGateway(item)) },
   ];
 }
 

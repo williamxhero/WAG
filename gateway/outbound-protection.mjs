@@ -200,6 +200,11 @@ export function protectionReason(summary) {
   return refusal ?? outcome ?? 'evidence_unknown';
 }
 
+export function responsiveEngineCount(summary) {
+  return new Set(summary.engines.filter(entry => entry.status === 'admitted'
+    && ['ok', 'empty'].includes(entry.outcome)).map(entry => entry.engine)).size;
+}
+
 export function parseSearchProtection(body, expected) {
   const summary = body?.outbound_protection;
   if (summary === undefined || (fields(summary, ['version', 'contract', 'enabled'])

@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { evaluateCase } from './eval-case.mjs';
+import { evaluateCase, searchQualityChecks } from './eval-case.mjs';
 import { evaluateGates, summarizeCases } from './eval-core.mjs';
+
+test('search quality uses DNS labels and validates source and UTC retrieval evidence', () => {
+  const at = '2026-12-05T10:00:00Z';
+  const row = (url, host, retrieved = at, origin = 'gateway.clock') => ({
+    url, source: { url, host }, retrieved_at: retrieved,
+    temporal_evidence: [{ kind: 'retrieved_at', value: retrieved, source: origin }],
+  });
+  const checks = (item, expected = 'publisher.test') => Object.fromEntries(searchQualityChecks({
+    results: [item],
+  }, expected).map(check => [check.name, check.passed]));
+  assert.deepEqual(checks(row('https://www.publisher.test/news', 'www.publisher.test'), 'Publisher.Test.'), {
+    'has-results': true, 'expected-domain': true, 'search-provenance': true,
+  });
+  assert.equal(checks(row('https://新闻.example/news', 'xn--efvy26d.example'), '新闻.example')['expected-domain'], true);
+  assert.equal(checks(row('https://another.test/coverage/publisher.test', 'another.test'))['expected-domain'], false);
+  assert.equal(checks(row('https://unrelated-publisher.test/news', 'unrelated-publisher.test'))['expected-domain'], false);
+  assert.equal(checks(row('https://publisher.test/news', 'publisher.test'), 'publisher.test/news')['expected-domain'], false);
+  assert.equal(checks(row('https://publisher.test/news', 'another.test'))['search-provenance'], false);
+  assert.equal(checks(row('https://publisher.test/news', 'publisher.test', '2026-02-30T10:00:00Z'))['search-provenance'], false);
+  assert.equal(checks(row('https://publisher.test/news', 'publisher.test', at, 'http.header.date'))['search-provenance'], false);
+});
 
 test('typed search refusal never retries even with a transient status or message', async () => {
   for (const thrown of [false, true]) {

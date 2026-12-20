@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { searchQualityChecks } from './eval-case.mjs';
-import { isReleaseId, parseSearchProtection } from './outbound-protection.mjs';
+import { expectedSearchHostname, searchQualityChecks } from './eval-case.mjs';
+import { isReleaseId, parseSearchProtection, responsiveEngineCount } from './outbound-protection.mjs';
 
 const MAX_RESPONSE = 2 * 1024 * 1024;
 const MAX_OUTPUT = 1024 * 1024;
@@ -14,7 +14,7 @@ async function run({ endpoint, releaseId, expected, budgetMs, search }) {
       || url.pathname !== '/mcp' || url.search || url.hash || typeof token !== 'string' || token.length < 32
       || !isReleaseId(releaseId) || !Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > 10000
       || typeof search?.query !== 'string' || !search.query.trim() || search.query.length > 500
-      || typeof search.expected_domain !== 'string' || !search.expected_domain.trim()) throw new Error();
+      || !expectedSearchHostname(search.expected_domain)) throw new Error();
   const started = performance.now();
   const signal = AbortSignal.timeout(budgetMs);
   const transport = new StreamableHTTPClientTransport(url, {
@@ -46,8 +46,7 @@ async function run({ endpoint, releaseId, expected, budgetMs, search }) {
     const summary = parseSearchProtection(payload, expected);
     if (!summary) throw new Error();
     const status = summary.status;
-    const responsive = new Set(summary.engines.filter(entry => entry.status === 'admitted'
-      && ['ok', 'empty'].includes(entry.outcome)).map(entry => entry.engine)).size;
+    const responsive = responsiveEngineCount(summary);
     if (result.isError) {
       if (payload.error?.kind !== 'outbound_protection_refused' || payload.retryable !== false || status === 'complete') {
         throw new Error();

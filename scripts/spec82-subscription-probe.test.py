@@ -62,6 +62,29 @@ def reply(handler, body=b'<article>synthetic</article>', status=200, headers=Non
 
 
 class ProbeTests(unittest.TestCase):
+    def test_repository_feed_candidates_preserve_the_review_catalog_without_enabling_routes(self):
+        import yaml
+
+        path = ROOT / "sources/feeds.yaml"
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(config["status"], "pending_admission")
+        self.assertEqual(config["interval_unit"], "minutes")
+        self.assertEqual(ROOT / config["source_catalog"], CATALOG)
+        expected = probe.load_catalog(CATALOG)
+        feeds = config["feeds"]
+        self.assertEqual(len(feeds), len(expected))
+        for feed, original in zip(feeds, expected, strict=True):
+            with self.subTest(route=original["route"]):
+                self.assertEqual({field: feed.get(field, "") for field in probe.SOURCE_FIELDS}, original)
+                self.assertIs(feed["enabled"], False)
+                self.assertIs(feed["proxy"], original["note"] == "走代理")
+                self.assertIn(feed["interval"], (10, 30, 120, None))
+        by_route = {feed["route"]: feed for feed in feeds}
+        self.assertEqual(by_route["/cls/telegraph"]["interval"], 10)
+        self.assertEqual(by_route["/gov/zhengce/zuixin"]["interval"], 30)
+        self.assertEqual(by_route["/inewsweek/survey"]["interval"], 120)
+        self.assertIsNone(by_route["/nytimes/daily_briefing_chinese"]["interval"])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="wag99-synthetic-")
         self.addCleanup(self.temp.cleanup)

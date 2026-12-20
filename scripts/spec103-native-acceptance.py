@@ -137,6 +137,10 @@ def serve(scratch):
             pass
 
         def do_GET(self):
+            from urllib.parse import parse_qs, urlsplit
+            if parse_qs(urlsplit(self.path).query).get("q") != ["人工智能"]:
+                self.send_error(400)
+                return
             event("GET")
             self.send_response(200)
             self.send_header("Content-Length", str(len(BING_BODY)))
@@ -214,7 +218,7 @@ def run_probe(manifest_path, origin_port, proxy_port):
     args = SimpleNamespace(manifest=str(manifest_path), manifest_digest=digest(manifest_path), isolated_dir=str(scratch),
                            settings=str(scratch / "settings.yml"), proxy_map=str(scratch / "proxies.yml"))
     ledger = Path(manifest["root"])
-    plan = [{"engine": "bing", "case": "general", "sample": 1}]
+    plan = probe.corpus_pair("bing", "q002")
     report = probe.watch_probe(args, plan, fixture_root=ledger)
     samples = report["samples"]
     if (report["partial"] or [s["result_count"] for s in samples] != [1, 1]
@@ -225,9 +229,26 @@ def run_probe(manifest_path, origin_port, proxy_port):
     events = (scratch / "events.txt").read_text().splitlines()
     if rows != EXPECTED_ROWS or events != ["GET", "CONNECT", "GET"]:
         raise RuntimeError("ledger counts do not match the loopback wire")
+    saved = json.dumps(report, sort_keys=True, allow_nan=False)
+    if (report.get("corpus_sha256") != probe.BASELINE_CORPUS_SHA256
+            or [sample.get("query_id") for sample in samples] != ["q002", "q002"]
+            or "人工智能" in json.dumps(report, ensure_ascii=False)):
+        raise RuntimeError("protected corpus identity or report projection differs")
+    score = runpy.run_path(str(HERE / "spec82-p0-baseline-score.py"))["score"]
+    baseline = score(saved.encode("utf-8"))
+    if (baseline.get("query_id") != "q002" or baseline.get("corpus_sha256") != probe.BASELINE_CORPUS_SHA256
+            or baseline["mode"] != "synthetic" or baseline["partial"] or baseline["pairs"]["both_nonempty"] != 1
+            or any(baseline["arms"][arm]["elapsed_samples"] != 1 for arm in ("direct", "proxy"))):
+        raise RuntimeError("protected direct/proxy baseline does not match the native fixture")
+    for arm, http_count in (("direct", 1), ("proxy", 2)):
+        expected = {key: {"confirmed": count, "unknown_arms": 0} for key, count in
+                    (("reservations", http_count), ("connection_attempts", 1), ("http_attempts", http_count))}
+        if baseline["arms"][arm]["wire"] != expected:
+            raise RuntimeError("protected baseline accounting does not match the ledger and wire")
     verify_release_egress(manifest_path, manifest)
     print(json.dumps({"positive_arms": 2, "connection_attempts": 2, "http_headers": 3, "ledger_rows": len(rows),
-                      "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1}))
+                      "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1,
+                      "route_probe_report": saved, "route_probe_baseline": baseline}))
 
 
 def verify_release_egress(manifest_path, manifest):

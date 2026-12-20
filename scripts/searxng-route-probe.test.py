@@ -144,6 +144,22 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual([sample["http_attempts"] for sample in samples], [1, 2])
         self.assertNotIn("nonce", str(samples))
 
+    def test_native_unknown_connection_count_stays_unknown_and_stops_probe(self):
+        probe = self.probe
+        outcome = SimpleNamespace(outcome="error", reservations=1, connection_attempts=None, http_attempts=None,
+                                  elapsed_s=0.02, deadline_exceeded=False, result_count=None)
+        store = SimpleNamespace(run_engine=lambda *args, **kwargs: outcome)
+        runtime = SimpleNamespace(build=lambda case: {}, entry={"name": "bing"},
+                                  package=SimpleNamespace(Refusal=type("Refusal", (), {})))
+        reports = []
+        probe.run_probe(plan("bing"), {"bing": runtime}, store, None, lambda *record: reports.append(record))
+        direct, proxy = [entry[1] for entry in reports if entry[0] == "result"]
+        self.assertTrue(direct["reserved"])
+        self.assertEqual(direct["reservations"], 1)
+        self.assertIsNone(direct["attempted"])
+        self.assertIsNone(direct["http_attempts"])
+        self.assertEqual(proxy["status"], "aborted")
+
     def test_challenge_skips_second_arm_and_unknown_does_not_become_known_zero(self):
         probe = self.probe
         for status in ("access_denied", "rate_limited", "captcha", "challenge_unknown", "unfinished_attempt"):
@@ -197,6 +213,47 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(report["counts"], {"planned": 4, "reserved": 1, "actual_attempted": 1, "skipped": 2, "unknown": 1})
         self.assertEqual([sample["status"] for sample in report["samples"]],
                          ["ok", "unfinished_attempt", "unfinished_attempt", "unfinished_attempt"])
+
+
+class BaselinePlanTests(unittest.TestCase):
+    def test_single_corpus_pair_has_stable_identity_on_refusal(self):
+        script = ROOT / "scripts/searxng-route-probe.py"
+        with tempfile.TemporaryDirectory() as folder:
+            args = [sys.executable, str(script), "probe", "--isolated-dir", folder,
+                    "--settings", "absent", "--manifest", "absent", "--manifest-digest", "0" * 64,
+                    "--proxy-map", "absent", "--authorized-live", "--baseline-pair", "bing"]
+            for suffix, reason in ((["q026"], "unsafe_interpreter"), (["q043"], "unsupported_historical_date"),
+                                   (["q051"], "baseline_query_invalid"), (["q001", "--samples", "1"], "arguments_invalid")):
+                result = subprocess.run([*args, *suffix], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], reason)
+                if reason == "unsafe_interpreter":
+                    self.assertEqual(report["counts"]["skipped"], 2)
+                    self.assertEqual([row["query_id"] for row in report["samples"]], ["q026", "q026"])
+                    self.assertEqual(report["corpus_sha256"], helper().BASELINE_CORPUS_SHA256)
+
+    def test_offline_plan_accounts_for_the_frozen_queries_and_keeps_publisher_dates(self):
+        probe = helper()
+        root = Path(__file__).resolve().parents[1]
+        raw = (root / probe.BASELINE_CORPUS).read_bytes()
+        result = probe.baseline_plan(raw, [])
+        self.assertEqual(result["mode"], "offline")
+        self.assertEqual(result["coverage"], {"selected": 50, "native_category_queries": 40,
+                                             "historical_date_queries": 10})
+        self.assertEqual(result["design_reservation_ceiling"], {"per_engine": 120, "total": 480})
+        subset = probe.baseline_plan(raw, ["q043", "q026"])
+        self.assertEqual(subset["queries"], [
+            {"id": "q026", "type": "news", "native_case": "news", "reference_date": None,
+             "requires_publisher_proof": False},
+            {"id": "q043", "type": "strict_day", "native_case": None, "reference_date": "2026-10-27",
+             "requires_publisher_proof": True},
+        ])
+        for ids in (["q026", "q026"], ["q051"]):
+            with self.subTest(ids=ids), self.assertRaises(probe.ProbeError):
+                probe.baseline_plan(raw, ids)
+        with self.assertRaisesRegex(probe.ProbeError, "baseline_corpus_mismatch"):
+            probe.baseline_plan(raw + b" ", [])
 
 
 class CliTests(unittest.TestCase):

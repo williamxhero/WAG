@@ -11,7 +11,7 @@ import sqlite3
 import stat
 import subprocess
 
-from spec82_index import OfflineIndex, clock, timestamp
+from spec82_index import OfflineIndex, clock, timestamp, validate_document
 from spec82_snapshot_batch import private_directory, publish
 
 
@@ -83,7 +83,8 @@ def publish_inbox(current, batch, database, now):
                 return {"publication": "already_acknowledged", "manifest_sha256": digest}
             if not index.acknowledged_inbox(str(current), previous):
                 raise ValueError("inbox has an unacknowledged batch")
-    list(read_batch(batch.resolve(), payload, now))
+    for document in read_batch(batch.resolve(), payload, now):
+        validate_document(document)
     publish(current, payload)
     return {"publication": "published", "manifest_sha256": digest}
 

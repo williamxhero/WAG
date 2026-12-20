@@ -10,12 +10,19 @@ const CONTRACT = 'wag.outbound.v2';
 const VERSION = 2;
 const MAX_OUTPUT = 16 * 1024;
 const MAX_TIMEOUT = 1000;
-const REASONS = new Set([
+const NATIVE_REASONS = new Set([
   'engine_rate', 'domestic_rate', 'cooldown', 'operator_hold', 'lock_busy', 'storage_error',
   'clock_error', 'unfinished_attempt', 'identity_error', 'schema_error', 'import_error',
   'provenance_error', 'capability_refused', 'route_unsupported', 'deadline_exceeded',
   'helper_refused', 'redirect_refused', 'protocol_retry_refused', 'challenge_unknown',
-  'release_consumed', 'evidence_unknown', 'invalid_root', 'invalid_release_id', 'manifest_required',
+  'release_consumed', 'evidence_unknown',
+]);
+export function isNativeRefusalReason(reason) {
+  return NATIVE_REASONS.has(reason);
+}
+
+const REASONS = new Set([
+  ...NATIVE_REASONS, 'invalid_root', 'invalid_release_id', 'manifest_required',
   'invalid_response', 'output_too_large', 'unsafe_interpreter',
 ]);
 

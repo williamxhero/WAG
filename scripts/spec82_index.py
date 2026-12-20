@@ -158,6 +158,32 @@ def github_release_request(text):
     return version, tuple(part.lower() for part in repo.groups()) if repo else None, False
 
 
+def validate_document(document):
+    if any(not isinstance(document.get(field), str) or not document[field].strip()
+           for field in ("document_id", "title", "source_id", "source_tier")):
+        raise ValueError("invalid document fields")
+    if not isinstance(document.get("body"), str):
+        raise ValueError("invalid document body")
+    if not isinstance(document.get("html"), str):
+        raise ValueError("synthetic HTML required")
+    if "cluster_title" in document:
+        title = document["cluster_title"]
+        if not isinstance(title, str) or not title.strip() or len(title) > 300:
+            raise ValueError("invalid cluster title")
+    for field in ("canonical_url", "page_url"):
+        if field not in document and field == "page_url":
+            continue
+        address = document.get(field)
+        if not isinstance(address, str):
+            raise ValueError("invalid document URL")
+        url = urlsplit(address)
+        if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
+            raise ValueError("invalid document URL")
+    for value in document.values():
+        if isinstance(value, str):
+            value.encode("utf-8")
+
+
 class OfflineIndex:
     def __init__(self, path, arm="raw", *, read_only=False):
         if arm not in {"raw", "pretokenized"}:
@@ -223,27 +249,11 @@ class OfflineIndex:
         now = timestamp(clock(now))
         documents = list(documents)
         for document in documents:
-            for field in ["canonical_url", "page_url"]:
-                if field not in document:
-                    continue
-                url = urlsplit(document[field])
-                if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
-                    raise ValueError("invalid document URL")
-            if not isinstance(document.get("html"), str):
-                raise ValueError("synthetic HTML required")
+            validate_document(document)
         extracted = bridge("extract", documents, now, "calendar_today") if documents else []
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             for document, proof in zip(documents, extracted, strict=True):
-                if any(not isinstance(document.get(field), str) or not document[field].strip()
-                       for field in ["document_id", "title", "source_id", "source_tier"]):
-                    raise ValueError("invalid document fields")
-                if not isinstance(document.get("body"), str):
-                    raise ValueError("invalid document body")
-                if "cluster_title" in document:
-                    cluster_title = document["cluster_title"]
-                    if not isinstance(cluster_title, str) or not cluster_title.strip() or len(cluster_title) > 300:
-                        raise ValueError("invalid cluster title")
                 document_id = document["document_id"]
                 owner = self.db.execute("SELECT document_id FROM documents WHERE canonical_url=?",
                                         (proof["canonical_url"],)).fetchone()

@@ -9,6 +9,12 @@ availability, demonstrate 95% accuracy, or freeze production v0. No live feed/pu
 RSSHub deployment is performed by this engineering task. After independent review and merge,
 default may perform the separately authorized live run and retain its evidence outside the checkout.
 
+### Repository candidate configuration
+
+[`sources/feeds.yaml`](../sources/feeds.yaml) projects the 91 original name, tier, group, route, note and line records into the v0 configuration. Every route starts disabled with pending admission. The `proxy` flags preserve the draft's three overseas entries. They do not configure the probe or a shared proxy.
+
+Intervals are candidate minutes. Fast alerts use 10, news, official sources and hot lists use 30, and the explicitly identified long reads use 120. The daily briefing has no interval yet. Confirm the interval and egress for each admitted source against its terms and operator limits before scheduling. Candidate YAML stays outside the release inventory and Task Center inputs until admission. The probe continues to use its reviewed JSON catalog and the explicit snapshot policy for an admitted batch.
+
 ## Operator prerequisite: isolated official RSSHub
 
 - Official project: <https://github.com/DIYgod/RSSHub>; deployment reference:

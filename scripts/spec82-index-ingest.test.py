@@ -103,6 +103,35 @@ class IndexIngestTests(unittest.TestCase):
         self.assertEqual(self.run_batch([], AFTER_EXPIRY)["removed"], ["report"])
 
     @unittest.skipUnless(sys.platform == "linux", "managed inbox uses POSIX spool locking")
+    def test_managed_publication_rejects_invalid_documents_before_replacing_current(self):
+        current = self.directory / "current.json"
+        incoming = self.directory / "incoming.batch.json"
+        valid = self.document("report", "<article>Publisher content</article>")
+        command = [sys.executable, str(SCRIPT), "--inbox", str(self.directory), "--database", str(self.database),
+                   "--now", OBSERVED]
+
+        def publish(documents):
+            incoming.write_text(json.dumps({"version": 1, "documents": documents}), encoding="utf-8")
+            incoming.chmod(0o600)
+            return subprocess.run([*command, "--publish-batch", str(incoming)], capture_output=True, timeout=30)
+
+        for invalid in ({"title": []}, {"body": {}}, {"source_id": " "}, {"cluster_title": "x" * 301}, {"title": "\ud800"},
+                        {"canonical_url": "file:///var/report"}, {"page_url": "https://user:pass@source.example/report"}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(publish([{**valid, **invalid}]).returncode, 1)
+                self.assertFalse(current.exists())
+                self.assertFalse(self.database.exists())
+
+        self.assertEqual(publish([valid]).returncode, 0)
+        subprocess.run(command, check=True, capture_output=True, timeout=30)
+        confirmed = current.read_bytes()
+        retained = self.database.read_bytes()
+        self.assertEqual(publish([{**valid, "body": None}]).returncode, 1)
+        self.assertEqual(current.read_bytes(), confirmed)
+        self.assertEqual(self.database.read_bytes(), retained)
+        self.assertEqual(publish([{**valid, "title": "Ready successor"}]).returncode, 0)
+
+    @unittest.skipUnless(sys.platform == "linux", "managed inbox uses POSIX spool locking")
     def test_managed_inbox_publishes_only_after_ack_and_preserves_expiry(self):
         def batch(name, documents):
             file = self.directory / f"{name}.batch.json"

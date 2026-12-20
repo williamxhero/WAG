@@ -190,6 +190,95 @@ class IndexIngestTests(unittest.TestCase):
         self.assertEqual(publish([{**valid, "title": "Ready successor"}]).returncode, 0)
 
     @unittest.skipUnless(sys.platform == "linux", "managed inbox uses POSIX spool locking")
+    def test_gateway_schedule_rechecks_registry_before_publication_and_acknowledgement(self):
+        command = ["bash", str(SCRIPT.with_name("spec82-index-maintenance.sh")), "--gateway"]
+        registry = self.directory / "publishers.json"
+        batch = self.directory / "incoming.json"
+        current = self.directory / "current.json"
+        approved = {"source-test": {"publisher": "city", "tier": "T1"}}
+        other = {"source-next": {"publisher": "council", "tier": "T1"}}
+        observed = datetime.now(timezone.utc).isoformat()
+        article = dict(self.document("first", "<main>first</main>"), retrieved_at=observed, registered_publisher="city")
+        second = dict(self.document("second", "<main>second</main>"), retrieved_at=observed,
+                      source_id="source-next", registered_publisher="council")
+
+        def run(*documents, success=True):
+            if documents:
+                batch.write_text(json.dumps({"version": 1, "documents": documents}))
+                batch.chmod(0o600)
+            mode = ["--publish-batch", str(batch)] if documents else ["--inbox"]
+            result = subprocess.run([*command, *mode, str(self.directory), str(self.database)],
+                                    capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0 if success else 1, result.stderr)
+            if not success and registry.exists():
+                self.assertIn(b"PublisherRegistryError", result.stderr)
+            return json.loads(result.stdout) if success else None
+
+        run(article, success=False)
+        self.assertFalse(current.exists())
+        registry.write_text(json.dumps(approved))
+        self.assertEqual(run(article)["publication"], "published")
+        self.assertEqual(run()["processed"], 1)
+        previous = current.read_bytes()
+        before = self.database.read_bytes()
+        for invalid in [second, dict(article, source_tier="T2"), dict(article, registered_publisher="other"),
+                        {k: v for k, v in article.items() if k != "registered_publisher"}]:
+            run(article, invalid, success=False)
+            self.assertEqual(current.read_bytes(), previous)
+            self.assertEqual(self.database.read_bytes(), before)
+        registry.write_text(json.dumps({**approved, **other}))
+        receipt = run(second)
+        registry.write_text(json.dumps(approved))
+        run(success=False)
+        self.assertEqual(self.database.read_bytes(), before)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertFalse(index.acknowledged_inbox(str(current), receipt["manifest_sha256"]))
+        registry.write_text(json.dumps({**approved, **other}))
+        self.assertEqual(run()["processed"], 1)
+        self.assertEqual(run()["processed"], 0)
+        registry.write_text(json.dumps(other))
+        run(success=False)
+        with closing(OfflineIndex(self.database, "pretokenized", read_only=True)) as index:
+            self.assertEqual(index.get("first")["registered_publisher"], "city")
+            self.assertEqual(index.get("second")["registered_publisher"], "council")
+
+    @unittest.skipUnless(sys.platform == "linux", "managed inbox uses POSIX spool locking")
+    def test_gateway_upgrade_drains_pending_legacy_batch_and_preserves_bound_rows_on_rebuild(self):
+        command = [sys.executable, str(SCRIPT), "--inbox", str(self.directory),
+                   "--database", str(self.database), "--now", OBSERVED]
+        registry = self.directory / "publishers.json"
+        registry.write_text(json.dumps({"source-test": {"publisher": "city", "tier": "T1"}}))
+        legacy = self.document("legacy", "<main>legacy</main>")
+        bound = dict(self.document("bound", "<main>new</main>"), registered_publisher="city")
+        incoming = self.directory / "incoming.json"
+        incoming.write_text(json.dumps({"version": 1, "documents": [legacy]}))
+        incoming.chmod(0o600)
+        publish = ["--publish-batch", str(incoming)]
+        subprocess.check_output([*command, *publish], timeout=30)
+        incoming.write_text(json.dumps({"version": 1, "documents": [bound]}))
+        for flags in ([], publish):
+            refused = subprocess.run([*command, "--gateway", *flags], capture_output=True, timeout=30)
+            self.assertEqual(refused.returncode, 1)
+            self.assertFalse(self.database.exists())
+        self.assertEqual(json.loads(subprocess.check_output(command, timeout=30))["processed"], 1)
+        self.assertEqual(json.loads(subprocess.check_output([*command, "--gateway"], timeout=30))["processed"], 0)
+        subprocess.check_output([*command, "--gateway", *publish], timeout=30)
+        self.assertEqual(json.loads(subprocess.check_output([*command, "--gateway"], timeout=30))["processed"], 1)
+        refresh = {key: value for key, value in bound.items() if key != "registered_publisher"}
+        self.run_batch([dict(refresh, title="legacy refresh")], OBSERVED)
+        self.assertEqual(self.run_batch([dict(refresh, source_id="other")], OBSERVED, check=False).returncode, 1)
+        rebuilt = self.directory / "rebuilt.sqlite"
+        subprocess.check_output([sys.executable, str(SCRIPT), "--rebuild-from", str(self.database),
+                                 "--database", str(rebuilt), "--now", OBSERVED], timeout=30)
+        with closing(OfflineIndex(rebuilt, "pretokenized", read_only=True)) as index:
+            self.assertNotIn("registered_publisher", index.get("legacy"))
+            self.assertEqual(index.get("bound")["title"], "legacy refresh")
+            self.assertEqual(index.get("bound")["registered_publisher"], "city")
+            index.check_publishers(json.loads(registry.read_bytes()), OBSERVED)
+            with self.assertRaises(ValueError):
+                index.check_publishers({"source-test": {"publisher": "other", "tier": "T1"}}, OBSERVED)
+
+    @unittest.skipUnless(sys.platform == "linux", "managed inbox uses POSIX spool locking")
     def test_managed_inbox_publishes_only_after_ack_and_preserves_expiry(self):
         def batch(name, documents):
             file = self.directory / f"{name}.batch.json"

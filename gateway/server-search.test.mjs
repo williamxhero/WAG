@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { localDayRequest, createLocalIndex } from './local-index.mjs';
+import { searchQualityChecks } from './eval-case.mjs';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -99,6 +101,123 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
   return { ...await connect(), connect, calls: () => calls };
 }
 
+const strictDay = { query: '经济政策', time_range: 'day', time_window_strict: true };
+
+test('local routing requires unpinned strict day and a compatible configuration', () => {
+  assert.ok(localDayRequest(strictDay));
+  for (const override of [{ time_range: 'month' }, { time_window_strict: false }, { engines: 'bing' },
+    { news_source: 'searxng' }, { news_source: 'gdelt' }, { news_mode: 'ranked' }, { page: 1 },
+    { news_mode: 'verified', news_render: 'auto' },
+    { language: 'zh' }, { categories: 'news' }, { query: 'site:example.org 经济' }]) {
+    assert.equal(localDayRequest({ ...strictDay, ...override }), false);
+  }
+  assert.throws(() => createLocalIndex('spec78_legacy', tmpdir()));
+  assert.throws(() => createLocalIndex('spec82_page_only', 'relative'));
+});
+
+async function buildLocalIndex(directory) {
+  const retrieved_at = new Date(Date.now() - 60000).toISOString();
+  const published = new Date(Date.now() - 3600000).toISOString();
+  const html = '<meta name="pubdate" content="' + published + '">';
+  const manifest = path.join(directory, 'manifest.json');
+  const database = path.join(directory, 'index.sqlite');
+  await writeFile(path.join(directory, 'publishers.json'), JSON.stringify({
+    dispatch: { publisher: 'city', tier: 'T1' }, council: { publisher: 'council', tier: 'T1' },
+  }));
+  await writeFile(path.join(directory, 'article.html'), html);
+  const article = {
+    snapshot: 'article.html', sha256: crypto.createHash('sha256').update(html).digest('hex'),
+    document_id: 'article', canonical_url: 'https://city.example/report', title: '经济政策',
+    body: '经济政策最新报道 Transit update', source_id: 'dispatch', source_tier: 'T1', retrieved_at,
+  };
+  const old = html.replace(published, new Date(Date.now() - 48 * 3600000).toISOString());
+  await writeFile(path.join(directory, 'old.html'), old);
+  await writeFile(manifest, JSON.stringify({ version: 1, documents: [
+    { ...article, page_url: article.canonical_url + '?utm_source=archive' },
+    { ...article, document_id: 'council', canonical_url: 'https://city.example/council',
+      source_id: 'council', title: 'Transit update', body: 'New bus lines' },
+    { ...article, document_id: 'old', canonical_url: 'https://city.example/old', snapshot: 'old.html',
+      sha256: crypto.createHash('sha256').update(old).digest('hex'), title: 'Transit update', body: 'Old timetable',
+    },
+  ] }));
+  execFileSync('python3', ['-B', path.resolve(moduleDir, '../scripts/spec82-index-ingest.py'),
+    '--manifest', manifest, '--database', database]);
+  return { database, published, retrieved_at };
+}
+
+test('local strict day requires no outbound services and respects cancellation', async () => {
+  let calls = 0;
+  const external = () => { calls++; throw new Error('unexpected external call'); };
+  const result = await searchSearxng({
+    input: strictDay, evidencePolicy: 'spec82_page_only', localIndex: async () => 'local',
+    protectionState: { snapshot: external }, providerRouting: { active: true, search: external },
+    discoverGdelt: external, verifyPage: external, fetchImpl: external,
+  });
+  assert.equal(result, 'local');
+  assert.equal(calls, 0);
+  const localIndex = createLocalIndex('spec82_page_only', tmpdir());
+  await assert.rejects(localIndex({ input: strictDay, now: Date.now, signal: AbortSignal.abort() }),
+    { kind: 'local_index_unavailable' });
+});
+
+test('gateway refuses an unusable local index before listening', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'wag-index-startup-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { database } = await buildLocalIndex(directory);
+  const start = () => searchFixture(t, () => ({ results: [] }), {
+    WAG_SEARCH_LOCAL_INDEX_DIR: directory, WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+  });
+  await writeFile(path.join(directory, 'publishers.json'), '{"dispatch":{"publisher":"city","tier":"T1"}}');
+  await assert.rejects(start(), /Local search index unavailable/);
+  await writeFile(database, 'corrupt');
+  await assert.rejects(start(), /Local search index unavailable/);
+});
+
+test('strict local MCP search preserves archive evidence and never falls through on empty or failure', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'wag-local-day-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { database, published, retrieved_at } = await buildLocalIndex(directory);
+  const fixture = await searchFixture(t, () => ({ results: [] }), {
+    WAG_SEARCH_LOCAL_INDEX_DIR: directory, WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+  });
+  const unavailable = async () => {
+    const result = await fixture.search(strictDay);
+    assert.equal(result.structuredContent.error.kind, 'local_index_unavailable');
+    assert.ok(!JSON.stringify(result).includes(path.basename(directory)));
+    assert.equal(fixture.calls(), 0);
+  };
+  await rename(database, database + '.offline');
+  await unavailable();
+  await rename(database + '.offline', database);
+  const hit = await fixture.search({ ...strictDay, news_mode: 'verified', news_min_sources: 2, news_max_reads: 0 });
+  assert.notEqual(hit.isError, true, JSON.stringify(hit));
+  const { results, news_verification: counts } = hit.structuredContent;
+  assert.equal(results.length, 1);
+  assert.equal(results[0].source.host, 'city.example');
+  assert.ok(searchQualityChecks(hit.structuredContent, 'city.example').every(check => check.passed));
+  assert.match(results[0].news_evidence.evidence_url, /utm_source=archive/);
+  assert.equal(results[0].retrieved_at, retrieved_at);
+  assert.equal(results[0].published_at, published);
+  assert.equal(results[0].spec82_evidence.publisher, 'city');
+  assert.equal(counts.source, 'local_index');
+  assert.equal(counts.status, 'partial');
+  assert.equal(counts.read_attempts, 0);
+  assert.equal(counts.distinct_publishers, 1);
+  const transit = await fixture.search({ ...strictDay, query: 'Transit update', news_mode: 'verified' });
+  const summary = transit.structuredContent.news_verification;
+  assert.equal(summary.candidate_count, 3);
+  assert.equal(summary.stale_count, 1);
+  assert.equal(summary.distinct_publishers, 2);
+  assert.equal(summary.status, 'verified');
+  const empty = await fixture.search({ ...strictDay, query: 'notpresentword' });
+  assert.deepEqual(empty.structuredContent.results, []);
+  assert.deepEqual(empty.structuredContent.provider_attempts, []);
+  await writeFile(database, 'corrupt');
+  await unavailable();
+  await fixture.search({ ...strictDay, engines: 'bing' });
+  assert.equal(fixture.calls(), 1);
+});
+
 function engine(status, changes = {}) {
   return { engine: 'bing', category: 'general', status, reason: null, outcome: null, reservations: 0,
     connection_attempts: null, http_attempts: null, result_count: null, elapsed_s: null,
@@ -161,21 +280,23 @@ case "$5" in
   *) exit 2;;
 esac
 `, { mode: 0o700 });
+  await buildLocalIndex(directory);
   const fixture = await searchFixture(t, () => ({ results: [], outbound_protection: complete }),
-    { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), SEARXNG_PYTHON: interpreter });
+    { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), SEARXNG_PYTHON: interpreter,
+      WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only', WAG_SEARCH_LOCAL_INDEX_DIR: directory });
   const invalid = await fixture.connect({ 'X-WAG-Release-Attempt': 'e'.repeat(32) });
-  const missing = await invalid.search({ query: 'unknown receipt' });
+  const missing = await invalid.search(strictDay);
   assert.equal(missing.structuredContent.blocked_reason, 'evidence_unknown');
   assert.equal(missing.structuredContent.release_id, 'e'.repeat(32));
   assert.equal(missing.structuredContent.backend_transactions, 0);
   assert.equal(fixture.calls(), 0);
   const client = await fixture.connect({ 'X-WAG-Release-Attempt': id });
-  const result = await client.search({ query: 'empty release', time_range: 'day' });
+  const result = await client.search(strictDay);
   assert.notEqual(result.isError, true);
   assert.equal(result.structuredContent.release_id, id);
   assert.equal(result.structuredContent.backend_transactions, 1);
   assert.equal(result.structuredContent.time_range_applied, true);
-  const replay = await client.search({ query: 'same release' });
+  const replay = await client.search(strictDay);
   assert.equal(replay.structuredContent.blocked_reason, 'release_consumed');
   assert.equal(replay.structuredContent.release_id, id);
   assert.equal(replay.structuredContent.backend_transactions, 0);

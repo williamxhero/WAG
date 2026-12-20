@@ -345,6 +345,28 @@ test('the NBS signed release day must precede the publisher signature in the art
   assert.equal(evaluate(visible.replace('13日', '14日')).reason, 'conflicting_evidence');
 });
 
+test('an NBS release header and matching PubDate corroborate only the civil publication day', () => {
+  const url = 'https://www.stats.gov.cn/sj/zxfb/202610/t20261013_123.html';
+  const meta = '<meta name="PubDate" content="2026/10/13 10:00">';
+  const visible = '<div class="detail-content"><div class="detail-title"><h1>今日公报</h1>'
+    + '<div class="detail-title-des"><h2><p>2026/10/13 10:00</p></h2>'
+    + '<h2><p class="ft">Aa</p><p class="share">分享到：</p></h2></div></div></div>';
+  const evaluate = (html, address = url, window = 'calendar_today', auxiliary = []) => evaluateSpec82Evidence(
+    extractPageEvidence(html, address, {}, CLOCK, { chinesePublicationDates: true }),
+    resolveNewsWindow({ now: CLOCK, window }), { auxiliary });
+  const result = evaluate(meta + visible);
+  assert.deepEqual([result.status, result.precision, result.published_on, result.published_at], ['verified', 'day', '2026-10-13', null]);
+  assert.equal(result.diagnostics.find(row => row.precision === 'unknown-timezone').raw, '2026/10/13 10:00');
+  assert.equal(evaluate(meta + visible, url, 'rolling_24h').status, 'unknown');
+  assert.equal(evaluate(meta + visible, 'https://www.stats.gov.cn/other.html').status, 'unknown');
+  assert.equal(evaluate(meta + visible.replace('10:00', '11:00')).status, 'unknown');
+  assert.equal(evaluate(meta + visible.replace('<p>', '<p hidden>')).status, 'unknown');
+  assert.equal(evaluate(visible).status, 'unknown');
+  assert.equal(evaluate(meta + meta + visible).status, 'unknown');
+  const disagreement = [{ source: 'url.pattern', precision: 'day', on: '2026-10-12' }];
+  assert.equal(evaluate(meta + visible, url, 'calendar_today', disagreement).reason, 'conflicting_evidence');
+});
+
 test('the China News byline stops before nested widgets even inside an article', () => {
   const url = 'https://www.chinanews.com.cn/gj/2026/10-13/123.shtml';
   const html = '<main><div class="content_maincontent_more"><div class="content_left_time">'

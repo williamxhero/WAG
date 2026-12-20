@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -26,6 +27,7 @@ TIMEOUT_RELEASE_ID = "e" * 32
 CLAIM_RELEASE_ID = "f" * 32
 REPORT_RELEASE_ID = "b" * 32
 BODY_RELEASE_ID = "a" * 32
+PREFLIGHT_RELEASE_ID = "9" * 32
 QUERY = "offline synthetic query"
 DOMAIN = "fixture.invalid"
 
@@ -378,6 +380,41 @@ def stall_after_report(script, args):
     return main()
 
 
+def lock_before_search(lock, script, args):
+    main = runpy.run_path(script)["main"]
+    search = main.__globals__["one_search"]
+
+    def search_while_locked(*args):
+        with lock.open("rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return search(*args)
+
+    main.__globals__["one_search"] = search_while_locked
+    sys.argv = [script, *args]
+    return main()
+
+
+def preflight_refusal_check(command, env, tx, observations, ledger):
+    before = observations.read_bytes()
+    pending, command = stage_attempt(command, tx, "runtime-preflight-refusal", PREFLIGHT_RELEASE_ID)
+    locked = [*command[:4], __file__, "--lock-before-search", str(ledger.with_name("lock")), *command[4:]]
+    first = subprocess.run(locked, env=env, capture_output=True, text=True, timeout=14)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    refused, repeated = json.loads(first.stdout), json.loads(repeat.stdout)
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        claim = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                           (PREFLIGHT_RELEASE_ID,)).fetchone()
+    if (first.returncode != 1 or refused.get("status") != "unknown" or refused.get("reason") != "evidence_unknown"
+            or refused.get("release_id") != PREFLIGHT_RELEASE_ID or refused.get("backend_transactions") != 0
+            or repeat.returncode != 1 or repeated.get("reason") != "release_consumed"
+            or repeated.get("backend_transactions") != 0 or claim != ("unknown", 0, None, None)
+            or observations.read_bytes() != before or (pending / "search-evidence.json").exists()):
+        raise RuntimeError(f"native refusal before search was misreported: {refused}, {repeated}, {claim is not None}")
+    return {"status": refused["status"], "backend_searches": refused["backend_transactions"],
+            "same_id_repeat_transactions": repeated["backend_transactions"], "ledger_state": claim[0],
+            "ingress_used": claim[1]}
+
+
 def report_timeout_check(command, env, tx, observations, ledger, replay_unavailable):
     before = observations.read_bytes()
     pending, command = stage_attempt(command, tx, "runtime-report-timeout", REPORT_RELEASE_ID)
@@ -524,6 +561,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
             retained = report_expired["retained_ledger_attempts"]
             expired = timeout_check(command, env, tx, observations, resume_search, ledger, retained)
             claim_expired = claim_timeout_check(command, env, tx, observations, ledger, retained)
+            preflight_refused = preflight_refusal_check(command, env, tx, observations, ledger)
             if fixture.tls_server.headers != 4:
                 raise RuntimeError("a timeout before engine dispatch must not reach an upstream engine")
             parked_expired = resume_search.with_name("parked-search-expired")
@@ -544,6 +582,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body):
             "claim_deadline_fixture": claim_expired,
             "report_deadline_fixture": report_expired,
             "body_deadline_fixture": body_expired,
+            "preflight_refusal_fixture": preflight_refused,
             "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
             "evidence_sha256": digest(tx / "search-evidence.json"), "node": node_version,
             "node_sha256": digest(Path(node).resolve())}
@@ -619,5 +658,7 @@ if __name__ == "__main__":
         sys.exit(race_claim(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5:]))
     elif sys.argv[1] == "--stall-after-report":
         sys.exit(stall_after_report(sys.argv[2], sys.argv[3:]))
+    elif sys.argv[1] == "--lock-before-search":
+        sys.exit(lock_before_search(Path(sys.argv[2]), sys.argv[3], sys.argv[4:]))
     else:
         print(json.dumps(run(*(Path(argument) for argument in sys.argv[1:]))))

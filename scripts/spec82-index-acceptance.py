@@ -181,6 +181,7 @@ def score_query(query, results, status):
 
 def summarize(outcomes):
     positives = [row for row in outcomes if row["expected_count"]]
+    retained = [row for row in positives if row.get("expected_retained_count")]
     strict = [row for row in outcomes if row["category"] == "strict_day"]
     pairs = [pair for row in outcomes for pair in row["reprints"]]
     observed_clusters = [row["top10_labelled_reprint_max"] for row in outcomes if row["top10_labelled_reprint_max"] is not None]
@@ -190,6 +191,11 @@ def summarize(outcomes):
         "categories": dict(Counter(row["category"] for row in outcomes)),
         "languages": dict(Counter(row["language"] for row in outcomes)),
         "positive_queries": len(positives),
+        "queries_with_retained_expected": len(retained),
+        "expected_retained_urls": sum(row["expected_retained_count"] for row in retained),
+        "mean_recall_at_10_when_retained": (
+            sum(row["recall_at_10_when_retained"] for row in retained) / len(retained) if retained else None
+        ),
         "mean_recall_at_10": sum(row["recall_at_10"] for row in positives) / len(positives) if positives else None,
         "mrr_at_10": sum(row["reciprocal_rank_at_10"] for row in positives) / len(positives) if positives else None,
         "first_relevant_rate": sum(row["first_relevant"] for row in positives) / len(positives) if positives else None,
@@ -239,12 +245,23 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
         location = database.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(location, uri=True)) as source, closing(sqlite3.connect(snapshot)) as target:
             source.backup(target)
+            indexed = {url: (expiry, source_id) for url, expiry, source_id in target.execute("""
+                SELECT canonical_url, expires_at, json_extract(payload, '$.source_id') FROM documents
+            """)}
         digest = file_digest(snapshot)
         outcomes = []
         for query in queries:
             evaluated_at = timestamp(clock(query["reference_clock"])) if "reference_clock" in query else now
             outcome = score_query(query, *run_query(query, snapshot, registry_snapshot, evaluated_at, expansion_options))
-            outcomes.append({**outcome, "evaluated_at": evaluated_at})
+            available = {item["url"] for item in query["expected"]} & indexed.keys()
+            retained = {url for url in available if indexed[url][0] >= evaluated_at
+                        and ("source" not in query or indexed[url][1] == query["source"])}
+            outcomes.append({
+                **outcome, "evaluated_at": evaluated_at,
+                "expected_indexed_count": len(available), "expected_retained_count": len(retained),
+                "recall_at_10_when_retained": len(retained.intersection(outcome["returned_top10"])) / len(retained)
+                if retained else None,
+            })
         if file_digest(snapshot) != digest:
             raise ValueError("index snapshot changed during assessment")
     return {"plan_sha256": hashlib.sha256(plan_bytes).hexdigest(), "index_snapshot_sha256": digest,

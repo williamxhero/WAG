@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import runpy
 import selectors
+import signal
 import socket
 import sqlite3
 import ssl
@@ -41,6 +42,25 @@ def digest(path):
 
 def run(*args, timeout=45, **kwargs):
     return subprocess.run([str(arg) for arg in args], check=True, timeout=timeout, **kwargs)
+
+
+def run_mcp_fixture(*args, timeout):
+    """Keep the gateway and native backend in the fixture's own process group."""
+    command = [sys.executable, "-I", "-B", HERE / "spec103-native-mcp-acceptance-test.py", *args]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, start_new_session=True) as child:
+        try:
+            output, _ = child.communicate(timeout=timeout)
+        except BaseException:
+            # The timed-out driver cannot run its context manager cleanup.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=5)
+            raise
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, command)
+        return json.loads(output)
 
 
 def require_loopback():
@@ -186,6 +206,12 @@ def serve(scratch):
             # The next isolated MCP phase binds a rejecting observer on this port
             # after this server exits. Completed CONNECTs may still be in TIME_WAIT.
             allow_reuse_address = True
+
+            def get_request(self):
+                connection = super().get_request()
+                with (scratch / "proxy-accepts.txt").open("a", encoding="ascii") as log:
+                    log.write("accept\n")
+                return connection
 
         with FixtureProxy(("127.0.0.1", 7895), Proxy) as proxy:
             threading.Thread(target=origin.serve_forever, daemon=True).start()
@@ -351,17 +377,21 @@ def run_gate(fork, wheel, evidence):
                         raise RuntimeError("loopback fixtures did not start")
                 origin, proxy = server.stdout.readline().split()
                 wire = json.loads(run(*child, "--probe-gate", manifest, origin, proxy, capture_output=True).stdout)
+                # Keep the TLS fixture alive for a separate disposable ledger and a real MCP release.
+                lifecycle = scratch / "lifecycle"
+                lifecycle.mkdir()
+                restart = run_mcp_fixture("--lifecycle", fork, manifest, lifecycle, timeout=120)
             finally:
                 server.terminate()
                 server.wait(timeout=5)
-        mcp = json.loads(run(sys.executable, "-I", "-B", HERE / "spec103-native-mcp-acceptance-test.py",
-                             fork, manifest, scratch, stdout=subprocess.PIPE, timeout=75).stdout)
+        mcp = run_mcp_fixture(fork, manifest, scratch, timeout=75)
         document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": approved["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel),
                     "python": sys.version.split()[0], "httpx": importlib.metadata.version("httpx"),
                     "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
-                    "python_sha256": digest(Path(sys.executable).resolve()), "release_mcp": mcp, **wire}
+                    "python_sha256": digest(Path(sys.executable).resolve()), "release_mcp": mcp,
+                    "release_lifecycle": restart, **wire}
         with evidence.open("x", encoding="utf-8") as stream:
             json.dump(document, stream, indent=2, sort_keys=True)
             stream.write("\n")

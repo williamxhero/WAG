@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Run the installed SPEC103 A/B gate in a private loopback-only network."""
+
+import argparse
+from contextlib import contextmanager, redirect_stdout
+import hashlib
+import importlib.machinery
+import importlib.metadata
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import selectors
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+import zipfile
+
+
+HERE = Path(__file__).resolve().parent
+BING_BODY = b'<ol id="b_results"><li class="b_algo"><h2><a href="https://example.invalid/">Fixture</a></h2><p>Policy</p></li></ol>'
+EXPECTED_ROWS = [
+    ("probe", "engine_http", "ok", 1, 1),
+    ("probe", "proxy_connect", "ok", 1, 1),
+    ("probe", "engine_http", "ok", 0, 1),
+]
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def run(*args, **kwargs):
+    return subprocess.run([str(arg) for arg in args], check=True, timeout=45, **kwargs)
+
+
+def require_loopback():
+    links = json.loads(run("ip", "-j", "link", "show", capture_output=True).stdout)
+    if len(links) != 1 or links[0]["ifname"] != "lo" or not {"LOOPBACK", "UP"} <= set(links[0]["flags"]):
+        raise RuntimeError("native acceptance requires a loopback-only namespace")
+
+
+def probe_module():
+    spec = importlib.util.spec_from_file_location("wag_acceptance_probe", HERE / "searxng-route-probe.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ObservedImports:
+    def __init__(self, module_root):
+        self.root = module_root
+        self.files = set()
+
+    def record(self, origin):
+        if isinstance(origin, str):
+            path = Path(origin)
+            if path.is_relative_to(self.root) and path.is_file():
+                self.files.add(path.relative_to(self.root).as_posix())
+
+    def find_spec(self, fullname, path=None, target=None):
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
+        if spec is not None:
+            self.record(spec.origin)
+        return spec
+
+
+def create_fixture(fork, wheel, scratch):
+    import wag_protection as protection
+    from wag_protection import contract
+    from wag_protection.ledger import _clock
+
+    root = Path(protection.__file__).resolve().parent.parent
+    if not root.is_relative_to(Path(sys.prefix)) or root.is_relative_to(fork):
+        raise RuntimeError("the native test requires the wheel-installed package")
+    sources = runpy.run_path(str(fork / "tests/unit/test_wag_protection.py"))
+    registry = sources["registry"]()
+    ledger = scratch / "state"
+    manifest = sources["fixture_manifest"](ledger, registry)
+    with zipfile.ZipFile(wheel) as archive:
+        for relative in manifest["files"]:
+            installed = (root / relative).read_bytes()
+            if installed != archive.read(relative) or hashlib.sha256(installed).hexdigest() != manifest["files"][relative]:
+                raise RuntimeError("installed native bytes differ from the pinned wheel or checkout")
+
+    manifest.update(module_root=str(root), fork_commit=git_head(fork))
+    imports = ObservedImports(root)
+    sys.meta_path.insert(sys.meta_path.index(importlib.machinery.PathFinder), imports)
+    probe = probe_module()
+    try:
+        with probe.native_settings(manifest), probe.no_network():
+            for name, module in probe.ENGINE_MODULES.items():
+                runtime = probe.load_engine(protection, manifest, {
+                    "name": name, "engine": module, "disabled": False, "categories": ["general", "news"],
+                })
+                runtime.build("news" if module == "chinaso" else "general")
+            from searx.network.raise_for_httperror import raise_for_httperror
+            imports.record(sys.modules[raise_for_httperror.__module__].__file__)
+    finally:
+        sys.meta_path.remove(imports)
+    for module in tuple(sys.modules.values()):
+        imports.record(getattr(module, "__file__", None))
+    # Lazy HTTP transport modules may first load during TLS or CONNECT.
+    for name in ("httpcore", "httpx", "anyio", "httpx_socks", "python_socks", "searx/network"):
+        imports.files.update(file.relative_to(root).as_posix() for file in (root / name).rglob("*.py"))
+    manifest["files"].update({name: digest(root / name) for name in sorted(imports.files)})
+    manifest["artifact_digest"] = contract.json_digest({key: manifest[key] for key in contract.ARTIFACT_FIELDS})
+    path = scratch / "manifest.json"
+    path.write_text(contract.canonical_json(manifest), encoding="utf-8")
+    if path.stat().st_size > 128 * 1024:
+        raise RuntimeError("native fixture manifest exceeds the adapter limit")
+    protection.initialize_fixture(ledger, registry=registry, clock=_clock)
+    return path
+
+
+def serve(scratch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from socketserver import StreamRequestHandler, ThreadingTCPServer
+    import select
+    import threading
+
+    def event(value):
+        with (scratch / "events.txt").open("a", encoding="utf-8") as file:
+            print(value, file=file)
+
+    class Origin(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            event("GET")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(BING_BODY)))
+            self.end_headers()
+            self.wfile.write(BING_BODY)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as origin:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(scratch / "cert.pem", scratch / "key.pem")
+        origin.socket = tls.wrap_socket(origin.socket, server_side=True)
+
+        class Proxy(StreamRequestHandler):
+            def handle(self):
+                if self.rfile.readline(4096).split()[:2] != [b"CONNECT", b"www.bing.com:443"]:
+                    return
+                while self.rfile.readline(4096).strip():
+                    pass
+                event("CONNECT")
+                with socket.create_connection(("127.0.0.1", origin.server_port), timeout=3) as upstream:
+                    self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    sockets = (upstream, self.connection)
+                    while True:
+                        ready, _, _ = select.select(sockets, [], [], 4)
+                        if not ready:
+                            return
+                        for connection in ready:
+                            data = connection.recv(65536)
+                            if not data:
+                                return
+                            sockets[connection is upstream].sendall(data)
+
+        with ThreadingTCPServer(("127.0.0.1", 0), Proxy) as proxy:
+            threading.Thread(target=origin.serve_forever, daemon=True).start()
+            print(origin.server_port, proxy.server_address[1], flush=True)
+            proxy.serve_forever()
+
+
+def run_probe(manifest_path, origin_port, proxy_port):
+    manifest = json.loads(manifest_path.read_text())
+    scratch = manifest_path.parent
+    probe = probe_module()
+    resolver = socket.getaddrinfo
+
+    def loopback_resolver(host, port, *args, **kwargs):
+        if host == "www.bing.com":
+            return resolver("127.0.0.1", origin_port, *args, **kwargs)
+        if host != "127.0.0.1":
+            raise RuntimeError("non-fixture DNS refused")
+        return resolver(host, port, *args, **kwargs)
+
+    socket.getaddrinfo = loopback_resolver
+    original_runtime = probe.OneSendTransport.runtime
+
+    @contextmanager
+    def tls_runtime(transport):
+        with original_runtime(transport):
+            guarded = transport.transport
+            trust = ssl.create_default_context(cafile=str(scratch / "cert.pem"))
+            transport.transport = lambda **kwargs: guarded(verify=trust, **kwargs)
+            yield transport
+
+    probe.OneSendTransport.runtime = tls_runtime
+    (scratch / "settings.yml").write_text("engines:\n  - {name: bing, engine: bing, disabled: false, categories: [general]}\n")
+    (scratch / "proxies.yml").write_text(f"all://: http://127.0.0.1:{proxy_port}\n")
+    args = SimpleNamespace(manifest=str(manifest_path), manifest_digest=digest(manifest_path), isolated_dir=str(scratch),
+                           settings=str(scratch / "settings.yml"), proxy_map=str(scratch / "proxies.yml"))
+    ledger = Path(manifest["root"])
+    plan = [{"engine": "bing", "case": "general", "sample": 1}]
+    report = probe.watch_probe(args, plan, fixture_root=ledger)
+    samples = report["samples"]
+    if (report["partial"] or [s["result_count"] for s in samples] != [1, 1]
+            or [s["http_attempts"] for s in samples] != [1, 2]):
+        raise RuntimeError("required direct and CONNECT positives failed")
+    with sqlite3.connect((ledger / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        rows = db.execute("SELECT caller,phase,outcome,connection_attempted,http_attempted FROM attempts ORDER BY attempt_id").fetchall()
+    events = (scratch / "events.txt").read_text().splitlines()
+    if rows != EXPECTED_ROWS or events != ["GET", "CONNECT", "GET"]:
+        raise RuntimeError("ledger counts do not match the loopback wire")
+    print(json.dumps({"positive_arms": 2, "connection_attempts": 2, "http_headers": 3, "ledger_rows": len(rows)}))
+
+
+def parser_gate(manifest):
+    os.environ["WAG_ROUTE_ARTIFACT"] = str(manifest)
+    tests = runpy.run_path(str(HERE / "searxng-route-probe.test.py"))
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(tests["NativeParserTests"])
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful() or result.skipped or result.testsRun != 1:
+        raise RuntimeError("mandatory native parser suite failed or skipped")
+
+
+def git_head(path, revision="HEAD"):
+    return run("git", "-C", path, "rev-parse", revision, capture_output=True, text=True).stdout.strip()
+
+
+def run_gate(fork, wheel, evidence):
+    approved = json.loads((HERE.parent / "config/searxng/native-ci-artifact.json").read_text())
+    lock = digest(fork / "requirements-protection.lock")
+    tree = git_head(fork, "HEAD^{tree}")
+    if (git_head(fork) != approved["fork_commit"] or tree != approved["fork_tree"]
+            or lock != approved["dependency_lock_sha256"]):
+        raise RuntimeError("fork or lock differs from the pinned native acceptance input")
+    run("git", "-C", fork, "diff", "--quiet", "HEAD", "--")
+    evidence = evidence.absolute()
+    os.chdir(fork)
+    with tempfile.TemporaryDirectory(prefix="wag-native-ci-") as folder:
+        scratch = Path(folder).resolve()
+        with redirect_stdout(io.StringIO()):
+            manifest = create_fixture(fork, wheel, scratch)
+        child = [sys.executable, "-I", "-S", "-B", __file__]
+        run(*child, "--parser-gate", manifest)
+        run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=www.bing.com",
+            "-addext", "subjectAltName=DNS:www.bing.com", "-keyout", scratch / "key.pem", "-out", scratch / "cert.pem",
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with subprocess.Popen([*child, "--serve", scratch], stdout=subprocess.PIPE, text=True) as server:
+            try:
+                with selectors.DefaultSelector() as ready:
+                    ready.register(server.stdout, selectors.EVENT_READ)
+                    if not ready.select(timeout=8):
+                        raise RuntimeError("loopback fixtures did not start")
+                origin, proxy = server.stdout.readline().split()
+                wire = json.loads(run(*child, "--probe-gate", manifest, origin, proxy, capture_output=True).stdout)
+            finally:
+                server.terminate()
+                server.wait(timeout=5)
+        document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
+                    "wag_commit": git_head(HERE.parent), "fork_commit": approved["fork_commit"], "fork_tree": tree,
+                    "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel),
+                    "python": sys.version.split()[0], "httpx": importlib.metadata.version("httpx"),
+                    "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
+                    "python_sha256": digest(Path(sys.executable).resolve()), **wire}
+        with evidence.open("x", encoding="utf-8") as stream:
+            json.dump(document, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+        print(json.dumps(document, sort_keys=True))
+
+
+def main():
+    require_loopback()
+    if len(sys.argv) == 3 and sys.argv[1] == "--serve":
+        return serve(Path(sys.argv[2]))
+    if len(sys.argv) == 3 and sys.argv[1] == "--parser-gate":
+        return parser_gate(Path(sys.argv[2]))
+    if len(sys.argv) == 5 and sys.argv[1] == "--probe-gate":
+        return run_probe(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fork-source", type=Path, required=True)
+    parser.add_argument("--wheel", type=Path, required=True)
+    parser.add_argument("--evidence", type=Path, required=True)
+    args = parser.parse_args()
+    run_gate(args.fork_source.resolve(strict=True), args.wheel.resolve(strict=True), args.evidence)
+
+
+if __name__ == "__main__":
+    main()

@@ -57,6 +57,17 @@ class SenderTests(unittest.TestCase):
             maintenance["verify_stopped"].__globals__["discover_units"] = original_discover
         self.assertIn(extra, [call.args[0][-1] for call in command.call_args_list])
 
+    def test_discover_units_binds_relevant_inventory_and_requires_core_units(self):
+        inventory = "\n".join(f"{unit} enabled" for unit in (
+            *maintenance["UNITS"], "web-access-crawl4ai.service"
+        ))
+        with patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=inventory)):
+            self.assertIn("web-access-crawl4ai.service", maintenance["discover_units"]())
+        missing = "\n".join(f"{unit} enabled" for unit in maintenance["UNITS"][1:])
+        with patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=missing)), \
+                self.assertRaisesRegex(Failure, "senders_not_stopped"):
+            maintenance["discover_units"]()
+
     def test_inactive_unit_with_surviving_pid_is_refused(self):
         response = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=inactive\nMainPID=42\nControlPID=0\n")
         with patch("subprocess.run", return_value=response), self.assertRaisesRegex(Failure, "senders_not_stopped"):

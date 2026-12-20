@@ -71,9 +71,12 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
         || !Array.isArray(payload.results) || payload.results.length > 20
         || !Number.isFinite(record.total_ms) || record.total_ms < 0 || record.total_ms > 10000) throw unavailable();
     const summary = parseSearchProtection(payload, snapshot.descriptor);
-    if (!summary || summary.status !== evidence.search.protection_status
-        || payload.results.length !== evidence.search.result_count
-        || responsiveEngineCount(summary) !== evidence.search.responsive_engine_count) throw unavailable();
+    const search = evidence.search;
+    const responsive = summary && responsiveEngineCount(summary);
+    if (!summary || summary.status !== search.protection_status
+        || payload.results.length !== search.result_count || responsive !== search.responsive_engine_count
+        || !['passed', 'degraded'].includes(search.status)
+        || search.status === 'passed' && (summary.status !== 'complete' || responsive < 2 || payload.results.length === 0)) throw unavailable();
     if ((await readBounded(pointer, 4096, signal)).toString('utf8').trim() !== transaction) throw unavailable();
     signal?.throwIfAborted();
     const first = payload.telemetry?.first_valid_result_ms;
@@ -81,7 +84,7 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
     return { payload, total_ms: record.total_ms,
       first_valid_result_ms: Number.isFinite(first) && first >= 0 && first <= record.total_ms ? first : record.total_ms,
       ...(Number.isFinite(searchMs) && searchMs >= 0 && searchMs <= record.total_ms ? { stages_ms: { search_ms: searchMs } } : {}),
-      evidence_reused: true, evidence_checked_at: evidence.checked_at, release_id: releaseId,
+      evidence_reused: true, evidence_checked_at: evidence.checked_at, release_id: releaseId, release_search_status: search.status,
       backend_transactions: 0, original_backend_transactions: 1 };
   } catch {
     throw unavailable();

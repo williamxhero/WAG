@@ -100,16 +100,18 @@ class LocalSearchTests(unittest.TestCase):
                 (home, "星港公共图书馆官网", "开放时间与馆藏借阅服务。", "portal", None),
                 (dated_news, f"{query}报道", "图书馆发布了年度报告。", "press", "2026-10-13T03:00Z"),
                 ("https://press.example/", "中国国家历史博物馆官方网站", "展出馆藏文物。", "press", None),
-                ("https://heritage.example/en/", "Northwind Heritage Center | Welcome", "Exhibition hours.", "portal", None),
+                ("https://heritage.example/en/", "Northwind Heritage Center (NHC) | Welcome", "Exhibition hours.", "portal", None),
+                ("https://ocb.example/", "Homepage", "The Ocean Climate Bureau maintains temperature data.", "portal", None),
                 ("https://mirror.example/", "Harbor Science Center", "Unofficial mirror.", "press", None),
                 ("https://science.example/", "Harbor Science Center", "Visitor hours.", "portal", None),
                 ("https://archive.example/", "Riverside Archive", "Reading room hours.", "portal", "2026-01-01T03:00Z"),
             ]
+            branding = {"https://ocb.example/": '<meta property="og:site_name" content="OCB">'}
             with closing(OfflineIndex(database, "pretokenized")) as index:
                 index.ingest([
                     {"document_id": str(number), "canonical_url": url, "title": title, "body": body,
                      "source_id": source, "source_tier": "T3" if source == "portal" else "T1",
-                     "html": f'<meta name="pubdate" content="{published}">' if published else ""}
+                     "html": branding.get(url, "") + (f'<meta name="pubdate" content="{published}">' if published else "")}
                     for number, (url, title, body, source, published) in enumerate(records)
                 ], NOW)
 
@@ -125,10 +127,15 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual([x["url"] for x in ranked["results"]], [home, dated_news])
             self.assertEqual(search(english, "--portal-ranking", "--limit", "1")["preferred_portal"],
                              "https://heritage.example/en/")
+            for phrase in ("Ocean Climate Bureau official portal", "OCB official homepage",
+                           "Ocean Climate Bureau official data and releases"):
+                with self.subTest(phrase=phrase):
+                    self.assertEqual(search(phrase, "--portal-ranking")["preferred_portal"], "https://ocb.example/")
             for phrase, options in [
                 (query, ("--source", "press")), (query, ("--strict",)),
                 ("中国国家图书馆官方网站", ()), ("星港公共图书馆新闻", ()),
                 ("Harbor Science Center official website", ()), ("Riverside Archive official portal", ()),
+                ("Ocean Commerce Bureau official portal", ()), ("OCB official press release on temperatures", ()),
             ]:
                 with self.subTest(phrase=phrase, options=options):
                     self.assertNotIn("preferred_portal", search(phrase, "--portal-ranking", *options))

@@ -28,8 +28,9 @@ RELEASE_VERSION = re.compile(
 )
 GITHUB_TAG_PATH = re.compile(r"/([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)/releases/tag/([^/]+)")
 GITHUB_TAG_URL = re.compile(r"https://github\.com(/[^\s?#<>()]+)", re.I)
-PORTAL_INTENT = re.compile(
-    r"官方网站|官方入口|办事门户|网站首页|官网|\bofficial (?:[a-z]+ ){0,5}(?:website|portal)\b", re.I,
+PORTAL_INTENT = re.compile(r"官方网站|官方入口|办事门户|网站首页|官网")
+PORTAL_ENGLISH_INTENT = re.compile(
+    r"\bofficial (?:(?:[a-z]+ ){0,5}(?:web\s?site|homepage|portal)|data and releases)\b", re.I,
 )
 PORTAL_LABEL = re.compile(r"官方网站|政府门户网站|政府网站|官方入口|网站首页|办事门户|官网|官方|门户|首页|中国国家")
 PORTAL_PATH = re.compile(r"/(?:(?:[a-z]{2}(?:-[a-z]{2})?|web)/)?(?:index\.[a-z]+)?$", re.I)
@@ -107,10 +108,12 @@ def portal_identity_score(query, title, hostname):
     terms = " ".join(word for word in re.findall(r"[a-z0-9]+", query.lower()) if word not in PORTAL_WORDS)
     scores = [han_score] if han_score >= 4 else []
     for part in re.split(r"[|·—:<>]", title):
-        name = [word for word in re.findall(r"[a-z0-9]+", part.lower()) if word not in PORTAL_WORDS]
-        if len(name) >= 2 or (len(name) == 1 and len(name[0]) >= 4 and name[0] in hostname.split(".")):
-            if f" {' '.join(name)} " in f" {terms} ":
-                scores.append(3 * len(name) + 1)
+        without_acronym = re.sub(r"\s+\([A-Z][A-Z0-9]{1,7}\)\s*$", "", part)
+        for label in {part, without_acronym}:
+            name = [word for word in re.findall(r"[a-z0-9]+", label.lower()) if word not in PORTAL_WORDS]
+            if len(name) >= 2 or (len(name) == 1 and len(name[0]) >= 4 and name[0] in hostname.split(".")):
+                if f" {' '.join(name)} " in f" {terms} ":
+                    scores.append(3 * len(name) + 1)
     return max(scores, default=0)
 
 
@@ -376,10 +379,14 @@ class OfflineIndex:
         return candidates
 
     def official_portal(self, text, now, source_id=None):
-        if len(text) > 256 or not PORTAL_INTENT.search(text):
+        if len(text) > 256:
+            return None
+        english = PORTAL_ENGLISH_INTENT.search(text)
+        if not english and not PORTAL_INTENT.search(text):
             return None
         rows = self.db.execute("""
-            SELECT canonical_url, document_id, json_extract(payload, '$.title') AS title
+            SELECT canonical_url, document_id, json_extract(payload, '$.title') AS title,
+                   json_extract(payload, '$.page.source.site_name') AS site_name
             FROM documents WHERE expires_at >= ?
               AND (? IS NULL OR json_extract(payload, '$.source_id') = ?)
         """, (timestamp(clock(now)), source_id, source_id))
@@ -390,6 +397,16 @@ class OfflineIndex:
             if url.query or not PORTAL_PATH.fullmatch(url.path):
                 continue
             score = portal_identity_score(text, row["title"][:256], url.hostname)
+            site = (row["site_name"] or "").lower()
+            if english and re.fullmatch(r"[a-z]{2,6}", site) and site in url.hostname.split("."):
+                if site in ascii_words(text):
+                    score = max(score, len(site) + 1)
+                # An initialism by itself cannot resolve a different organization with the same initials.
+                name = re.findall(r"[a-z]+", text[:english.start()].lower())[-len(site):]
+                if "".join(word[0] for word in name) == site:
+                    body = self.get(row["document_id"])["body"]
+                    if mentions_project(body, " ".join(name)):
+                        score = max(score, 3 * len(name) + 1)
             if score > best_score:
                 best_id, best_score = row["document_id"], score
             elif score and score == best_score:

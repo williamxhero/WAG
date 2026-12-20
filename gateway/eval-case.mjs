@@ -16,6 +16,18 @@ export function evaluationErrorInfo(error, sanitizeMessage = message => message)
 
 const qualityResult = checks => ({ passed: checks.every(check => check.passed), checks });
 
+export function searchQualityChecks(payload, expectedDomain) {
+  const results = Array.isArray(payload?.results) ? payload.results : [];
+  return [
+    { name: 'has-results', passed: results.length > 0 },
+    { name: 'expected-domain', passed: results.some(item => String(item?.url ?? '').includes(expectedDomain)) },
+    { name: 'search-provenance', passed: results.length > 0 && results.every(item => item?.source?.url === item?.url
+      && Boolean(item?.source?.host) && Boolean(item.retrieved_at) && Array.isArray(item.temporal_evidence)
+      && item.temporal_evidence.some(record => record?.kind === 'retrieved_at' && record.value === item.retrieved_at
+        && record.source === 'gateway.clock')) },
+  ];
+}
+
 function expectedQuality(expected, error) {
   const declared = Boolean(expected && (expected.kinds?.length || expected.http_status != null));
   return qualityResult([

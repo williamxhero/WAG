@@ -17,7 +17,7 @@ async function fixture(t) {
   t.after(() => rm(root, { recursive: true, force: true }));
   const transaction = path.join(root, 'releases/runtime-fixture');
   await mkdir(transaction, { recursive: true });
-  const state = { schema: 1, status: 'activated', root, release_id: releaseId };
+  const state = { schema: 1, status: 'activated', root, release_id: releaseId, protection: descriptor };
   await writeFile(path.join(transaction, 'state.json'), JSON.stringify(state));
   await writeFile(path.join(root, '.release-pending'), transaction);
   const payload = { query: 'reviewed query', release_id: releaseId, backend_transactions: 1, results: [

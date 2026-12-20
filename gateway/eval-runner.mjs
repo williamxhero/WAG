@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { classifyReadiness, DEADLINE_KINDS, dimensionSummaries, evaluateGates, isEvaluationReportFileName, latestSnapshotText, REPORT_VERSION, safeArtifactId, summarizeCases, toolSummaries } from './eval-core.mjs';
-import { evaluateCase } from './eval-case.mjs';
+import { evaluateCase, searchQualityChecks } from './eval-case.mjs';
 import { createOutboundProtectionState } from './outbound-protection.mjs';
 import { replayReleaseSearch } from './release-search-evidence.mjs';
 
@@ -280,11 +280,7 @@ async function main() {
     await runCase(cases, artifacts, { id: 'search-public', name: 'Public search returns results', category: 'search',
       dimension: 'connectivity', replaySearch, retry: !replaySearch, retryQuality: !replaySearch, tool: 'web_search',
       run: () => replaySearch ? releaseSearch(samples.search.query) : callTool(client, 'web_search', { query: samples.search.query }),
-      quality: payload => assertQuality([{ name: 'has-results', passed: Array.isArray(payload.results) && payload.results.length > 0 },
-        { name: 'expected-domain', passed: (payload.results ?? []).some(item => String(item.url ?? '').includes(samples.search.expected_domain)) },
-        { name: 'search-provenance', passed: (payload.results ?? []).length > 0 && payload.results.every(item =>
-          item.source?.url === item.url && Boolean(item.source?.host) && Boolean(item.retrieved_at) && item.temporal_evidence?.some(record =>
-            record.kind === 'retrieved_at' && record.value === item.retrieved_at && record.source === 'gateway.clock')) }]) });
+      quality: payload => assertQuality(searchQualityChecks(payload, samples.search.expected_domain)) });
     await runCase(cases, artifacts, { id: 'read-static', name: 'Static page extraction', category: 'read', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.static.url, render: 'never', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-title', passed: String(payload.title ?? '').includes(samples.static.expected_text) }, { name: 'minimum-body', passed: String(payload.markdown ?? '').length >= 40 }, ...evidenceChecks(payload)]) });
     await runCase(cases, artifacts, { id: 'read-rendered', name: 'JavaScript-rendered page extraction', category: 'render', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.render.url, render: 'always', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-text', passed: String(payload.markdown ?? '').includes(samples.render.expected_text) }, ...evidenceChecks(payload)]) });
     await runCase(cases, artifacts, { id: 'browser-snapshot-click', name: 'Browser snapshot and safe link click', category: 'browser', dimension: 'connectivity', retry: true, tool: 'web_browser', run: async () => {

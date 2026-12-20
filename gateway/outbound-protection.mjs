@@ -89,7 +89,7 @@ export class OutboundProtectionState {
   }
 
   async consumeReleaseIngress(releaseId, { signal } = {}) {
-    if (!hex(releaseId, 32)) {
+    if (!isReleaseId(releaseId)) {
       throw new TypeError('releaseId must be a 32-character lowercase hex string');
     }
     const result = await this._runCli('consume-release-ingress', ['--release-id', releaseId], signal);
@@ -154,6 +154,10 @@ export class ProtectionError extends Error {
     this.name = 'ProtectionError';
     this.reason = reason;
   }
+}
+
+export function isReleaseId(value) {
+  return hex(value, 32);
 }
 
 const ENGINE_OUTCOMES = new Set(['ok', 'empty', 'captcha', 'access_denied', 'rate_limited',

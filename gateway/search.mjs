@@ -207,7 +207,7 @@ async function readSearchJson(response) {
   }
 }
 
-async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed, expectedProtection }) {
+async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed, expectedProtection, release }) {
   const params = buildSearchParams(input, { relaxed });
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.aborted ? signal.reason : searchError('Search deadline exceeded', 'timeout'));
@@ -217,7 +217,10 @@ async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal
       if (deadlineSignal.aborted || performance.now() >= deadlineAt) { abort(); return; }
       // Legacy retains exact caller signal identity. Opt-in policy/provider routing
       // also cancels transport I/O at the shared deadline without mutating the caller.
-      const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/search?${params}`, { signal: cancelRecall ? deadlineSignal : signal });
+      const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/search?${params}`, {
+        signal: cancelRecall ? deadlineSignal : signal,
+        ...(release ? { redirect: 'error' } : {}),
+      });
       let body;
       try { body = await readSearchJson(response); }
       catch (error) {
@@ -356,7 +359,7 @@ function readFailureEvidence(candidate, checkedAt, failure) {
   };
 }
 
-export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fetch, signal, qualityFilter, timeWindowStrict, newsMode, engineHealth = defaultEngineHealth, enginePools, now = Date.now, verifyPage, discoverGdelt, evidencePolicy = 'spec78_legacy', providerRouting, protectionState, searchTimeoutMs = 30000 } = {}) {
+export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fetch, signal, qualityFilter, timeWindowStrict, newsMode, engineHealth = defaultEngineHealth, enginePools, now = Date.now, verifyPage, discoverGdelt, evidencePolicy = 'spec78_legacy', providerRouting, protectionState, releaseId, searchTimeoutMs = 30000 } = {}) {
   if (!Number.isInteger(searchTimeoutMs) || searchTimeoutMs < 1 || searchTimeoutMs > 30000) throw new TypeError('invalid search deadline');
   // Start once, before free recall. Routing and publisher reads inherit the remaining deadline.
   const deadlineAt = performance.now() + searchTimeoutMs;
@@ -364,6 +367,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const deadlineSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   signal ??= deadline;
   let expectedProtection;
+  const release = releaseId !== undefined;
+  if (release && !protectionState) throw protectionRefusal('manifest_required');
   if (protectionState) {
     let snapshot;
     try { snapshot = await protectionState.snapshot({ signal: deadlineSignal }); }
@@ -374,7 +379,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     if (snapshot?.enabled !== true || !snapshot.descriptor) throw protectionRefusal();
     expectedProtection = snapshot.descriptor;
   }
-  const cancelRecall = evidencePolicy === 'spec82_page_only' || Boolean(providerRouting?.active);
+  const cancelRecall = release || evidencePolicy === 'spec82_page_only' || Boolean(providerRouting?.active);
   const stages_ms = {};
   // Engine-supply governance (SPEC #74): pick the layer, validate a strict pool, and never ask an
   // engine that is inside its local cooldown. With no pool configured for the layer this is a no-op
@@ -387,8 +392,16 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const effectiveInput = poolSelection && poolSelection.engines.length
     ? { ...input, engines: poolSelection.engines.join(',') }
     : input;
+  if (release) {
+    try {
+      await protectionState.consumeReleaseIngress(releaseId, { signal: deadlineSignal });
+    } catch (error) {
+      throw protectionRefusal(error?.reason === 'timeout' ? 'deadline_exceeded' : error?.reason);
+    }
+  }
   const firstStarted = Date.now();
-  const initial = await requestSearch({ baseUrl, input: effectiveInput, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed: false, expectedProtection });
+  const initial = await requestSearch({ baseUrl, input: effectiveInput, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall,
+    relaxed: false, expectedProtection, release });
   stages_ms.search_ms = Date.now() - firstStarted;
 
   const strictWindow = Boolean(timeWindowStrict);
@@ -398,7 +411,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const emptyFirst = !Array.isArray(body.results) || body.results.length === 0;
   // Strict opt-in: when a caller pins a time window and asks for strict handling, an empty first
   // response is a real answer about that window — the filter is never silently dropped to retry.
-  const mayRelax = !(strictWindow && requestedTimeRange);
+  const mayRelax = !release && !(strictWindow && requestedTimeRange);
   if (emptyFirst && mayRelax && protection?.status !== 'partial') {
     const retryStarted = Date.now();
     ({ body, protection } = await requestSearch({
@@ -489,7 +502,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     // client keeps the stage-C fail-closed posture (`gdelt_unavailable`, zero reads).
     const wantsGdelt = verifiedParams.news_source === 'gdelt' || verifiedParams.news_source === 'hybrid';
     let candidates = verifiedResults;
-    if (wantsGdelt && gdeltWired) {
+    if (!release && wantsGdelt && gdeltWired) {
       const discovered = await collectGdeltCandidates({ discoverGdelt, query: input.query, window, signal, retrievedAt: checkedAt });
       if (discovered.source_failure) sourceFailures.push(discovered.source_failure);
       candidates = verifiedParams.news_source === 'gdelt'
@@ -572,7 +585,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     const gdeltWired = typeof discoverGdelt === 'function';
     routeSourceFailures = newsSourceFailures(verifiedParams.news_source, { gdeltWired });
     if (!newsReadSourceReady(verifiedParams.news_source, { gdeltWired })) routeReader = undefined;
-    if (['gdelt', 'hybrid'].includes(verifiedParams.news_source) && gdeltWired) {
+    if (!release && ['gdelt', 'hybrid'].includes(verifiedParams.news_source) && gdeltWired) {
       const window = resolveNewsWindow({ window: verifiedParams.news_window, now: now() });
       const discovered = await collectGdeltCandidates({ discoverGdelt, query: input.query, window, signal, retrievedAt: window.evaluated_at });
       if (discovered.source_failure) routeSourceFailures.push(discovered.source_failure);
@@ -580,8 +593,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
         discovered.candidates.map(item => ({ ...item, provider: 'gdelt' })));
     }
   }
-  const routed = !partial && (evidencePolicy === 'spec82_page_only' || providerRouting?.active)
-    ? await (providerRouting ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
+  const routed = !partial && (evidencePolicy === 'spec82_page_only' || !release && providerRouting?.active)
+    ? await ((release ? null : providerRouting) ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
         results: evidencePolicy === 'spec82_page_only' ? routeCandidates : verifiedResults,
         signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: evidencePolicy === 'spec82_page_only' && (strictWindow || normalizedNewsMode === 'verified') })
     : null;

@@ -1,48 +1,48 @@
 #!/usr/bin/env python3
 """Guarded candidate generation and isolated single-parser route comparison.
 
-Never operates a service or production settings. Live CLI uses one fixed ledger;
-source provisioning is separate from execution. Reports contain bounded enums,
-not upstream bodies, proxy endpoints or exception messages.
+The online command uses the installed native protection artifact and canonical
+ledger. Reports carry bounded outcomes and known accounting counters.
 """
 import argparse
+import asyncio
 import copy
-import hashlib
+import importlib
 import importlib.util
 import json
-import math
+import logging
+import multiprocessing
 import os
 from pathlib import Path
-import sqlite3
-import sys
-import time
-import uuid
-import tempfile
-import logging
 import signal
+import sys
+import tempfile
 import threading
-import http.client
-import multiprocessing
-import ssl
-from urllib.parse import urlsplit
+import time
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 sys.dont_write_bytecode = True
 DOMESTIC = ("quark", "chinaso news")
-REVISION = "9fea41204fdfa7a5cfa15b0ebd12904c520478ce"
-SOURCE_DIGEST = "883ada98b2f81e6734c900510c6b375e958d81a9775e821fc1cad564f30e5863"
 ENGINE_MODULES = {"quark": "quark", "chinaso news": "chinaso", "bing": "bing", "yandex": "yandex"}
+ENGINE_HOSTS = {"quark": "quark.sm.cn", "chinaso news": "www.chinaso.com", "bing": "www.bing.com", "yandex": "yandex.com"}
 CASES = {"general": ("中国 经济 政策", "general", None),
          "news": ("中国 科技 新闻", "news", None),
          "day": ("中国 经济 政策", "general", "day"),
          "news-day": ("中国 科技 新闻", "news", "day")}
 _RESTRICT_NETWORK = 0
-CANONICAL_LEDGER = Path("/var/lib/wag-route-probe")
-_ACTIVE_LEDGER = None
+ARM_SECONDS = 3
+PREFLIGHT_SECONDS = 15
+MAX_MESSAGE = 16384
+PAUSE_OUTCOMES = frozenset(("captcha", "access_denied", "rate_limited", "challenge_unknown"))
 
 
 def _audit(event, args):
-    if _RESTRICT_NETWORK and event in ("socket.connect", "socket.getaddrinfo", "socket.bind"):
+    if _RESTRICT_NETWORK and event in (
+        "socket.connect", "socket.bind", "socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr",
+        "socket.getnameinfo", "socket.sendto", "socket.sendmsg",
+    ):
         raise ProbeError("helper_network_refused")
 
 
@@ -115,24 +115,19 @@ def validate_candidate(settings, proposal, template):
         sys.path.remove(str(source.parent))
 
 
-class FixtureResponse:
-    def __init__(self, content, headers=None, status_code=200):
-        self.content = content
-        self.text = content.decode("utf-8", errors="replace")
-        self.headers = {k.lower(): v for k, v in (headers or {}).items()}
-        self.status_code = status_code
-
-    def json(self):
-        return json.loads(self.text)
+def load_adapter():
+    path = Path(__file__).resolve().with_name("searxng-protection-state.py")
+    spec = importlib.util.spec_from_file_location("wag_probe_protection_state", path)
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    return adapter
 
 
 class EngineRuntime:
-    def __init__(self, module, entry, provenance):
-        self.module, self.entry, self.provenance = module, copy.deepcopy(entry), provenance
+    def __init__(self, package, module, entry, provenance):
+        self.package, self.module, self.entry, self.provenance = package, module, entry, provenance
 
     def build(self, case):
-        if self.entry["disabled"] or self.entry.get("inactive", False):
-            raise ProbeError("disabled")
         query, category, time_range = CASES[case]
         if category not in self.entry["categories"]:
             raise ProbeError("unsupported_category")
@@ -141,511 +136,380 @@ class EngineRuntime:
         params = {"method": "GET", "headers": {"Accept-Language": "zh-CN", "User-Agent": "WAG isolated route probe"},
                   "cookies": {}, "data": None, "language": "zh-CN", "searxng_locale": "zh-CN",
                   "pageno": 1, "time_range": time_range, "safesearch": 0, "category": category}
-        started = time.monotonic()
-        with deadline(), no_network():
+        with no_network():
             self.module.request(query, params)
-        params["_wag_build_elapsed"] = time.monotonic() - started
         return params
 
-    def parse(self, response):
-        from searx.exceptions import SearxEngineCaptchaException
+    def parse(self, response, request):
+        from httpx import HTTPStatusError
+        from searx.exceptions import (SearxEngineAccessDeniedException, SearxEngineCaptchaException,
+                                      SearxEngineTooManyRequestsException)
+        from searx.network.raise_for_httperror import raise_for_httperror
+
+        def reject_explicit_challenge():
+            if response.headers.get("cf-mitigated", "").strip().lower() == "challenge":
+                raise self.package.EngineFailure("challenge_unknown")
+
+        response.search_params = request
+        response.ok = not response.is_error
         try:
             with no_network():
+                raise_for_httperror(response)
+                if response.extensions.get("wag_response_limited"):
+                    reject_explicit_challenge()
+                    raise self.package.EngineFailure("response_limit")
                 results = self.module.response(response)
-            if not isinstance(results, list) or len(results) > 100:
-                return {"status": "response_limit", "result_count": 0}
-            return {"status": "ok" if results else "empty", "result_count": len(results)}
-        except SearxEngineCaptchaException:
-            return {"status": "captcha", "result_count": 0}
+        except self.package.EngineFailure:
+            raise
+        except SearxEngineCaptchaException as error:
+            raise self.package.EngineFailure("captcha", suspension_s=error.suspended_time or 0) from None
+        except SearxEngineTooManyRequestsException as error:
+            raise self.package.EngineFailure("rate_limited", suspension_s=error.suspended_time or 0) from None
+        except SearxEngineAccessDeniedException as error:
+            raise self.package.EngineFailure("access_denied", suspension_s=error.suspended_time or 0) from None
+        except HTTPStatusError:
+            reject_explicit_challenge()
+            raise self.package.EngineFailure("error") from None
         except Exception:
-            return {"status": "parser_error", "result_count": 0}
+            reject_explicit_challenge()
+            raise
+        reject_explicit_challenge()
+        if not isinstance(results, list) or len(results) > 100:
+            raise self.package.EngineFailure("response_limit")
+        return results
 
 
-def load_engine(source_root, revision, engine_entry):
-    root = Path(source_root).resolve()
-    name = engine_entry.get("name")
-    if revision != REVISION or name not in ENGINE_MODULES:
-        raise ProbeError("source_invalid")
-    if (engine_entry.get("engine") != ENGINE_MODULES[name] or type(engine_entry.get("disabled")) is not bool
-            or not isinstance(engine_entry.get("categories"), list)
-            or type(engine_entry.get("inactive", False)) is not bool):
+def load_engine(package, manifest, entry):
+    name = entry.get("name")
+    approved = next((item for item in manifest["registry"] if item["engine"] == name), None)
+    if approved is None or approved["module"] != ENGINE_MODULES[name]:
+        raise ProbeError("provenance_error")
+    if (entry.get("engine") != approved["module"] or not isinstance(entry.get("categories"), list)
+            or any(not isinstance(category, str) for category in entry["categories"])
+            or type(entry.get("disabled")) is not bool or type(entry.get("inactive", False)) is not bool):
         raise ProbeError("settings_unresolved")
-    if (name == "quark" and engine_entry.get("quark_category", "general") != "general"
-            or name == "yandex" and engine_entry.get("search_type", "web") != "web"
-            or name == "chinaso news" and engine_entry.get("chinaso_news_source", "all") not in ("all", "CENTRAL", "LOCAL", "BUSINESS", "EPAPER")
-            or "base_url" in engine_entry):
+    parser_options = {"quark": {"quark_category": "general"}, "chinaso news": {"chinaso_news_source": "all"},
+                      "yandex": {"search_type": "web"}}.get(name, {})
+    profile = approved["profile"].get("settings") or {}
+    options = {key: profile.get(key, default) for key, default in parser_options.items()}
+    if ("base_url" in entry or any(entry.get(key, default) != options[key]
+                                   for key, default in parser_options.items())):
         raise ProbeError("engine_configuration_unsupported")
-    try:
-        files = sorted(p for p in (root / "searx").rglob("*") if p.is_file() and
-                       (p.suffix == ".py" or p.is_relative_to(root / "searx/data") or p == root / "searx/settings.yml"))
-        digest = hashlib.sha256()
-        for path in files:
-            if path.is_symlink():
-                raise ProbeError("source_invalid")
-            digest.update(path.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
-        if digest.hexdigest() != SOURCE_DIGEST:
-            raise ProbeError("source_invalid")
-        import yaml
-        settings = yaml.safe_load((root / "searx/settings.yml").read_text())
-        settings.update({"use_default_settings": False, "engines": []})
-        settings["general"]["debug"] = False
-        settings["server"]["public_instance"] = False
-        settings["outgoing"].update({"request_timeout": 3, "max_request_timeout": 3, "retries": 0, "proxies": {}})
-        already = sys.modules.get("searx")
-        if already and getattr(already, "_wag_verified_root", None) != str(root):
-            raise ProbeError("runtime_contaminated")
-        sys.path.insert(0, str(root))
-        previous = {k: os.environ.get(k) for k in ("SEARXNG_SETTINGS_PATH", "SEARXNG_DISABLE_ETC_SETTINGS")}
-        level = logging.root.manager.disable
-        try:
-            with tempfile.TemporaryDirectory(prefix="wag-isolated-settings-") as folder, open(os.devnull, "w") as sink:
-                cfg = Path(folder) / "settings.yml"
-                cfg.write_text(yaml.safe_dump(settings))
-                os.environ["SEARXNG_SETTINGS_PATH"] = str(cfg)
-                os.environ["SEARXNG_DISABLE_ETC_SETTINGS"] = "1"
-                logging.disable(logging.CRITICAL)
-                with no_network(), redirect_stdout(sink), redirect_stderr(sink):
-                    import searx
-                    import searx.utils
-                    import searx.exceptions
-                    searx._wag_verified_root = str(root)
-                    spec = importlib.util.spec_from_file_location("wag_engine_" + ENGINE_MODULES[name],
-                                                                 root / "searx/engines" / (ENGINE_MODULES[name] + ".py"))
-                    module = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(module)
-                    if name == "bing":
-                        from searx.enginelib.traits import EngineTraits
-                        from searx.data import ENGINE_TRAITS
-                        module.traits = EngineTraits(**copy.deepcopy(ENGINE_TRAITS["bing"]))
-        finally:
-            logging.disable(level)
-            sys.path.remove(str(root))
-            for k, v in previous.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-        for imported in (searx, searx.utils, searx.exceptions):
-            if not Path(imported.__file__).resolve().is_relative_to(root):
-                raise ProbeError("runtime_contaminated")
-        if name == "quark":
-            module.quark_category = "general"
-        elif name == "chinaso news":
-            module.chinaso_news_source = engine_entry.get("chinaso_news_source", "all")
-        elif name == "yandex":
-            module.search_type = "web"
-        return EngineRuntime(module, engine_entry, {"revision": REVISION, "source_digest": SOURCE_DIGEST,
-                                                   "verified_files": len(files),
-                                                   "parser_sha256": hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()})
-    except ProbeError:
-        raise
-    except Exception:
-        raise ProbeError("runtime_unavailable") from None
+    module_name = approved["module"]
+    relative = f"searx/engines/{module_name}.py"
+    if manifest["files"].get(relative) != approved["source_digest"]:
+        raise ProbeError("provenance_error")
+    expected = Path(manifest["module_root"]) / relative
+    with no_network():
+        module = importlib.import_module(f"searx.engines.{module_name}")
+        if Path(module.__file__) != expected or Path(module.__spec__.origin) != expected:
+            raise ProbeError("provenance_error")
+        if name == "bing":
+            from searx.data import ENGINE_TRAITS
+            from searx.enginelib.traits import EngineTraits
+            module.traits = EngineTraits(**copy.deepcopy(ENGINE_TRAITS["bing"]))
+    for key, value in options.items():
+        setattr(module, key, value)
+    return EngineRuntime(package, module, entry, {"revision": manifest["fork_commit"],
+                         "artifact_digest": manifest["artifact_digest"], "parser_sha256": approved["source_digest"]})
 
 
 @contextmanager
-def deadline(seconds=3):
-    if threading.current_thread() is not threading.main_thread() or signal.getitimer(signal.ITIMER_REAL)[0]:
-        raise ProbeError("runtime_error")
-    previous = signal.getsignal(signal.SIGALRM)
-    def expired(signum, frame):
-        raise TimeoutError()
-    signal.signal(signal.SIGALRM, expired)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
-    try:
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
+def native_settings(manifest):
+    import yaml
+
+    origin = Path(manifest["module_root"]) / "searx/settings.yml"
+    settings = yaml.safe_load(origin.read_text(encoding="utf-8"))
+    settings.update({"use_default_settings": False, "engines": []})
+    settings["general"]["debug"] = False
+    settings["server"]["public_instance"] = False
+    settings["outgoing"].update({"request_timeout": 3, "max_request_timeout": 3, "retries": 0, "proxies": {}})
+    previous = {key: os.environ.get(key) for key in ("SEARXNG_SETTINGS_PATH", "SEARXNG_DISABLE_ETC_SETTINGS")}
+    with tempfile.TemporaryDirectory(prefix="wag-probe-settings-") as folder:
+        cfg = Path(folder) / "settings.yml"
+        cfg.write_text(yaml.safe_dump(settings), encoding="utf-8")
+        os.environ.update({"SEARXNG_SETTINGS_PATH": str(cfg), "SEARXNG_DISABLE_ETC_SETTINGS": "1"})
+        try:
+            yield
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
 
 class OneSendTransport:
-    """One HTTP request, no redirect, retry, environment proxy or result fetch."""
-    def __init__(self, proxies, local_only=False):
-        if (not isinstance(proxies, dict) or not proxies or set(proxies) - {"all://", "http://", "https://"}
-                or any(not isinstance(v, str) for v in proxies.values())):
+    """Explicit direct or HTTP proxy through the approved native guarded transport."""
+
+    def __init__(self, proxies):
+        if (not isinstance(proxies, dict) or not ({"all://", "https://"} & proxies.keys())
+                or set(proxies) - {"all://", "https://", "http://"}):
             raise ProbeError("proxy_invalid")
         for value in proxies.values():
+            if not isinstance(value, str):
+                raise ProbeError("proxy_invalid")
             route = urlsplit(value)
-            if route.scheme != "http" or not route.hostname or route.username or route.password or route.path not in ("", "/") or route.query or route.fragment:
+            if (route.scheme != "http" or not route.hostname or route.username or route.password
+                    or route.path not in ("", "/") or route.query or route.fragment or route.port == 0):
                 raise ProbeError("proxy_invalid")
-            if local_only and route.hostname not in ("127.0.0.1", "::1"):
-                raise ProbeError("proxy_invalid")
-        self.proxies = copy.deepcopy(proxies)
-        self.local_only = local_only
-        self.mode = "offline_mock" if local_only else "live"
-
-    def send(self, request, runtime, arm):
-        if not self.local_only and (_ACTIVE_LEDGER != (CANONICAL_LEDGER, runtime.entry["name"])
-                                   or type(runtime) is not EngineRuntime or runtime.provenance["source_digest"] != SOURCE_DIGEST):
-            raise ProbeError("live_identity_refused")
-        # A parent watchdog also bounds native parser work and swallowed alarms.
-        prepared = request.get("_wag_build_elapsed", 0)
-        if type(prepared) not in (float, int) or not math.isfinite(prepared) or prepared < 0:
-            return {"status": "request_refused", "attempted": False}
-        budget = 2.8 - prepared
-        if budget <= 0:
-            return {"status": "timeout", "attempted": False}
-        started, attempted, http_attempted = time.monotonic(), False, False
-        if threading.current_thread() is not threading.main_thread():
-            return {"status": "runtime_error", "attempted": False}
-        ctx = multiprocessing.get_context("fork")
-        reader, writer = ctx.Pipe(duplex=False)
-        def worker():
-            reader.close()
-            writer.send(self._send(request, runtime, arm, writer.send))
-            writer.close()
-        child = ctx.Process(target=worker)
-        result = {"status": "timeout", "attempted": False}
-        try:
-            child.start()
-            writer.close()
-            while time.monotonic() - started < budget:
-                if not reader.poll(max(0, budget - (time.monotonic() - started))):
-                    break
-                value = reader.recv()
-                if value == "attempted":
-                    attempted = True
-                elif value == "http_attempted":
-                    http_attempted = True
-                else:
-                    result = safe_result(value)
-                    break
-        except KeyboardInterrupt:
-            result = {"status": "interrupted"}
-        except Exception:
-            result = {"status": "runtime_error"}
-        finally:
-            if child.pid:
-                if child.is_alive():
-                    child.kill()
-                child.join(0.15)
-                if child.is_alive():
-                    error = ProbeError("unfinished_attempt")
-                    error.attempted = attempted
-                    raise error
-            reader.close()
-            writer.close()
-        result["attempted"] = attempted
-        result["http_attempted"] = http_attempted
-        elapsed = time.monotonic() - started + prepared
-        if math.isfinite(elapsed) and 0 <= elapsed <= 3600:
-            result["elapsed"] = elapsed
-            result["deadline_exceeded"] = elapsed > 3
-        return result
-
-    def _send(self, request, runtime, arm, mark_attempt):
-        started, attempted, connection = time.monotonic(), False, None
-        result = {"status": "request_refused", "result_count": 0}
-        try:
-            with deadline():
-                target = urlsplit(request["url"])
-                if (arm not in ("direct", "proxy") or request.get("method") != "GET" or request.get("data") is not None
-                        or target.username or target.password or target.fragment or len(request["url"]) > 8192):
-                    raise ProbeError("request_refused")
-                if self.local_only:
-                    if target.scheme != "http" or target.hostname not in ("127.0.0.1", "::1"):
-                        raise ProbeError("request_refused")
-                else:
-                    allowed = {"quark": "quark.sm.cn", "chinaso news": "www.chinaso.com", "bing": "www.bing.com", "yandex": "yandex.com"}
-                    if target.scheme != "https" or target.hostname != allowed[runtime.entry["name"]] or target.port not in (None, 443):
-                        raise ProbeError("request_refused")
-                host, port = target.hostname, target.port or (443 if target.scheme == "https" else 80)
-                route = self.proxies.get(target.scheme + "://", self.proxies.get("all://")) if arm == "proxy" else None
-                if arm == "proxy" and route is None:
-                    raise ProbeError("request_refused")
-                path = (target.path or "/") + ("?" + target.query if target.query else "")
-                if route:
-                    proxy = urlsplit(route)
-                    if target.scheme == "https":
-                        connection = http.client.HTTPSConnection(proxy.hostname, proxy.port or 80, timeout=3, context=ssl.create_default_context())
-                        connection.set_tunnel(host, port)
-                    else:
-                        connection = http.client.HTTPConnection(proxy.hostname, proxy.port or 80, timeout=3)
-                        path = request["url"]
-                elif target.scheme == "https":
-                    connection = http.client.HTTPSConnection(host, port, timeout=3, context=ssl.create_default_context())
-                else:
-                    connection = http.client.HTTPConnection(host, port, timeout=3)
-                headers = copy.deepcopy(request.get("headers", {}))
-                headers["Accept-Encoding"] = "identity"
-                headers["Connection"] = "close"
-                cookies = request.get("cookies", {})
-                if cookies:
-                    headers["Cookie"] = "; ".join(str(k) + "=" + str(v) for k, v in cookies.items())
-                attempted = True
-                mark_attempt("attempted")
-                connection.connect()
-                mark_attempt("http_attempted")
-                connection.request("GET", path, headers=headers)
-                response = connection.getresponse()
-                headers = {k.lower(): v for k, v in response.getheaders()}
-                if headers.get("x-yandex-captcha") == "captcha" or response.status in (403, 429):
-                    result = {"status": "captcha", "result_count": 0}
-                elif 300 <= response.status < 400:
-                    result = {"status": "redirect_refused", "result_count": 0}
-                elif response.status != 200:
-                    result = {"status": "http_error", "result_count": 0}
-                elif headers.get("content-encoding", "identity") != "identity":
-                    result = {"status": "response_limit", "result_count": 0}
-                else:
-                    content = response.read(262145)
-                    if len(content) > 262144:
-                        result = {"status": "response_limit", "result_count": 0}
-                    elif b"captcha" in content.lower():
-                        result = {"status": "captcha", "result_count": 0}
-                    else:
-                        with no_network():
-                            result = runtime.parse(FixtureResponse(content, headers))
-        except TimeoutError:
-            result = {"status": "timeout", "result_count": 0}
-        except ProbeError:
-            result = {"status": "request_refused", "result_count": 0}
-        except KeyboardInterrupt:
-            result = {"status": "interrupted", "result_count": 0}
-        except Exception:
-            result = {"status": "error", "result_count": 0}
-        finally:
-            if connection:
-                connection.close()
-        return safe_result({**result, "attempted": attempted, "elapsed": time.monotonic() - started})
-
-
-def run_probe(plan, runtime, ledger, transport):
-    if transport.mode == "live" and (type(transport) is not OneSendTransport or transport.local_only
-            or ledger.root != CANONICAL_LEDGER or any(type(r) is not EngineRuntime for r in runtime.values() if r is not None)):
-        raise ProbeError("live_identity_refused")
-    if transport.mode not in ("offline_mock", "offline_parser_fixture", "live"):
-        raise ProbeError("mode_invalid")
-    if (not isinstance(plan, list) or not 1 <= len(plan) <= 48 or any(
-            not isinstance(p, dict) or set(p) != {"engine", "case", "sample"}
-            or p["engine"] not in ENGINE_MODULES or p["case"] not in CASES
-            or type(p["sample"]) is not int or not 1 <= p["sample"] <= 3 for p in plan)):
-        raise ProbeError("plan_invalid")
-    if len({(p["engine"], p["case"], p["sample"]) for p in plan}) != len(plan):
-        raise ProbeError("plan_invalid")
-    samples, stopped, abort = [], set(), False
-    for item in plan:
-        name = item["engine"]
-        engine = runtime.get(name)
-        status, request = None, None
-        if abort:
-            status = "aborted"
-        elif name in stopped:
-            status = "cooldown"
-        elif engine is None:
-            status = "disabled"
-        else:
-            try:
-                request = engine.build(item["case"])
-            except ProbeError as error:
-                status = error.code if error.code in ("disabled", "unsupported_category", "unsupported_time_range") else "runtime_error"
-            except (Exception, SystemExit):
-                status = "runtime_error"
-            except KeyboardInterrupt:
-                status, abort = "interrupted", True
-        for arm in ("direct", "proxy"):
-            result = {"status": "aborted" if abort else "cooldown" if name in stopped else status,
-                      "reserved": False, "attempted": False}
-            if result["status"] is None:
-                try:
-                    result = ledger.attempt(name, name in DOMESTIC,
-                                            lambda: transport.send(copy.deepcopy(request), engine, arm))
-                except ProbeError as error:
-                    result = {"status": error.code if error.code in ("clock_error", "storage_error", "unfinished_attempt", "interrupted") else "runtime_error",
-                              "reserved": getattr(error, "reserved", False), "attempted": getattr(error, "attempted", False)}
-                    abort = True
-                if result["status"] == "captcha":
-                    stopped.add(name)
-                if result["status"] in ("interrupted", "runtime_error"):
-                    abort = True
-            samples.append({**item, "arm": arm, **result})
-    return {"schema": "wag.route-probe.v1", "mode": transport.mode,
-            "counts": {"planned": len(samples), "reserved": sum(s["reserved"] for s in samples),
-                       "actual_attempted": sum(s["attempted"] for s in samples),
-                       "skipped": sum(not s["attempted"] for s in samples)},
-            "samples": samples, "partial": any(s["status"] not in ("ok", "empty") for s in samples),
-            "limitations": ["single-parser-not-production-processor", "cooperative-ledger-only", "no-publisher-date-proof"]}
-
-
-SEND_STATUSES = {"ok", "empty", "captcha", "timeout", "error", "parser_error", "response_limit",
-                 "redirect_refused", "http_error", "interrupted", "runtime_error", "request_refused"}
-
-
-def safe_result(value):
-    if not isinstance(value, dict) or value.get("status") not in SEND_STATUSES:
-        return {"status": "error"}
-    result = {"status": value["status"]}
-    if type(value.get("result_count")) is int and 0 <= value["result_count"] <= 100:
-        result["result_count"] = value["result_count"]
-    elapsed = value.get("elapsed")
-    if type(elapsed) in (int, float) and math.isfinite(elapsed) and 0 <= elapsed <= 3600:
-        result["elapsed"] = elapsed
-        result["deadline_exceeded"] = elapsed > 3
-    for key in ("attempted", "http_attempted"):
-        if type(value.get(key)) is bool:
-            result[key] = value[key]
-    return result
-
-
-def clock_now():
-    return {"wall": time.time(), "mono": time.monotonic(),
-            "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip()}
-
-
-class ProbeLedger:
-    """One durable reservation per send, including failed sends. No refunds."""
-    def __init__(self, root, clock=clock_now):
-        self.root = Path(root).absolute()
-        self.anchor = self.root.with_name(self.root.name + ".identity")
-        self.clock = clock
-
-    @classmethod
-    def initialize(cls, root, clock=clock_now):
-        root = Path(root).absolute()
-        try:
-            if root.exists() or any(p.is_symlink() for p in (root, *root.parents)):
-                raise ProbeError("ledger_initialize_refused")
-            identity = uuid.uuid4().hex
-            # Separate lifetime anchor survives a missing DB or deleted state directory.
-            anchor = root.with_name(root.name + ".identity")
-            fd = os.open(anchor, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w") as output:
-                output.write(identity)
-                output.flush()
-                os.fsync(output.fileno())
-            root.mkdir(mode=0o700)
-            (root / "identity").write_text(identity)
-            (root / "lock").touch(mode=0o600)
-            with sqlite3.connect(root / "ledger.sqlite") as db:
-                db.execute("PRAGMA synchronous=FULL")
-                db.execute("CREATE TABLE state (id TEXT, root TEXT, checkpoint TEXT)")
-                db.execute("INSERT INTO state VALUES (?, ?, ?)",
-                           ((root / "identity").read_text(), str(root), json.dumps(clock())))
-                db.execute("CREATE TABLE attempts (engine TEXT, domestic INTEGER, stamp REAL, outcome TEXT)")
-                db.execute("CREATE TABLE pauses (engine TEXT PRIMARY KEY, strikes INTEGER, until REAL)")
-                db.execute("CREATE TABLE poison (reason TEXT)")
-        except Exception:
-            raise ProbeError("ledger_initialize_refused") from None
+        self.proxies = proxies
 
     @contextmanager
-    def locked(self):
-        import fcntl
-        try:
-            paths = (self.root, *self.root.parents, self.anchor,
-                     *(self.root / n for n in ("lock", "identity", "ledger.sqlite")))
-            if any(p.is_symlink() for p in paths) or not (self.root / "ledger.sqlite").is_file():
-                raise ProbeError("storage_error")
-            with (self.root / "lock").open("r+") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                db = sqlite3.connect(f"file:{self.root / 'ledger.sqlite'}?mode=rw", uri=True, timeout=0)
-                try:
-                    db.execute("PRAGMA synchronous=FULL")
-                    identity, root, checkpoint = db.execute("SELECT * FROM state").fetchone()
-                    if (identity != (self.root / "identity").read_text() or identity != self.anchor.read_text()
-                            or root != str(self.root) or db.execute("SELECT count(*) FROM state").fetchone()[0] != 1):
-                        raise ProbeError("storage_error")
-                    yield db
-                finally:
-                    db.close()
-        except ProbeError:
-            raise
-        except (Exception, KeyboardInterrupt) as cause:
-            error = ProbeError("interrupted" if isinstance(cause, KeyboardInterrupt) else "storage_error")
-            error.reserved = getattr(self, "_reserved", False)
-            error.attempted = getattr(self, "_attempted", False)
-            raise error from None
+    def runtime(self):
+        import httpx
+        from searx.network.protected import GuardedTransport
 
-    def checkpoint(self, db):
-        poison = db.execute("SELECT reason FROM poison").fetchone()
-        if poison:
-            raise ProbeError(poison[0])
+        self.httpx, self.transport = httpx, GuardedTransport
+        self.loop = asyncio.new_event_loop()
+        ready = threading.Event()
+        self.loop.call_soon(ready.set)
+        thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+        thread.start()
+        ready.wait()
         try:
-            now = self.clock()
-            previous = json.loads(db.execute("SELECT checkpoint FROM state").fetchone()[0])
-            valid = all(type(now[k]) in (int, float) and math.isfinite(now[k]) and now[k] >= previous[k]
-                        for k in ("wall", "mono"))
-            valid = valid and isinstance(now["boot"], str) and bool(now["boot"]) and now["boot"] == previous["boot"]
-            valid = valid and abs((now["wall"] - previous["wall"]) - (now["mono"] - previous["mono"])) <= 2
-        except Exception:
-            valid = False
-        if not valid:
-            db.execute("INSERT INTO poison VALUES ('clock_error')")
-            db.commit()
-            raise ProbeError("clock_error")
-        db.execute("UPDATE state SET checkpoint=?", (json.dumps(now),))
-        db.commit()
-        return now
+            yield self
+        finally:
+            self.loop.call_soon_threadsafe(self.loop.stop)
+            thread.join()
+            self.loop.close()
 
-    def attempt(self, engine, domestic, send):
-        global _ACTIVE_LEDGER
-        self._reserved, self._attempted = False, False
-        if (not isinstance(engine, str) or not 0 < len(engine) <= 80 or type(domestic) is not bool
-                or engine in ENGINE_MODULES and domestic != (engine in DOMESTIC)):
-            raise ProbeError("engine_invalid")
-        with self.locked() as db:
-            if db.execute("SELECT count(*) FROM attempts WHERE outcome IS NULL").fetchone()[0]:
-                raise ProbeError("unfinished_attempt")
-            now = self.checkpoint(db)
-            pause = db.execute("SELECT strikes, until FROM pauses WHERE engine=?", (engine,)).fetchone()
-            if pause and now["mono"] < pause[1]:
-                return {"status": "cooldown", "reserved": False, "attempted": False}
-            since = now["mono"] - 60
-            if db.execute("SELECT count(*) FROM attempts WHERE engine=? AND stamp>?", (engine, since)).fetchone()[0] >= 6:
-                return {"status": "engine_rate", "reserved": False, "attempted": False}
-            if domestic and db.execute("SELECT count(*) FROM attempts WHERE domestic=1 AND stamp>?", (since,)).fetchone()[0] >= 30:
-                return {"status": "domestic_rate", "reserved": False, "attempted": False}
-            db.execute("INSERT INTO attempts VALUES (?, ?, ?, NULL)", (engine, int(domestic), now["mono"]))
-            row = db.execute("SELECT last_insert_rowid()").fetchone()[0]
-            db.commit()
-            self._reserved = True
+    def send(self, context, request, runtime, arm):
+        package = runtime.package
+        url = request.get("url", "")
+        target = urlsplit(url)
+        if (arm not in ("direct", "proxy") or request.get("method") != "GET" or request.get("data") is not None
+                or target.scheme != "https" or target.hostname != ENGINE_HOSTS[runtime.entry["name"]]
+                or target.port not in (None, 443) or target.username or target.password or target.fragment
+                or len(url) > 8192):
+            raise package.EngineFailure("request_refused")
+        proxy = self.proxies.get("https://", self.proxies.get("all://")) if arm == "proxy" else None
+        if arm == "proxy" and proxy is None:
+            raise package.EngineFailure("request_refused")
+
+        async def exchange():
+            httpx = self.httpx
+            headers = httpx.Headers(request.get("headers", {}))
+            headers["Accept-Encoding"] = "identity"
+            headers["Connection"] = "close"
             try:
-                _ACTIVE_LEDGER = (self.root, engine)
-                result = safe_result(send())
-            except KeyboardInterrupt:
-                result = {"status": "interrupted"}
-            except SystemExit:
-                result = {"status": "runtime_error"}
+                async with httpx.AsyncClient(
+                    transport=self.transport(proxy=proxy), trust_env=False, follow_redirects=False
+                ) as client:
+                    client.cookies = httpx.Cookies(request.get("cookies", {}))
+                    async with client.stream("GET", url, headers=headers) as response:
+                        if 300 <= response.status_code < 400:
+                            raise package.EngineFailure("redirect_refused")
+                        limited = response.headers.get("content-encoding", "identity").lower() != "identity"
+                        body = bytearray()
+                        if not limited:
+                            async for chunk in response.aiter_raw(chunk_size=8192):
+                                body.extend(chunk)
+                                if len(body) > 262144:
+                                    limited = True
+                                    break
+                        response_headers = httpx.Headers(response.headers)
+                        if limited:
+                            response_headers.pop("content-encoding", None)
+                        return httpx.Response(response.status_code, headers=response_headers,
+                                              content=b"" if limited else bytes(body), request=response.request,
+                                              extensions={"wag_response_limited": limited})
+            except httpx.TimeoutException:
+                raise package.EngineFailure("timeout") from None
+            except httpx.HTTPError:
+                raise package.EngineFailure("error") from None
+
+        return context.run_async(exchange, self.loop)
+
+
+def sample_record(item, arm, status, **details):
+    return {**item, "arm": arm, "status": status, "reserved": False, "attempted": False, **details}
+
+
+def attempt_arm(store, runtime, transport, request, arm, deadline):
+    value = store.run_engine(
+        runtime.entry["name"], caller="probe", deadline_mono=deadline,
+        build=lambda: request,
+        send=lambda context, built: transport.send(context, built, runtime, arm),
+        parse=lambda response: runtime.parse(response, request),
+    )
+    if isinstance(value, runtime.package.Refusal):
+        unknown = value.reason in ("unfinished_attempt", "storage_error", "clock_error")
+        return {"status": value.reason, "reserved": None if unknown else False,
+                "attempted": None if unknown else False}
+    return {"status": value.outcome, "reserved": bool(value.reservations), "attempted": bool(value.connection_attempts),
+            "reservations": value.reservations, "connection_attempts": value.connection_attempts,
+            "http_attempts": value.http_attempts, "elapsed": value.elapsed_s,
+            "deadline_exceeded": value.deadline_exceeded, "result_count": value.result_count}
+
+
+def run_probe(plan, runtimes, store, transport, report):
+    stopped, abort = set(), False
+    for index, item in enumerate(plan):
+        name = item["engine"]
+        runtime = runtimes.get(name)
+        build_elapsed = 0
+        status = "aborted" if abort else "cooldown" if name in stopped else "disabled" if runtime is None else None
+        request = None
+        if status is None:
+            started = time.monotonic()
+            report("build", index, started + ARM_SECONDS)
+            try:
+                request = runtime.build(item["case"])
             except ProbeError as error:
-                if error.code == "unfinished_attempt":
-                    error.reserved = True
-                    error.attempted = getattr(error, "attempted", False)
-                    raise
-                result = {"status": "error"}
+                status = error.code if error.code in ("unsupported_category", "unsupported_time_range") else "runtime_error"
             except Exception:
-                result = {"status": "error"}
-            finally:
-                _ACTIVE_LEDGER = None
-            self._attempted = result.get("attempted", True)
+                status = "runtime_error"
+            build_elapsed = time.monotonic() - started
+        for arm in ("direct", "proxy"):
+            result = {"status": "aborted" if abort else "cooldown" if name in stopped else status}
+            if result["status"] is None:
+                deadline = time.monotonic() + ARM_SECONDS - build_elapsed
+                report("arm", index, arm, deadline)
+                result = attempt_arm(store, runtime, transport, copy.deepcopy(request), arm, deadline)
+                if result.get("elapsed") is not None:
+                    result["elapsed"] += build_elapsed
+                if result["status"] in PAUSE_OUTCOMES:
+                    stopped.add(name)
+                if result["status"] in ("interrupted", "runtime_error", "unfinished_attempt", "storage_error", "clock_error"):
+                    abort = True
+                abort = abort or result.get("deadline_exceeded", False)
+            report("result", sample_record(item, arm, result.pop("status"), **result))
+
+
+def summarize(plan, samples, status=None, provenance=None, *, mode="live"):
+    known = {(sample["engine"], sample["case"], sample["sample"], sample["arm"]) for sample in samples}
+    samples.extend(sample_record(item, arm, status or "aborted")
+                   for item in plan for arm in ("direct", "proxy")
+                   if (item["engine"], item["case"], item["sample"], arm) not in known)
+    report = {"schema": "wag.route-probe.v1", "mode": mode,
+              "counts": {"planned": len(samples), "reserved": sum(s["reserved"] is True for s in samples),
+                         "actual_attempted": sum(s["attempted"] is True for s in samples),
+                         "skipped": sum(s["attempted"] is False for s in samples),
+                         "unknown": sum(s["attempted"] is None for s in samples)},
+              "samples": samples, "partial": any(s["status"] not in ("ok", "empty") for s in samples),
+              "limitations": ["single-parser-not-production-processor", "no-publisher-date-proof"]}
+    if status is not None:
+        report["status"] = status
+    if provenance is not None:
+        report["provenance"] = provenance
+    return report
+
+
+def probe_worker(reader, writer, args, plan, *, fixture_root=None):
+    reader.close()
+    logging.disable(logging.CRITICAL)
+
+    def report(*message):
+        writer.send_bytes(json.dumps(message, allow_nan=False).encode())
+
+    adapter = load_adapter()
+    try:
+        if any(name == "searx" or name.startswith("searx.") for name in sys.modules):
+            raise ProbeError("runtime_contaminated")
+        package, manifest, root, mode = adapter.load_package(SimpleNamespace(
+            manifest=args.manifest, root=str(fixture_root or adapter.PRODUCTION_ROOT), synthetic=fixture_root is not None),
+            manifest_digest=args.manifest_digest)
+        store = package.open_store(root, manifest=manifest, mode=mode)
+        if isinstance(store, package.Refusal):
+            raise ProbeError(store.reason)
+        settings = read_input(isolated_path(args.settings, args.isolated_dir))
+        template = read_input(Path(__file__).resolve().parents[1] / "config/searxng/cn-routing-candidate.yml")
+        generate_candidate(settings, template)
+        entries = {entry["name"]: entry for entry in settings["engines"]}
+        proxies = read_input(isolated_path(args.proxy_map, args.isolated_dir))
+        with native_settings(manifest), open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
+            runtimes = {}
+            for name in ENGINE_MODULES:
+                entry = entries.get(name)
+                if entry and not entry.get("disabled", True) and not entry.get("inactive", False):
+                    runtimes[name] = load_engine(package, manifest, entry)
+            with OneSendTransport(proxies).runtime() as transport:
+                report("ready", {name: runtime.provenance for name, runtime in runtimes.items()})
+                run_probe(plan, runtimes, store, transport, report)
+        report("done")
+    except (ImportError, SystemExit):
+        report("error", "runtime_unavailable")
+    except adapter.AdapterError as error:
+        report("error", error.reason)
+    except ProbeError as error:
+        report("error", error.code)
+    except (Exception, KeyboardInterrupt):
+        report("error", "runtime_error")
+    finally:
+        writer.close()
+
+
+def watch_probe(args, plan, *, fixture_root=None):
+    mode = "synthetic" if fixture_root is not None else "live"
+    if threading.active_count() != 1 or "wag_protection" in sys.modules:
+        return summarize(plan, [], "runtime_contaminated", mode=mode)
+    reader, writer = multiprocessing.Pipe(duplex=False)
+    child = None
+    samples, current, status, provenance = [], None, None, None
+    deadline = time.monotonic() + PREFLIGHT_SECONDS
+    try:
+        child = os.fork()
+        if child == 0:
             try:
-                finished = self.checkpoint(db)
-            except (ProbeError, KeyboardInterrupt) as cause:
-                error = cause if isinstance(cause, ProbeError) else ProbeError("interrupted")
-                error.reserved, error.attempted = True, result.get("attempted", True)
-                raise error from None
-            if result["status"] == "captcha":
-                strikes = (pause[0] if pause else 0) + 1
-                until = finished["mono"] + 1800 * 2 ** min(strikes - 1, 16)
-                db.execute("INSERT OR REPLACE INTO pauses VALUES (?, ?, ?)", (engine, strikes, until))
-            elif result["status"] == "ok":
-                db.execute("DELETE FROM pauses WHERE engine=?", (engine,))
-            # End-of-call charge is conservative: connect/parse delay cannot expire a send early.
-            db.execute("UPDATE attempts SET outcome=?, stamp=? WHERE rowid=?", (result["status"], finished["mono"], row))
-            db.commit()
-            return {**result, "reserved": True, "attempted": result.get("attempted", True)}
+                probe_worker(reader, writer, args, plan, fixture_root=fixture_root)
+            finally:
+                os._exit(0)
+        writer.close()
+        while reader.poll(max(0, deadline - time.monotonic())):
+            type_, *args = json.loads(reader.recv_bytes(MAX_MESSAGE))
+            if type_ == "ready":
+                provenance, = args
+            elif type_ == "build":
+                _, deadline = args
+            elif type_ == "arm":
+                index, arm, deadline = args
+                current = (index, arm)
+            elif type_ == "result":
+                result, = args
+                samples.append(result)
+                current = None
+            elif type_ == "done":
+                break
+            elif type_ == "error":
+                status, = args
+                break
+        else:
+            status = "timeout"
+    except KeyboardInterrupt:
+        status = "interrupted"
+    except (EOFError, OSError, ValueError):
+        status = "runtime_error"
+    finally:
+        if child and not stop_worker(child):
+            status = "unfinished_attempt"
+        reader.close()
+        writer.close()
+    if current is not None:
+        index, arm = current
+        samples.append({**sample_record(plan[index], arm, "unfinished_attempt"),
+                        "reserved": None, "attempted": None})
+        status = "unfinished_attempt"
+    return summarize(plan, samples, status, provenance, mode=mode)
 
-    def snapshot(self):
-        with self.locked() as db:
-            return {"reservations": db.execute("SELECT count(*) FROM attempts").fetchone()[0],
-                    "unknown_attempts": db.execute("SELECT count(*) FROM attempts WHERE outcome IS NULL").fetchone()[0]}
 
-
-def partial_report(plan, status):
-    samples = [{**item, "arm": arm, "status": status, "reserved": False, "attempted": False}
-               for item in plan for arm in ("direct", "proxy")]
-    return {"schema": "wag.route-probe.v1", "mode": "live", "status": status, "partial": True,
-            "counts": {"planned": len(samples), "reserved": 0, "actual_attempted": 0, "skipped": len(samples)},
-            "samples": samples, "limitations": ["preflight-no-send", "historical-ledger-attempts-not-this-run"]}
+def stop_worker(pid):
+    # A stuck child must neither hold up CLI exit nor be reported as stopped.
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0]:
+            return True
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 0.2
+        while time.monotonic() < deadline:
+            if os.waitpid(pid, os.WNOHANG)[0]:
+                return True
+            time.sleep(0.01)
+    except OSError:
+        return False
+    return False
 
 
 class SafeArgumentParser(argparse.ArgumentParser):
@@ -671,9 +535,13 @@ def read_input(path):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv == ["init-ledger"] or "--initialize" in argv:
+        print(json.dumps({"status": "initialization_refused", "partial": True,
+                          "action": "use_controlled_wag_protection_migration"}))
+        return 2
     parser = SafeArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True, parser_class=SafeArgumentParser)
-    commands.add_parser("init-ledger", help="explicit first initialization; no reset or path override")
     for command in ("candidate", "probe"):
         sub = commands.add_parser(command)
         sub.add_argument("--isolated-dir", required=True)
@@ -682,59 +550,36 @@ def main(argv=None):
         if command == "candidate":
             sub.add_argument("--proposal", help="validate an existing generated proposal against this input")
         else:
-            sub.add_argument("--source-root", required=True)
-            sub.add_argument("--revision", default=REVISION)
+            sub.add_argument("--manifest", required=True)
+            sub.add_argument("--manifest-digest", required=True, help="SHA-256 of the approved A manifest file")
             sub.add_argument("--proxy-map", required=True)
             sub.add_argument("--samples", type=int, choices=(1, 2, 3), default=1)
             sub.add_argument("--news-day", action="store_true")
             sub.add_argument("--authorized-live", action="store_true", required=True)
     args = parser.parse_args(argv)
-    try:
-        return execute(args)
-    except (Exception, KeyboardInterrupt) as error:
-        if args.command != "probe":
-            raise
-        cases = ("general", "news", "day", "news-day") if args.news_day else ("general", "news", "day")
-        plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
-                for case in cases for sample in range(1, args.samples + 1)]
-        status = error.code if isinstance(error, ProbeError) else "interrupted" if isinstance(error, KeyboardInterrupt) else "input_or_storage_error"
-        print(json.dumps(partial_report(plan, status)))
-        return 2
-
-
-def execute(args):
-    if args.command == "init-ledger":
-        ProbeLedger.initialize(CANONICAL_LEDGER)
-        print(json.dumps({"status": "initialized", "schema": "wag.route-ledger.v1"}))
-        return 0
     output = isolated_path(args.output, args.isolated_dir) if args.output else None
     if output and output.exists():
         raise ProbeError("output_exists")
-    settings = read_input(isolated_path(args.settings, args.isolated_dir))
-    template = read_input(Path(__file__).resolve().parents[1] / "config/searxng/cn-routing-candidate.yml")
-    proposal = generate_candidate(settings, template)
     if args.command == "candidate":
+        settings = read_input(isolated_path(args.settings, args.isolated_dir))
+        template = read_input(Path(__file__).resolve().parents[1] / "config/searxng/cn-routing-candidate.yml")
+        proposal = generate_candidate(settings, template)
         if args.proposal:
             proposal = read_input(isolated_path(args.proposal, args.isolated_dir))
         validate_candidate(settings, proposal, template)
-        report = proposal
+        return emit_report(proposal, output)
+
+    cases = tuple(CASES) if args.news_day else ("general", "news", "day")
+    plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
+            for case in cases for sample in range(1, args.samples + 1)]
+    if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
+        report = summarize(plan, [], "unsafe_interpreter")
+    elif not sys.platform.startswith("linux"):
+        report = summarize(plan, [], "runtime_unavailable")
     else:
-        ledger = ProbeLedger(CANONICAL_LEDGER)
-        ledger.snapshot()
-        proxies = read_input(isolated_path(args.proxy_map, args.isolated_dir))
-        transport = OneSendTransport(proxies)
-        entries = {e["name"]: e for e in settings["engines"]}
-        runtimes = {}
-        for name in ENGINE_MODULES:
-            entry = entries.get(name)
-            if entry and not entry.get("disabled", True) and not entry.get("inactive", False):
-                runtimes[name] = load_engine(args.source_root, args.revision, entry)
-        cases = ("general", "news", "day", "news-day") if args.news_day else ("general", "news", "day")
-        plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
-                for case in cases for sample in range(1, args.samples + 1)]
-        report = run_probe(plan, runtimes, ledger, transport)
-        report["provenance"] = {name: r.provenance for name, r in runtimes.items()}
-    return emit_report(report, output)
+        report = watch_probe(args, plan)
+    exit_code = emit_report(report, output)
+    return exit_code or (2 if report.get("status") else 0)
 
 
 def emit_report(report, output=None):

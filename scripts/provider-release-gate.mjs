@@ -3,6 +3,7 @@
 // Every transport below is an in-memory function. This command must never call a
 // network client or read provider credentials.
 import { mkdtemp, rm } from 'node:fs/promises';
+import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,9 +20,9 @@ const { createPersistentBudgetLedger, createBudgetedProviderSearch } = budgetDir
 
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const fixture = {
-  baidu: JSON.stringify({ references: [{ title: 'Offline Baidu', url: 'https://example.test/baidu', content: 'fixture' }] }),
-  aliyun: JSON.stringify({ pageItems: [{ title: 'Offline Aliyun', link: 'https://example.test/aliyun', snippet: 'fixture' }] }),
-  tencent: JSON.stringify({ Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'Offline Tencent', url: 'https://mp.weixin.qq.com/s/fixture', passage: 'fixture', site: 'mp.weixin.qq.com' })] } }),
+  baidu: JSON.stringify({ references: [{ title: 'Offline Baidu', url: 'https://example.test/baidu', content: 'fixture', date: '2026-12-20' }] }),
+  aliyun: JSON.stringify({ pageItems: [{ title: 'Offline Aliyun', link: 'https://example.test/aliyun', snippet: 'fixture', publishedTime: '2026-12-20' }] }),
+  tencent: JSON.stringify({ Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'Offline Tencent', url: 'https://mp.weixin.qq.com/s/fixture', passage: 'fixture', date: '2026-12-20', site: 'mp.weixin.qq.com' })] } }),
 };
 
 const temp = await mkdtemp(path.join(os.tmpdir(), 'wag-provider-release-'));
@@ -39,7 +40,11 @@ try {
     const dispatch = createBudgetedProviderSearch({ providers: [provider], budget, now: () => NOW,
       estimateCostCents: name => ({ baidu: 0, aliyun: 1, tencent: 3 })[name] });
     const result = await dispatch({ query: `offline ${provider.name}`, mode: 'general', timeWindow: null });
-    if (result.results.length !== 1 || result.attempts[0]?.status !== 'success') throw new Error(`${provider.name} contract gate failed`);
+    assert.equal(result.results.length, 1, `${provider.name} synthetic response must parse`);
+    assert.equal(result.attempts[0]?.status, 'success', `${provider.name} contract must succeed`);
+    assert.equal(result.results[0].provider, provider.name, `${provider.name} result must retain attribution`);
+    assert.equal(result.results[0].date_status, 'claimed', `${provider.name} date must remain claim-only evidence`);
+    assert.match(result.results[0].url, /^https:\/\//, `${provider.name} result must retain an HTTPS URL`);
   }
   const snapshot = budget.snapshot();
   const total = snapshot.globalMonthlyCents;

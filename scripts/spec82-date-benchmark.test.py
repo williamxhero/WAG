@@ -44,6 +44,18 @@ class DateBenchmarkTests(unittest.TestCase):
         manifest.write_text(json.dumps({"samples": samples}), encoding="utf-8")
         return subprocess.run([sys.executable, str(SCRIPT), str(manifest)], capture_output=True, timeout=30)
 
+    def test_capture_cutoff_preserves_extraction_but_disallows_verification(self):
+        sample = self.sample('scheduled', '<meta name="pubdate" content="2026-10-13T05:00:00Z">', {
+            "status": "unknown", "reason": "publication_after_capture",
+            "publication": {"published_on": "2026-10-13", "published_at": "2026-10-13T05:00:00.000Z", "precision": "instant"},
+        })
+        sample["now"] = "2026-10-13T06:00:00Z"
+        result = self.run_benchmark([sample])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual((report["dates_correct"], report["status_correct"], report["reasons_correct"],
+                          report["false_verified"]), (1, 1, 1, 0))
+
     def test_separates_date_accuracy_from_strict_status_and_false_verification(self):
         date = {"published_on": "2026-10-13", "published_at": None, "precision": "day"}
         positive = '<meta name="pubdate" content="2026-10-13">'

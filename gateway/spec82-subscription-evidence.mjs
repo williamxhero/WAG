@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
 import { extractPageEvidence, normalizePagePublicationDate, normalizeUrlForDedup } from './evidence-metadata.mjs';
-import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 
 function safeUrl(value) {
@@ -101,7 +101,7 @@ try {
       }
       return { source: record.source, raw, ...parsed };
     });
-    const verdict = evaluateSpec82Evidence(page, window, { auxiliary, checked_at: request.retrieved_at });
+    const verdict = evaluateIndexedEvidence(page, window, { auxiliary, checked_at: request.retrieved_at });
     const evidence = {
       status: matched ? verdict.status : 'unknown', reason: matched ? verdict.reason : 'mismatched_evidence_url',
       evidence_level: verdict.evidence_level, source: verdict.source,

@@ -151,6 +151,28 @@ class ProbeTests(unittest.TestCase):
                    "retrieved_at": CLOCK, "feed_dates": [], **overrides}
         return probe.evidence_bridge(request)
 
+    def test_later_evaluation_cannot_validate_a_release_after_capture(self):
+        html = '<meta name="pubdate" content="2026-10-13T04:00:00.001Z">'
+        for now in ('2026-10-14T04:00:00.001Z', '2026-10-14T04:00:00.002Z'):
+            early = self.evidence(html, now=now)
+            self.assertEqual(early['classification'], 'unknown')
+            self.assertEqual(early['evidence']['reason'], 'publication_after_capture')
+            self.assertEqual(early['evidence']['published_at'], '2026-10-13T04:00:00.001Z')
+        recaptured = self.evidence(html, now='2026-10-14T04:00:00.001Z',
+                                   retrieved_at='2026-10-13T04:00:00.001Z')
+        self.assertEqual(recaptured['classification'], 'verified')
+        ambiguous = self.evidence(html, now='2026-10-13T05:00:00Z', retrieved_at='2026-10-13T04:30:00')
+        self.assertEqual(ambiguous['classification'], 'unknown')
+        self.assertEqual(ambiguous['evidence']['reason'], 'invalid_snapshot_time')
+        day = '<meta name="pubdate" content="2026-10-14">'
+        before = self.evidence(day, window='calendar_today', now='2026-10-14T04:00:00Z',
+                               retrieved_at='2026-10-13T15:59:59.999Z')
+        self.assertEqual(before['classification'], 'unknown')
+        self.assertEqual(before['evidence']['reason'], 'publication_after_capture')
+        later = self.evidence(day, window='calendar_today', now='2026-10-14T04:00:00Z',
+                              retrieved_at='2026-10-15T00:00:00Z')
+        self.assertEqual(later['classification'], 'verified')
+
     def test_actual_html_evidence_matched_url_gate_precision_claims_and_noise(self):
         html = '<meta name="pubdate" content="2026-10-13T03:30Z">'
         self.assertEqual(self.evidence(html)["classification"], "verified")

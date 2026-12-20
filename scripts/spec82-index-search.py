@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, timestamp, validate_publishers
-from spec82_query_expansion import query_variants
+from spec82_query_expansion import expand_query
 
 
 def source_article(row, registry):
@@ -47,9 +47,9 @@ def english_expansions(index, variants, now, source):
     return list(expanded.values())
 
 
-def recall(index, args, queries, now):
+def recall(index, args, queries, now, projects=None):
     if args.release_lookup:
-        releases = index.github_release(args.query, now, args.source)
+        releases = index.github_release(args.query, now, args.source, projects=projects)
         if releases is not None:
             return releases, "github_release" if releases else "github_release_missing"
     by_document = {}
@@ -144,7 +144,7 @@ def main():
     query.add_argument("--query")
     query.add_argument("--gateway", action="store_true", help="Read a strict query as a JSON string on stdin.")
     parser.add_argument("--expansion-config", type=Path,
-                        help="Optional JSON with entity alias groups and curated English technology queries.")
+                        help="Optional JSON with entity aliases, English technology queries and GitHub project names.")
     parser.add_argument("--convert-chinese", action="store_true",
                         help="Include simplified and traditional forms using the optional OpenCC Python package.")
     parser.add_argument("--source", help="Restrict ranked candidates to one registered source ID.")
@@ -174,12 +174,12 @@ def main():
             if not args.strict or not isinstance(args.query, str) or not 0 < len(args.query) <= 500:
                 raise ValueError("invalid local gateway request")
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
-        queries = query_variants(args.query, args.expansion_config, convert_chinese=args.convert_chinese)
+        queries, projects = expand_query(args.query, args.expansion_config, convert_chinese=args.convert_chinese)
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
             registry = begin_query(index, args.publishers, timestamp(now), args.gateway)
             if args.source is not None and args.source not in registry:
                 raise ValueError("unknown source ID")
-            candidates, recall_mode = recall(index, args, queries, timestamp(now))
+            candidates, recall_mode = recall(index, args, queries, timestamp(now), projects)
             candidates, recall_mode, preferred = refine_field_recall(index, args, queries, candidates, recall_mode, timestamp(now))
             # An out-of-window alias must not displace a verified Han or field match.
             if args.strict and args.ascii_fallback and recall_mode == "empty":

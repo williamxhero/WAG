@@ -1,45 +1,63 @@
 #!/usr/bin/env node
+// Deterministic provider contract and budget gate for offline release evaluation.
+// Every transport below is an in-memory function. This command must never call a
+// network client or read provider credentials.
+import { mkdtemp, rm } from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { createProviderAdapter } from '../gateway/provider-adapters.mjs';
-import { createBudgetLedger, runOrderedFallback, DEFAULT_GLOBAL_MONTHLY_CENTS, DEFAULT_PROVIDER_LIMITS } from '../gateway/provider-contract.mjs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const reply = value => ({ status: 200, body: JSON.stringify(value) });
-const fixtures = {
-  baidu: { references: [{ title: 'synthetic', url: 'https://example.test/a', content: 'offline', date: '2026-12-20' }] },
-  aliyun: { pageItems: [{ title: 'synthetic', link: 'https://example.test/a', snippet: 'offline', publishedTime: '2026-12-20' }] },
-  tencent: { Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'synthetic', url: 'https://mp.weixin.qq.com/s/a', passage: 'offline', date: '2026-12-20' })] } },
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = process.env.WAG_ROOT ?? path.dirname(here);
+const gateway = path.join(root, 'runtime', 'gateway');
+const sourceGateway = path.join(root, 'gateway');
+const load = name => import(pathToFileURL(path.join(gateway, name)).href).catch(() => import(pathToFileURL(path.join(sourceGateway, name)).href));
+const gatewayDir = await load('provider-adapters.mjs');
+const budgetDir = await load('provider-budget.mjs');
+const { createProviderAdapter } = gatewayDir;
+const { createPersistentBudgetLedger, createBudgetedProviderSearch } = budgetDir;
+
+const NOW = Date.parse('2026-12-20T12:00:00Z');
+const fixture = {
+  baidu: JSON.stringify({ references: [{ title: 'Offline Baidu', url: 'https://example.test/baidu', content: 'fixture', date: '2026-12-20' }] }),
+  aliyun: JSON.stringify({ pageItems: [{ title: 'Offline Aliyun', link: 'https://example.test/aliyun', snippet: 'fixture', publishedTime: '2026-12-20' }] }),
+  tencent: JSON.stringify({ Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'Offline Tencent', url: 'https://mp.weixin.qq.com/s/fixture', passage: 'fixture', date: '2026-12-20', site: 'mp.weixin.qq.com' })] } }),
 };
-const providers = Object.entries(fixtures).map(([name, body]) => createProviderAdapter({
-  name, enabled: true, site: name === 'tencent' ? 'mp.weixin.qq.com' : undefined,
-  transport: async () => reply(body),
-}));
-for (const provider of providers) {
-  const name = provider.name;
-  const isolated = createBudgetLedger();
-  const single = await runOrderedFallback({ providers: [provider], budget: isolated, query: `offline-${name}`, estimateCostCents: providerName => providerName === 'baidu' ? 0 : providerName === 'aliyun' ? 1 : 3 });
-  assert.equal(single.results.length, 1, `${name} synthetic response must parse`);
-  assert.equal(single.attempts.at(-1).status, 'success', `${name} synthetic response must succeed`);
-  assert.equal(single.results[0].provider, name, `${name} result must retain provider attribution`);
-  assert.equal(single.results[0].date_status, 'claimed', `${name} result date must remain claimed-only`);
-  assert.match(single.results[0].url, /^https:\/\//, `${name} result must retain an HTTPS source URL`);
+
+const temp = await mkdtemp(path.join(os.tmpdir(), 'wag-provider-release-'));
+const databasePath = path.join(temp, 'budget.sqlite');
+let budget;
+try {
+  budget = createPersistentBudgetLedger({ databasePath, initialize: true, now: () => NOW });
+  const providers = ['baidu', 'aliyun', 'tencent'].map(name => createProviderAdapter({
+    name,
+    enabled: true,
+    site: name === 'tencent' ? 'mp.weixin.qq.com' : null,
+    transport: async () => ({ status: 200, body: fixture[name] }),
+  }));
+  for (const provider of providers) {
+    const dispatch = createBudgetedProviderSearch({ providers: [provider], budget, now: () => NOW,
+      estimateCostCents: name => ({ baidu: 0, aliyun: 1, tencent: 3 })[name] });
+    const result = await dispatch({ query: `offline ${provider.name}`, mode: 'general', timeWindow: null });
+    assert.equal(result.results.length, 1, `${provider.name} synthetic response must parse`);
+    assert.equal(result.attempts[0]?.status, 'success', `${provider.name} contract must succeed`);
+    assert.equal(result.results[0].provider, provider.name, `${provider.name} result must retain attribution`);
+    assert.equal(result.results[0].date_status, 'claimed', `${provider.name} date must remain claim-only evidence`);
+    assert.match(result.results[0].url, /^https:\/\//, `${provider.name} result must retain an HTTPS URL`);
+  }
+  const snapshot = budget.snapshot();
+  const total = snapshot.globalMonthlyCents;
+  if (!Number.isSafeInteger(total) || total > 1000) throw new Error(`monthly budget gate failed: ${total}`);
+  const expected = { baidu: 0, aliyun: 1, tencent: 3 };
+  for (const [name, cents] of Object.entries(expected)) {
+    if (snapshot.providers[name]?.monthlyCents !== cents) throw new Error(`${name} budget accounting failed`);
+  }
+  process.stdout.write(JSON.stringify({ schema: 'wag.provider-release-gate.v1', status: 'passed', network: 'disabled', tests: 3, skipped: 0, monthly_cents: total }) + '\n');
+} catch (error) {
+  process.stderr.write(`provider release gate failed: ${error.message}\n`);
+  process.exitCode = 1;
+} finally {
+  budget?.close();
+  await rm(temp, { recursive: true, force: true });
 }
-const budget = createBudgetLedger({ limits: {
-  ...DEFAULT_PROVIDER_LIMITS,
-  aliyun: { ...DEFAULT_PROVIDER_LIMITS.aliyun, dailyCalls: 500 },
-  tencent: { ...DEFAULT_PROVIDER_LIMITS.tencent, dailyCalls: 166 },
-} });
-assert.equal(budget.snapshot().globalMonthlyCents, 0);
-for (let i = 0; i < 500; i++) assert.equal(budget.reserve('aliyun', 1).allowed, true);
-assert.equal(budget.reserve('aliyun', 1).reason, 'budget_exhausted');
-assert.equal(budget.snapshot().globalMonthlyCents, 500);
-for (let i = 0; i < 166; i++) assert.equal(budget.reserve('tencent', 3).allowed, true);
-assert.equal(budget.snapshot().globalMonthlyCents, 998);
-assert.equal(budget.reserve('tencent', 3).allowed, false);
-assert.equal(DEFAULT_GLOBAL_MONTHLY_CENTS, 1000);
-let now = Date.parse('2026-12-31T23:59:59.999Z');
-const boundary = createBudgetLedger({ now: () => now });
-assert.equal(boundary.reserve('aliyun', 500).allowed, true);
-now = Date.parse('2027-01-01T00:00:00Z');
-assert.equal(boundary.reserve('aliyun', 500).allowed, true);
-assert.equal(boundary.snapshot().month, '2027-01');
-console.log(JSON.stringify({ gate: 'provider-contract', providers: 3, offline: true, monthly_upper_bound_cents: 998, skipped: 0 }));

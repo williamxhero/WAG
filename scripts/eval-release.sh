@@ -14,6 +14,7 @@ if [[ "${1:-}" == --offline ]]; then
   : "${GATEWAY_EVAL_URL:?Explicit loopback fixture gateway is required}"
   : "${GATEWAY_TOKEN:?Synthetic fixture authentication is required}"
   export WAG_ROOT="$2"
+  "$WAG_ROOT/runtime/node/bin/node" "$WAG_ROOT/scripts/provider-release-gate.mjs"
   exec "$WAG_ROOT/runtime/node/bin/node" "$WAG_ROOT/runtime/gateway/eval-runner.mjs" release --offline
 fi
 if [[ "$#" == 4 && "$1" == --transaction && "$3" == --release-id ]]; then

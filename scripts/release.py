@@ -48,6 +48,11 @@ PROTECTED = {"secrets", "artifacts", "reports", "logs", "data", "node_modules", 
 MANIFESTS = ("runtime/gateway/package.json", "runtime/gateway/package-lock.json",
              "runtime/playwright-mcp/package.json", "runtime/playwright-mcp/package-lock.json",
              "config/crawl4ai-requirements.lock")
+LOCAL_INDEX_RUNTIME = ("runtime/gateway/local-index.mjs", "runtime/gateway/spec82-index-search.mjs",
+                       "runtime/gateway/spec82-index-evidence.mjs", "runtime/gateway/spec82-page-identity.mjs",
+                       "runtime/gateway/spec82-reprint-fusion.mjs", "runtime/gateway/spec82-rrf.mjs",
+                       "runtime/gateway/news-verified.mjs", "scripts/spec82-index-search.py",
+                       "scripts/spec82_index.py", "scripts/spec82_query_expansion.py")
 REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/gateway/provider-routing.mjs", "runtime/gateway/provider-budget.mjs",
             "runtime/gateway/provider-adapters.mjs", "runtime/gateway/provider-http-transport.mjs",
@@ -63,7 +68,7 @@ REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/proxy/server.mjs", "runtime/proxy/public-address.mjs", "runtime/crawl4ai-service/app.py", "eval/samples.json",
             "scripts/bootstrap-bind.py", "scripts/healthcheck.sh", "scripts/healthcheck-diagnostics.py",
             "scripts/searxng-apply-overlay.sh", "scripts/cleanup-artifacts.sh", "scripts/install-artifact-cleanup.sh",
-            "config/searxng/settings-overlay.yml") + MANIFESTS + tuple("systemd/" + x for x in UNITS)
+            "config/searxng/settings-overlay.yml") + MANIFESTS + LOCAL_INDEX_RUNTIME + tuple("systemd/" + x for x in UNITS)
 
 # Each sync driver owns an event loop, so their contexts must not overlap.
 BROWSER_PROBE = """import json, crawl4ai, fastapi, uvicorn
@@ -339,6 +344,19 @@ def python_packages(candidate, env):
     return dict(sorted(installed.items()))
 
 
+def local_index_directory(value):
+    try:
+        directory = safe_root(value)
+    except (ReleaseError, OSError, RuntimeError, ValueError):
+        raise ReleaseError("invalid local search index directory") from None
+    if str(directory) != value:
+        raise ReleaseError("invalid local search index directory")
+    inputs = (directory / "index.sqlite", directory / "publishers.json")
+    if any(file.is_symlink() or not file.is_file() for file in inputs):
+        raise ReleaseError("invalid local search index inputs")
+    return str(directory)
+
+
 def safe_configuration(root, candidate, env):
     bind, _ = run(["python3", candidate / "scripts/bootstrap-bind.py", root / "secrets/gateway.env",
                    candidate / "config/gateway.env.template"], "approved bind preflight", env=env, timeout=15)
@@ -353,13 +371,16 @@ def safe_configuration(root, candidate, env):
                          "WAG_SEARCH_ALIYUN_ENABLED": "0", "WAG_SEARCH_TENCENT_ENABLED": "0",
                          "WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED": "0", "WAG_SEARCH_PAGE_MAX_CANDIDATES": "20",
                          "WAG_SEARCH_PAGE_TIMEOUT_MS": "10000"}
+    local_index_setting = "WAG_SEARCH_LOCAL_INDEX_DIR"
+    local_index = None
+    config_keys = endpoints.keys() | provider_controls.keys() | {local_index_setting}
     for line in (root / "secrets/gateway.env").read_text().splitlines():
         line = line.strip()
         if line.startswith("export "):
             line = line[7:].lstrip()
         key, separator, raw = line.partition("=")
         key = key.strip()
-        if not separator or key not in endpoints and key not in provider_controls:
+        if not separator or key not in config_keys:
             continue
         try:
             values = shlex.split(raw, comments=True, posix=True)
@@ -367,7 +388,9 @@ def safe_configuration(root, candidate, env):
             raise ReleaseError("invalid gateway configuration") from None
         if len(values) != 1:
             raise ReleaseError("invalid gateway configuration")
-        if key in provider_controls:
+        if key == local_index_setting:
+            local_index = values[0]
+        elif key in provider_controls:
             provider_controls[key] = values[0]
         else:
             endpoints[key] = values[0]
@@ -384,6 +407,10 @@ def safe_configuration(root, candidate, env):
     result["search_provider_controls"] = provider_controls
     result["search_provider_paths"] = {"ledger": "/data/web-access-gateway/data/provider-budget/budget.sqlite",
                                        "credentials": "/data/web-access-gateway/secrets/search-providers.env"}
+    if local_index is not None:
+        if provider_controls["WAG_SEARCH_EVIDENCE_POLICY"] != "spec82_page_only":
+            raise ReleaseError("local search index requires spec82_page_only")
+        result["search_local_index_dir"] = local_index_directory(local_index)
     projection = {}
     for key, raw in endpoints.items():
         try:

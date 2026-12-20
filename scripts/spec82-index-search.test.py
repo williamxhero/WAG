@@ -23,6 +23,64 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_information_home_and_original_document_directory_require_bound_hints(self):
+        home = "https://ocb.example/"
+        catalog = "https://council.example/library/"
+        english = "OCB official oceans and climate information"
+        chinese = "海湾市发布的政策和条例到哪里查原文"
+        description = '<meta property="og:site_name" content="OCB"><meta name="description" content="Oceans and climate data">'
+        first = '<a href="/policy"><img aria-label="海湾市政策库"></a>'
+        second = '<a href="https://search.council.example/rules"><img alt="地区条例库"></a>'
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "index.sqlite"
+            registry = Path(folder) / "publishers.json"
+            registry.write_text(json.dumps({s: {"publisher": s, "tier": "T3"} for s in ("city", "sea")}))
+
+            def item(key, url, html, title="政策服务", source="city"):
+                return {"document_id": key, "canonical_url": url, "title": title, "body": "Reading room",
+                        "html": html, "source_id": source, "source_tier": "T3"}
+
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    item("home", home, description, "OCB", "sea"),
+                    item("directory", catalog, first + second),
+                    item("foreign", "https://council.example/other/", first + second.replace("example/", "example.evil/")),
+                    item("hidden", "https://council.example/archive/", first + "<div hidden>" + second + "</div>"),
+                    item("style", "https://council.example/old/", first + '<div style="display:none">' + second + "</div>"),
+                    item("same", "https://council.example/same/", first + '<a href="/policy#r"><img alt="地区条例库"></a>'),
+                    item("article", catalog + "story/", first + second),
+                    item("wrong", "https://council.example/news/", '<link rel="canonical" href="/different">' + first + second),
+                    item("unrelated", "https://council.example/index/", first + second, "城市要闻"),
+                    item("neighbor", "https://east.example/", first.replace("海湾市", "东海湾市") + second),
+                    item("office", "https://office.example/", first.replace("海湾市", "海湾市财政局") + second),
+                    item("finance", "https://finance.example/", first.replace("政策库", "财政局财政库") + second, "财政服务"),
+                    item("learning", "https://learning.example/", first + second.replace("地区条例库", "非条例学习库")),
+                    item("mirror", "https://mirror.example/", description, "OCB"),
+                    item("conflict", "https://ocb.example.org/", description * 2, "OCB"),
+                ], NOW)
+                self.assertEqual(index.get("directory")["body"], "Reading room")
+                for key in ("foreign", "hidden", "style", "same", "article", "wrong"):
+                    self.assertNotIn("地区条例库", index.get(key).get("portal_hints", {}).get("labels", []))
+                for query in (english.replace("climate", "storms"), chinese.replace("海湾市", "星光市"),
+                              chinese.replace("条例", "通知"), chinese.replace("条例", "政策"),
+                              chinese.replace("政策", "财政")):
+                    self.assertIsNone(index.official_portal(query, NOW, {}))
+                self.assertIsNone(index.official_portal(english, "2030-01-01T00:00:00Z", {}))
+
+            def search(query, *options):
+                return json.loads(subprocess.check_output([
+                    sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                    "--publishers", str(registry), "--now", NOW, "--query", query, *options,
+                ], timeout=30))
+
+            for phrase, expected, other in ((english, home, "city"), (chinese, catalog, "sea")):
+                self.assertEqual(search(phrase, "--portal-ranking")["preferred_portal"], expected)
+                for flags in ((), ("--portal-ranking", "--strict"), ("--portal-ranking", "--source", other)):
+                    self.assertNotIn("preferred_portal", search(phrase, *flags))
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([item("tie", "https://ocb.example.net/", description, "OCB")], NOW)
+                self.assertIsNone(index.official_portal(english, NOW, {}))
+
     def test_gateway_pins_documents_before_reading_registry_during_source_addition(self):
         begin = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["begin_query"]
         with tempfile.TemporaryDirectory() as directory:
@@ -228,6 +286,7 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(search(english, "--portal-ranking", "--limit", "1")["preferred_portal"],
                              "https://heritage.example/en/")
             for phrase in ("Ocean Climate Bureau official portal", "OCB official homepage",
+                           "OCB official website information", "OCB official website and contact information",
                            "Ocean Climate Bureau official data and releases"):
                 with self.subTest(phrase=phrase):
                     self.assertEqual(search(phrase, "--portal-ranking")["preferred_portal"], "https://ocb.example/")

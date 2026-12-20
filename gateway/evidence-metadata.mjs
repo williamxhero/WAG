@@ -559,7 +559,9 @@ function chinesePublicationCandidates(document, byline) {
   return candidates;
 }
 
-export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = new Date().toISOString(), { chinesePublicationDates = false } = {}) {
+export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = new Date().toISOString(), {
+  chinesePublicationDates = false, inspectDocument,
+} = {}) {
   const dom = new JSDOM(html, { url: finalUrl });
   const document = dom.window.document;
   const url = new URL(finalUrl);
@@ -587,6 +589,7 @@ export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = 
   if (modified) temporalEvidence.push({ kind: 'modified_at', ...modified });
   if (responseDate) temporalEvidence.push({ kind: 'response_date', value: responseDate, source: 'http.header.date' });
   temporalEvidence.push({ kind: 'retrieved_at', value: retrievedAt, source: 'gateway.clock' });
+  inspectDocument?.(document, url);
   return {
     published_at: published?.value ?? null,
     published_on: published?.on ?? null,

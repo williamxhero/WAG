@@ -127,7 +127,7 @@ def main():
             candidates, recall_mode, preferred = refine_field_recall(index, args, queries, candidates, recall_mode, timestamp(now))
             portal = None
             if args.portal_ranking and not args.strict and not recall_mode.startswith("github_release"):
-                portal = index.official_portal(args.query, timestamp(now), args.source)
+                portal = index.official_portal(args.query, timestamp(now), registry, args.source)
                 if portal and all(row["document_id"] != portal["document_id"] for row in candidates):
                     candidates.append(portal)
             witnesses = []

@@ -380,6 +380,7 @@ function errorResult(traceId, error) {
     ...(error.contentHash ? { content_hash: error.contentHash } : {}),
     ...(error.blockedReason ? { blocked_reason: error.blockedReason } : {}),
     ...(error.kind === 'outbound_protection_refused' ? { retryable: false,
+      ...(isReleaseId(error.unsentReleaseId) ? { release_id: error.unsentReleaseId, backend_transactions: 0 } : {}),
       ...(error.protection ? { outbound_protection: error.protection } : {}) } : {}),
     ...(error.host ? { target_host: error.host } : {}),
     ...(error.retryAfter ? { retry_after: error.retryAfter } : {}),

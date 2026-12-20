@@ -46,6 +46,10 @@ async function run({ endpoint, releaseId, expected, budgetMs, search }) {
       undefined, { signal });
     signal.throwIfAborted();
     const payload = result.structuredContent;
+    if (result.isError === true && payload?.error?.kind === 'outbound_protection_refused'
+        && payload.retryable === false && payload.release_id === releaseId && payload.backend_transactions === 0) {
+      return { backend_transactions: 0 };
+    }
     const summary = parseSearchProtection(payload, expected);
     if (!summary) throw new Error();
     const status = summary.status;

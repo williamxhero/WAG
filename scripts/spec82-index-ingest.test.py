@@ -78,6 +78,20 @@ class IndexIngestTests(unittest.TestCase):
             self.assertIsNotNone(index.get("saved"))
             self.assertIsNone(index.get("new"))
 
+    def test_website_root_retains_from_first_observation_instead_of_cms_creation(self):
+        template = '<meta property="article:published_time" content="2025-05-01T01:00:00Z">'
+        home = {**self.document("home", '<meta property="og:type" content="website">' + template),
+                "canonical_url": "https://source.example/"}
+        article = self.document("old-article", '<meta property="og:type" content="article">' + template)
+        self.assertEqual(self.run_batch([home, article], OBSERVED)["removed"], ["old-article"])
+        with closing(OfflineIndex(self.database, "pretokenized")) as index:
+            portal = index.get("home")
+            self.assertEqual(portal["retention_basis"], "first_observed_at")
+            self.assertEqual(portal["expires_at"], EXPIRES)
+            self.assertIsNone(portal["published_on"])
+        self.assertEqual(self.run_batch([home], EXPIRES)["removed"], [])
+        self.assertEqual(self.run_batch([home], AFTER_EXPIRY)["removed"], ["home"])
+
     @unittest.skipUnless(sys.platform == "linux", "Task Center shell_file runs on Linux")
     def test_scheduled_command_uses_deployed_runtime_and_refuses_overlapping_runs(self):
         import fcntl

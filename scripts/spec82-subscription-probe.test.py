@@ -317,6 +317,28 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsafe_tls_context'):
             self.http(self.journal('tls-insecure'), 18081, context=insecure)
 
+    def test_snapshot_title_ignores_scripts_and_uses_homepage_title(self):
+        url = "https://synthetic.example"
+        html = ('<title>Publisher home</title><meta name="ArticleTitle" content="Publisher bulletin">'
+                '<h1><script>var title1 = "script-only heading"</script><span hidden>hidden heading</span></h1>'
+                '<main><p>Public bulletin content.</p><p aria-hidden="true">Hidden menu text.</p></main>')
+
+        def snapshot(content, path, title_selector=None):
+            return probe.evidence_bridge({"operation": "snapshot_article", "html": content,
+                                          "url": url + path, "selector": "main", "title_selector": title_selector,
+                                          "now": CLOCK, "window": "rolling_24h"})
+
+        article = snapshot(html, "/article")
+        self.assertEqual(article, {"title": "Publisher bulletin", "body": "Public bulletin content."})
+        with_heading = html.replace('<main>', '<main><h1>Visible headline <script>noise</script></h1>')
+        self.assertEqual(snapshot(with_heading, "/article")["title"], "Visible headline")
+        self.assertEqual(snapshot(with_heading, "/")["title"], "Publisher home")
+        self.assertEqual(snapshot(with_heading, "/", 'meta[name="ArticleTitle"]')["title"], "Publisher bulletin")
+        self.assertIsNone(snapshot(html, "/article", "h2.missing"))
+        self.assertIsNone(snapshot(html.replace('<main>', '<main hidden>'), "/article"))
+        mismatched = '<link rel="canonical" href="https://synthetic.example/different">' + html
+        self.assertIsNone(snapshot(mismatched, "/article"))
+
     @unittest.skipUnless(os.name == "posix", "private publisher spool uses POSIX modes")
     def test_admitted_https_snapshots_feed_the_existing_index_and_resume_offline(self):
         source = probe.load_catalog(CATALOG)[0]

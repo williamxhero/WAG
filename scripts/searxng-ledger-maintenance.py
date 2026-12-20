@@ -146,8 +146,37 @@ def migrate(package, manifest, root, authorization, check_stopped):
             set_access(directory, gid, 0o2770)
 
 
+def clock_reanchor(package, manifest, root, authorization, check_stopped):
+    """Run A's one-shot clock recovery while every sender remains held."""
+    required = ("begin_production_maintenance", "recover", "Refusal")
+    if any(not hasattr(package, name) for name in required):
+        raise MaintenanceError("maintenance_refused")
+    check_stopped()
+    session = package.begin_production_maintenance(
+        root, manifest=manifest, authorization=authorization, decision="clock_reanchor"
+    )
+    if isinstance(session, package.Refusal):
+        raise MaintenanceError(session.reason)
+    try:
+        if not all(callable(getattr(session, name, None)) for name in ("clock_reanchor_poison", "seal", "close")):
+            raise MaintenanceError("maintenance_refused")
+        selections = session.clock_reanchor_poison()
+        proof = session.seal(clear_poison=selections)
+        result = package.recover(
+            root, authorization=authorization, decision="clock_reanchor", proof=proof
+        )
+        if isinstance(result, package.Refusal):
+            raise MaintenanceError(result.reason)
+        check_stopped()
+        return result
+    finally:
+        session.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--action", choices=("migrate", "clock-reanchor"), default="migrate",
+                        help="migrate the legacy ledger or perform the audited clock reanchor")
     parser.add_argument("--manifest", required=True, help="approved canonical external A manifest")
     parser.add_argument("--manifest-digest", required=True, help="SHA-256 of the approved manifest file")
     parser.add_argument("--authorization", required=True, help="nonsecret maintenance window reference")
@@ -169,6 +198,11 @@ def main():
 
         manifest = validate_manifest(manifest, root, mode)
         os.umask(0o007)
+        if args.action == "clock-reanchor":
+            result = clock_reanchor(package, manifest, root, args.authorization, verify_stopped)
+            print(json.dumps({"status": "clock_reanchored", "recovery_id": result.recovery_id,
+                              "senders": "hold"}))
+            return 0
         migrate(package, manifest, root, args.authorization, verify_stopped)
     except (MaintenanceError, adapter.AdapterError) as error:
         status = error.reason if isinstance(error, adapter.AdapterError) else str(error)

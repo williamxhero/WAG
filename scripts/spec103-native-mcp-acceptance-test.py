@@ -1,8 +1,7 @@
 """Exercise one authenticated release with the installed fork in a loopback namespace."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
-import fcntl
 import hashlib
 import ipaddress
 import json
@@ -199,36 +198,59 @@ try {
     return json.loads(result.stdout)
 
 
-def simultaneous_check(command, environment, lock, observations, resume_search, duplicate_checks):
-    with running(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
-        deadline = time.monotonic() + 5
-        while first.poll() is None and time.monotonic() < deadline:
-            if lock.exists():
-                with lock.open("rb") as handle:
-                    try:
-                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        break
-            time.sleep(0.01)
-        else:
-            raise RuntimeError("did not observe the first native release acquiring its lock")
-        second = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=8)
+def wait_for_claim_boundary(child, ready):
+    deadline = time.monotonic() + 4
+    while child.poll() is None and time.monotonic() < deadline:
+        if ready.is_file():
+            return
+        time.sleep(0.01)
+    raise RuntimeError("native release did not reach the claim boundary")
+
+
+def simultaneous_check(commands, environment, observations, resume_search, duplicate_checks):
+    release_workers = observations.with_name("start-native-claim")
+    with ExitStack() as stack:
+        children = []
+        for index, command in enumerate(commands):
+            ready = observations.with_name(f"native-claim-ready-{index}")
+            process = [*command[:4], __file__, "--race-claim", ready, release_workers, *command[4:]]
+            child = stack.enter_context(running(process, env=environment, stdout=subprocess.PIPE,
+                                               stderr=subprocess.PIPE, text=True))
+            # Stagger setup so the contenders join the race after opening the native store.
+            wait_for_claim_boundary(child, ready)
+            children.append(child)
+        release_workers.touch()
         try:
-            while first.poll() is None and time.monotonic() < deadline:
-                if observations.exists() and observations.read_text(encoding="utf-8") == "search\n":
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                exited = [index for index, child in enumerate(children) if child.poll() is not None]
+                if len(exited) == 2:
+                    raise RuntimeError("neither claimant stayed active in the native search")
+                if len(exited) == 1 and observations.exists() and observations.read_bytes() == b"search\n":
                     break
                 time.sleep(0.01)
             else:
-                raise RuntimeError("did not observe the admitted native search")
+                raise RuntimeError("did not observe one admitted search and one refused claimant")
+            loser, = exited
+            winner = 1 - loser
+            refused = json.loads(children[loser].communicate(timeout=2)[0])
+            if (children[loser].returncode != 1 or refused.get("status") != "refused"
+                    or refused.get("reason") not in {"lock_busy", "release_consumed"}
+                    or refused.get("backend_transactions") != 0):
+                raise RuntimeError(f"competing native claim was not refused: {refused}")
+            same_root = subprocess.run(commands[winner], env=environment, capture_output=True, text=True, timeout=5)
+            concurrent = json.loads(same_root.stdout)
+            if same_root.returncode != 1 or concurrent.get("backend_transactions") != 0:
+                raise RuntimeError(f"same-root release lock did not exclude a second process: {concurrent}")
             duplicate_reasons = duplicate_checks()
-            if first.poll() is not None:
+            if children[winner].poll() is not None:
                 raise RuntimeError("the admitted release did not stay in flight")
         finally:
             resume_search.touch()
-        output, _ = first.communicate(timeout=12)
-        if first.returncode != 0 or second.returncode != 1:
-            raise RuntimeError(f"native release concurrency check failed: {output} {second.stdout}")
-        return json.loads(output), json.loads(second.stdout), duplicate_reasons
+        output, _ = children[winner].communicate(timeout=12)
+        if children[winner].returncode != 0:
+            raise RuntimeError(f"admitted native release did not finish: {output}")
+        return winner, json.loads(output), duplicate_reasons, refused["reason"]
 
 
 def stage_attempt(command, tx, name, release_id):
@@ -264,7 +286,7 @@ def timeout_check(command, env, tx, observations, resume_search, ledger):
             "backend_searches": 1, "same_id_repeat_transactions": refused["backend_transactions"]}
 
 
-def stall_after_claim(script, args):
+def run_with_claim_hook(script, args, make_claim):
     main = runpy.run_path(script)["main"]
     adapter = main.__globals__["adapter"]
     load_package = adapter["load_package"]
@@ -273,21 +295,37 @@ def stall_after_claim(script, args):
         loaded = load_package(*args, **kwargs)
         from wag_protection.ledger import Store
 
-        claim = Store.claim_release
-
-        def claim_then_wait(self, *args):
-            receipt = claim(self, *args)
-            if not isinstance(receipt, loaded[0].Refusal):
-                # Exercise a real, already committed claim before the callback can send.
-                time.sleep(12)
-            return receipt
-
-        Store.claim_release = claim_then_wait
+        Store.claim_release = make_claim(Store.claim_release, loaded[0].Refusal)
         return loaded
 
     adapter["load_package"] = load_for_fixture
     sys.argv = [script, *args]
     return main()
+
+
+def stall_after_claim(script, args):
+    def make_claim(claim, refusal):
+        def claim_then_wait(self, *args):
+            receipt = claim(self, *args)
+            if not isinstance(receipt, refusal):
+                # Exercise a real, already committed claim before the callback can send.
+                time.sleep(12)
+            return receipt
+        return claim_then_wait
+
+    return run_with_claim_hook(script, args, make_claim)
+
+
+def race_claim(ready, start, script, args):
+    def make_claim(claim, _refusal):
+        def wait_then_claim(self, *args):
+            ready.touch()
+            while not start.is_file():
+                time.sleep(0.005)
+            return claim(self, *args)
+        return wait_then_claim
+
+    return run_with_claim_hook(script, args, make_claim)
 
 
 def claim_timeout_check(command, env, tx, observations, ledger):
@@ -319,7 +357,8 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
         raise RuntimeError("the installed native gate requires Node")
     node_version = subprocess.check_output([node, "--version"], text=True, timeout=3).strip()
     root = scratch / "mcp-release"
-    tx = stage_release(root, manifest_path, manifest, node)
+    transactions = [stage_release(directory, manifest_path, manifest, node)
+                    for directory in (root, scratch / "competing-mcp-release")]
     interpreter = scratch / "synthetic-python"
     interpreter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@" --synthetic\n', encoding="utf-8")
     interpreter.chmod(0o700)
@@ -349,24 +388,30 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
                    GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp", ARTIFACT_DIR=str(root / "artifacts"),
                    WAG_PROTECTION_MANIFEST=str(manifest_path), SEARXNG_PYTHON=str(interpreter),
                    SEARXNG_PROTECTION_STORE=store, SEARXNG_URL=f"http://127.0.0.1:{backend_port}")
-        command = [sys.executable, "-I", "-S", "-B", str(root / "scripts/searxng-release-check.py"),
-                   str(tx), "--store", store, "--synthetic"]
+        commands = [[sys.executable, "-I", "-S", "-B", str(tx.parents[1] / "scripts/searxng-release-check.py"),
+                     str(tx), "--store", store, "--synthetic"] for tx in transactions]
         with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
             [node, root / "runtime/gateway/server.mjs"], env=env, stdout=gateway_output, stderr=gateway_output,
         ) as gateway:
             wait_for_gateway(gateway, gateway_log)
-            first, concurrent, duplicates = simultaneous_check(
-                command, env, root / ".release-lock", observations, resume_search,
+            winner, first, duplicates, claim_refusal = simultaneous_check(
+                commands, env, observations, resume_search,
                 lambda: duplicate_mcp_checks(node, root, env))
-            reused = replay(node, root, tx, store, manifest_path, env)
-            repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=8)
-            repeated = json.loads(repeat.stdout)
+            tx, command = transactions[winner], commands[winner]
+            reused = replay(node, tx.parents[1], tx, store, manifest_path, env)
+            for worker_command in commands:
+                repeat = subprocess.run(worker_command, env=env, capture_output=True, text=True, timeout=8)
+                repeated = json.loads(repeat.stdout)
+                if (repeat.returncode != 1 or repeated.get("reason") != "release_consumed"
+                        or repeated.get("backend_transactions") != 0):
+                    raise RuntimeError(f"same-ID restart was not refused: {repeated}")
             with sqlite3.connect((Path(store) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True) as db:
                 rows = db.execute("SELECT engine,outcome,http_attempted FROM attempts ORDER BY engine").fetchall()
+                claims = db.execute("SELECT state,ingress_used FROM release_checks WHERE release_id=?",
+                                    (RELEASE_ID,)).fetchall()
             if (first["status"] != "recorded" or first["search_status"] != "passed"
                     or first["backend_transactions"] != 1 or first["egress_status"] != "not_checked"
-                    or concurrent["backend_transactions"] != 0 or repeated["backend_transactions"] != 0
-                    or repeat.returncode != 1 or repeated["reason"] != "release_consumed"
+                    or claims != [("complete", 1)] or (transactions[1 - winner] / "search-evidence.json").exists()
                     or reused != {"backend_transactions": 0, "results": 2}
                     or backend.poll() is not None or gateway.poll() is not None
                     or observations.read_text(encoding="utf-8").splitlines() != ["search"]
@@ -378,6 +423,9 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
                 raise RuntimeError("the parked timeout request must not reach an upstream engine")
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
+            "fresh_claim_fixture": {"processes": len(commands), "completed_claims": len(claims),
+                                    "winner_transactions": first["backend_transactions"], "loser_transactions": 0,
+                                    "loser_reason": claim_refusal, "same_id_refusals": len(commands)},
             "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,
@@ -434,5 +482,7 @@ if __name__ == "__main__":
         serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
     elif sys.argv[1] == "--stall-after-claim":
         sys.exit(stall_after_claim(sys.argv[2], sys.argv[3:]))
+    elif sys.argv[1] == "--race-claim":
+        sys.exit(race_claim(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5:]))
     else:
         print(json.dumps(run(*(Path(argument) for argument in sys.argv[1:]))))

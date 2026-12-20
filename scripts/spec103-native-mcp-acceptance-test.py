@@ -458,11 +458,24 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
         body.release.set()
     if not body.returned.wait(3):
         raise RuntimeError("the upstream body fixture did not finish")
+    # The wire handler can return before the native worker releases the attempt lock.
+    # Observe the lock without making another release request until the worker settles.
+    lock_deadline = time.monotonic() + 3
+    with ledger.with_name("lock").open("rb") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= lock_deadline:
+                    raise RuntimeError("the upstream body fixture retained the native lock") from None
+                time.sleep(0.01)
     stopped_repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
     result = json.loads(first.stdout)
-    for repeat in (active_repeat, stopped_repeat):
-        refused = json.loads(repeat.stdout)
-        if (repeat.returncode != 1 or refused.get("reason") != "unfinished_attempt"
+    active, stopped = (json.loads(repeat.stdout) for repeat in (active_repeat, stopped_repeat))
+    pending_reasons = {"lock_busy", "unfinished_attempt"}
+    for repeat, refused, reasons in ((active_repeat, active, pending_reasons), (stopped_repeat, stopped, {"unfinished_attempt"})):
+        if (repeat.returncode != 1 or refused.get("reason") not in reasons
                 or refused["backend_transactions"] != 0):
             raise RuntimeError(f"release with an unfinished native read was not refused: {refused}")
     with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
@@ -471,7 +484,7 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
         claim = db.execute("SELECT state,ingress_used,evidence_json FROM release_checks WHERE release_id=?",
                            (BODY_RELEASE_ID,)).fetchone()
         retained = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
-    if (first.returncode != 1 or result.get("status") != "unknown" or result.get("reason") != "unfinished_attempt"
+    if (first.returncode != 1 or result.get("status") != "unknown" or result.get("reason") not in pending_reasons
             or result.get("release_id") != BODY_RELEASE_ID or result["backend_transactions"] != 1
             or not 0 < result["elapsed_ms"] <= 10500 or not body.sent.is_set()
             or wire.headers - initial_headers != 1 or attempts != [(None, 1, 1)] or claim != ("unknown", 1, None)
@@ -482,6 +495,7 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
             "upstream_headers": wire.headers - initial_headers, "charged_attempts": len(attempts),
             "ledger_outcome": attempts[0][0], "ledger_state": claim[0], "ingress_used": claim[1],
             "same_id_refusals": 2, "same_id_repeat_transactions": 0,
+            "active_repeat_reason": active["reason"], "stopped_repeat_reason": stopped["reason"],
             "retained_ledger_attempts": retained}
 
 

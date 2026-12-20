@@ -235,6 +235,10 @@ class OfflineIndex:
                     raise ValueError("invalid document fields")
                 if not isinstance(document.get("body"), str):
                     raise ValueError("invalid document body")
+                if "cluster_title" in document:
+                    cluster_title = document["cluster_title"]
+                    if not isinstance(cluster_title, str) or not cluster_title.strip() or len(cluster_title) > 300:
+                        raise ValueError("invalid cluster title")
                 document_id = document["document_id"]
                 owner = self.db.execute("SELECT document_id FROM documents WHERE canonical_url=?",
                                         (proof["canonical_url"],)).fetchone()
@@ -254,7 +258,7 @@ class OfflineIndex:
                 fallback = first_observed or indexed_at
                 basis = proof["publication"] or fallback
                 expires_at = timestamp(clock(basis) + timedelta(days=90))
-                fields = ["title", "body", "html", "source_id", "source_name", "source_tier", "route",
+                fields = ["title", "cluster_title", "body", "html", "source_id", "source_name", "source_tier", "route",
                           "language", "cluster_id", "cluster_role", "auxiliary", "date_case", "expected_date_status",
                           "snapshot_sha256"]
                 payload = {**{field: document[field] for field in fields if field in document}, **proof,

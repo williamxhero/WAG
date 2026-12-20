@@ -28,8 +28,7 @@ def read_policy(path, catalog):
         publisher, tier = entry["publisher"], entry["tier"]
         host = entry["host"]
         selectors = [entry.get("body_selector", "article, main")]
-        if "title_selector" in entry:
-            selectors.append(entry["title_selector"])
+        selectors.extend(entry[key] for key in ("title_selector", "cluster_title_selector") if key in entry)
         if (not all(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,96}", value)
                     for value in (source, publisher))
                 or tier not in {"T1", "T2", "T3", "T4", "T5"} or source in sources
@@ -135,6 +134,8 @@ class SnapshotBatch:
                 "retrieved_at": page["retrieved_at"], "snapshot": self.snapshot_path(sha256).relative_to(self.artifact.parent).as_posix(),
                 "title": content["title"], "body": content["body"],
             }
+            if "cluster_title" in content:
+                documents[canonical]["cluster_title"] = content["cluster_title"]
         manifest = self.artifact.with_suffix(".batch.json")
         registry = self.artifact.with_suffix(".publishers.json")
         publish(registry, json.dumps(self.sources, ensure_ascii=False, sort_keys=True).encode())

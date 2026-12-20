@@ -63,11 +63,13 @@ function publisherMetadata(sources) {
 
 function matchingGroup(groups, member) {
   return groups.find(items => items.every(item =>
-    similar(member.title, item.title, 10) && similar(member.body, item.body, 8)));
+    similar(member.body, item.body, 8)
+    && member.titles.some(title => item.titles.some(other => similar(title, other, 10)))));
 }
 
 function articleMember(url, article, contributions, witness = null) {
-  return { url, title: simhash(article?.title, 6), body: simhash(article?.body, 32), contributions, witness };
+  const titles = [simhash(article?.title, 6), simhash(article?.cluster_title, 6)].filter(hash => hash !== null);
+  return { url, titles, body: simhash(article?.body, 32), contributions, witness };
 }
 
 function publicationFor(contribution, url, window, calendar) {

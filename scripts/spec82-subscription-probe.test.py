@@ -341,9 +341,10 @@ class ProbeTests(unittest.TestCase):
                 '<h1><script>var title1 = "script-only heading"</script><span hidden>hidden heading</span></h1>'
                 '<main><p>Public bulletin content.</p><p aria-hidden="true">Hidden menu text.</p></main>')
 
-        def snapshot(content, path, title_selector=None):
+        def snapshot(content, path, title_selector=None, cluster_title_selector=None):
             return probe.evidence_bridge({"operation": "snapshot_article", "html": content,
                                           "url": url + path, "selector": "main", "title_selector": title_selector,
+                                          "cluster_title_selector": cluster_title_selector,
                                           "now": CLOCK, "window": "rolling_24h"})
 
         article = snapshot(html, "/article")
@@ -352,6 +353,15 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(snapshot(with_heading, "/article")["title"], "Visible headline")
         self.assertEqual(snapshot(with_heading, "/")["title"], "Publisher home")
         self.assertEqual(snapshot(with_heading, "/", 'meta[name="ArticleTitle"]')["title"], "Publisher bulletin")
+        with_lead = with_heading.replace('</h1>', '</h1><h2 id="lead">  Shared headline  </h2>', 1)
+        lead = snapshot(with_lead, "/article", cluster_title_selector="#lead")
+        self.assertEqual(lead, {"title": "Visible headline", "body": "Public bulletin content.",
+                                "cluster_title": "Shared headline"})
+        self.assertEqual(snapshot(with_lead, "/article", cluster_title_selector="#missing"),
+                         snapshot(with_lead, "/article"))
+        hidden = with_lead.replace('id="lead"', 'id="lead" hidden')
+        self.assertEqual(snapshot(hidden, "/article", cluster_title_selector="#lead"),
+                         snapshot(hidden, "/article"))
         self.assertIsNone(snapshot(html, "/article", "h2.missing"))
         self.assertIsNone(snapshot(html.replace('<main>', '<main hidden>'), "/article"))
         mismatched = '<link rel="canonical" href="https://synthetic.example/different">' + html
@@ -364,13 +374,15 @@ class ProbeTests(unittest.TestCase):
         allowlist.write_text(json.dumps({"version": 1, "routes": {source["route"]: {
             "source_id": "official-test", "publisher": "publisher-test", "tier": "T1",
             "host": "synthetic.example", "body_selector": "article", "title_selector": "h2.heading",
+            "cluster_title_selector": "h3.lead",
         }}}), encoding="utf-8")
         routes, sources, policy_sha = probe.read_policy(allowlist, [source])
         feed = '<rss><channel>' + ''.join(f'<item><link>https://{host}/{path}</link></item>' for host, path in (
             ('outside.example', 'private'), ('synthetic.example', 'valid'),
             ('synthetic.example', 'unrelated'), ('synthetic.example', 'redirect'),
         )) + '</channel></rss>'
-        html = ('<title>站名</title><article><h2 class="heading">公共政策索引</h2><p>面向居民的正式政策原文。</p>'
+        html = ('<title>站名</title><article><h2 class="heading">公共政策索引</h2><h3 class="lead">专题引题验证</h3>'
+                '<p>面向居民的正式政策原文。</p>'
                 '<aside>UNRELATED-MARKER</aside></article>'
                 '<meta name="pubdate" content="2026-10-13T03:30:00Z">').encode()
 
@@ -385,6 +397,7 @@ class ProbeTests(unittest.TestCase):
         def article(raw, url, entry):
             return probe.evidence_bridge({"operation": "snapshot_article", "html": raw,
                 "url": url, "selector": entry["body_selector"], "title_selector": entry["title_selector"],
+                "cluster_title_selector": entry["cluster_title_selector"],
                 "now": CLOCK, "window": "rolling_24h"})
 
         server_context, client_context = self.tls_fixture_contexts()
@@ -418,16 +431,19 @@ class ProbeTests(unittest.TestCase):
             valid = json.loads(manifest.read_bytes())['documents']
             self.assertEqual(output['documents'], 1)
             self.assertEqual(valid[0]['title'], '公共政策索引')
+            self.assertEqual(valid[0]['cluster_title'], '专题引题验证')
             self.assertEqual(valid[0]['body'], '面向居民的正式政策原文。')
             self.assertEqual((manifest.parent / valid[0]['snapshot']).read_bytes(), html)
 
             database = self.directory / 'handoff.sqlite'
             subprocess.run([sys.executable, str(ROOT / 'scripts/spec82-index-ingest.py'), '--manifest', str(manifest),
                             '--database', str(database), '--now', CLOCK], check=True, capture_output=True, timeout=30)
-            found = json.loads(subprocess.check_output([sys.executable, str(ROOT / 'scripts/spec82-index-search.py'),
-                '--database', str(database), '--publishers', str(self.directory / output['publishers']),
-                '--query', '公共政策', '--strict', '--now', CLOCK], timeout=30))['results']
+            search = [sys.executable, str(ROOT / 'scripts/spec82-index-search.py'), '--database', str(database),
+                      '--publishers', str(self.directory / output['publishers']), '--strict', '--now', CLOCK]
+            found = json.loads(subprocess.check_output([*search, '--query', '公共政策'], timeout=30))['results']
             self.assertEqual([(row['url'], row['status']) for row in found], [('https://synthetic.example/valid', 'verified')])
+            alias_results = json.loads(subprocess.check_output([*search, '--query', '专题引题验证'], timeout=30))['results']
+            self.assertEqual(alias_results, [])
             before = manifest.read_bytes()
             binding, path = journal.events[0]['binding'], journal.path
             journal.close()

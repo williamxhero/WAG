@@ -34,6 +34,12 @@ RUNTIME = ("web-access-egress-proxy.service", "web-access-crawl4ai.service",
            "web-access-playwright.service", "web-access-gateway.service")
 TIMERS = ("web-access-healthcheck.timer", "web-access-artifact-cleanup.timer")
 UNITS = RUNTIME + TIMERS + ("web-access-healthcheck.service", "web-access-artifact-cleanup.service")
+PROTECTED_SENDERS = ("web-access-healthcheck.timer", "web-access-healthcheck.service",
+                     "web-access-gateway.service", "searxng.service")
+ROLLBACK_HOLD = "[Unit]\nConditionPathExists=!/"
+ROLLBACK_CALLERS = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
+                    "runtime/gateway/readiness.mjs", "runtime/gateway/outbound-protection.mjs",
+                    "scripts/searxng-protection-state.py", "scripts/healthcheck.sh")
 MAPPING = {"gateway": "runtime/gateway", "crawl4ai": "runtime/crawl4ai-service",
            "proxy": "runtime/proxy", "scripts": "scripts", "systemd": "systemd",
            "eval": "eval", "tools": "tools", "runtime/playwright-mcp": "runtime/playwright-mcp"}
@@ -587,6 +593,33 @@ def snapshot(tx, state):
     state["services"] = services
 
 
+def prove_native(binding, command="prove-protection", tx=None):
+    helper = Path(__file__).with_name("searxng-overlay.py")
+    positional = [tx / "searxng"] if tx is not None else []
+    run(["python3", helper, command, *positional, "--manifest", binding["manifest"],
+         "--manifest-digest", binding["manifest_sha256"]], "rollback protection proof", timeout=60)
+
+
+def prior_protection(root, state):
+    marker = root / ".release-current"
+    if not marker.is_file():
+        return
+    previous, old, _, _ = transaction(marker.read_text().strip())
+    binding = old.get("protection")
+    if binding is None:
+        return
+    if not state.get("protection"):
+        raise ReleaseError("the active protected release requires a protection manifest")
+    if old.get("status") != "committed" or not set(ROLLBACK_CALLERS).issubset(old["inventory"]):
+        return
+    try:
+        verify(root, old["inventory"])
+        prove_native(binding)
+    except (ReleaseError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return
+    state["rollback_target"] = {"transaction": str(previous), "protection": binding}
+
+
 @contextlib.contextmanager
 def root_lock(root):
     file = root / ".release-lock"
@@ -620,7 +653,7 @@ def pending(root, tx):
         raise ReleaseError("transaction is not the pending release")
 
 
-def restore_runtime(tx, state, root, unit_dir, finalize=True):
+def restore_runtime(tx, state, root, unit_dir, finalize=True, held_units=()):
     if state["status"] == "restored":
         file = root / ".release-pending"
         if finalize and file.exists() and file.read_text().strip() == str(tx):
@@ -700,7 +733,7 @@ def restore_runtime(tx, state, root, unit_dir, finalize=True):
                     copy(tx / "snapshot" / entry["backup"], file)
         run(["systemctl", "daemon-reload"], "rollback unit reload")
         for unit, previous in state["services"].items():
-            if previous["active"]:
+            if previous["active"] and unit not in held_units:
                 run(["systemctl", "start", unit], "rollback start")
     except (ReleaseError, OSError):
         errors.append("service_restore")
@@ -716,7 +749,7 @@ def restore_runtime(tx, state, root, unit_dir, finalize=True):
             file.unlink()
 
 
-def overlay_command(tx, command):
+def overlay_command(tx, command, *flags):
     helper = Path(__file__).with_name("searxng-overlay.py")
     backup = safe_root(str(tx / "searxng"))
     release_id = load(tx / "state.json").get("release_id")
@@ -724,9 +757,153 @@ def overlay_command(tx, command):
     if ((release_id is not None or overlay_release_id is not None)
             and (not valid_release_id(release_id) or release_id != overlay_release_id)):
         raise ReleaseError("overlay release attempt does not match the transaction")
-    output, _ = run(["python3", helper, command, backup], "overlay " + command,
+    output, _ = run(["python3", helper, command, backup, *flags], "overlay " + command,
                     timeout=480)
     return json.loads(output)
+
+
+def hold_senders(unit_dir, units, enabled):
+    for unit in units:
+        file = unit_dir / (unit + ".d") / "90-wag-protection-rollback.conf"
+        check_parents(file, unit_dir)
+        if exists(file):
+            if file.is_symlink() or not file.is_file() or file.read_text() != ROLLBACK_HOLD + "\n":
+                raise ReleaseError("unknown rollback hold file")
+            if not enabled:
+                file.unlink()
+        elif enabled:
+            file.parent.mkdir(exist_ok=True)
+            text(file, ROLLBACK_HOLD)
+        if file.parent.exists():
+            for directory in (file.parent, unit_dir):
+                fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+    run(["systemctl", "daemon-reload"], "rollback hold reload")
+
+
+def stop_senders():
+    failed = False
+    for unit in PROTECTED_SENDERS:
+        try:
+            run(["systemctl", "stop", unit], "rollback search hold", allowed=(0, 5))
+        except (ReleaseError, OSError, subprocess.TimeoutExpired):
+            failed = True
+    if failed:
+        raise ReleaseError("rollback could not stop all search senders")
+
+
+def establish_hold(unit_dir):
+    try:
+        hold_senders(unit_dir, PROTECTED_SENDERS, True)
+    finally:
+        stop_senders()
+
+
+def rollback_target(state, root):
+    target = state.get("rollback_target")
+    if target is None:
+        return None
+    try:
+        binding = target["protection"]
+        previous, old, _, _ = transaction(target["transaction"])
+        if (previous.parent != root / "releases" or old.get("status") != "committed"
+                or old.get("protection") != binding or not set(ROLLBACK_CALLERS).issubset(old["inventory"])
+                or protection_binding(binding["manifest"], mode="production") != binding):
+            return None
+        return binding, old["inventory"]
+    except (ReleaseError, OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def gateway_rollback_binding(root):
+    values = {}
+    keys = ("WAG_PROTECTION_MANIFEST", "ARTIFACT_MANIFEST_PATH", "SEARXNG_PROTECTION_STORE")
+    for line in (root / "secrets/gateway.env").read_text().splitlines():
+        key, separator, raw = line.strip().removeprefix("export ").partition("=")
+        if separator and key.strip() in keys:
+            parts = shlex.split(raw, comments=True)
+            if len(parts) != 1:
+                raise ReleaseError("invalid rollback gateway protection")
+            values[key.strip()] = parts[0]
+    if values.get("SEARXNG_PROTECTION_STORE", "/var/lib/wag-route-probe") != "/var/lib/wag-route-probe":
+        raise ReleaseError("rollback gateway store is not canonical")
+    return values.get("WAG_PROTECTION_MANIFEST", values.get("ARTIFACT_MANIFEST_PATH"))
+
+
+def resume_compatible(tx, state, root, unit_dir, binding, inventory):
+    verify(root, inventory)
+    if gateway_rollback_binding(root) != binding["manifest"]:
+        raise ReleaseError("rollback gateway manifest is unverified")
+    if state.get("searxng"):
+        prove_native(binding, "prove-rollback-settings", tx)
+    native = "searxng.service"
+    if state["rollback_native_active"]:
+        hold_senders(unit_dir, (native,), False)
+        run(["systemctl", "start", native], "rollback protected native start")
+        prove_native(binding)
+    else:
+        raise ReleaseError("prior native service was inactive")
+    gateway = "web-access-gateway.service"
+    hold_senders(unit_dir, (gateway,), False)
+    if state["services"][gateway]["active"]:
+        run(["systemctl", "start", gateway], "rollback protected gateway start")
+        env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
+        run(["bash", root / "scripts/healthcheck.sh", "--core-only"], "rollback core readiness", env=env, timeout=47)
+    timers = ("web-access-healthcheck.timer", "web-access-healthcheck.service")
+    hold_senders(unit_dir, timers, False)
+    if state["services"][timers[0]]["active"]:
+        run(["systemctl", "start", timers[0]], "rollback health timer start")
+
+
+def restore_protected(tx, state, root, unit_dir):
+    target = rollback_target(state, root)
+    if "rollback_native_active" not in state:
+        state["rollback_native_active"] = bool(load(tx / "searxng/state.json")["active"]) if state.get("searxng") else True
+    if target and "rollback_native_verified" not in state:
+        prior, _ = target
+        current = state["protection"]
+        state["rollback_native_verified"] = False
+        bindings = [prior]
+        if state.get("searxng") and all(prior[key] == current[key] for key in ("artifact_digest", "registry_digest")):
+            bindings.append(current)
+        for binding in bindings:
+            try:
+                prove_native(binding)
+                state["rollback_native_verified"] = True
+                break
+            except (ReleaseError, OSError, ValueError, subprocess.TimeoutExpired):
+                continue
+    state["public_readiness"] = "degraded"
+    state["rollback_readiness"] = "held"
+    if state["status"] == "committed":
+        text(root / ".release-pending", str(tx))
+    write_state(tx, state, "restoring")
+    try:
+        establish_hold(unit_dir)
+        if state.get("searxng"):
+            overlay_command(tx, "restore", "--hold-native")
+        restore_runtime(tx, state, root, unit_dir, finalize=False, held_units=PROTECTED_SENDERS)
+    except (ReleaseError, OSError, ValueError, Interrupted, subprocess.TimeoutExpired):
+        state["restore_errors"] = sorted(set(state.get("restore_errors", []) + ["protected_restore"]))
+        write_state(tx, state, "restore_failed")
+        raise
+    if target and state.get("rollback_native_verified"):
+        try:
+            resume_compatible(tx, state, root, unit_dir, *target)
+            state["rollback_readiness"] = "compatible"
+        except (ReleaseError, OSError, ValueError, Interrupted, subprocess.TimeoutExpired):
+            try:
+                establish_hold(unit_dir)
+            except (ReleaseError, OSError, Interrupted):
+                state["restore_errors"] = ["compatibility_hold"]
+                write_state(tx, state, "restore_failed")
+                raise
+    state.pop("restore_errors", None)
+    write_state(tx, state, "restored")
+    (root / ".release-pending").unlink()
 
 
 def restore(tx, state, root, unit_dir):
@@ -741,6 +918,12 @@ def restore(tx, state, root, unit_dir):
             raise ReleaseError("cannot restore a superseded committed release")
     elif state["status"] != "restored":
         pending(root, tx)
+    if state.get("protection") and state["status"] not in ("prepared", "restored"):
+        restore_protected(tx, state, root, unit_dir)
+        return
+    if state.get("protection") and state["status"] == "restored":
+        restore_runtime(tx, state, root, unit_dir)
+        return
     overlay_errors = []
     if state.get("searxng"):
         try:
@@ -807,9 +990,9 @@ def activation(tx, state, root, unit_dir):
     candidate = tx / "candidate"
     try:
         validate_candidate(tx, state, root)
+        write_state(tx, state, "activating")
         if state.get("searxng"):
             overlay_command(tx, "apply")
-        write_state(tx, state, "activating")
         for unit in RUNTIME + TIMERS:
             # First deployments may not have every unit installed yet (exit 5).
             run(["systemctl", "stop", unit], "activation stop", allowed=(0, 5))
@@ -903,6 +1086,7 @@ def main():
             tx = prepare(args)
             state = load(tx / "state.json")
             try:
+                prior_protection(root, state)
                 state["obsolete"] = obsolete(root, state["inventory"])
                 snapshot(tx, state)
                 if args.searxng_settings:
@@ -922,6 +1106,9 @@ def main():
     else:
         tx, state, root, unit_dir = transaction(args.transaction)
         with root_lock(root):
+            tx, state, locked_root, unit_dir = transaction(args.transaction)
+            if root != locked_root:
+                raise ReleaseError("release transaction moved between roots")
             if args.command == "activate":
                 activation(tx, state, root, unit_dir)
             elif args.command == "commit":
@@ -953,6 +1140,7 @@ def main():
     print(json.dumps({"transaction": str(tx), "status": state["status"],
                       "release_id": state.get("release_id"),
                       "public_readiness": state.get("public_readiness"),
+                      "rollback_readiness": state.get("rollback_readiness"),
                       "restore_errors": state.get("restore_errors", []),
                       "overlay_restore_errors": state.get("overlay_restore_errors", [])}))
 

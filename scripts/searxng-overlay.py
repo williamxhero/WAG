@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True
 import yaml
 
 from release import (ReleaseError, Interrupted, canonical, digest, load, run,
-                     save, safe_root, interrupt, valid_release_id)
+                     save, safe_root, interrupt, valid_release_id, protection_binding)
 
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
@@ -214,7 +214,7 @@ def replace(source, target):
         tmp.unlink(missing_ok=True)
 
 
-def healthy():
+def healthy(expected_protection=None):
     attempts = int(os.environ.get("WAG_OVERLAY_ATTEMPTS", "30"))
     delay = float(os.environ.get("WAG_OVERLAY_DELAY", "1"))
     if not (1 <= attempts <= 30 and 0 <= delay <= 1):
@@ -238,6 +238,14 @@ def healthy():
                         or any(not isinstance(engine, dict) or not isinstance(engine.get("name"), str)
                                or not engine["name"] for engine in body["engines"])):
                     raise ReleaseError("invalid overlay config response")
+                if expected_protection is not None:
+                    descriptor = body.get("outbound_protection")
+                    if (not isinstance(descriptor, dict) or descriptor.get("enabled") is not True
+                            or descriptor.get("version") != 2 or descriptor.get("contract") != "wag.outbound.v2"
+                            or descriptor.get("admission") != "available"
+                            or any(descriptor.get(key) != expected_protection[key]
+                                   for key in ("artifact_digest", "registry_digest", "config_digest"))):
+                        raise ReleaseError("native rollback protection is unavailable")
                 return
             except (ReleaseError, OSError, ValueError):
                 if attempt + 1 < attempts:
@@ -254,7 +262,7 @@ def verify(backup, state, service=True):
     return state["provenance"]
 
 
-def operate(command, backup):
+def operate(command, backup, *, hold_native=False, expected_protection=None):
     backup = safe_root(str(backup))
     state = load(backup / "state.json")
     settings = Path(state["settings"])
@@ -262,7 +270,14 @@ def operate(command, backup):
             or (settings.exists() and not settings.is_file())
             or (command != "restore" and not settings.is_file())):
         raise ReleaseError("unsafe overlay settings target")
-    if command == "restore":
+    if command == "prove-rollback-settings":
+        if settings.read_bytes() != (backup / "settings.yml").read_bytes():
+            raise ReleaseError("rollback settings differ from their snapshot")
+        protection = mapping(settings).get("outgoing", {}).get("wag_protection")
+        if protection != {"enabled": True, "root": "/var/lib/wag-route-probe",
+                          "artifact_manifest": expected_protection["manifest"]}:
+            raise ReleaseError("rollback settings do not enable the approved native artifact")
+    elif command == "restore":
         if state["status"] == "restored":
             return state["provenance"]
         if state["status"] == "prepared":
@@ -274,11 +289,12 @@ def operate(command, backup):
         stage = "snapshot_copy"
         try:
             replace(backup / "settings.yml", settings)
-            stage = "service_restore"
-            run(["systemctl", "restart" if state["active"] else "stop", UNIT], "overlay service restore")
-            if state["active"]:
-                stage = "readiness_restore"
-                healthy()
+            if not hold_native:
+                stage = "service_restore"
+                run(["systemctl", "restart" if state["active"] else "stop", UNIT], "overlay service restore")
+                if state["active"]:
+                    stage = "readiness_restore"
+                    healthy()
         except BaseException:
             state["status"] = "restore_failed"
             state["restore_errors"] = [stage]
@@ -322,11 +338,32 @@ def main():
     stage.add_argument("--backup", required=True)
     stage.add_argument("--transaction")
     for name in ("apply", "verify", "restore"):
-        sub.add_parser(name).add_argument("backup")
+        command = sub.add_parser(name)
+        command.add_argument("backup")
+        if name == "restore":
+            command.add_argument("--hold-native", action="store_true")
+    for name in ("prove-protection", "prove-rollback-settings"):
+        command = sub.add_parser(name)
+        if name == "prove-rollback-settings":
+            command.add_argument("backup")
+        command.add_argument("--manifest", required=True)
+        command.add_argument("--manifest-digest", required=True)
     args = parser.parse_args()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, interrupt)
-    result = prepare(args.settings, args.overlay, args.backup, args.transaction) if args.command == "prepare" else operate(args.command, args.backup)
+    if args.command in ("prove-protection", "prove-rollback-settings"):
+        binding = protection_binding(args.manifest, mode="production")
+        if binding["manifest_sha256"] != args.manifest_digest:
+            raise ReleaseError("rollback protection manifest changed")
+        if args.command == "prove-protection":
+            healthy(binding)
+            result = {"protected": True}
+        else:
+            result = operate(args.command, args.backup, expected_protection=binding)
+    elif args.command == "prepare":
+        result = prepare(args.settings, args.overlay, args.backup, args.transaction)
+    else:
+        result = operate(args.command, args.backup, hold_native=getattr(args, "hold_native", False))
     print(json.dumps(result, sort_keys=True))
 
 

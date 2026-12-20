@@ -328,12 +328,14 @@ def run_gate(fork, wheel, evidence):
             finally:
                 server.terminate()
                 server.wait(timeout=5)
+        mcp = json.loads(run(sys.executable, "-I", "-B", HERE / "spec103-native-mcp-acceptance-test.py",
+                             fork, manifest, scratch, stdout=subprocess.PIPE).stdout)
         document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": approved["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel),
                     "python": sys.version.split()[0], "httpx": importlib.metadata.version("httpx"),
                     "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
-                    "python_sha256": digest(Path(sys.executable).resolve()), **wire}
+                    "python_sha256": digest(Path(sys.executable).resolve()), "release_mcp": mcp, **wire}
         with evidence.open("x", encoding="utf-8") as stream:
             json.dump(document, stream, indent=2, sort_keys=True)
             stream.write("\n")

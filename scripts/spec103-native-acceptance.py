@@ -39,8 +39,8 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def run(*args, **kwargs):
-    return subprocess.run([str(arg) for arg in args], check=True, timeout=45, **kwargs)
+def run(*args, timeout=45, **kwargs):
+    return subprocess.run([str(arg) for arg in args], check=True, timeout=timeout, **kwargs)
 
 
 def require_loopback():
@@ -329,7 +329,7 @@ def run_gate(fork, wheel, evidence):
                 server.terminate()
                 server.wait(timeout=5)
         mcp = json.loads(run(sys.executable, "-I", "-B", HERE / "spec103-native-mcp-acceptance-test.py",
-                             fork, manifest, scratch, stdout=subprocess.PIPE).stdout)
+                             fork, manifest, scratch, stdout=subprocess.PIPE, timeout=75).stdout)
         document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": approved["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel),

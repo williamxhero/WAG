@@ -22,6 +22,7 @@ SOURCE = Path(__file__).resolve().parent.parent
 RELEASE_ID = "d" * 32
 TIMEOUT_RELEASE_ID = "e" * 32
 CLAIM_RELEASE_ID = "f" * 32
+REPORT_RELEASE_ID = "b" * 32
 QUERY = "offline synthetic query"
 DOMAIN = "fixture.invalid"
 
@@ -144,21 +145,27 @@ def stage_release(root, manifest_path, manifest, node):
     return tx
 
 
-def replay(node, root, tx, store, manifest_path, environment):
+def replay(node, root, tx, store, manifest_path, environment, *, release_id=RELEASE_ID, unavailable=False):
     code = """
 import { readFileSync } from 'node:fs';
 import { createOutboundProtectionState } from './outbound-protection.mjs';
 import { replayReleaseSearch } from './release-search-evidence.mjs';
-const { store, manifestPath, pythonPath, ...request } = JSON.parse(readFileSync(0, 'utf8'));
+const { store, manifestPath, pythonPath, unavailable, ...request } = JSON.parse(readFileSync(0, 'utf8'));
 const protectionState = createOutboundProtectionState({ root: store, manifestPath, pythonPath, synthetic: true });
-const answer = await replayReleaseSearch({ ...request, protectionState });
-if (!answer.evidence_reused || answer.release_search_status !== 'passed') throw new Error('invalid replay');
-process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_transactions, results: answer.payload.results.length }));
+try {
+  const answer = await replayReleaseSearch({ ...request, protectionState });
+  if (unavailable || !answer.evidence_reused || answer.release_search_status !== 'passed') throw new Error('invalid replay');
+  process.stdout.write(JSON.stringify({ backend_transactions: answer.backend_transactions, results: answer.payload.results.length }));
+} catch (error) {
+  if (!unavailable || error?.kind !== 'release_evidence_unavailable' || error.retryable !== false) throw error;
+  process.stdout.write(JSON.stringify({ reason: error.kind }));
+}
 """
     result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
                             input=json.dumps({"store": str(store), "manifestPath": str(manifest_path),
                                               "pythonPath": sys.executable, "root": str(root), "transaction": str(tx),
-                                              "releaseId": RELEASE_ID, "query": QUERY, "expectedDomain": DOMAIN}),
+                                              "releaseId": release_id, "unavailable": unavailable,
+                                              "query": QUERY, "expectedDomain": DOMAIN}),
                             env=environment, capture_output=True, text=True, check=True, timeout=8)
     return json.loads(result.stdout)
 
@@ -262,7 +269,8 @@ def stage_attempt(command, tx, name, release_id):
     return pending, [str(pending) if argument == str(tx) else argument for argument in command]
 
 
-def timeout_check(command, env, tx, observations, resume_search, ledger):
+def timeout_check(command, env, tx, observations, resume_search, ledger, retained_attempts):
+    before = observations.read_bytes()
     pending, command = stage_attempt(command, tx, "runtime-timeout", TIMEOUT_RELEASE_ID)
     resume_search.unlink()
 
@@ -278,8 +286,8 @@ def timeout_check(command, env, tx, observations, resume_search, ledger):
             or expired.get("release_id") != TIMEOUT_RELEASE_ID or expired["backend_transactions"] is not None
             or not 9000 <= expired["elapsed_ms"] <= 11500
             or repeat.returncode != 1 or refused.get("reason") != "release_consumed"
-            or refused["backend_transactions"] != 0 or row != ("unknown", 1, None, None) or attempts != 2
-            or observations.read_text(encoding="utf-8").splitlines() != ["search", "search"]
+            or refused["backend_transactions"] != 0 or row != ("unknown", 1, None, None) or attempts != retained_attempts
+            or observations.read_bytes() != before + b"search\n"
             or (pending / "search-evidence.json").exists()):
         raise RuntimeError(f"native deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
     return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
@@ -328,7 +336,7 @@ def race_claim(ready, start, script, args):
     return run_with_claim_hook(script, args, make_claim)
 
 
-def claim_timeout_check(command, env, tx, observations, ledger):
+def claim_timeout_check(command, env, tx, observations, ledger, retained_attempts):
     before = observations.read_bytes()
     pending, command = stage_attempt(command, tx, "runtime-claim-timeout", CLAIM_RELEASE_ID)
     slowed = [*command[:4], __file__, "--stall-after-claim", *command[4:]]
@@ -343,12 +351,55 @@ def claim_timeout_check(command, env, tx, observations, ledger):
             or expired.get("release_id") != CLAIM_RELEASE_ID or expired["backend_transactions"] != 0
             or not 9000 <= expired["elapsed_ms"] <= 11500
             or repeat.returncode != 1 or refused.get("reason") != "release_consumed"
-            or refused["backend_transactions"] != 0 or row != ("claimed", 0, None, None) or attempts != 2
+            or refused["backend_transactions"] != 0 or row != ("claimed", 0, None, None) or attempts != retained_attempts
             or observations.read_bytes() != before or (pending / "search-evidence.json").exists()):
         raise RuntimeError(f"native claim deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
     return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
             "backend_searches": expired["backend_transactions"], "same_id_repeat_transactions": refused["backend_transactions"],
             "ledger_state": row[0], "ingress_used": row[1]}
+
+
+def stall_after_report(script, args):
+    main = runpy.run_path(script)["main"]
+    write_evidence = main.__globals__["write_evidence"]
+
+    def write_then_wait(*args):
+        evidence_digest = write_evidence(*args)
+        # The file is durable, but the native callback has yet to publish the result.
+        time.sleep(12)
+        return evidence_digest
+
+    main.__globals__["write_evidence"] = write_then_wait
+    sys.argv = [script, *args]
+    return main()
+
+
+def report_timeout_check(command, env, tx, observations, ledger, replay_unavailable):
+    before = observations.read_bytes()
+    pending, command = stage_attempt(command, tx, "runtime-report-timeout", REPORT_RELEASE_ID)
+    slowed = [*command[:4], __file__, "--stall-after-report", *command[4:]]
+    first = subprocess.run(slowed, env=env, capture_output=True, text=True, timeout=14)
+    repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+    expired, refused = json.loads(first.stdout), json.loads(repeat.stdout)
+    evidence_file = pending / "search-evidence.json"
+    evidence = json.loads(evidence_file.read_bytes())
+    with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
+                         (REPORT_RELEASE_ID,)).fetchone()
+        attempts = db.execute("SELECT engine,outcome,http_attempted FROM attempts ORDER BY engine").fetchall()
+    replayed = replay_unavailable(pending)
+    if (first.returncode != 1 or expired.get("status") != "unknown" or expired.get("reason") != "deadline_exceeded"
+            or expired.get("release_id") != REPORT_RELEASE_ID or expired["backend_transactions"] != 1
+            or not 9000 <= expired["elapsed_ms"] <= 11500
+            or repeat.returncode != 1 or refused.get("reason") != "release_consumed" or refused["backend_transactions"] != 0
+            or row != ("unknown", 1, None, None) or attempts != [("bing", "ok", 1)] * 2 + [("quark", "ok", 1)] * 2
+            or evidence["release_id"] != REPORT_RELEASE_ID or len(evidence["payload"]["results"]) != 2
+            or observations.read_bytes() != before + b"search\n"):
+        raise RuntimeError(f"native report deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
+    return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
+            "backend_searches": expired["backend_transactions"], "same_id_repeat_transactions": refused["backend_transactions"],
+            "ledger_state": row[0], "ingress_used": row[1], "file_sha256": digest(evidence_file),
+            "replay_reason": replayed["reason"], "retained_ledger_attempts": len(attempts)}
 
 
 def exercise(fixture, scratch, settings_file, manifest_path, manifest):
@@ -417,10 +468,18 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
                     or observations.read_text(encoding="utf-8").splitlines() != ["search"]
                     or fixture.tls_server.headers != 2 or rows != [("bing", "ok", 1), ("quark", "ok", 1)]):
                 raise RuntimeError("native MCP release search, wire, ledger, or reentry disagreed")
-            expired = timeout_check(command, env, tx, observations, resume_search, Path(store) / "ledger.sqlite")
-            claim_expired = claim_timeout_check(command, env, tx, observations, Path(store) / "ledger.sqlite")
-            if fixture.tls_server.headers != 2:
-                raise RuntimeError("the parked timeout request must not reach an upstream engine")
+            ledger = Path(store) / "ledger.sqlite"
+            report_expired = report_timeout_check(
+                command, env, tx, observations, ledger,
+                lambda pending: replay(node, tx.parents[1], pending, store, manifest_path, env,
+                                       release_id=REPORT_RELEASE_ID, unavailable=True))
+            if fixture.tls_server.headers != 4:
+                raise RuntimeError("the report timeout must preserve the native upstream charge")
+            retained = report_expired["retained_ledger_attempts"]
+            expired = timeout_check(command, env, tx, observations, resume_search, ledger, retained)
+            claim_expired = claim_timeout_check(command, env, tx, observations, ledger, retained)
+            if fixture.tls_server.headers != 4:
+                raise RuntimeError("a timeout before engine dispatch must not reach an upstream engine")
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
             "fresh_claim_fixture": {"processes": len(commands), "completed_claims": len(claims),
@@ -429,6 +488,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest):
             "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,
+            "report_deadline_fixture": report_expired,
             "sealed_results": reused["results"], "search_elapsed_ms": first["elapsed_ms"],
             "evidence_sha256": digest(tx / "search-evidence.json"), "node": node_version,
             "node_sha256": digest(Path(node).resolve())}
@@ -484,5 +544,7 @@ if __name__ == "__main__":
         sys.exit(stall_after_claim(sys.argv[2], sys.argv[3:]))
     elif sys.argv[1] == "--race-claim":
         sys.exit(race_claim(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5:]))
+    elif sys.argv[1] == "--stall-after-report":
+        sys.exit(stall_after_report(sys.argv[2], sys.argv[3:]))
     else:
         print(json.dumps(run(*(Path(argument) for argument in sys.argv[1:]))))

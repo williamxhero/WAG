@@ -76,7 +76,9 @@ class SenderTests(unittest.TestCase):
             SimpleNamespace(returncode=0, stdout=transient),
         ]
         with patch("subprocess.run", side_effect=responses):
-            self.assertIn("web-access-transient.service", maintenance["discover_units"]())
+            self.assertIn(
+                "web-access-transient.service", maintenance["discover_units"]()
+            )
 
     def test_inactive_unit_with_surviving_pid_is_refused(self):
         response = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=inactive\nMainPID=42\nControlPID=0\n")

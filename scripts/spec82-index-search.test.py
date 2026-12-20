@@ -1,6 +1,7 @@
 """Run the complete local snapshot-to-strict-search path with synthetic publishers."""
 
 from collections import Counter
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from spec82_index import OfflineIndex
 from spec82_query_expansion import query_variants
 
 
@@ -20,6 +22,62 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_exact_release_lookup_respects_tags_repository_source_and_retention(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            registry = root / "publishers.json"
+            database = root / "index.sqlite"
+            registry.write_text(json.dumps({key: {"publisher": key, "tier": "T1"}
+                                            for key in ["upstream", "other"]}), encoding="utf-8")
+            releases = [
+                ("acme/tool-kit", "v1.2.3", "upstream", "2026-10-13T03:00Z"),
+                ("acme/tool-kit", "tool-kit-1.2.3", "upstream", "2026-10-13T02:00Z"),
+                ("acme/tool-kit", "v1.2.30", "upstream", "2026-10-13T03:00Z"),
+                ("acme/tool-kit", "v1.2.3-rc.1", "upstream", "2026-10-13T03:00Z"),
+                ("acme/tool-kit", "v1.2.2", "upstream", "2026-01-01T03:00Z"),
+                ("elsewhere/tool-kit", "v1.2.3", "other", "2026-10-13T03:00Z"),
+                ("northwind/core", "v1.2.3", "upstream", "2026-10-13T03:00Z"),
+                ("northwind/side-project", "v1.2.3", "upstream", "2026-10-13T03:00Z"),
+            ]
+            urls = [f"https://github.com/{repo}/releases/tag/{tag}" for repo, tag, _, _ in releases]
+            titles = {"northwind/core": "Northwind release notes · northwind/core",
+                      "northwind/side-project": "Side Project release notes · northwind/side-project"}
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": str(number), "canonical_url": url,
+                     "title": titles.get(repo, "Tool Kit release notes"),
+                     "body": f"Details for release number {number}", "source_id": source, "source_tier": "T1",
+                     "html": f'<meta name="pubdate" content="{published}">'}
+                    for number, (url, (repo, _, source, published)) in enumerate(zip(urls, releases, strict=True))
+                ], NOW)
+
+            def search(query, *options):
+                result = json.loads(subprocess.check_output([
+                    sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                    "--publishers", str(registry), "--now", NOW, "--query", query,
+                    "--release-lookup", "--ascii-fallback", *options,
+                ], timeout=30))
+                return result["recall_mode"], {row["url"] for row in result["results"]}
+
+            for query, options, expected in [
+                ("GitHub acme/tool-kit 发布 v1.2.3", (), {urls[0], urls[1]}),
+                ("tool kit GitHub release 1.2.3", ("--source", "other"), {urls[5]}),
+                ("GitHub acme/tool-kit release tool-kit-1.2.3", (), {urls[1]}),
+                ("GitHub acme/tool-kit release v1.2.3-rc.1", (), {urls[3]}),
+                (urls[0], ("--strict",), {urls[0]}),
+                ("GitHub acme/tool-kit release v1.2.3", ("--source", "other"), set()),
+                ("GitHub acme/tool-kit release 1.2.2", (), set()),
+                ("GitHub wrong/tool-kit release v1.2.3", (), set()),
+                ("tool kit GitHub release 1.2.4", (), set()),
+                ("tool kit GitHub release 1.2.3+arm64", (), set()),
+                ("Northwind GitHub release 1.2.3", (), {urls[6]}),
+            ]:
+                with self.subTest(query=query, options=options):
+                    mode, found = search(query, *options)
+                    self.assertEqual(mode, "github_release" if expected else "github_release_missing")
+                    self.assertEqual(found, expected)
+            self.assertEqual(search("tool kit release notes")[0], "phrase")
+
     def test_full_index_search_applies_cluster_publication_before_limit(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

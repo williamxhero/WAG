@@ -57,7 +57,7 @@ LOCAL_INDEX_RUNTIME = ("runtime/gateway/local-index.mjs", "runtime/gateway/spec8
 REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/gateway/provider-routing.mjs", "runtime/gateway/provider-budget.mjs",
             "runtime/gateway/provider-adapters.mjs", "runtime/gateway/provider-http-transport.mjs",
-            "runtime/gateway/provider-contract.mjs", "runtime/gateway/spec82-evidence.mjs", "scripts/provider-canary.mjs",
+            "runtime/gateway/provider-contract.mjs", "runtime/gateway/spec82-evidence.mjs", "scripts/provider-canary.mjs", "scripts/provider-release-gate.mjs",
             "runtime/gateway/eval-runner.mjs", "runtime/gateway/eval-case.mjs", "runtime/gateway/eval-core.mjs",
             "runtime/gateway/release-search-evidence.mjs", "runtime/gateway/outbound-protection.mjs",
             "runtime/gateway/release-search-once.mjs", "scripts/searxng-release-check.py",

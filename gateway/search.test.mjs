@@ -5,6 +5,62 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { listenHttp } from './fixtures/safe-listen.mjs';
 import { buildSearchParams, searchSearxng } from './search.mjs';
 
+const nativeDescriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
+  registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
+
+function nativeStatus(status, entries) {
+  return { ...nativeDescriptor, status, enabled: true, retryable: status === 'complete',
+    engines: entries.map(entry => ({ engine: 'bing', category: 'news', reason: null, outcome: null,
+      reservations: 0, connection_attempts: null, http_attempts: null, result_count: null, elapsed_s: null,
+      deadline_exceeded: false, ...entry })) };
+}
+
+test('protected partial results never trigger empty retry, provider completion or GDELT', async () => {
+  let searches = 0;
+  let providers = 0;
+  let gdelt = 0;
+  const partial = nativeStatus('partial', [{ status: 'admitted', outcome: 'ok', result_count: 1 },
+    { status: 'refused', reason: 'storage_error', engine: 'yandex' }]);
+  const search = results => searchSearxng({ baseUrl: 'http://searxng.test', evidencePolicy: 'spec82_page_only',
+    input: { query: 'report', time_range: 'day', news_mode: 'verified', news_source: 'hybrid' },
+    fetchImpl: async () => {
+      searches++;
+      return Response.json({ results, outbound_protection: partial });
+    },
+    providerRouting: { active: true, search: async () => { providers++; } },
+    discoverGdelt: async () => { gdelt++; },
+  });
+  const data = await search([{ title: 'Report', url: 'https://example.com/article', content: 'Text' }]);
+  assert.equal(data.degraded, true);
+  assert.equal(data.evidence_policy, 'spec82_page_only');
+  assert.equal(data.results[0].policy, 'spec82_page_only');
+  assert.equal(data.time_range_enforced, false);
+  assert.equal(data.results[0].time_range_status, 'unverified');
+  await assert.rejects(search([]), { kind: 'outbound_protection_refused', blockedReason: 'storage_error', retryable: false });
+  assert.deepEqual({ searches, providers, gdelt }, { searches: 2, providers: 0, gdelt: 0 });
+});
+
+test('required native identity rejects missing, malformed or drifted replies before fallback', async () => {
+  for (const outbound_protection of [undefined, { ...nativeStatus('complete', []), version: 1 },
+    { ...nativeStatus('complete', []), artifact_digest: 'e'.repeat(64) }]) {
+    let sends = 0;
+    await assert.rejects(searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'q' },
+      protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+      fetchImpl: async () => { sends++; return Response.json({ results: [], outbound_protection }); },
+    }), { kind: 'outbound_protection_refused', blockedReason: 'provenance_error', retryable: false });
+    assert.equal(sends, 1);
+  }
+});
+
+test('ordinary empty retry does not hide a subsequent native refusal', async () => {
+  const refusal = nativeStatus('unfinished', [{ status: 'unfinished', reason: 'unfinished_attempt', deadline_exceeded: true }]);
+  const responses = [{ results: [], outbound_protection: nativeStatus('complete', [{ status: 'admitted', outcome: 'empty' }]) },
+    { results: [], outbound_protection: refusal }];
+  await assert.rejects(searchFixture(responses, { query: 'report', time_range: 'day' }),
+    { kind: 'outbound_protection_refused', blockedReason: 'unfinished_attempt', retryable: false });
+  assert.equal(responses.length, 0);
+});
+
 async function searchFixture(bodies, input = { query: 'example' }) {
   const requests = [];
   const result = await searchSearxng({

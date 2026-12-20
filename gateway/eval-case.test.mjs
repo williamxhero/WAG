@@ -3,6 +3,44 @@ import test from 'node:test';
 import { evaluateCase } from './eval-case.mjs';
 import { evaluateGates, summarizeCases } from './eval-core.mjs';
 
+test('typed search refusal never retries even with a transient status or message', async () => {
+  for (const thrown of [false, true]) {
+    let attempts = 0;
+    const payload = { error: { kind: 'outbound_protection_refused', message: 'temporarily unavailable 503' },
+      blocked_reason: 'clock_error', retryable: false, http_status: 503 };
+    const result = await evaluateCase({ retry: true, retryQuality: true, run: async () => {
+      attempts++;
+      if (thrown) throw Object.assign(new Error('503'), { payload });
+      return { payload };
+    } });
+    assert.equal(attempts, 1);
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error.kind, 'outbound_protection_refused');
+    assert.equal(result.error.retryable, false);
+  }
+});
+
+test('partial search runs the original quality assertions once and cannot pass supply', async () => {
+  let calls = 0;
+  let checks = 0;
+  const result = await evaluateCase({ retry: true, retryQuality: true,
+    run: async () => {
+      calls++;
+      return { payload: { results: [{ title: 'real result' }], degraded: true,
+        outbound_protection: { status: 'partial', retryable: false } } };
+    },
+    quality: payload => {
+      checks++;
+      return { passed: payload.results.length === 1, checks: [{ name: 'has-results', passed: true }] };
+    },
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.degraded, true);
+  assert.equal(calls, 1);
+  assert.equal(checks, 1);
+  assert.deepEqual(result.quality.checks.map(check => check.name), ['has-results', 'protected-supply-complete']);
+});
+
 test('security negatives require the precise reason or HTTP rejection on both error paths', async () => {
   for (const thrown of [false, true]) {
     for (const reason of ['non_public_address', 'unsupported_port']) {

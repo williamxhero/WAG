@@ -18,14 +18,19 @@ const fetchRecall = async () => ({ ok: true, json: async () => ({ results: recal
 
 test('Tencent runtime preserves only projected diagnostics and leaves E4 results unverified', async t => {
   const { budget, databasePath } = await ledgerFixture(t);
+  let sends = 0;
   const runtime = createSearchProviderRuntime({ env: { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1',
     TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' }, databasePath, now: () => NOW,
     request: (url, options, callback) => {
       const req = new EventEmitter();
       req.destroy = () => {};
       req.end = () => {
-        assert.equal(budget.snapshot().providers.tencent.monthlyCents, 3);
-        const res = Readable.from([JSON.stringify({ Response: { Version: 'lite', Pages: [JSON.stringify({ title: 'Synthetic', url: 'https://example.test/a', date: '2026-10-13' })] } })]);
+        sends++;
+        assert.equal(budget.snapshot().providers.tencent.monthlyCents, sends * 3);
+        const res = Readable.from([JSON.stringify({ Response: { Version: 'lite', Pages: [
+          JSON.stringify({ title: 'Off-site', url: 'https://example.test/a' }),
+          ...(sends === 1 ? [JSON.stringify({ title: 'Synthetic', url: 'https://mp.weixin.qq.com/s/a', date: '2026-10-13' })] : []),
+        ] } })]);
         res.statusCode = 200;
         res.headers = {};
         queueMicrotask(() => callback(res));
@@ -35,13 +40,25 @@ test('Tencent runtime preserves only projected diagnostics and leaves E4 results
   try {
     const result = await runtime.dispatch({ provider: 'tencent', query: 'synthetic' });
     assert.equal(result.attempts[0].status, 'success');
-    assert.deepEqual(result.attempts[0].diagnostic, { stage: 'complete', auth_success: true, page_count: 1, parsed_page_count: 1, result_count: 1 });
+    assert.deepEqual(result.attempts[0].diagnostic, { stage: 'complete', auth_success: true, page_count: 2, parsed_page_count: 2, result_count: 1 });
+    assert.deepEqual(result.results.map(row => row.url), ['https://mp.weixin.qq.com/s/a']);
     assert.equal(result.posterior_version, 'lite');
     assert.equal(result.results[0].date_status, 'claimed');
     assert.equal(budget.snapshot().providers.tencent.monthlyCents, 3);
     const hit = await runtime.dispatch({ provider: 'tencent', query: 'synthetic' });
     assert.equal(hit.attempts[0].status, 'cache_hit');
+    assert.deepEqual(hit.results.map(row => row.url), ['https://mp.weixin.qq.com/s/a']);
     assert.equal(Object.hasOwn(hit.attempts[0], 'diagnostic'), false);
+    const other = { provider: 'tencent', query: 'off-site only' };
+    const empty = await runtime.dispatch(other);
+    assert.equal(empty.attempts[0].status, 'empty');
+    assert.equal(empty.attempts[0].diagnostic.result_count, 0);
+    assert.deepEqual(empty.results, []);
+    const cached = await runtime.dispatch(other);
+    assert.equal(cached.attempts[0].status, 'cache_hit');
+    assert.deepEqual(cached.results, []);
+    assert.equal(sends, 2);
+    assert.equal(budget.snapshot().providers.tencent.monthlyCents, 6);
   } finally { runtime.close(); }
 });
 

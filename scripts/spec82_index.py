@@ -16,6 +16,10 @@ SOURCE_LAYOUT = (SOURCE_GATEWAY / "spec82-index-evidence.mjs").is_file()
 GATEWAY = SOURCE_GATEWAY if SOURCE_LAYOUT else SOURCE / "runtime/gateway"
 NODE = "node" if SOURCE_LAYOUT else str(SOURCE / "runtime/node/bin/node")
 BRIDGE = GATEWAY / "spec82-index-evidence.mjs"
+RETAINED_FIELDS = ("title", "cluster_title", "body", "html", "source_id", "source_name", "source_tier", "route",
+                   "registered_publisher",
+                   "language", "cluster_id", "cluster_role", "auxiliary", "date_case", "expected_date_status",
+                   "snapshot_sha256")
 ASCII_STOP_WORDS = frozenset(
     "about after all also an and are as at be been by can could did do does for from had has have how "
     "in into is it its may of on or our should than that the their them then there these this those to "
@@ -41,6 +45,36 @@ PORTAL_ENGLISH_INTENT = re.compile(
 PORTAL_LABEL = re.compile(r"官方网站|政府门户网站|政府网站|官方入口|网站首页|办事门户|官网|官方|门户|首页|中国国家")
 PORTAL_PATH = re.compile(r"/(?:(?:[a-z]{2}(?:-[a-z]{2})?|web)/)?(?:index\.[a-z]+)?$", re.I)
 PORTAL_WORDS = ASCII_STOP_WORDS | {"official", "website", "homepage", "home", "portal", "welcome"}
+AGENCY_INFORMATION = re.compile(r"([a-z]{2,12}) official ([a-z]+(?:[ -][a-z]+){0,7}) information[.?!]?", re.I | re.ASCII)
+DOCUMENT_DIRECTORY = re.compile(
+    r"([㐀-鿿]{2,24}?)(?:发布|公布|印发)的([㐀-鿿]{2,16}?)[和与及、]([㐀-鿿]{2,16}?)"
+    r"(?:(?:到|在)?(?:哪里|哪儿)|怎么|如何)查[看询]?到?原文[?？。]?"
+)
+
+
+def matches_portal_hints(row, url, agency, directory):
+    hints = json.loads(row["portal_hints"] or "{}")
+    if agency:
+        name = agency[1].lower()
+        topics = ascii_words(agency[2]) - {"and", "of", "the", "on", "for", name}
+        return (url.path == "/" and name in url.hostname.split(".") and row["title"].strip().lower() == name
+                and (row["site_name"] or "").strip().lower() == name and bool(topics)
+                and topics <= ascii_words(hints.get("description", "")))
+    authority, first, second = directory.groups()
+    if first in second or second in first or not any(term in row["title"] for term in (first, second)):
+        return False
+    labels = set(hints.get("labels", []))
+
+    def entries(topic, prefixes):
+        return labels & {prefix + topic + suffix for prefix in prefixes
+                         for suffix in ("库", "文件库", "汇编", "目录")}
+
+    for named, other in ((first, second), (second, first)):
+        named_entries = entries(named, (authority,))
+        other_entries = entries(other, ("", authority, "国家", "地区", "地方", "全国"))
+        if any(a != b for a in named_entries for b in other_entries):
+            return True
+    return False
 
 
 def bridge(operation, records, now, window="rolling_24h"):
@@ -130,9 +164,36 @@ def portal_identity_score(query, title, hostname):
     return max(scores, default=0)
 
 
-def github_release_request(text):
+RELEASE_INTENT_SUFFIX = r"(?:的?官方仓库)?(?:(?:发版|发布|版本|更新|预编译)(?:记录|说明|公告|内容|产物)?)?"
+
+
+def matched_projects(text, projects):
+    # A Han name may run directly into a release intent. Keep the full name
+    # when a shorter alias occupies part of the same phrase (Tool / Tool Kit).
+    text = re.sub(r"https?://\S+", " ", text.lower())
+    text = RELEASE_VERSION.sub(" ", text)
+    spans = []
+    for name, target in projects.items():
+        if name not in text:
+            continue
+        pattern = rf"(?<![\w./-]){re.escape(name)}(?={RELEASE_INTENT_SUFFIX}(?![\w./-]))"
+        spans.extend((match.start(), match.end(), target) for match in re.finditer(pattern, text))
+    projects_found = set()
+    last_end = -1
+    for _, end, target in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if end > last_end:
+            projects_found.add(target)
+            last_end = end
+    return projects_found
+
+
+def github_release_request(text, projects=None):
     """Return an exact version lookup only for an explicit GitHub release query."""
-    if len(text) > 256 or "github" not in ascii_words(text):
+    if len(text) > 256:
+        return None
+    github = "github" in ascii_words(text)
+    if not github and (not projects or "官方仓库" not in text or "/" in text
+                       or ascii_words(text) & {"gitee", "gitlab", "bitbucket", "codeberg"}):
         return None
     linked_tags = {tag.groups() for path in GITHUB_TAG_URL.findall(text)
                    if (tag := GITHUB_TAG_PATH.fullmatch(unquote(path)))}
@@ -143,7 +204,13 @@ def github_release_request(text):
         return tag, (owner.lower(), repo.lower()), True
     if not re.search(r"(?<![a-z])(?:releases?|changelog|tags?|version)(?![a-z])|发版|发布|版本|更新|预编译", text, re.I):
         return None
-    versions = set(RELEASE_VERSION.findall(text))
+    repo = re.search(r"github\.com/([a-z0-9_.-]+)/([a-z0-9_.-]+)", text, re.I) or re.search(
+        r"(?<![a-z0-9_./-])([a-z0-9_.-]+)/([a-z0-9_.-]+)(?![a-z0-9_./-])", text, re.I,
+    )
+    repository = tuple(part.lower() for part in repo.groups()) if repo else None
+    # A project slug can itself end in a version. Only parse tag text outside it.
+    version_text = text[:repo.start()] + " " + text[repo.end():] if repo else text
+    versions = set(RELEASE_VERSION.findall(version_text))
     if len(versions) != 1:
         return None
     version, = versions
@@ -152,13 +219,53 @@ def github_release_request(text):
             date.fromisoformat(version)
         except ValueError:
             return None
-    repo = re.search(r"github\.com/([a-z0-9_.-]+)/([a-z0-9_.-]+)", text, re.I) or re.search(
-        r"(?<![a-z0-9_./-])([a-z0-9_.-]+)/([a-z0-9_.-]+)(?![a-z0-9_./-])", text, re.I,
-    )
-    return version, tuple(part.lower() for part in repo.groups()) if repo else None, False
+    # Match only curated project names in the original query. In particular,
+    # expanding a phrase must never replace a caller's owner, tag or version.
+    if projects and not repository:
+        matches = matched_projects(text, projects)
+        if len(matches) > 1:
+            return ()
+        if matches:
+            repository = matches.pop()
+    if not github and not repository:
+        return None
+    if repository:
+        tag = rf"(?<![a-zA-Z0-9_.-])[a-zA-Z0-9_.-]+-{re.escape(version)}(?![a-zA-Z0-9_.+-])"
+        prefixed = set(re.findall(tag, version_text))
+        if len(prefixed) > 1:
+            return ()
+        if prefixed:
+            return prefixed.pop(), repository, True
+    return version, repository, False
+
+
+class PublisherRegistryError(ValueError):
+    """A batch or retained source disagrees with the configured registry."""
+
+
+def validate_publishers(registry):
+    if not isinstance(registry, dict) or not registry:
+        raise PublisherRegistryError("missing publisher registry")
+    tiers = {}
+    for source, entry in registry.items():
+        if not source or not isinstance(entry, dict) or entry.get("tier") not in ("T1", "T2", "T3", "T4", "T5"):
+            raise PublisherRegistryError("invalid publisher entry")
+        name = entry.get("publisher")
+        if not isinstance(name, str) or not name or name != name.strip() or tiers.setdefault(name, entry["tier"]) != entry["tier"]:
+            raise PublisherRegistryError("invalid publisher identity")
+
+
+def check_source(registry, source, tier, publisher):
+    registered = registry.get(source)
+    if not registered or registered["tier"] != tier or registered["publisher"] != publisher:
+        raise PublisherRegistryError("index source disagrees with publisher registry")
 
 
 def validate_document(document):
+    if "registered_publisher" in document:
+        publisher = document["registered_publisher"]
+        if not isinstance(publisher, str) or not publisher or publisher != publisher.strip():
+            raise ValueError("invalid registered publisher")
     if any(not isinstance(document.get(field), str) or not document[field].strip()
            for field in ("document_id", "title", "source_id", "source_tier")):
         raise ValueError("invalid document fields")
@@ -245,7 +352,19 @@ class OfflineIndex:
         return bool(table and self.db.execute(
             "SELECT 1 FROM inbox_receipts WHERE inbox=? AND manifest_sha256=?", (inbox, digest)).fetchone())
 
-    def ingest(self, documents, now, *, prune=False, inbox_receipt=None):
+    def check_publishers(self, registry, cutoff):
+        for source, tier, publisher in self.db.execute("""
+            SELECT DISTINCT json_extract(payload, '$.source_id'), json_extract(payload, '$.source_tier'),
+                            json_extract(payload, '$.registered_publisher')
+            FROM documents WHERE expires_at >= ?
+        """, (cutoff,)):
+            # Legacy snapshots predate publisher binding. Preserve their existing
+            # source/tier contract until they expire or are independently refreshed.
+            if publisher is None:
+                publisher = registry.get(source, {}).get("publisher")
+            check_source(registry, source, tier, publisher)
+
+    def ingest(self, documents, now, *, prune=False, inbox_receipt=None, publishers=None):
         now = timestamp(clock(now))
         documents = list(documents)
         for document in documents:
@@ -284,15 +403,17 @@ class OfflineIndex:
                 fallback = first_observed or indexed_at
                 basis = proof["publication"] or fallback
                 expires_at = timestamp(clock(basis) + timedelta(days=90))
-                fields = ["title", "cluster_title", "body", "html", "source_id", "source_name", "source_tier", "route",
-                          "language", "cluster_id", "cluster_role", "auxiliary", "date_case", "expected_date_status",
-                          "snapshot_sha256"]
-                payload = {**{field: document[field] for field in fields if field in document}, **proof,
+                payload = {**{field: document[field] for field in RETAINED_FIELDS if field in document}, **proof,
                            "document_id": document_id, "published_at": proof["evidence"]["published_at"],
                            "published_on": proof["evidence"]["published_on"], "precision": proof["evidence"]["precision"],
                            "indexed_at": indexed_at, "expires_at": expires_at,
                            "retention_basis": "page_publication" if proof["publication"] else
                            "first_observed_at" if first_observed else "first_indexed_at"}
+                if previous and "registered_publisher" in previous and "registered_publisher" not in payload:
+                    # A legacy refresh cannot remove an existing identity binding.
+                    if any(previous[key] != payload[key] for key in ("source_id", "source_tier", "canonical_url")):
+                        raise ValueError("unbound refresh would change source attribution")
+                    payload["registered_publisher"] = previous["registered_publisher"]
                 if first_observed:
                     payload["first_observed_at"] = first_observed
                 self.db.execute("DELETE FROM documents_fts WHERE document_id=?", (document_id,))
@@ -301,6 +422,8 @@ class OfflineIndex:
                 transform = pretokenize if self.arm == "pretokenized" else str
                 self.db.execute("INSERT INTO documents_fts VALUES (?,?,?)",
                                 (document_id, transform(document["title"]), transform(document["body"])))
+            if publishers is not None:
+                self.check_publishers(publishers, now)
             if inbox_receipt is not None:
                 self.db.execute("""CREATE TABLE IF NOT EXISTS inbox_receipts (
                     inbox TEXT NOT NULL, manifest_sha256 TEXT NOT NULL,
@@ -387,10 +510,12 @@ class OfflineIndex:
                 candidates.append(row)
         return candidates[:20]
 
-    def github_release(self, text, now, source_id=None):
-        request = github_release_request(text)
+    def github_release(self, text, now, source_id=None, *, projects=None):
+        request = github_release_request(text, projects)
         if request is None:
             return None
+        if not request:
+            return []
         version, explicit_repo, exact_tag = request
         candidates = []
         rows = self.db.execute("""
@@ -438,13 +563,18 @@ class OfflineIndex:
         english = PORTAL_ENGLISH_INTENT.search(text)
         chinese = PORTAL_INTENT.search(text)
         publication = PUBLICATION_CHANNEL.search(text)
-        if not english and not chinese and not publication:
+        agency = directory = None
+        if not (english or chinese or publication):
+            agency = AGENCY_INFORMATION.fullmatch(text.strip())
+            directory = DOCUMENT_DIRECTORY.fullmatch(text.strip())
+        if not (english or chinese or publication or agency or directory):
             return None
         shorthand = PORTAL_SHORT_NAME.fullmatch(text.strip())
         short_name = shorthand[1] if shorthand else ""
         named_publisher = text[:publication.start()].strip() if publication else ""
         rows = self.db.execute("""
             SELECT canonical_url, document_id, json_extract(payload, '$.title') AS title,
+                   json_extract(payload, '$.portal_hints') AS portal_hints,
                    json_extract(payload, '$.page.source.site_name') AS site_name,
                    json_extract(payload, '$.source_id') AS source_id
             FROM documents WHERE expires_at >= ?
@@ -454,7 +584,15 @@ class OfflineIndex:
         best_rank = (False, 0)
         for row in rows:
             url = urlsplit(row["canonical_url"])
-            if url.query or not PORTAL_PATH.fullmatch(url.path):
+            if url.query:
+                continue
+            if agency or directory:
+                if matches_portal_hints(row, url, agency, directory):
+                    if best_id is not None:
+                        return None
+                    best_id = row["document_id"]
+                continue
+            if not PORTAL_PATH.fullmatch(url.path):
                 continue
             title = row["title"][:256]
             score = portal_identity_score(text, title, url.hostname) if chinese or english else 0

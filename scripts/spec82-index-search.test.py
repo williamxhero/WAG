@@ -23,6 +23,150 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_information_home_and_original_document_directory_require_bound_hints(self):
+        home = "https://ocb.example/"
+        catalog = "https://council.example/library/"
+        english = "OCB official oceans and climate information"
+        chinese = "海湾市发布的政策和条例到哪里查原文"
+        description = '<meta property="og:site_name" content="OCB"><meta name="description" content="Oceans and climate data">'
+        first = '<a href="/policy"><img aria-label="海湾市政策库"></a>'
+        second = '<a href="https://search.council.example/rules"><img alt="地区条例库"></a>'
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "index.sqlite"
+            registry = Path(folder) / "publishers.json"
+            registry.write_text(json.dumps({s: {"publisher": s, "tier": "T3"} for s in ("city", "sea")}))
+
+            def item(key, url, html, title="政策服务", source="city"):
+                return {"document_id": key, "canonical_url": url, "title": title, "body": "Reading room",
+                        "html": html, "source_id": source, "source_tier": "T3"}
+
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    item("home", home, description, "OCB", "sea"),
+                    item("directory", catalog, first + second),
+                    item("foreign", "https://council.example/other/", first + second.replace("example/", "example.evil/")),
+                    item("hidden", "https://council.example/archive/", first + "<div hidden>" + second + "</div>"),
+                    item("style", "https://council.example/old/", first + '<div style="display:none">' + second + "</div>"),
+                    item("same", "https://council.example/same/", first + '<a href="/policy#r"><img alt="地区条例库"></a>'),
+                    item("article", catalog + "story/", first + second),
+                    item("wrong", "https://council.example/news/", '<link rel="canonical" href="/different">' + first + second),
+                    item("unrelated", "https://council.example/index/", first + second, "城市要闻"),
+                    item("neighbor", "https://east.example/", first.replace("海湾市", "东海湾市") + second),
+                    item("office", "https://office.example/", first.replace("海湾市", "海湾市财政局") + second),
+                    item("finance", "https://finance.example/", first.replace("政策库", "财政局财政库") + second, "财政服务"),
+                    item("learning", "https://learning.example/", first + second.replace("地区条例库", "非条例学习库")),
+                    item("mirror", "https://mirror.example/", description, "OCB"),
+                    item("conflict", "https://ocb.example.org/", description * 2, "OCB"),
+                ], NOW)
+                self.assertEqual(index.get("directory")["body"], "Reading room")
+                for key in ("foreign", "hidden", "style", "same", "article", "wrong"):
+                    self.assertNotIn("地区条例库", index.get(key).get("portal_hints", {}).get("labels", []))
+                for query in (english.replace("climate", "storms"), chinese.replace("海湾市", "星光市"),
+                              chinese.replace("条例", "通知"), chinese.replace("条例", "政策"),
+                              chinese.replace("政策", "财政")):
+                    self.assertIsNone(index.official_portal(query, NOW, {}))
+                self.assertIsNone(index.official_portal(english, "2030-01-01T00:00:00Z", {}))
+
+            def search(query, *options):
+                return json.loads(subprocess.check_output([
+                    sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                    "--publishers", str(registry), "--now", NOW, "--query", query, *options,
+                ], timeout=30))
+
+            for phrase, expected, other in ((english, home, "city"), (chinese, catalog, "sea")):
+                self.assertEqual(search(phrase, "--portal-ranking")["preferred_portal"], expected)
+                for flags in ((), ("--portal-ranking", "--strict"), ("--portal-ranking", "--source", other)):
+                    self.assertNotIn("preferred_portal", search(phrase, *flags))
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([item("tie", "https://ocb.example.net/", description, "OCB")], NOW)
+                self.assertIsNone(index.official_portal(english, NOW, {}))
+
+    def test_gateway_pins_documents_before_reading_registry_during_source_addition(self):
+        begin = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["begin_query"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "index.sqlite"
+            registry = root / "publishers.json"
+            initial = {"city": {"publisher": "city", "tier": "T1"}}
+            updated = {**initial, "rail": {"publisher": "rail", "tier": "T2"}}
+            registry.write_text(json.dumps(initial))
+            with closing(OfflineIndex(database, "pretokenized")) as writer:
+                writer.db.execute("PRAGMA journal_mode=WAL").fetchone()
+
+                def add_source(encoding):
+                    old = registry.read_text(encoding=encoding)
+                    registry.write_text(json.dumps(updated))
+                    writer.ingest([{"document_id": "rail", "canonical_url": "https://rail.example/news",
+                                    "title": "rail", "body": "new line", "source_id": "rail", "source_tier": "T2",
+                                    "registered_publisher": "rail", "html": "<main>new line</main>"}], NOW)
+                    return old
+
+                with closing(OfflineIndex(database, "pretokenized", read_only=True)) as reader:
+                    self.assertEqual(begin(reader, SimpleNamespace(read_text=add_source), NOW, True), initial)
+                    self.assertIsNone(reader.get("rail"))
+                with closing(OfflineIndex(database, "pretokenized", read_only=True)) as reader:
+                    self.assertEqual(begin(reader, registry, NOW, True), updated)
+                    self.assertEqual(reader.get("rail")["registered_publisher"], "rail")
+
+    def test_english_expansions_share_twenty_slots_by_rank_before_fusion(self):
+        recall = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["recall"]
+        args = SimpleNamespace(query="原词", release_lookup=False, source=None, strict=False,
+                               ascii_fallback=True, han_fallback=False)
+        variants = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+
+        def lookup(text, now, source):
+            if text == args.query:
+                return []
+            return [{"document_id": "shared"}] + [{"document_id": f"{text}-{i}"} for i in range(19)]
+
+        index = SimpleNamespace(candidates=lambda text, now: [], ascii_fallback=lookup)
+        rows, mode = recall(index, args, [args.query, *variants], NOW)
+        self.assertEqual(mode, "ascii_fallback")
+        expected = ["shared", *(f"{name}-{i}" for i in range(3) for name in variants), "alpha-3"]
+        self.assertEqual([row["document_id"] for row in rows], expected)
+
+    def test_english_expansions_use_independent_ascii_fallback_and_strict_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            database = root / "index.sqlite"
+            registry = root / "publishers.json"
+            expansion = root / "terms.json"
+            registry.write_text(json.dumps({k: {"publisher": k, "tier": "T1"} for k in ("docs", "news")}))
+            expansion.write_text(json.dumps({
+                "technology": {"云图观测": "cloud satellite mapping", "云层观测": "cloud satellite lunar terrain"},
+                "aliases": [["星图资料", "cloud satellite mapping", "lunar atlas survey"]],
+            }))
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": key, "canonical_url": f"https://{key}.example/",
+                     "title": title, "body": body, "source_id": source, "source_tier": "T1",
+                     "html": f'<meta name="pubdate" content="{date}">'}
+                    for key, title, body, source, date in [
+                        ("cloud", "Satellite imagery", "Cloud data", "docs", "2026-10-13T03:00Z"),
+                        ("moon", "Lunar terrain", "Satellite atlas imagery", "news", "2026-10-10T03:00Z"),
+                        ("mixed", "Atlas software", "Cloud computing", "news", "2026-10-13T03:00Z"),
+                    ]
+                ], NOW)
+
+            def search(text, *flags):
+                report = json.loads(subprocess.check_output([
+                    sys.executable, str(SCRIPTS / "spec82-index-search.py"), "--database", str(database),
+                    "--publishers", str(registry), "--now", NOW, "--query", text,
+                    "--expansion-config", str(expansion), *flags,
+                ], timeout=30))
+                return {row["url"] for row in report["results"]}
+
+            cloud, moon = "https://cloud.example/", "https://moon.example/"
+            self.assertEqual(search("云图观测"), set())
+            self.assertEqual(search("云图观测", "--ascii-fallback"), {cloud})
+            self.assertEqual(search("星图资料", "--ascii-fallback"), {cloud, moon})
+            self.assertEqual(search("星图资料", "--ascii-fallback", "--strict"), {cloud})
+            self.assertEqual(search("星图资料", "--ascii-fallback", "--source", "news"), {moon})
+            self.assertEqual(search("星图资料使用须知", "--ascii-fallback"), set())
+            # The old document clears the ASCII threshold (3/4), but only
+            # the field fallback also finds today's verified document (2/4).
+            self.assertEqual(search("云层观测", "--ascii-fallback", "--field-fallback", "--strict"), {cloud})
+
     def test_field_fallback_combines_languages_and_keeps_source_and_date_filters(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -142,6 +286,7 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(search(english, "--portal-ranking", "--limit", "1")["preferred_portal"],
                              "https://heritage.example/en/")
             for phrase in ("Ocean Climate Bureau official portal", "OCB official homepage",
+                           "OCB official website information", "OCB official website and contact information",
                            "Ocean Climate Bureau official data and releases"):
                 with self.subTest(phrase=phrase):
                     self.assertEqual(search(phrase, "--portal-ranking")["preferred_portal"], "https://ocb.example/")
@@ -189,6 +334,7 @@ class LocalSearchTests(unittest.TestCase):
                 ("elsewhere/tool-kit", "v1.2.3", "other", "2026-10-13T03:00Z"),
                 ("northwind/core", "v1.2.3", "upstream", "2026-10-13T03:00Z"),
                 ("northwind/side-project", "v1.2.3", "upstream", "2026-10-13T03:00Z"),
+                ("acme/tool-v1.2.3", "v1.2.3", "upstream", "2026-10-13T03:00Z"),
             ]
             urls = [f"https://github.com/{repo}/releases/tag/{tag}" for repo, tag, _, _ in releases]
             titles = {"northwind/core": "Northwind release notes · northwind/core",
@@ -222,12 +368,84 @@ class LocalSearchTests(unittest.TestCase):
                 ("tool kit GitHub release 1.2.4", (), set()),
                 ("tool kit GitHub release 1.2.3+arm64", (), set()),
                 ("Northwind GitHub release 1.2.3", (), {urls[6]}),
+                ("GitHub acme/tool-v1.2.3 release v1.2.3", (), {urls[8]}),
             ]:
                 with self.subTest(query=query, options=options):
                     mode, found = search(query, *options)
                     self.assertEqual(mode, "github_release" if expected else "github_release_missing")
                     self.assertEqual(found, expected)
             self.assertEqual(search("tool kit release notes")[0], "phrase")
+            config = root / "aliases.json"
+            config.write_text(json.dumps({"github_projects": {
+                "Northwind/core": ["Wind", "Wind.js", "北风"],
+                "acme/tool-kit": ["Tool Kit", "工具箱", "北风专业版"],
+                "northwind/side-project": ["Tool", "Release Drafter"],
+            }}))
+            flags = ("--expansion-config", str(config), "--field-fallback", "--han-fallback")
+            self.assertEqual(search("Wind GitHub release v1.2.3")[1], set())
+            for query, options, expected in [
+                ("GitHub WIND v1.2.3 发版记录", ("--strict",), {urls[6]}),
+                ("Wind.js GitHub release 1.2.3", (), {urls[6]}),
+                ("北风官方仓库版本 v1.2.3", (), {urls[6]}),
+                ("北风专业版 GitHub release v1.2.3", (), {urls[0], urls[1]}),
+                ("北风扇 GitHub release v1.2.3", (), set()),
+                ("超级北风 GitHub release v1.2.3", (), set()),
+                ("北风更新器 GitHub release v1.2.3", (), set()),
+                ("北风发布器 GitHub release v1.2.3", (), set()),
+                ("北风版本库 GitHub release v1.2.3", (), set()),
+                ("GitHub Release Drafter release v1.2.3", (), {urls[7]}),
+                ("工具箱 1.2.3 官方仓库版本记录", (), {urls[0], urls[1]}),
+                ("Tool Kit GitHub 1.2.3 release", (), {urls[0], urls[1]}),
+                ("Wind GitHub release 1.2.3", ("--source", "other"), set()),
+                ("工具箱 GitHub release 1.2.2", (), set()),
+                ("Wind GitHub release 1.2.30", (), set()),
+                ("Wind GitHub release 1.2.3-rc.1", (), set()),
+                ("Wind GitHub release another-v1.2.3", (), set()),
+                ("Tool Kit GitHub release tool-kit-1.2.3", (), {urls[1]}),
+                ("Wind Tool Kit GitHub release 1.2.3", (), set()),
+                ("Wind GitHub wrong/core release 1.2.3", (), set()),
+                ("Wind GitHub elsewhere/tool-kit release 1.2.3", (), {urls[5]}),
+                ("Wind " + urls[3], (), {urls[3]}),
+                ("Windmill GitHub release 1.2.3", (), set()),
+                ("Wind-router GitHub release 1.2.3", (), set()),
+            ]:
+                with self.subTest(query=query, options=options):
+                    mode, found = search(query, *flags, *options)
+                    self.assertEqual(mode, "github_release" if expected else "github_release_missing")
+                    self.assertEqual(found, expected)
+            for query in ["Wind 1.2.3 版本", "Wind GitLab 官方仓库版本 1.2.3", "Wind 官方仓库",
+                          "Other 官方仓库版本 1.2.3", "Wind GitHub release 1.2.3 or 1.2.4"]:
+                self.assertFalse(search(query, *flags)[0].startswith("github_release"))
+            tag_url = "https://github.com/northwind/core/releases/tag/another-v1.2.3"
+            with closing(OfflineIndex(database, "pretokenized")) as index:
+                index.ingest([{"document_id": "special", "canonical_url": tag_url, "title": "Special build",
+                               "body": "alternate build", "source_id": "upstream", "source_tier": "T1",
+                               "html": '<meta name="pubdate" content="2026-10-13T02:00Z">'}], NOW)
+            for project in ("Wind", "northwind/core"):
+                self.assertEqual(search(f"{project} GitHub release another-v1.2.3", *flags)[1], {tag_url})
+                self.assertEqual(search(f"{project} GitHub release ANOTHER-v1.2.3", *flags)[1], set())
+
+    def test_project_aliases_reject_ambiguous_or_malformed_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "expansion.json"
+            for projects in [
+                [], {"wrong": ["Alpha"]}, {"owner/repo": []}, {"owner/../repo": ["Alpha"]},
+                {"owner/repo": ["Alpha"], "owner/REPO": ["Beta"]},
+                {"owner/repo": ["Alpha"], "other/tool": ["ALPHA"]},
+                {"owner/repo": ["alias/path"]}, {"owner/repo": ["1.2.3"]},
+                {"owner/repo": ["v1.2.3"]}, {"owner/repo": ["GitHub"]}, {"owner/repo": ["Release"]},
+                {"owner/repo": ["GitHub Release"]},
+                {"owner/repo": ["官方仓库版本记录"]}, {"owner/repo": ["GitHub 发版说明"]},
+                {"owner/repo": ["v" + str(i) for i in range(7)]},
+            ]:
+                config.write_text(json.dumps({"github_projects": projects}))
+                with self.subTest(projects=projects), self.assertRaises(ValueError):
+                    query_variants("Alpha", config)
+            for duplicate in ['{"github_projects":{"a/b":["Alpha"]},"github_projects":{"b/c":["Alpha"]}}',
+                              '{"github_projects":{"a/b":["Alpha"],"a/b":["Beta"]}}']:
+                config.write_text(duplicate)
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    query_variants("Alpha", config)
 
     def test_full_index_search_applies_cluster_publication_before_limit(self):
         with tempfile.TemporaryDirectory() as folder:

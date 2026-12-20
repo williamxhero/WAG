@@ -214,6 +214,13 @@ def replace(source, target):
         tmp.unlink(missing_ok=True)
 
 
+def unique_config_fields(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ReleaseError("duplicate native config field")
+    return value
+
+
 def healthy(expected_protection=None):
     attempts = int(os.environ.get("WAG_OVERLAY_ATTEMPTS", "30"))
     delay = float(os.environ.get("WAG_OVERLAY_DELAY", "1"))
@@ -231,7 +238,8 @@ def healthy(expected_protection=None):
                      "http://yosef-server:8801/config", "--output", response], "overlay config", timeout=12)
                 if response.stat().st_size > 4 * 1024 * 1024:
                     raise ReleaseError("overlay response too large")
-                body = load(response)
+                body = (json.loads(response.read_bytes(), object_pairs_hook=unique_config_fields)
+                        if expected_protection is not None else load(response))
                 if (not isinstance(body, dict) or not isinstance(body.get("categories"), list)
                         or any(not isinstance(category, str) or not category for category in body["categories"])
                         or not isinstance(body.get("engines"), list)
@@ -239,12 +247,13 @@ def healthy(expected_protection=None):
                                or not engine["name"] for engine in body["engines"])):
                     raise ReleaseError("invalid overlay config response")
                 if expected_protection is not None:
-                    descriptor = body.get("outbound_protection")
-                    if (not isinstance(descriptor, dict) or descriptor.get("enabled") is not True
-                            or descriptor.get("version") != 2 or descriptor.get("contract") != "wag.outbound.v2"
-                            or descriptor.get("admission") != "available"
-                            or any(descriptor.get(key) != expected_protection[key]
-                                   for key in ("artifact_digest", "registry_digest", "config_digest"))):
+                    # An available v2 descriptor must explicitly clear the refusal reason.
+                    # Canonical JSON also distinguishes true from the integer 1.
+                    expected = {"enabled": True, "version": 2, "contract": "wag.outbound.v2",
+                                "admission": "available", "reason": None,
+                                **{key: expected_protection[key] for key in
+                                   ("artifact_digest", "registry_digest", "config_digest")}}
+                    if canonical(body.get("outbound_protection")) != canonical(expected):
                         raise ReleaseError("native rollback protection is unavailable")
                 return
             except (ReleaseError, OSError, ValueError):

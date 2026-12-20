@@ -351,12 +351,13 @@ def git_head(path, revision="HEAD"):
 
 
 def run_gate(fork, wheel, evidence):
-    approved = json.loads((HERE.parent / "config/searxng/native-ci-artifact.json").read_text())
+    pinned = json.loads((HERE.parent / "config/searxng/native-ci-artifact.json").read_text())
     lock = digest(fork / "requirements-protection.lock")
     tree = git_head(fork, "HEAD^{tree}")
-    if (git_head(fork) != approved["fork_commit"] or tree != approved["fork_tree"]
-            or lock != approved["dependency_lock_sha256"]):
+    if (git_head(fork) != pinned["fork_commit"] or tree != pinned["fork_tree"]
+            or lock != pinned["dependency_lock_sha256"]):
         raise RuntimeError("fork or lock differs from the pinned native acceptance input")
+    verified = runpy.run_path(str(HERE / "spec103-wheel.py"))["verify_wheel"](wheel, pinned["wheel_sha256"])
     run("git", "-C", fork, "diff", "--quiet", "HEAD", "--")
     evidence = evidence.absolute()
     os.chdir(fork)
@@ -386,8 +387,8 @@ def run_gate(fork, wheel, evidence):
                 server.wait(timeout=5)
         mcp = run_mcp_fixture(fork, manifest, scratch, timeout=75)
         document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
-                    "wag_commit": git_head(HERE.parent), "fork_commit": approved["fork_commit"], "fork_tree": tree,
-                    "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel),
+                    "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"], "fork_tree": tree,
+                    "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
                     "python": sys.version.split()[0], "httpx": importlib.metadata.version("httpx"),
                     "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
                     "python_sha256": digest(Path(sys.executable).resolve()), "release_mcp": mcp,

@@ -19,6 +19,8 @@ UNITS = ("searxng.service", "web-access-gateway.service",
          "web-access-healthcheck.timer", "web-access-healthcheck.service",
          "searxng-healthcheck.timer", "searxng-healthcheck.service")
 UNIT_PREFIXES = ("searxng", "web-access", "wag-")
+SYSTEMCTL = "/usr/bin/systemctl"
+SYSTEMCTL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
 
 
 def discover_units():
@@ -29,7 +31,8 @@ def discover_units():
     )
     for command in commands:
         result = subprocess.run(
-            ["systemctl", *command], capture_output=True, text=True, timeout=5, check=False,
+            [SYSTEMCTL, *command], capture_output=True, text=True, timeout=5, check=False,
+            env=SYSTEMCTL_ENV, close_fds=True,
         )
         if result.returncode:
             raise MaintenanceError("senders_not_stopped")
@@ -61,8 +64,9 @@ def adapter_module():
 def verify_stopped():
     for unit in discover_units():
         result = subprocess.run(
-            ["systemctl", "show", "--property=LoadState,ActiveState,MainPID,ControlPID,ControlGroup", unit],
+            [SYSTEMCTL, "show", "--property=LoadState,ActiveState,MainPID,ControlPID,ControlGroup", unit],
             capture_output=True, text=True, timeout=5, check=False,
+            env=SYSTEMCTL_ENV, close_fds=True,
         )
         fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
         missing_pid = "0" if unit.endswith(".timer") or fields.get("LoadState") == "not-found" else ""

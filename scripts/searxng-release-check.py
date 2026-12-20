@@ -22,6 +22,10 @@ release = runpy.run_path(str(HERE / 'release.py'))
 adapter = runpy.run_path(str(HERE / 'searxng-protection-state.py'))
 LIMIT = 1024 * 1024
 TOTAL_S = 10
+EGRESS_S = 1.5
+EVIDENCE_RESERVE_S = 0.25
+SHARED_PROXY = 'http://127.0.0.1:7895'
+EGRESS_TARGET = 'https://example.com/'
 
 
 class DeadlineExceeded(BaseException):
@@ -53,13 +57,11 @@ def endpoint_for(args):
     return endpoint
 
 
-def one_search(node, script, request, deadline):
-    request['budgetMs'] = max(1, int(remaining(deadline) * 1000))
-    child = subprocess.Popen([node, script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, start_new_session=True,
-                             env={'GATEWAY_TOKEN': os.environ['GATEWAY_TOKEN']})
+def run_bounded(command, deadline, *, data=None, env=None):
+    child = subprocess.Popen(command, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     try:
-        output, _ = child.communicate(json.dumps(request).encode(), timeout=remaining(deadline))
+        output, _ = child.communicate(data, timeout=remaining(deadline))
     except BaseException:
         try:
             os.killpg(child.pid, signal.SIGKILL)
@@ -67,9 +69,48 @@ def one_search(node, script, request, deadline):
             pass
         child.wait()
         raise
-    if child.returncode != 0 or len(output) > LIMIT:
+    return child.returncode, output
+
+
+def one_search(node, script, request, deadline):
+    request['budgetMs'] = max(1, int(remaining(deadline) * 1000))
+    status, output = run_bounded([node, script], deadline, data=json.dumps(request).encode(),
+                                 env={'GATEWAY_TOKEN': os.environ['GATEWAY_TOKEN']})
+    if status != 0 or len(output) > LIMIT:
         raise ValueError
     return json.loads(output)
+
+
+def egress_diagnostic(deadline, fixture_ca=None):
+    started = time.monotonic()
+    available = min(EGRESS_S, deadline - started - EVIDENCE_RESERVE_S)
+    if available < 0.10:
+        return {'status': 'not_checked', 'reason': 'not_checked'}
+    budget = f'{available:.3f}'
+    command = ['/usr/bin/curl', '--disable', '--silent', '--output', '/dev/null',
+               '--write-out', '%{http_code}', '--head', '--proxy', SHARED_PROXY, '--noproxy', '',
+               '--proto', '=https', '--connect-timeout', budget, '--max-time', budget, '--retry', '0']
+    if fixture_ca is not None:
+        command.extend(['--cacert', str(fixture_ca)])
+    try:
+        result, output = run_bounded([*command, EGRESS_TARGET], started + available, env={})
+    except subprocess.TimeoutExpired:
+        return {'status': 'degraded', 'reason': 'deadline_exceeded'}
+    except OSError:
+        return {'status': 'degraded', 'reason': 'connect_failed'}
+    if result == 0 and output == b'200':
+        return {'status': 'passed', 'reason': None}
+    return {'status': 'degraded', 'reason': 'deadline_exceeded' if result == 28 else 'connect_failed'}
+
+
+def fixture_ca_for(args):
+    if args.fixture_egress_ca is None:
+        return None
+    path = args.fixture_egress_ca
+    if (not args.synthetic or not args.check_egress or not path.is_absolute() or path.resolve() != path
+            or not path.is_file() or path.stat().st_size > 65536):
+        raise ValueError
+    return path
 
 
 def write_evidence(file, value, deadline):
@@ -94,9 +135,9 @@ def write_evidence(file, value, deadline):
 def check(args, deadline, observed):
     tx, state, root, _ = release['transaction'](args.transaction)
     with release['root_lock'](root):
-        tx, state, _, _ = release['transaction'](args.transaction)
+        tx, state, locked_root, _ = release['transaction'](args.transaction)
         attempt = state.get('release_id')
-        if state['status'] != 'activated' or not release['valid_release_id'](attempt):
+        if locked_root != root or state['status'] != 'activated' or not release['valid_release_id'](attempt):
             raise ValueError
         release['pending'](root, tx)
         if not args.synthetic and HERE != root / 'scripts':
@@ -105,6 +146,7 @@ def check(args, deadline, observed):
         if binding != release['protection_binding'](binding['manifest']):
             raise ValueError
         endpoint = endpoint_for(args)
+        fixture_ca = fixture_ca_for(args)
         release['verify'](root, state['inventory'])
         node = root / 'runtime/node/bin/node'
         script = root / 'runtime/gateway/release-search-once.mjs'
@@ -123,7 +165,8 @@ def check(args, deadline, observed):
             raise ValueError
 
         package, manifest, store_root, mode = adapter['load_package'](SimpleNamespace(
-            manifest=binding['manifest'], root=args.store, synthetic=args.synthetic))
+            manifest=binding['manifest'], root=args.store, synthetic=args.synthetic),
+            manifest_digest=binding['manifest_sha256'])
         if any(manifest[key] != binding[key] for key in ('artifact_digest', 'registry_digest', 'config_digest')):
             raise ValueError
         store = package.open_store(store_root, manifest=manifest, mode=mode)
@@ -151,10 +194,13 @@ def check(args, deadline, observed):
                     'schema': 1, 'release_id': attempt, 'artifact_digest': artifact, 'config_digest': config,
                     'checked_at': checked_at, 'payload': payload, 'total_ms': result['total_ms'],
                 }, deadline)
+            egress = {'status': 'not_checked', 'reason': 'not_checked'}
+            if args.check_egress and evidence['status'] == 'passed' and evidence['quality_evidence_digest'] is not None:
+                egress = egress_diagnostic(deadline, fixture_ca)
             remaining(deadline)
             return {'version': 2, 'release_id': attempt, 'artifact_digest': artifact, 'config_digest': config,
                     'checked_at': checked_at, 'age_s': 0, 'search': evidence,
-                    'egress': {'status': 'not_checked', 'reason': 'not_checked'}}
+                    'egress': egress}
 
         result = store.run_release_check(receipt, operation)
         if isinstance(result, package.Refusal):
@@ -167,6 +213,9 @@ def main():
     parser.add_argument('transaction')
     parser.add_argument('--store', default=str(adapter['PRODUCTION_ROOT']))
     parser.add_argument('--synthetic', action='store_true')
+    parser.add_argument('--check-egress', action='store_true',
+                        help='explicitly allow one HTTPS HEAD through the shared proxy after a passing search')
+    parser.add_argument('--fixture-egress-ca', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     started = time.monotonic()
     observed = {'backend_transactions': 0}
@@ -184,7 +233,8 @@ def main():
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
     print(json.dumps({**result, **observed, 'elapsed_ms': round((time.monotonic() - started) * 1000)}))
-    return 0 if result.get('search_status') == 'passed' else 1
+    return 0 if (result.get('search_status') == 'passed'
+                 and (not args.check_egress or result.get('egress_status') == 'passed')) else 1
 
 
 if __name__ == '__main__':

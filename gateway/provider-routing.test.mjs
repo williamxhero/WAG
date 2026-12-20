@@ -346,28 +346,41 @@ test('page work uses concurrency two and cancellation stops queued reads and unu
   const { budget } = await ledgerFixture(t);
   const calls = [];
   const baidu = providerFixture('baidu', budget, calls, ['https://publisher.example/paid/a']);
-  const router = createProviderRouting({ now: () => NOW, providers: [baidu], budget, estimateCostCents: () => 0, pageTimeoutMs: 30 });
+  const timeout = 500;
+  const router = createProviderRouting({ now: () => NOW, providers: [baidu], budget, estimateCostCents: () => 0, pageTimeoutMs: timeout });
+  // Deliver the page alarm just before its absolute deadline while both reads are
+  // active. An elapsed-time subtraction must not reopen the abandoned page budget.
+  const realSetTimeout = globalThis.setTimeout;
+  let expireReadBudget;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+    if (Math.abs(delay - timeout) < 0.01 && !expireReadBudget) {
+      expireReadBudget = callback;
+      return realSetTimeout(callback, 60_000, ...args);
+    }
+    return realSetTimeout(callback, delay, ...args);
+  });
   let active = 0;
   let maximum = 0;
   let reads = 0;
   let aborted = 0;
   const many = Array.from({ length: 20 }, (_, index) => ({ ...recall[0], url: `https://publisher.example/slow/${index}` }));
-  const started = Date.now();
   const result = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'report', time_range: 'day' },
     fetchImpl: async () => ({ ok: true, json: async () => ({ results: many }) }), now: () => NOW, signal: new AbortController().signal,
-    timeWindowStrict: true, evidencePolicy: 'spec82_page_only', providerRouting: router, verifyPage: (candidate, { signal }) => {
+    timeWindowStrict: true, evidencePolicy: 'spec82_page_only', providerRouting: router, verifyPage: (_candidate, { signal }) => {
       reads++;
       active++;
       maximum = Math.max(maximum, active);
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { active--; resolve(publisherPage(candidate)); }, 100);
-        signal.addEventListener('abort', () => { clearTimeout(timer); active--; aborted++; reject(new Error('offline abort')); }, { once: true });
+      if (reads === 2) {
+        assert.equal(typeof expireReadBudget, 'function');
+        queueMicrotask(expireReadBudget);
+      }
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => { active--; aborted++; reject(new Error('offline abort')); }, { once: true });
       });
     } });
   assert.equal(maximum, 2);
   assert.equal(reads, 2, 'deadline stops queued publisher reads');
   assert.equal(aborted, 2);
-  assert.ok(Date.now() - started < 500);
   assert.deepEqual(result.results, []);
   assert.equal(calls.length, 0, 'do not charge providers after verification time is exhausted');
   assert.ok(result.provider_attempts.some(item => item.status === 'verification_budget_exhausted'));

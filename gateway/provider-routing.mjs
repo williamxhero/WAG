@@ -349,7 +349,12 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
           }
         }
         try { await Promise.all([worker(), worker()]); }
-        finally { clearTimeout(timer); if (strict) pageRemainingMs = Math.max(0, pageRemainingMs - (performance.now() - started)); }
+        finally {
+          clearTimeout(timer);
+          if (strict) {
+            pageRemainingMs = controller.signal.aborted ? 0 : Math.max(0, pageRemainingMs - (performance.now() - started));
+          }
+        }
       }
       function fusedResults() {
         const unique = new Map();

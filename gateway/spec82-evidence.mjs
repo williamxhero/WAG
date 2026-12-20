@@ -1,7 +1,22 @@
 // SPEC82 offline page-only policy. No route integration, I/O, credentials or provider calls.
 // SPEC78's separate controlled-feed policy is intentionally unchanged.
 import { matchingPublisherDay, normalizePagePublicationDate, pagePublicationDateText, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
-import { classifyVerifiedWindow } from './news-verified.mjs';
+import { classifyVerifiedWindow, resolveNewsWindow } from './news-verified.mjs';
+
+// Replaying a stored page cannot attest to a release that had not happened
+// when it was captured. Historical queries may predate the capture itself.
+export function evaluateIndexedEvidence(page, window, options) {
+  const evidence = evaluateSpec82Evidence(page, window, options);
+  if (!['verified', 'out_of_window'].includes(evidence.status)) return evidence;
+  const observed = normalizePagePublicationDate(page.retrieved_at);
+  if (observed?.precision !== 'instant') {
+    return { ...evidence, status: 'unknown', reason: 'invalid_snapshot_time' };
+  }
+  const afterCapture = evidence.precision === 'instant'
+    ? Date.parse(evidence.published_at) > Date.parse(observed.value)
+    : evidence.published_on > resolveNewsWindow({ now: observed.value, window: 'calendar_today' }).window_date;
+  return afterCapture ? { ...evidence, status: 'unknown', reason: 'publication_after_capture' } : evidence;
+}
 
 function evidenceLevel(record, allowPage) {
   const page = allowPage && record.kind === 'published_at' ? pagePublicationEvidenceLevel(record.source) : null;

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
-import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
 import { rankFusionCandidates, reciprocalRankScore } from './spec82-rrf.mjs';
 
 // Initial offline weights. Production selection still requires a labeled corpus.
@@ -80,17 +80,17 @@ function publicationFor(contribution, url, window, calendar) {
   if (!source?.url || normalizeUrlForDedup(source.url) !== url ||
       (source.canonical_url && normalizeUrlForDedup(source.canonical_url) !== url) ||
       page.publication_identity_validated === false) return null;
-  const calendarEvidence = evaluateSpec82Evidence(page, calendar);
+  const calendarEvidence = evaluateIndexedEvidence(page, calendar);
   const knownDate = ['verified', 'out_of_window'].includes(calendarEvidence.status);
   const jsonLd = /^html\.jsonld\[\d+\]\./.test(calendarEvidence.source ?? '');
   if (!knownDate || (jsonLd && page.publication_identity_validated !== true)) return null;
-  return { orderedAt: publicationTime(calendarEvidence), contribution, evidence: evaluateSpec82Evidence(page, window) };
+  return { orderedAt: publicationTime(calendarEvidence), contribution, evidence: evaluateIndexedEvidence(page, window) };
 }
 
 // Sources are ranked lists with a registered publisher ID and tier. Results
 // carry canonicalizable URLs, article text and optional trusted page evidence.
 export function reprintRankFusion(sources, window, {
-  limit = 20, strict = false, witnesses = [], corpusOrder = [], preferredUrl,
+  limit = 20, strict = false, witnesses = [], corpusOrder = [], preferredUrl, onEvaluated,
 } = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 20 || typeof strict !== 'boolean') {
     throw new TypeError('expected an integer limit from 0 through 20 and a boolean strict flag');
@@ -172,6 +172,7 @@ export function reprintRankFusion(sources, window, {
       })),
     };
   });
+  onEvaluated?.(ranked.map(item => item.status));
   return ranked.filter(item => !strict || item.status === 'verified')
     .sort((left, right) => Number(right.url === preferred) - Number(left.url === preferred) ||
       right.score - left.score ||

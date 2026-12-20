@@ -22,6 +22,33 @@ function source(source, publisher, tier, ...results) {
   return { source, publisher, tier, results };
 }
 
+test('a later query cannot validate a scheduled release or use it as a date witness', () => {
+  const later = resolveNewsWindow({ now: '2026-10-13T08:00:00Z' });
+  const scheduled = article('https://old.test/item', '2026-10-13T05:00:00Z');
+  const list = [source('old', 'archive', 'T1', scheduled)];
+  assert.deepEqual(reprintRankFusion(list, later, { strict: true }), []);
+  const undated = article('https://copy.test/item', null);
+  const witnesses = [{ source: 'old', publisher: 'archive', tier: 'T1', result: scheduled }];
+  assert.deepEqual(reprintRankFusion([source('copy', 'other', 'T2', undated)], later, { strict: true, witnesses }), []);
+  for (const stamp of [undefined, 'invalid', '2026-10-13T05:00:00']) {
+    scheduled.pageEvidence.retrieved_at = stamp;
+    assert.deepEqual(reprintRankFusion(list, later, { strict: true }), []);
+  }
+});
+
+test('civil publication days use the capture day in Kuala Lumpur and keep day precision', () => {
+  const day = article('https://source.test/item', '2026-10-14');
+  const list = [source('one', 'source', 'T1', day)];
+  const calendar = resolveNewsWindow({ now: '2026-10-13T17:00:00Z', window: 'calendar_today' });
+  day.pageEvidence.retrieved_at = '2026-10-13T15:59:59.999Z';
+  assert.deepEqual(reprintRankFusion(list, calendar, { strict: true }), []);
+  day.pageEvidence.retrieved_at = '2026-10-13T16:00:00Z';
+  const [result] = reprintRankFusion(list, calendar, { strict: true });
+  assert.equal(result.publication.precision, 'day');
+  assert.equal(result.publication.published_at, null);
+  assert.deepEqual(reprintRankFusion(list, resolveNewsWindow({ now: calendar.evaluated_at }), { strict: true }), []);
+});
+
 test('groups matched headlines and bodies, preserves ranks, and credits each registered publisher once', () => {
   const origin = article('https://official.test/notice?utm_source=archive', '2026-10-13T00:00:00Z');
   const copy = article('https://news.test/reprint', '2026-10-13T01:00:00Z', { body: body + '附录。' });

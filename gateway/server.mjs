@@ -1,3 +1,4 @@
+import { createLocalIndex } from './local-index.mjs';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs/promises';
@@ -33,6 +34,7 @@ import { isEvaluationReportFileName, normalizeReport, publicRunSummary, safeArti
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const providerRouting = createSearchProviderRuntime();
 const evidencePolicy = providerRouting.evidencePolicy;
+const localIndex = createLocalIndex(evidencePolicy);
 const cfg = Object.freeze({
   host: process.env.GATEWAY_HOST ?? 'yosef-server',
   bindHost: process.env.GATEWAY_BIND_HOST ?? process.env.GATEWAY_HOST ?? 'yosef-server',
@@ -812,7 +814,7 @@ function getServer(releaseContext) {
       // auto-opts-in when `categories` contains `news`. Only the named control is forwarded (never
       // the raw input), so no extra caller field reaches the SearXNG query string.
       // Legacy auto stays unsupported; explicit page-only policy has a bounded, validated renderer.
-      const search = await searchSearxng({ baseUrl: cfg.searxUrl, input, signal: searchSignal, searchTimeoutMs, releaseId, timeWindowStrict: input.time_window_strict, newsMode: input.news_mode, evidencePolicy, providerRouting, protectionState, verifyPage: readPublisherPage, discoverGdelt: ({ query, window, signal }) => discoverGdeltCandidates({
+      const search = await searchSearxng({ baseUrl: cfg.searxUrl, input, signal: searchSignal, searchTimeoutMs, releaseId, timeWindowStrict: input.time_window_strict, newsMode: input.news_mode, evidencePolicy, localIndex, providerRouting, protectionState, verifyPage: readPublisherPage, discoverGdelt: ({ query, window, signal }) => discoverGdeltCandidates({
         // SPEC #78 stage D: fixed-origin GDELT discovery, candidates only. The origin/path/params live
         // in news-gdelt.mjs and no caller can override them; the request goes through the same
         // SSRF-checked, address-pinned `fetchPublic` transport as every other public read.
@@ -1055,6 +1057,11 @@ app.post('/mcp', async (req, res) => {
   catch (error) { console.error(error); if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'internal server error' }, id: null }); }
 });
 app.all('/mcp', (_req, res) => res.status(405).json({ error: 'method not allowed' }));
+// Run under the actual service identity with the staged Python, FTS and Node
+// bridge before allowing a deployment health check to pass.
+if (localIndex) await localIndex({
+  input: { query: 'waglocalindexreadinessprobe' }, now: Date.now, signal: AbortSignal.timeout(10000),
+});
 app.listen(cfg.port, cfg.bindHost, () => {
   if (cfg.allowAnonymous) console.warn('WARNING: GATEWAY_ALLOW_ANONYMOUS=1 — gateway is running WITHOUT authentication.');
   console.log(`web-access-gateway listening on ${cfg.host}:${cfg.port}`);

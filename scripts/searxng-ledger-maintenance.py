@@ -22,21 +22,25 @@ UNIT_PREFIXES = ("searxng", "web-access", "wag-")
 
 
 def discover_units():
-    result = subprocess.run(
-        ["systemctl", "list-unit-files", "--no-pager", "--no-legend"],
-        capture_output=True, text=True, timeout=5, check=False,
-    )
-    if result.returncode:
-        raise MaintenanceError("senders_not_stopped")
     units = set()
-    for line in result.stdout.splitlines():
-        fields = line.split()
-        if len(fields) < 2:
+    commands = (
+        ("list-unit-files", "--no-pager", "--no-legend"),
+        ("list-units", "--all", "--type=service,timer", "--no-pager", "--no-legend"),
+    )
+    for command in commands:
+        result = subprocess.run(
+            ["systemctl", *command], capture_output=True, text=True, timeout=5, check=False,
+        )
+        if result.returncode:
             raise MaintenanceError("senders_not_stopped")
-        unit = fields[0]
-        if (unit.endswith((".service", ".timer"))
-                and unit.startswith(UNIT_PREFIXES)):
-            units.add(unit)
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if len(fields) < 2:
+                raise MaintenanceError("senders_not_stopped")
+            unit = fields[0]
+            if (unit.endswith((".service", ".timer"))
+                    and unit.startswith(UNIT_PREFIXES)):
+                units.add(unit)
     if not set(UNITS).issubset(units):
         raise MaintenanceError("senders_not_stopped")
     return tuple(sorted(units))

@@ -59,6 +59,18 @@ test('SPEC82 recognizes publication bylines on the observed publisher article pa
   const cases = [
     ['https://www.ndrc.gov.cn/xwdt/wszb/example/',
       '<p class="article_time">发布时间：2026/10/13 来源：测试来源</p>', 'day'],
+    ['https://www.ndrc.gov.cn/xwdt/xwfb/202610/t20261013_123.html',
+      '<div class="article_l"><div class="shezhi"><div class="time">发布时间：2026/10/13</div></div></div>', 'day'],
+    ['https://news.cctv.com/2026/10/13/ARTIexample.shtml',
+      '<div id="title_area"><div class="info">来源：测试来源 | 2026年10月13日 10:48:30</div></div>', 'unknown-timezone'],
+    ['https://www.chinanews.com.cn/cj/2026/10-13/123.shtml',
+      '<div class="content_maincontent_more"><div class="content_left_time">2026年10月13日 10:48 来源：<a>测试来源</a><div>发布日期：2026-10-14</div></div></div>', 'unknown-timezone'],
+    ['https://www.cma.gov.cn/2011xwzx/2011xqxxw/2011xzytq/202610/t20261013_123.html',
+      '<div class="con_detail_wzxx"><div class="con_detail_rqly"><span>发布时间：2026年10月13日</span></div></div>', 'day'],
+    ['https://www.forestry.gov.cn/lyj/1/tpxw/20261013/123.html',
+      '<div class="in_box"><div class="new_name"><p>2026-10-13 来源：测试来源</p></div></div>', 'day'],
+    ['https://www.spb.gov.cn/gjyzj/c200007/202610/a1234567890000000000000000000000.shtml',
+      '<div class="main"><div class="content"><div class="info"><p class="fl">日期：2026-10-13</p></div></div></div>', 'day'],
     ['https://wsjkw.hebei.gov.cn/mtbd/123.jhtml',
       '<div class="con-inf"><span class="fbsj2">发布时间：2026-10-13</span></div>', 'day'],
     ['https://www.lxs.gov.cn/lxs/szyw/bsyw/art/2026/art_fixture.html',
@@ -113,11 +125,21 @@ test('calendar evidence can use an explicit matching day after an unzoned publis
   assert.equal(evaluateSpec82Evidence(extract(meta + '<article><p>发布时间：2026/10/13/</p></article>'), today).status, 'unknown');
 });
 
+test('the China News byline stops before nested widgets even inside an article', () => {
+  const url = 'https://www.chinanews.com.cn/gj/2026/10-13/123.shtml';
+  const html = '<main><div class="content_maincontent_more"><div class="content_left_time">'
+    + '2026年10月13日 10:48 来源：<a>测试来源</a><div>发布日期：2026-10-14</div></div></div></main>';
+  const page = extractPageEvidence(html, url, {}, CLOCK, { chinesePublicationDates: true });
+  assert.equal(page.published_on, '2026-10-13');
+  assert.equal(page.conflicts.length, 0);
+});
+
 test('SPEC82 never promotes an event time to publication; explicit publication hooks and context still work', () => {
   const window = resolveNewsWindow({ now: CLOCK });
   const event = '<article><p>活动开始于<time datetime="2026-10-13T03:30Z">10月13日</time>，发布日期不详。</p></article>';
   assert.equal(evaluateSpec82Evidence(extract(event), window).status, 'unknown');
   assert.equal(extract(event).published_at, null);
+  assert.equal(extract('<main><p>日期：2026-10-13</p><p>来源：测试来源 | 2026-10-13</p></main>').published_on, null);
   const legacy = extractPageEvidence(event, URL, {}, CLOCK);
   assert.equal(legacy.published_at, '2026-10-13T03:30:00.000Z');
   const legacyWindow = evaluateResultEvidence({ source: 'html.article time[datetime]', value: legacy.published_at, precision: 'instant' }, window);

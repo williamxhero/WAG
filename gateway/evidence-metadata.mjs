@@ -276,12 +276,40 @@ function removePublicationNoise(document) {
 
 const PUBLICATION_BLOCKS = 'p, div, li, header, section, article, main';
 const CHINESE_DATE = String.raw`(?:\d{4}年\s*\d{1,2}月\s*\d{1,2}日|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})(?:[T\s]+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?(?![\dA-Za-z:+./-]|\s+\d)`;
+const PUBLICATION_PATTERNS = [
+  ['publication_label', new RegExp(`(?:发布时间|发布日期)\\s*[：:]\\s*(${CHINESE_DATE})`, 'g')],
+  ['source_adjacent', new RegExp(`(${CHINESE_DATE})\\s*[|｜]?\\s*来源\\s*[：:]`, 'g')],
+  ['source_adjacent', new RegExp(`来源\\s*[：:]\\s*[^\\s：:]{1,40}\\s+(${CHINESE_DATE})`, 'g')],
+];
 
 // Publisher templates that place a labeled article byline outside main/article.
 const PUBLICATION_BYLINES = {
   'https://www.ndrc.gov.cn': {
-    path: /^\/xwdt\/wszb\/[a-z0-9]+\/$/,
-    selector: 'p.article_time',
+    path: /^\/xwdt\/(?:wszb\/[a-z0-9]+\/|xwfb\/\d{6}\/t\d{8}_\d+\.html)$/,
+    selector: 'p.article_time, div.article_l > div.shezhi > div.time',
+  },
+  'https://news.cctv.com': {
+    path: /^\/\d{4}\/\d{2}\/\d{2}\/ARTI[A-Za-z0-9]+\.shtml$/,
+    selector: '#title_area > div.info',
+    pattern: ['source_adjacent', new RegExp(`^来源\\s*[：:]\\s*[^|｜]{1,40}[|｜]\\s*(${CHINESE_DATE})$`, 'g')],
+  },
+  'https://www.chinanews.com.cn': {
+    path: /^\/(?:cj|gj|sh)\/\d{4}\/\d{2}-\d{2}\/\d+\.shtml$/,
+    selector: 'div.content_maincontent_more > div.content_left_time',
+    beforeNestedBlocks: true,
+  },
+  'https://www.cma.gov.cn': {
+    path: /^\/2011xwzx\/2011xqxxw\/(?:2011xzytq\/)?\d{6}\/t\d{8}_\d+\.html$/,
+    selector: 'div.con_detail_wzxx > div.con_detail_rqly > span',
+  },
+  'https://www.forestry.gov.cn': {
+    path: /^\/lyj\/1\/(?:mrtt|tpxw)\/\d{8}\/\d+\.html$/,
+    selector: 'div.in_box > div.new_name > p',
+  },
+  'https://www.spb.gov.cn': {
+    path: /^\/gjyzj\/(?:c100015\/c100021|c200007)\/\d{6}\/[a-f0-9]{32}\.shtml$/,
+    selector: 'div.main > div.content > div.info > p.fl',
+    pattern: ['publication_label', new RegExp(`^日期\\s*[：:]\\s*(${CHINESE_DATE})$`, 'g')],
   },
   'https://wsjkw.hebei.gov.cn': {
     path: /^\/mtbd\/\d+\.jhtml$/,
@@ -312,16 +340,22 @@ function chinesePublicationCandidates(document) {
   const blocks = siteSelector ? PUBLICATION_BLOCKS + ', ' + siteSelector : PUBLICATION_BLOCKS;
   const candidates = [];
   for (const node of document.querySelectorAll(blocks)) {
-    if (node.querySelector(blocks)) continue;
-    if (!node.closest('article, main') && !(siteSelector && node.matches(siteSelector))) continue;
+    const siteByline = siteSelector && node.matches(siteSelector);
+    if (!siteByline && siteSelector && byline.beforeNestedBlocks && node.closest(siteSelector)) continue;
+    if (!node.closest('article, main') && !siteByline) continue;
+    const nestedBlock = node.querySelector(blocks);
+    if (nestedBlock && !(siteByline && byline.beforeNestedBlocks)) continue;
     // Inline markup is transparent; block boundaries are not, so another column's source label
     // cannot lend provenance to an unrelated date. Broad date-only body scans are deliberately absent.
-    const content = text(node.textContent).replace(/\s+/g, ' ');
-    const patterns = [
-      ['publication_label', new RegExp(`(?:发布时间|发布日期)\\s*[：:]\\s*(${CHINESE_DATE})`, 'g')],
-      ['source_adjacent', new RegExp(`(${CHINESE_DATE})\\s*[|｜]?\\s*来源\\s*[：:]`, 'g')],
-      ['source_adjacent', new RegExp(`来源\\s*[：:]\\s*[^\\s：:]{1,40}\\s+(${CHINESE_DATE})`, 'g')],
-    ];
+    let bylineText = node.textContent;
+    if (nestedBlock) {
+      const beforeWidget = document.createRange();
+      beforeWidget.setStart(node, 0);
+      beforeWidget.setEndBefore(nestedBlock);
+      bylineText = beforeWidget.toString();
+    }
+    const content = text(bylineText).replace(/\s+/g, ' ');
+    const patterns = siteByline && byline.pattern ? [...PUBLICATION_PATTERNS, byline.pattern] : PUBLICATION_PATTERNS;
     for (const [rule, pattern] of patterns) {
       for (const match of content.matchAll(pattern)) {
         const raw = match[1].replace(/(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/, (_, year, month, day) => `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`).replace(/\s+(Z|[+-]\d{2}:?\d{2})$/i, '$1');

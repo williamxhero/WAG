@@ -126,7 +126,7 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
         if (!protectionState) return {};
         try {
           const result = await protectionState.snapshot({ signal });
-          return { available: result?.enabled === true, evidence: result?.public_snapshot };
+          return { available: result?.enabled === true, evidence: result?.public_snapshot, identity: result?.descriptor };
         } catch (error) {
           if (!PUBLIC_SNAPSHOT_REFUSALS.has(error?.reason)) throw error;
           return { available: true, evidence: null };
@@ -136,7 +136,10 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
     const { descriptor, ...searxng } = config;
     const { evidence, duration_ms: snapshotDuration } = snapshot;
     const finished = now();
-    const remaining = snapshot.available ? evidenceLifetime(evidence, descriptor, finished - started) : 0;
+    const identityMatches = !snapshot.identity || ['artifact_digest', 'registry_digest', 'config_digest']
+      .every(key => snapshot.identity[key] === descriptor?.[key]);
+    const remaining = snapshot.available && identityMatches && snapshot.identity
+      ? evidenceLifetime(evidence, descriptor, finished - started) : 0;
     const lookupStatus = snapshot.ok && evidence === undefined ? 'not_checked' : 'unknown';
     const search = publicDependency('searxng_search', remaining > 0 ? evidence.search : undefined,
       ['passed', 'degraded', 'refused', 'not_checked', 'unknown'], lookupStatus, snapshotDuration);

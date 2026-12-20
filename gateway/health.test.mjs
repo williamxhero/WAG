@@ -32,8 +32,9 @@ const token = 'offline-gateway-token-'.repeat(3);
 const crawlToken = 'offline-crawler-secret-'.repeat(3);
 const validConfig = { categories: ['general'], engines: [{ name: 'bing', categories: ['general'] }] };
 const identity = { version: 2, artifact_digest: 'a'.repeat(64), config_digest: 'c'.repeat(64) };
+const registryDigest = 'b'.repeat(64);
 const protectedConfig = { ...validConfig, outbound_protection: {
-  ...identity, enabled: true, contract: 'wag.outbound.v2', admission: 'available',
+  ...identity, registry_digest: registryDigest, enabled: true, contract: 'wag.outbound.v2', admission: 'available',
 } };
 
 async function listen(server, options) {
@@ -305,7 +306,8 @@ async function readinessFixture(t, options = {}) {
       counts.snapshot++;
       if (state.snapshotError) throw state.snapshotError;
       if (state.snapshotHang) return new Promise(() => {});
-      return { enabled: state.protectionEnabled ?? true, public_snapshot: state.evidence };
+      return { enabled: state.protectionEnabled ?? true, public_snapshot: state.evidence,
+        descriptor: { ...identity, registry_digest: registryDigest } };
     } },
     ...options.config,
   });

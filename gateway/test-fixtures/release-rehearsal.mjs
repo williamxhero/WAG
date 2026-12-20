@@ -93,11 +93,35 @@ export async function releaseFixture(t) {
     downstream.once('close', () => socket.destroy()); socket.once('close', () => downstream.destroy());
   });
   const upstreamPort = await listen(upstream);
+  const descriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
+    registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
+  const config = { ...descriptor, enabled: true, admission: 'available' };
+  const snapshot = { enabled: true, descriptor, public_snapshot: {
+    version: 2, release_id: 'd'.repeat(32), artifact_digest: descriptor.artifact_digest,
+    config_digest: descriptor.config_digest, checked_at: new Date().toISOString(), age_s: 0,
+    search: { status: 'passed', result_count: 2, responsive_engine_count: 2, protection_status: 'complete',
+      quality_evidence_digest: 'e'.repeat(64), reason: null }, egress: { status: 'passed', reason: null },
+  } };
+  // This fixture exercises WAG's protocol and evaluator. A wheel-backed ledger
+  // and actual claim are covered only by the separate native acceptance.
+  const interpreter = path.join(temporary, 'protection-fixture');
+  await fs.writeFile(interpreter, `#!/bin/sh\n[ "$5" = snapshot ] || exit 2\nprintf '%s\\n' '${JSON.stringify(snapshot)}'\n`, { mode: 0o700 });
   let location = publicUrl;
   const backend = http.createServer(async (req, res) => {
     if (req.url.startsWith('/search')) {
-      const readiness = new URL(req.url, 'http://fixture').searchParams.get('q') === 'readyz';
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ results: failure.search && !readiness ? [] : [{ url: publicUrl, title: 'Offline release fixture', content: 'Controlled search evidence' }], unresponsive_engines: [['fixture-engine', 'controlled partial failure']] })); return;
+      const protection = { ...descriptor, enabled: true, status: 'complete', retryable: true,
+        engines: [{ engine: 'fixture-engine', category: 'general', status: 'admitted', reason: null, outcome: failure.search ? 'empty' : 'ok',
+          reservations: 1, connection_attempts: 1, http_attempts: 1, result_count: failure.search ? 0 : 1, elapsed_s: 0.01,
+          deadline_exceeded: false }] };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        results: failure.search ? [] : [{ url: publicUrl, title: 'Offline release fixture', content: 'Controlled search evidence' }],
+        outbound_protection: protection,
+      })); return;
+    }
+    if (req.url === '/config') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        categories: ['general'], engines: [{ name: 'fixture-engine', categories: ['general'] }], outbound_protection: config,
+      })); return;
     }
     if (req.url === '/readyz') {
       readyCalls++;
@@ -154,6 +178,7 @@ export async function releaseFixture(t) {
     GATEWAY_TOKEN: credential, CRAWL4AI_TOKEN: credential, GATEWAY_BIND_HOST: '127.0.0.1', GATEWAY_HOST: '127.0.0.1', GATEWAY_ALLOWED_HOSTS: '127.0.0.1', GATEWAY_PORT: String(gatewayPort),
     GATEWAY_TOKEN_RATE_LIMIT: '1000', ARTIFACT_DIR: path.join(temporary, 'artifacts'), WAG_ROOT: root,
     EGRESS_PROXY: `http://127.0.0.1:${proxyPort}`, NODE_EXTRA_CA_CERTS: certFile,
+    WAG_PROTECTION_MANIFEST: path.join(temporary, 'fixture-manifest.json'), SEARXNG_PYTHON: interpreter,
     WAG_FIXTURE_DNS: JSON.stringify({ 'example.com': [['93.184.216.34']] }),
     SEARXNG_URL: `http://127.0.0.1:${backendPort}`, CRAWL4AI_URL: `http://127.0.0.1:${backendPort}`, PLAYWRIGHT_MCP_URL: `http://127.0.0.1:${backendPort}/mcp`,
   }, 'web-access-gateway listening', pathToFileURL(preload).href);

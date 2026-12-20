@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -21,6 +21,8 @@ SEARCH = Path(__file__).with_name("spec82-index-search.py")
 CATEGORIES = {"general", "news", "strict_day", "long_tail", "platform"}
 WINDOWS = {"rolling_24h", "calendar_today"}
 CLUSTER_STATUSES = {"verified", "claimed", "unknown", "out_of_window"}
+# Matches the calendar_today civil day in gateway/news-verified.mjs.
+CALENDAR_ZONE = timezone(timedelta(hours=8))
 
 
 def is_http_url(value):
@@ -82,6 +84,12 @@ def validate_plan(queries):
             for item in row["expected"]:
                 if date.fromisoformat(item["published_on"]).isoformat() != item["published_on"]:
                     raise ValueError("strict labels require ISO reference dates")
+        if "reference_clock" in row:
+            if strict_window != "calendar_today" or not isinstance(row["reference_clock"], str):
+                raise ValueError("reference_clock requires a strict calendar_today query")
+            reference_date = clock(row["reference_clock"]).astimezone(CALENDAR_ZONE).date().isoformat()
+            if any(item["published_on"] != reference_date for item in row["expected"]):
+                raise ValueError("strict labels must match the reference clock's civil day")
         pairs = set()
         for check in row.get("reprints", []):
             if not is_http_url(check["left"]) or not is_http_url(check["right"]):
@@ -232,8 +240,11 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
         with closing(sqlite3.connect(location, uri=True)) as source, closing(sqlite3.connect(snapshot)) as target:
             source.backup(target)
         digest = file_digest(snapshot)
-        outcomes = [score_query(query, *run_query(query, snapshot, registry_snapshot, now, expansion_options))
-                    for query in queries]
+        outcomes = []
+        for query in queries:
+            evaluated_at = timestamp(clock(query["reference_clock"])) if "reference_clock" in query else now
+            outcome = score_query(query, *run_query(query, snapshot, registry_snapshot, evaluated_at, expansion_options))
+            outcomes.append({**outcome, "evaluated_at": evaluated_at})
         if file_digest(snapshot) != digest:
             raise ValueError("index snapshot changed during assessment")
     return {"plan_sha256": hashlib.sha256(plan_bytes).hexdigest(), "index_snapshot_sha256": digest,

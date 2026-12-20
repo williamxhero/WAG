@@ -18,6 +18,28 @@ from types import SimpleNamespace
 UNITS = ("searxng.service", "web-access-gateway.service",
          "web-access-healthcheck.timer", "web-access-healthcheck.service",
          "searxng-healthcheck.timer", "searxng-healthcheck.service")
+UNIT_PREFIXES = ("searxng", "web-access", "wag-")
+
+
+def discover_units():
+    result = subprocess.run(
+        ["systemctl", "list-unit-files", "--no-pager", "--no-legend"],
+        capture_output=True, text=True, timeout=5, check=False,
+    )
+    if result.returncode:
+        raise MaintenanceError("senders_not_stopped")
+    units = set()
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 2:
+            raise MaintenanceError("senders_not_stopped")
+        unit = fields[0]
+        if (unit.endswith((".service", ".timer"))
+                and unit.startswith(UNIT_PREFIXES)):
+            units.add(unit)
+    if not set(UNITS).issubset(units):
+        raise MaintenanceError("senders_not_stopped")
+    return tuple(sorted(units))
 
 
 class MaintenanceError(Exception):
@@ -33,7 +55,7 @@ def adapter_module():
 
 
 def verify_stopped():
-    for unit in UNITS:
+    for unit in discover_units():
         result = subprocess.run(
             ["systemctl", "show", "--property=LoadState,ActiveState,MainPID,ControlPID,ControlGroup", unit],
             capture_output=True, text=True, timeout=5, check=False,

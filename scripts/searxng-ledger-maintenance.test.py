@@ -29,9 +29,33 @@ class SenderTests(unittest.TestCase):
                 fields += "MainPID=0\nControlPID=0\n"
             return SimpleNamespace(returncode=0, stdout=fields)
 
-        with patch("subprocess.run", side_effect=response) as command:
-            maintenance["verify_stopped"]()
+        original_discover = maintenance["verify_stopped"].__globals__["discover_units"]
+        maintenance["verify_stopped"].__globals__["discover_units"] = lambda: maintenance["UNITS"]
+        try:
+            with patch("subprocess.run", side_effect=response) as command:
+                maintenance["verify_stopped"]()
+        finally:
+            maintenance["verify_stopped"].__globals__["discover_units"] = original_discover
         self.assertEqual([call.args[0][-1] for call in command.call_args_list], list(maintenance["UNITS"]))
+
+    def test_stopped_check_includes_installed_relevant_extra_units(self):
+        extra = "web-access-crawl4ai.service"
+
+        def response(args, **kwargs):
+            fields = "LoadState=loaded\nActiveState=inactive\n"
+            if args[-1].endswith(".service"):
+                fields += "MainPID=0\nControlPID=0\n"
+            return SimpleNamespace(returncode=0, stdout=fields)
+
+        units = (*maintenance["UNITS"], extra)
+        original_discover = maintenance["verify_stopped"].__globals__["discover_units"]
+        maintenance["verify_stopped"].__globals__["discover_units"] = lambda: units
+        try:
+            with patch("subprocess.run", side_effect=response) as command:
+                maintenance["verify_stopped"]()
+        finally:
+            maintenance["verify_stopped"].__globals__["discover_units"] = original_discover
+        self.assertIn(extra, [call.args[0][-1] for call in command.call_args_list])
 
     def test_inactive_unit_with_surviving_pid_is_refused(self):
         response = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=inactive\nMainPID=42\nControlPID=0\n")

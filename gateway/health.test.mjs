@@ -302,11 +302,12 @@ async function readinessFixture(t, options = {}) {
   const url = await listen(backend, options.listenOptions);
   const read = createReadiness({
     searxUrl: url, crawlUrl: url, crawlToken, playwrightUrl: `${url}/mcp`, secrets: [token, 'offline-extra-secret'],
-    protectionState: { snapshot: async () => {
+    protectionState: { configured: options.protectionConfigured, snapshot: async () => {
       counts.snapshot++;
       if (state.snapshotError) throw state.snapshotError;
       if (state.snapshotHang) return new Promise(() => {});
-      return { enabled: state.protectionEnabled ?? true, public_snapshot: state.evidence,
+      if (!(state.protectionEnabled ?? state.config?.outbound_protection?.enabled)) return { enabled: false };
+      return { enabled: true, public_snapshot: state.evidence,
         descriptor: { ...identity, registry_digest: registryDigest } };
     } },
     ...options.config,
@@ -365,20 +366,33 @@ test('readiness preserves the difference between refusal and unobserved egress',
   assert.equal(readiness.dependencies[4].public_unknown, true);
 });
 
-test('readiness rejects public evidence for a different config or blocked admission', async t => {
-  for (const descriptor of [
-    { ...protectedConfig.outbound_protection, config_digest: 'd'.repeat(64) },
-    { ...protectedConfig.outbound_protection, admission: 'blocked' },
-  ]) {
-    const { read } = await readinessFixture(t, { state: {
-      config: { ...protectedConfig, outbound_protection: descriptor },
-      evidence: { ...identity, age_s: 1, search: { status: 'passed' }, egress: { status: 'passed' } },
-    } });
+test('core readiness fails on absent, disabled or mismatched native protection identity', async t => {
+  const native = protectedConfig.outbound_protection;
+  for (const descriptor of [undefined, { ...native, enabled: false },
+    { ...native, artifact_digest: 'd'.repeat(64) }, { ...native, config_digest: 'd'.repeat(64) },
+    { ...native, registry_digest: 'd'.repeat(64) }]) {
+    const { read, counts } = await readinessFixture(t, { protectionConfigured: true,
+      state: { config: { ...protectedConfig, outbound_protection: descriptor }, protectionEnabled: true } });
     const readiness = await read();
-    assert.equal(readiness.core_ok, true);
+    assert.equal(readiness.core_ok, false);
+    assert.equal(readiness.dependencies[0].error.kind, 'protection_identity_mismatch');
     assert.equal(readiness.public_connectivity_ok, false);
-    assert.ok(readiness.dependencies.slice(3).every(item => item.public_unknown));
+    assert.equal(counts.search, 0);
   }
+  const unavailable = await readinessFixture(t, { protectionConfigured: true,
+    state: { snapshotError: new Error('unavailable'), config: protectedConfig } });
+  assert.equal((await unavailable.read()).dependencies[0].error.kind, 'protection_unavailable');
+});
+
+test('readiness rejects otherwise matching public evidence while admission is blocked', async t => {
+  const { read } = await readinessFixture(t, { state: {
+    config: { ...protectedConfig, outbound_protection: { ...protectedConfig.outbound_protection, admission: 'blocked' } },
+    evidence: { ...identity, age_s: 1, search: { status: 'passed' }, egress: { status: 'passed' } },
+  } });
+  const readiness = await read();
+  assert.equal(readiness.core_ok, true);
+  assert.equal(readiness.public_connectivity_ok, false);
+  assert.ok(readiness.dependencies.slice(3).every(item => item.public_unknown));
 });
 
 test('a protected config needs a working adapter but a locked ledger leaves core healthy', async t => {

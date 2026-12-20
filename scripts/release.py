@@ -1046,12 +1046,15 @@ def activation(tx, state, root, unit_dir):
             time.sleep(min(delay, max(0, deadline - time.monotonic())))
         if not ready:
             raise ReleaseError("core readiness exhausted")
-        try:
-            run(["bash", health], "public readiness", env=env, timeout=47,
-                diagnostics=state.setdefault("readiness_diagnostics", []))
-            state["public_readiness"] = "passed"
-        except (ReleaseError, subprocess.TimeoutExpired):
-            state["public_readiness"] = "degraded"
+        state["public_readiness"] = "degraded"
+        # A protected transaction's release check is eligible only after activation.
+        if not state.get("protection"):
+            try:
+                run(["bash", health], "public readiness", env=env, timeout=47,
+                    diagnostics=state.setdefault("readiness_diagnostics", []))
+                state["public_readiness"] = "passed"
+            except (ReleaseError, subprocess.TimeoutExpired):
+                pass
         verify(root, state["inventory"])
         write_state(tx, state, "activated")
     except BaseException:

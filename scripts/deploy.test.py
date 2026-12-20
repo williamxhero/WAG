@@ -265,6 +265,9 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         for command in ("activate", "commit"):
             result = self.command(command, tx)
             self.assertEqual(result.returncode, 0, result.stderr)
+            if command == "activate":
+                self.assertEqual(json.loads(result.stdout)["public_readiness"], "degraded")
+                self.assertNotIn("health ", self.effects.read_text().splitlines())
         return tx
 
     def test_protected_rollback_holds_legacy_native_and_callers(self):

@@ -86,8 +86,12 @@ export class OutboundProtectionState {
     this.timeoutMs = timeoutMs;
   }
 
+  get configured() {
+    return Boolean(this.manifestPath || this.synthetic);
+  }
+
   async snapshot({ signal } = {}) {
-    if (!this.manifestPath && !this.synthetic) return { enabled: false };
+    if (!this.configured) return { enabled: false };
     return validateSnapshot(await this._runCli('snapshot', [], signal));
   }
 

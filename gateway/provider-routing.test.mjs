@@ -293,6 +293,44 @@ test('strict small recall fuses Baidu then Ali with durable reserve-before-send 
   assert.equal(budget.snapshot().globalMonthlyCents, 1);
 });
 
+test('strict free recall uses the requested PAGE budget when no fallback can add candidates', async () => {
+  const free = Array.from({ length: 10 }, (_, index) => ({ ...recall[0], url: `https://publisher.example/free/${index}` }));
+  const reads = [];
+  const result = await createProviderRouting({ now: () => NOW }).search({
+    input: { query: 'report', time_range: 'day', news_max_reads: 8 }, results: free, strict: true,
+    verifyPage: candidate => {
+      reads.push(candidate.url);
+      return candidate.url === free[6].url ? publisherPage(candidate)
+        : extractPageEvidence('<article>Undated free report</article>', candidate.url, {}, new Date(NOW).toISOString(), { chinesePublicationDates: true });
+    },
+  });
+  assert.deepEqual(reads, free.slice(0, 8).map(item => item.url));
+  assert.deepEqual(result.results.map(item => item.url), [free[6].url]);
+  assert.equal(result.page_verification.read_attempts, 8);
+  assert.deepEqual(result.provider_attempts.map(item => item.status), ['provider_unconfigured', 'provider_unconfigured']);
+});
+
+test('cached recall leaves the strict PAGE read budget available for later candidates', async () => {
+  const router = createProviderRouting({ now: () => NOW });
+  const free = Array.from({ length: 10 }, (_, index) => ({ ...recall[0], url: `https://publisher.example/free/${index}` }));
+  const reads = [];
+  const search = () => router.search({ input: { query: 'report', time_range: 'day', news_max_reads: 8 }, results: free, strict: true,
+    verifyPage: candidate => {
+      reads.push(candidate.url);
+      return candidate.url === free[8].url ? publisherPage(candidate)
+        : extractPageEvidence('<article>Undated free report</article>', candidate.url, {}, new Date(NOW).toISOString(), { chinesePublicationDates: true });
+    },
+  });
+  const cold = await search();
+  assert.equal(cold.page_verification.candidate_count, free.length);
+  assert.equal(cold.page_verification.read_attempts, 8);
+  assert.deepEqual(cold.results, []);
+  const warm = await search();
+  assert.equal(warm.page_verification.read_attempts, 2);
+  assert.deepEqual(reads, free.map(item => item.url));
+  assert.deepEqual(warm.results.map(item => item.url), [free[8].url]);
+});
+
 test('long E4-only free recall leaves bounded publisher-read shares for real provider candidates', async t => {
   const { budget } = await ledgerFixture(t);
   const calls = [];

@@ -76,6 +76,10 @@ def recall(index, args, queries, now, projects=None):
     if args.han_fallback:
         candidates = index.han_fallback(args.query, now, args.source)
         if candidates:
+            if args.strict and args.corpus_rank:
+                # Retain the coverage shortlist. Common date and publisher
+                # phrases should not outweigh distinctive topic pairs.
+                candidates.sort(key=lambda row: row["raw_score"])
             return candidates, "han_fallback"
     return [], "empty"
 

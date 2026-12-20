@@ -181,12 +181,15 @@ def check(args, deadline, observed):
             return {'status': 'refused', 'reason': store.reason}
         remaining(deadline)
         artifact, config = manifest['artifact_digest'], manifest['config_digest']
+        # The claim may commit before the caller receives its receipt.
+        observed['release_id'] = attempt
         receipt = store.claim_release(attempt, artifact, config, deadline)
         if isinstance(receipt, package.Refusal):
+            observed.pop('release_id')
             return {'status': 'refused', 'reason': receipt.reason}
-        observed.update(release_id=attempt, backend_transactions=None)
 
         def operation():
+            observed['backend_transactions'] = None
             result = one_search(node, script, {'endpoint': endpoint, 'releaseId': attempt, 'search': search,
                 'expected': {key: binding[key] for key in ('artifact_digest', 'registry_digest', 'config_digest')}},
                 deadline)

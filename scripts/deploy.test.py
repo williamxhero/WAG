@@ -176,12 +176,22 @@ engines:
 ''')
         self.settings.chmod(0o640)
         self.stub("ss", "printf 'LISTEN 0 128 127.0.0.1:8801 0.0.0.0:*\\n'")
-        self.stub("curl", '''while [[ "$1" != --output ]]; do shift; done
-if [[ "${FAIL_SEARCH_ONCE:-}" == 1 && ! -f "$TEST_EFFECTS.search-failed" ]]; then
-  touch "$TEST_EFFECTS.search-failed"
-  printf '%s\\n' '{"results":[],"authorization":"dummy-sensitive-output"}' > "$2"
+        self.stub("curl", '''out=""
+config=0
+while (($#)); do
+  case "$1" in
+    --output) out="$2"; shift 2;;
+    */config) config=1; shift;;
+    */search*) exit 19;;
+    *) shift;;
+  esac
+done
+[[ "$config" == 1 ]] || exit 20
+if [[ "${FAIL_CONFIG_ONCE:-}" == 1 && ! -f "$TEST_EFFECTS.config-failed" ]]; then
+  touch "$TEST_EFFECTS.config-failed"
+  printf '%s\\n' '{"categories":null,"authorization":"dummy-sensitive-output"}' > "$out"
 else
-  printf '%s\\n' '{"results":[{"url":"https://example.com/","title":"fixture"}],"unresponsive_engines":[]}' > "$2"
+  printf '%s\\n' '{"categories":["general"],"engines":[{"name":"bing"}]}' > "$out"
 fi''')
         self.stub("systemctl", '''printf 'service %s\\n' "$*" >> "$TEST_EFFECTS"
 case "$1" in
@@ -207,6 +217,9 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         before, original = self.snapshot(), self.settings.read_bytes()
         metadata = self.settings.stat()
         tx = self.prepare_overlay()
+        attempt = json.loads((tx / "state.json").read_text())["release_id"]
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        self.assertEqual(json.loads((tx / "searxng/state.json").read_text())["release_id"], attempt)
         self.assertEqual(self.settings.read_bytes(), original, "prepare only snapshots")
         self.assertNotIn("service restart", self.effects.read_text())
         result = self.command("activate", tx)
@@ -243,12 +256,13 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
                          (metadata.st_uid, metadata.st_gid, metadata.st_mtime_ns))
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.command("restore", tx).returncode, 0)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["release_id"], attempt)
 
     def test_coordinated_failures_and_interruption_restore_both_sides(self):
         self.previous_runtime()
         self.overlay_fixture()
         before, original = self.snapshot(), self.settings.read_bytes()
-        for failure in ({"FAIL_OVERLAY": "1"}, {"FAIL_SEARCH_ONCE": "1"}, {"INTERRUPT_OVERLAY": "1"},
+        for failure in ({"FAIL_OVERLAY": "1"}, {"FAIL_CONFIG_ONCE": "1"}, {"INTERRUPT_OVERLAY": "1"},
                         {"FAIL_SERVICE": "1"}, {"FAIL_CORE": "1"}, {"INTERRUPT": "1"}, {"INTERRUPT_ONCE": "1"}):
             with self.subTest(failure=failure):
                 tx = self.prepare_overlay()

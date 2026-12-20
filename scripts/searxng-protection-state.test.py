@@ -1,166 +1,67 @@
 #!/usr/bin/env python3
-"""
-Tests for searxng-protection-state.py CLI adapter
-"""
+"""Exercise the machine CLI without provisioning an artifact in default CI."""
 
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 
 
-class TestProtectionStateCli(unittest.TestCase):
-    """Test the CLI adapter's command-line interface"""
+CLI = Path(__file__).with_name('searxng-protection-state.py').resolve()
 
+
+class ProtectionStateCli(unittest.TestCase):
     def setUp(self):
-        """Create temporary directories for testing"""
-        self.temp_dir = tempfile.mkdtemp()
-        self.test_root = Path(self.temp_dir) / 'store'
-        self.test_root.mkdir()
-        
-        self.manifest_path = Path(self.temp_dir) / 'manifest.json'
-        manifest = {
-            'schema': 'wag.protection-artifact.v2',
-            'contract': 'wag.outbound.v2',
-            'mode': 'synthetic',
-            'fork_commit': '0' * 40,
-            'artifact_digest': '0' * 64,
-            'registry_digest': '0' * 64,
-            'config_digest': '0' * 64,
-            'python_digest': '0' * 64,
-            'module_root': '/test/module',
-            'python_executable': sys.executable,
-            'root': str(self.test_root),
-            'shared_gid': 1000,
-            'allowed_uids': [0, 1000],
-            'files': {},
-            'distributions': {},
-            'wheels': {},
-            'registry': []
-        }
-        self.manifest_path.write_text(json.dumps(manifest, indent=2))
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+        self.manifest = self.root / 'manifest.json'
 
-    def tearDown(self):
-        """Clean up temporary directories"""
-        import shutil
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
+    def invoke(self, *options, flags=('-I', '-S', '-B'), root=None, manifest=None, synthetic=False, env=None):
+        command = [sys.executable, *flags, str(CLI), *options, '--root', str(root or self.root)]
+        if manifest:
+            command += ['--manifest', str(manifest)]
+        if synthetic:
+            command += ['--synthetic']
+        return subprocess.run(command, capture_output=True, text=True, timeout=5, env=env)
 
-    def test_cli_requires_command(self):
-        """CLI should require a command"""
-        result = subprocess.run(
-            [sys.executable, 'scripts/searxng-protection-state.py'],
-            capture_output=True,
-            text=True
-        )
-        self.assertEqual(result.returncode, 2)
+    def expect(self, result, code, value):
+        self.assertEqual(result.returncode, code, result.stderr)
+        self.assertEqual(json.loads(result.stdout), value)
+        self.assertEqual(result.stderr, '')
 
-    def test_snapshot_requires_root(self):
-        """snapshot command should require --root"""
-        result = subprocess.run(
-            [sys.executable, 'scripts/searxng-protection-state.py', 'snapshot'],
-            capture_output=True,
-            text=True
-        )
-        self.assertEqual(result.returncode, 2)
+    def test_off_snapshot_does_not_require_a_root_on_disk(self):
+        self.expect(self.invoke('snapshot', root=self.root / 'missing'), 0, {'enabled': False})
 
-    def test_snapshot_requires_manifest(self):
-        """snapshot command should require --manifest"""
-        result = subprocess.run(
-            [
-                sys.executable, 
-                'scripts/searxng-protection-state.py', 
-                'snapshot',
-                '--root', str(self.test_root)
-            ],
-            capture_output=True,
-            text=True
-        )
-        self.assertEqual(result.returncode, 2)
+    def test_consumption_requires_a_manifest_and_a_hex_release_id(self):
+        self.expect(self.invoke('consume-release-ingress', '--release-id', 'bad'), 1,
+                    {'error': True, 'reason': 'invalid_release_id'})
+        self.expect(self.invoke('consume-release-ingress', '--release-id', 'a' * 32), 1,
+                    {'error': True, 'reason': 'manifest_required'})
 
-    def test_snapshot_with_valid_inputs(self):
-        """snapshot should accept valid inputs and return JSON"""
-        result = subprocess.run(
-            [
-                sys.executable,
-                'scripts/searxng-protection-state.py',
-                'snapshot',
-                '--root', str(self.test_root),
-                '--manifest', str(self.manifest_path)
-            ],
-            capture_output=True,
-            text=True
-        )
-        
-        # Should succeed (exit 0 or 1 for typed failure)
-        self.assertIn(result.returncode, [0, 1])
-        
-        # Should return valid JSON
-        try:
-            response = json.loads(result.stdout)
-            self.assertIsInstance(response, dict)
-        except json.JSONDecodeError:
-            self.fail(f'Invalid JSON output: {result.stdout}')
+    def test_production_cannot_use_a_fixture_store(self):
+        self.expect(self.invoke('snapshot', manifest=self.manifest), 1, {'error': True, 'reason': 'invalid_root'})
 
-    def test_snapshot_nonexistent_root(self):
-        """snapshot should return typed failure for nonexistent root"""
-        result = subprocess.run(
-            [
-                sys.executable,
-                'scripts/searxng-protection-state.py',
-                'snapshot',
-                '--root', '/nonexistent',
-                '--manifest', str(self.manifest_path)
-            ],
-            capture_output=True,
-            text=True
-        )
-        
-        self.assertEqual(result.returncode, 1)
-        response = json.loads(result.stdout)
-        self.assertTrue(response.get('error'))
-        self.assertEqual(response.get('reason'), 'root_not_found')
+    def test_missing_duplicate_and_oversized_manifest_are_refused(self):
+        for payload in [None, '{"schema":1,"schema":2}', ' ' * (128 * 1024 + 1)]:
+            with self.subTest(size=None if payload is None else len(payload)):
+                if payload is not None:
+                    self.manifest.write_text(payload, encoding='utf-8')
+                result = self.invoke('snapshot', manifest=self.manifest, synthetic=True)
+                self.expect(result, 1, {'error': True, 'reason': 'provenance_error'})
+                self.assertNotIn(str(self.root), result.stdout)
 
-    def test_consume_release_ingress_requires_release_id(self):
-        """consume-release-ingress should require --release-id"""
-        result = subprocess.run(
-            [
-                sys.executable,
-                'scripts/searxng-protection-state.py',
-                'consume-release-ingress',
-                '--root', str(self.test_root),
-                '--manifest', str(self.manifest_path)
-            ],
-            capture_output=True,
-            text=True
-        )
-        self.assertEqual(result.returncode, 2)
+    def test_unisolated_interpreter_cannot_load_an_artifact(self):
+        self.expect(self.invoke('snapshot', manifest=self.manifest, synthetic=True, flags=()), 1,
+                    {'error': True, 'reason': 'unsafe_interpreter'})
 
-    def test_consume_release_ingress_with_valid_inputs(self):
-        """consume-release-ingress should accept valid inputs"""
-        result = subprocess.run(
-            [
-                sys.executable,
-                'scripts/searxng-protection-state.py',
-                'consume-release-ingress',
-                '--root', str(self.test_root),
-                '--manifest', str(self.manifest_path),
-                '--release-id', 'test-release-123'
-            ],
-            capture_output=True,
-            text=True
-        )
-        
-        # Should succeed (exit 0 or 1 for typed failure)
-        self.assertIn(result.returncode, [0, 1])
-        
-        # Should return valid JSON
-        try:
-            response = json.loads(result.stdout)
-            self.assertIsInstance(response, dict)
-        except json.JSONDecodeError:
-            self.fail(f'Invalid JSON output: {result.stdout}')
+    def test_user_import_path_is_ignored(self):
+        (self.root / 'wag_protection.py').write_text("raise RuntimeError('shadow package executed')", encoding='utf-8')
+        result = self.invoke('snapshot', env={**os.environ, 'PYTHONPATH': str(self.root)})
+        self.expect(result, 0, {'enabled': False})
 
 
 if __name__ == '__main__':

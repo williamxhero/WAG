@@ -16,6 +16,7 @@ import stat
 import sys
 import tempfile
 import time
+import uuid
 from urllib.parse import urlsplit
 
 # CLI imports must not create caches in installation or inherited package roots.
@@ -23,7 +24,7 @@ sys.dont_write_bytecode = True
 import yaml
 
 from release import (ReleaseError, Interrupted, canonical, digest, load, run,
-                     save, safe_root, interrupt)
+                     save, safe_root, interrupt, valid_release_id)
 
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
@@ -146,7 +147,7 @@ def provenance(projection):
             "outgoing_digest": digest(canonical(projection["outgoing"]))}
 
 
-def prepare(settings, overlay, backup):
+def prepare(settings, overlay, backup, transaction=None):
     settings = Path(settings)
     if (not settings.is_absolute() or settings.resolve() != settings or
             not settings.is_file() or settings.is_symlink()):
@@ -159,6 +160,14 @@ def prepare(settings, overlay, backup):
     projection = effective(merged, names)
     backup = Path(backup)
     safe_root(str(backup.parent))
+    release_id = uuid.uuid4().hex if transaction is None else None
+    if transaction is not None:
+        tx = safe_root(str(transaction))
+        if backup != tx / "searxng":
+            raise ReleaseError("overlay backup does not belong to the release transaction")
+        release_id = load(tx / "state.json").get("release_id")
+        if not valid_release_id(release_id):
+            raise ReleaseError("release transaction requires a valid attempt ID")
     # Exclusive creation: a same-stamp backup is never reused or overwritten.
     backup.mkdir(mode=0o750)
     info = settings.stat()
@@ -177,6 +186,7 @@ def prepare(settings, overlay, backup):
     if active not in {"active", "inactive", "failed", "unknown"}:
         raise ReleaseError("unsupported prior overlay service state")
     save(backup / "state.json", {"schema": 1, "status": "prepared", "settings": str(settings),
+                                "release_id": release_id,
                                 "active": active == "active", "names": names,
                                 "overlay": str(Path(overlay).resolve()),
                                 "expected": projection, "provenance": provenance(projection)})
@@ -216,19 +226,18 @@ def healthy():
                 listeners, _ = run(["ss", "-ltn"], "overlay listener", timeout=10)
                 if not re.search(r"(?:^|\s)\S*:8801(?:\s|$)", listeners):
                     raise ReleaseError("overlay listener missing")
-                run(["curl", "--silent", "--show-error", "--fail", "--max-time", "10", "--get",
-                     "http://yosef-server:8801/search", "--data-urlencode", "q=test", "--data", "format=json",
-                     "--output", response], "overlay search", timeout=12)
+                run(["curl", "--silent", "--show-error", "--fail", "--max-time", "10",
+                     "--max-filesize", str(4 * 1024 * 1024), "--noproxy", "*",
+                     "http://yosef-server:8801/config", "--output", response], "overlay config", timeout=12)
                 if response.stat().st_size > 4 * 1024 * 1024:
                     raise ReleaseError("overlay response too large")
                 body = load(response)
-                if not isinstance(body, dict) or not isinstance(body.get("results"), list) or not body["results"]:
-                    raise ReleaseError("overlay search empty")
-                unresponsive = body.get("unresponsive_engines") or []
-                if not isinstance(unresponsive, list):
-                    raise ReleaseError("invalid overlay engine diagnostics")
-                if sum(bool(re.search(r"timeout|timed\s+out|time\s+out", str(e), re.I)) for e in unresponsive) >= 3:
-                    raise ReleaseError("overlay timeout cluster")
+                if (not isinstance(body, dict) or not isinstance(body.get("categories"), list)
+                        or any(not isinstance(category, str) or not category for category in body["categories"])
+                        or not isinstance(body.get("engines"), list)
+                        or any(not isinstance(engine, dict) or not isinstance(engine.get("name"), str)
+                               or not engine["name"] for engine in body["engines"])):
+                    raise ReleaseError("invalid overlay config response")
                 return
             except (ReleaseError, OSError, ValueError):
                 if attempt + 1 < attempts:
@@ -311,12 +320,13 @@ def main():
     stage.add_argument("settings")
     stage.add_argument("overlay")
     stage.add_argument("--backup", required=True)
+    stage.add_argument("--transaction")
     for name in ("apply", "verify", "restore"):
         sub.add_parser(name).add_argument("backup")
     args = parser.parse_args()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, interrupt)
-    result = prepare(args.settings, args.overlay, args.backup) if args.command == "prepare" else operate(args.command, args.backup)
+    result = prepare(args.settings, args.overlay, args.backup, args.transaction) if args.command == "prepare" else operate(args.command, args.backup)
     print(json.dumps(result, sort_keys=True))
 
 

@@ -1,148 +1,67 @@
-// Tests for outbound-protection.mjs
-
-import {describe, it, before, after} from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, writeFile, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {createOutboundProtectionState, ProtectionError} from './outbound-protection.mjs';
+import { createOutboundProtectionState, ProtectionError } from './outbound-protection.mjs';
 
-describe('OutboundProtectionState', () => {
-  let tempDir;
-  let testRoot;
-  let manifestPath;
+const root = '/var/lib/wag-route-probe';
+const manifestPath = '/protected/manifest.json';
+const descriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
+  config_digest: 'b'.repeat(64), registry_digest: 'c'.repeat(64) };
 
-  before(async () => {
-    // Create temporary directory for tests
-    tempDir = await mkdtemp(path.join(tmpdir(), 'test-protection-'));
-    testRoot = path.join(tempDir, 'store');
-    manifestPath = path.join(tempDir, 'manifest.json');
+async function fixture(t, source, config = {}) {
+  const directory = await mkdtemp(path.join(tmpdir(), 'wag-protection-protocol-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const pythonPath = path.join(directory, 'protocol-command');
+  await writeFile(pythonPath, '#!' + process.execPath + '\n' + source, { mode: 0o700 });
+  return createOutboundProtectionState({ root, manifestPath, pythonPath, ...config });
+}
 
-    // Create test manifest
-    const manifest = {
-      schema: 'wag.protection-artifact.v2',
-      contract: 'wag.outbound.v2',
-      mode: 'synthetic',
-      fork_commit: '0'.repeat(40),
-      artifact_digest: '0'.repeat(64),
-      registry_digest: '0'.repeat(64),
-      config_digest: '0'.repeat(64),
-      python_digest: '0'.repeat(64),
-      module_root: '/test/module',
-      python_executable: '/usr/bin/python3',
-      root: testRoot,
-      shared_gid: 1000,
-      allowed_uids: [0, 1000],
-      files: {},
-      distributions: {},
-      wheels: {},
-      registry: []
-    };
+function refused(reason) {
+  return error => error instanceof ProtectionError && error.reason === reason
+    && error.message === 'SearXNG protection state unavailable';
+}
 
-    await writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
-  });
+test('off state performs no subprocess and cannot consume an ingress receipt', async () => {
+  const state = createOutboundProtectionState({ root });
+  assert.deepEqual(await state.snapshot(), { enabled: false });
+  await assert.rejects(state.consumeReleaseIngress('e'.repeat(32)), refused('manifest_required'));
+  await assert.rejects(state.consumeReleaseIngress('bad'), TypeError);
+});
 
-  after(async () => {
-    // Cleanup
-    if (tempDir) {
-      await rm(tempDir, {recursive: true, force: true});
-    }
-  });
+test('protected state needs an explicit absolute interpreter', async () => {
+  const state = createOutboundProtectionState({ root, manifestPath, pythonPath: 'python3' });
+  await assert.rejects(state.snapshot(), refused('unsafe_interpreter'));
+});
 
-  it('creates state handle with valid config', () => {
-    const state = createOutboundProtectionState({
-      root: testRoot,
-      manifestPath,
+test('snapshot command has isolated flags and parses the approved descriptor', { skip: process.platform === 'win32' }, async t => {
+  const value = { enabled: true, descriptor };
+  const state = await fixture(t, "const assert = require('node:assert/strict'); assert.deepEqual(process.argv.slice(2,5), ['-I', '-S', '-B']); console.log(" + JSON.stringify(JSON.stringify(value)) + ");");
+  assert.deepEqual(await state.snapshot(), value);
+});
+
+test('subprocess failures omit child details and enforce parsing, size and timeout', { skip: process.platform === 'win32' }, async t => {
+  for (const [source, reason, options] of [
+    ["console.error('private message'); process.exit(3);", 'cli_error'],
+    ["console.log('invalid secret text');", 'parse_error'],
+    ["console.log('x'.repeat(17000));", 'output_too_large'],
+    ["setTimeout(() => {}, 10000);", 'timeout', { timeoutMs: 80 }],
+    ["console.log(JSON.stringify({error:true,reason:'lock_busy',detail:'private'})); process.exitCode=1;", 'invalid_response'],
+    ["console.log(JSON.stringify({error:true,reason:'lock_busy'})); process.exitCode=1;", 'lock_busy'],
+    ["console.log(JSON.stringify({enabled:true,unknown:'private'}));", 'invalid_response'],
+  ]) {
+    await t.test(reason, async t => {
+      const state = await fixture(t, source, options);
+      await assert.rejects(state.snapshot(), refused(reason));
     });
+  }
+});
 
-    assert.ok(state);
-    assert.strictEqual(state.root, testRoot);
-    assert.strictEqual(state.manifestPath, manifestPath);
-  });
-
-  it('throws on missing root', () => {
-    assert.throws(() => {
-      createOutboundProtectionState({
-        manifestPath,
-      });
-    }, TypeError);
-  });
-
-  it('throws on missing manifestPath', () => {
-    assert.throws(() => {
-      createOutboundProtectionState({
-        root: testRoot,
-      });
-    }, TypeError);
-  });
-
-  it('snapshot returns typed failure for non-existent root', async () => {
-    const state = createOutboundProtectionState({
-      root: '/nonexistent',
-      manifestPath,
-    });
-
-    await assert.rejects(async () => {
-      await state.snapshot();
-    }, ProtectionError);
-  });
-
-  it('consumeReleaseIngress throws on invalid releaseId', async () => {
-    const state = createOutboundProtectionState({
-      root: testRoot,
-      manifestPath,
-    });
-
-    await assert.rejects(async () => {
-      await state.consumeReleaseIngress('');
-    }, TypeError);
-
-    await assert.rejects(async () => {
-      await state.consumeReleaseIngress(null);
-    }, TypeError);
-  });
-
-  it('enforces stdout size limit', async () => {
-    const state = createOutboundProtectionState({
-      root: testRoot,
-      manifestPath,
-      timeoutMs: 2000,
-    });
-
-    // The CLI will return a small response, so this test just verifies
-    // the limit is checked (actual enforcement requires a real large output)
-    const result = await state.snapshot().catch(e => e);
-    
-    // Should either succeed with stub response or fail with typed error
-    if (result instanceof ProtectionError) {
-      assert.ok(['output_too_large', 'spawn_error', 'root_not_found', 'cli_error'].includes(result.reason));
-    } else {
-      assert.ok(result.status === 'not_implemented' || result.enabled === false);
-    }
-  });
-
-  it('enforces timeout', async () => {
-    const state = createOutboundProtectionState({
-      root: testRoot,
-      manifestPath,
-      timeoutMs: 1, // Very short timeout
-    });
-
-    await assert.rejects(async () => {
-      await state.snapshot();
-    }, (err) => {
-      return err instanceof ProtectionError && err.reason === 'timeout';
-    });
-  });
-
-  it('handles CLI parse errors', async () => {
-    const state = createOutboundProtectionState({
-      root: testRoot,
-      manifestPath: '/nonexistent-manifest.json',
-    });
-
-    await assert.rejects(async () => {
-      await state.snapshot();
-    }, ProtectionError);
-  });
+test('readiness cancellation stops the snapshot command', { skip: process.platform === 'win32' }, async t => {
+  const state = await fixture(t, 'setTimeout(() => {}, 10000);');
+  const controller = new AbortController();
+  const operation = state.snapshot({ signal: controller.signal });
+  controller.abort();
+  await assert.rejects(operation, refused('timeout'));
 });

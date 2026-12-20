@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import copy
 from datetime import date
+import errno
 import hashlib
 import importlib
 import importlib.util
@@ -411,8 +412,29 @@ def summarize(plan, samples, status=None, provenance=None, *, mode="live"):
     return report
 
 
-def probe_worker(reader, writer, args, plan, *, fixture_root=None):
+def isolate_worker_descriptors(reader, writer):
+    # fork() copies even close-on-exec descriptors. The worker opens its own
+    # store, so it must not keep the caller's lock alive after the caller exits.
     reader.close()
+    report_fd = writer.fileno()
+    # The pipe is the only output channel. Even stdin may be a redirected file.
+    sink = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        if fd != sink:
+            os.dup2(sink, fd, inheritable=False)
+    for name in os.listdir("/proc/self/fd"):
+        fd = int(name)
+        if fd <= 2 or fd == report_fd:
+            continue
+        try:
+            os.close(fd)
+        except OSError as error:
+            # listdir's own directory descriptor is already closed.
+            if error.errno != errno.EBADF:
+                raise
+
+
+def probe_worker(writer, args, plan, *, fixture_root=None):
     logging.disable(logging.CRITICAL)
 
     def report(*message):
@@ -464,10 +486,19 @@ def watch_probe(args, plan, *, fixture_root=None):
     samples, current, status, provenance = [], None, None, None
     deadline = time.monotonic() + PREFLIGHT_SECONDS
     try:
+        # A caller may have closed multiple standard streams. Never let
+        # normal stdout/stderr writes become framed worker reports.
+        if writer.fileno() <= 2:
+            return summarize(plan, [], "runtime_contaminated", mode=mode)
         child = os.fork()
         if child == 0:
             try:
-                probe_worker(reader, writer, args, plan, fixture_root=fixture_root)
+                try:
+                    isolate_worker_descriptors(reader, writer)
+                except (OSError, ValueError):
+                    writer.send_bytes(b'["error","runtime_contaminated"]')
+                else:
+                    probe_worker(writer, args, plan, fixture_root=fixture_root)
             finally:
                 os._exit(0)
         writer.close()

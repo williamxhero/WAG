@@ -195,6 +195,8 @@ fixture 文件只包含公开的合成文本和固定时间戳；不得复制真
 
 启用 `--ascii-fallback` 时，strict 查询在常规 ASCII 补召回为空后，可再用省略英文发布时间短语（如 `published today`）的主题词查找。结果仍使用调用时指定的日期窗口和页面证据判定。
 
+`--field-fallback` 可在短语召回为空时合并完整英文词和二至四字中文片段。SQLite FTS5 的 BM25 对标题赋予较高权重。候选须匹配至少两个不相交的查询片段，纯英文查询还须覆盖至少一半词项。最多检查 80 条并保留 20 条。常规结果为空时可采用新候选，或在非 strict 查询中将匹配得分超过次名两倍的候选提前。原候选继续参加来源融合。strict 查询继续使用页面证据和请求窗口。查询和离线验收均可启用，默认关闭。
+
 ### 6.8 Task Center 定时入库
 
 `scripts/spec82-index-maintenance.sh ABSOLUTE_MANIFEST ABSOLUTE_DATABASE` 是 Task Center 的 `shell_file` 入口。它按数据库路径取得互斥锁，调用已有的快照入库和 90 天保留事务。同一数据库发生调度重叠时，后一次返回 75。脚本使用发布目录自带的 Node 运行时和页面证据模块。

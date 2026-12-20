@@ -258,6 +258,36 @@ test('calendar evidence can use an explicit matching day after an unzoned publis
   assert.equal(evaluateSpec82Evidence(extract(meta + '<article><p>发布时间：2026/10/13/</p></article>'), today).status, 'unknown');
 });
 
+test('CAS article title byline proves a calendar day without assigning a timezone', () => {
+  const url = 'https://www.cas.cn/syky/202610/t20261012_123.shtml';
+  const today = resolveNewsWindow({ window: 'calendar_today', now: CLOCK });
+  const rolling = resolveNewsWindow({ window: 'rolling_24h', now: CLOCK });
+  const meta = '<meta name="PubDate" content="2026-10-13 08:10">';
+  const byline = '<div class="center main m_main"><div class="xl"><h2 class="xl_title">测试标题</h2>'
+    + '<h2 class="xl_title_sub"></h2><div class="xl_title2"><div class="fl_all">'
+    + '<span><!--文章日期-->2026年10月13日<!--文章日期--></span><span>研究所</span></div></div></div></div>';
+  const page = (html, address = url) => extractPageEvidence(meta + html, address, {}, CLOCK,
+    { chinesePublicationDates: true });
+  for (const path of ['syky', 'cg/zh']) {
+    const published = page(byline, url.replace('/syky/', `/${path}/`));
+    const result = evaluateSpec82Evidence(published, today);
+    assert.equal(result.status, 'verified');
+    assert.equal(result.evidence_level, 'E2');
+    assert.equal(result.precision, 'day');
+    assert.equal(result.published_on, '2026-10-13');
+    assert.equal(result.published_at, null);
+    assert.equal(evaluateSpec82Evidence(published, rolling).status, 'unknown');
+  }
+  for (const invalid of [page(byline, URL), page(byline, 'https://www.cas.cn/syky/'),
+    page(byline.replace('class="xl_title_sub"', 'class="unrelated"')),
+    page(byline.replace('<span><!--文章日期-->', '<span hidden><!--文章日期-->'))]) {
+    assert.equal(evaluateSpec82Evidence(invalid, today).status, 'unknown');
+  }
+  const conflict = evaluateSpec82Evidence(page(byline.replace('10月13日', '10月12日')), today);
+  assert.equal(conflict.status, 'unknown');
+  assert.equal(conflict.reason, 'conflicting_evidence');
+});
+
 test('the China News byline stops before nested widgets even inside an article', () => {
   const url = 'https://www.chinanews.com.cn/gj/2026/10-13/123.shtml';
   const html = '<main><div class="content_maincontent_more"><div class="content_left_time">'

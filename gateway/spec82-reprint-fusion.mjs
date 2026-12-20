@@ -87,12 +87,15 @@ function publicationFor(contribution, url, window, calendar) {
 
 // Sources are ranked lists with a registered publisher ID and tier. Results
 // carry canonicalizable URLs, article text and optional trusted page evidence.
-export function reprintRankFusion(sources, window, { limit = 20, strict = false, witnesses = [], corpusOrder = [] } = {}) {
+export function reprintRankFusion(sources, window, {
+  limit = 20, strict = false, witnesses = [], corpusOrder = [], preferredUrl,
+} = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 20 || typeof strict !== 'boolean') {
     throw new TypeError('expected an integer limit from 0 through 20 and a boolean strict flag');
   }
   const candidates = rankFusionCandidates(sources);
   const corpusRanks = new Map(corpusOrder.map((url, index) => [normalizeUrlForDedup(url), index + 1]));
+  const preferred = !strict && preferredUrl ? normalizeUrlForDedup(preferredUrl) : null;
   const metadata = publisherMetadata([...sources, ...witnesses]);
   const calendar = resolveNewsWindow({ now: window.evaluated_at, window: 'calendar_today' });
   const groups = [];
@@ -168,7 +171,8 @@ export function reprintRankFusion(sources, window, { limit = 20, strict = false,
     };
   });
   return ranked.filter(item => !strict || item.status === 'verified')
-    .sort((left, right) => right.score - left.score ||
+    .sort((left, right) => Number(right.url === preferred) - Number(left.url === preferred) ||
+      right.score - left.score ||
       TIER_WEIGHT[right.representative_tier] - TIER_WEIGHT[left.representative_tier] ||
       publicationTime(left.publication) - publicationTime(right.publication) ||
       compareText(left.url, right.url))

@@ -459,6 +459,11 @@ const PUBLICATION_BYLINES = {
     path: /^\/2011xwzx\/2011xqxxw\/(?:2011xzytq\/)?\d{6}\/t\d{8}_\d+\.html$/,
     selector: 'div.con_detail_wzxx > div.con_detail_rqly > span',
   },
+  'https://www.cas.cn': {
+    path: /^\/(?:syky|cg\/zh)\/\d{6}\/t\d{8}_\d+\.shtml$/,
+    selector: 'div.main.m_main > div.xl > h2.xl_title + h2.xl_title_sub + div.xl_title2 > div.fl_all > span:first-child',
+    pattern: ['publication_label', /^(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)$/g],
+  },
   'https://www.forestry.gov.cn': {
     path: /^\/lyj\/1\/(?:mrtt|tpxw)\/\d{8}\/\d+\.html$/,
     selector: 'div.in_box > div.new_name > p',

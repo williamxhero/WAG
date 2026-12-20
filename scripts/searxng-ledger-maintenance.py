@@ -16,7 +16,8 @@ from types import SimpleNamespace
 
 
 UNITS = ("searxng.service", "web-access-gateway.service",
-         "web-access-healthcheck.timer", "web-access-healthcheck.service")
+         "web-access-healthcheck.timer", "web-access-healthcheck.service",
+         "searxng-healthcheck.timer", "searxng-healthcheck.service")
 
 
 class MaintenanceError(Exception):

@@ -102,6 +102,22 @@ test('ScienceNet template placeholder requires independent article identity mark
   assert.equal(same(placeholder + field + discussion, url.replace('news.sciencenet.cn', 'example.org')), false);
 });
 
+test('the Census homepage alias requires the exact self-canonical root', () => {
+  const root = 'https://www.census.gov/';
+  const alternate = 'https://www.census.gov/content/census/en.html';
+  const canonical = `<link rel="canonical" href="${root}">`;
+  const social = `<meta property="og:url" content="${alternate}">`;
+  const same = (html, address = root) => !mismatchedPageIdentity(html, address, normalizeUrlForDedup);
+  assert.equal(same(canonical + social), true);
+  assert.equal(same(social), false);
+  assert.equal(same(canonical + social, alternate), false);
+  assert.equal(same(canonical + social.replace('/en.html', '/other.html')), false);
+  assert.equal(same(canonical + social + '<link rel="canonical" href="/other.html">'), false);
+  assert.equal(same(canonical + social + '<meta property="og:url" content="https://other.example/">'), false);
+  assert.equal(same(canonical + social + '<script type="application/ld+json">'
+    + '{"@type":"NewsArticle","url":"/other.html","datePublished":"2026-10-13"}</script>'), false);
+});
+
 test('CSRC page generation metadata cannot replace a historical article date', () => {
   const url = 'https://www.csrc.gov.cn/csrc/c100028/c123456/content.shtml';
   const meta = '<meta name="PubDate" content="2026-10-13T03:00:00+08:00">';

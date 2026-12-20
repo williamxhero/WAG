@@ -14,6 +14,13 @@ function boundScienceNetPlaceholder(document, finalUrl) {
     && discussions.length === 1 && discussions[0].getAttribute('href') === `/html/comment.aspx?id=${id}`;
 }
 
+function boundCensusHomepageAlias(document, finalUrl, value) {
+  const root = 'https://www.census.gov/';
+  if (finalUrl !== root || value !== 'https://www.census.gov/content/census/en.html') return false;
+  const canonical = document.querySelectorAll('link[rel~="canonical"]');
+  return canonical.length === 1 && canonical[0].getAttribute('href') === root;
+}
+
 // This is an identity gate, not another date extractor. A declaration for another article
 // cannot lend its proof to the acquired page; uncertainty fails closed for the whole sample.
 export function mismatchedPageIdentity(html, finalUrl, normalize) {
@@ -28,8 +35,11 @@ export function mismatchedPageIdentity(html, finalUrl, normalize) {
       const value = node.getAttribute('href') ?? node.getAttribute('content');
       // The publisher's unexpanded OG placeholder is usable only with both
       // article ID markers. Real canonical and JSON-LD URLs still have to agree.
-      if (value === '[path]' && node.matches('meta[property="og:url"]')
-        && boundScienceNetPlaceholder(document, finalUrl)) continue;
+      if (node.matches('meta[property="og:url"]') && (
+        (value === '[path]' && boundScienceNetPlaceholder(document, finalUrl))
+        // Both Census endpoints return the same homepage and declare the root canonical.
+        || boundCensusHomepageAlias(document, finalUrl, value)
+      )) continue;
       if (compare(value)) return true;
     }
     let count = 0;

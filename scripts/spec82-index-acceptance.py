@@ -220,7 +220,7 @@ def file_digest(path):
 
 
 def evaluate(plan, database, publishers, now, expansion_config=None, convert_chinese=False, han_fallback=False,
-             ascii_fallback=False):
+             ascii_fallback=False, corpus_rank=False):
     plan_bytes = plan.read_bytes()
     queries = json.loads(plan_bytes)["queries"]
     validate_plan(queries)
@@ -237,6 +237,8 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
             expansion_options.append("--han-fallback")
         if ascii_fallback:
             expansion_options.append("--ascii-fallback")
+        if corpus_rank:
+            expansion_options.append("--corpus-rank")
         expansion_digest = None
         if expansion_config is not None:
             config_snapshot = Path(directory) / "expansion.json"
@@ -270,7 +272,7 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
     return {"plan_sha256": hashlib.sha256(plan_bytes).hexdigest(), "index_snapshot_sha256": digest,
             "publishers_sha256": hashlib.sha256(registry_bytes).hexdigest(), "now": now,
             "expansion_config_sha256": expansion_digest, "convert_chinese": convert_chinese,
-            "han_fallback": han_fallback, "ascii_fallback": ascii_fallback,
+            "han_fallback": han_fallback, "ascii_fallback": ascii_fallback, "corpus_rank": corpus_rank,
             "summary": summarize(outcomes), "outcomes": outcomes}
 
 
@@ -284,10 +286,12 @@ def main():
     parser.add_argument("--convert-chinese", action="store_true")
     parser.add_argument("--han-fallback", action="store_true")
     parser.add_argument("--ascii-fallback", action="store_true")
+    parser.add_argument("--corpus-rank", action="store_true")
     args = parser.parse_args()
     try:
         report = evaluate(args.plan, args.database, args.publishers, timestamp(clock(args.now)),
-                          args.expansion_config, args.convert_chinese, args.han_fallback, args.ascii_fallback)
+                          args.expansion_config, args.convert_chinese, args.han_fallback, args.ascii_fallback,
+                          args.corpus_rank)
     except (AttributeError, KeyError, OSError, TypeError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"Local index assessment failed ({type(error).__name__}).\n")
     print(json.dumps(report, indent=2))

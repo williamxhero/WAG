@@ -87,6 +87,26 @@ test('source tier changes ranking credit while leaving a lower tier eligible', (
     /multiple tiers/);
 });
 
+test('corpus rank resolves equal publisher ranks without counting witnesses', () => {
+  const broad = article('https://a.test/overview', '2026-10-13T02:00:00Z', { body: '' });
+  const precise = article('https://z.test/article', '2026-10-13T02:00:00Z');
+  const sources = [source('broad', 'one', 'T3', broad), source('precise', 'two', 'T3', precise)];
+  assert.equal(reprintRankFusion(sources, window)[0].url, broad.url);
+  const ordered = reprintRankFusion(sources, window, { corpusOrder: [precise.url, broad.url] });
+  assert.equal(ordered[0].url, precise.url);
+  assert.equal(ordered[0].score, 2 / 61);
+  assert.equal(ordered[0].contributors.length, 1);
+
+  const original = article('https://official.test/old', '2026-10-12T03:00:00Z');
+  const witnesses = [{ source: 'archive', publisher: 'three', tier: 'T3', result: original }];
+  const [cluster] = reprintRankFusion([sources[1]], window, { corpusOrder: [original.url, precise.url], witnesses });
+  assert.equal(cluster.url, original.url);
+  assert.equal(cluster.score, 1 / 61 + 1 / 62);
+  assert.equal(cluster.contributors.length, 1);
+  assert.deepEqual(reprintRankFusion([sources[1]], window,
+    { corpusOrder: [original.url, precise.url], witnesses, strict: true }), []);
+});
+
 test('a matching witness can identify the original without adding rank credit or independent results', () => {
   const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z');
   const original = article('https://official.test/original', '2026-10-13T01:00:00Z');

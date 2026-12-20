@@ -46,6 +46,8 @@ def main():
                         help="Try nonoverlapping Han phrases if exact and configured variant recall is empty.")
     parser.add_argument("--ascii-fallback", action="store_true",
                         help="Try distinctive ASCII query words when exact and configured variant recall is empty.")
+    parser.add_argument("--corpus-rank", action="store_true",
+                        help="Add the shared SQLite candidate rank to publisher-based rank fusion.")
     parser.add_argument("--now", help="Override the UTC clock for an isolated replay.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--strict", action="store_true")
@@ -85,6 +87,8 @@ def main():
                         witnesses.append({**metadata, "result": article})
         request = {"sources": ranked_sources(candidates, registry), "now": timestamp(now),
                    "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
+        if args.corpus_rank:
+            request["corpusOrder"] = [row["canonical_url"] for row in candidates]
         result = subprocess.run(
             [NODE, str(GATEWAY / "spec82-index-search.mjs")],
             input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True,

@@ -89,14 +89,15 @@ def query_variants(query, path=None, *, convert_chinese=False):
     if len(query) > MAX_TERM_LENGTH:
         raise ValueError("query expansion input exceeds 256 characters")
     aliases, translations = load_expansion(path) if path else ({}, {})
-    forms = [tokens(query)]
+    raw_forms = {tokens(query): query}
     if convert_chinese and re.search(r"[㐀-鿿]", query):
         from opencc import OpenCC
 
         for name in ("s2t.json", "t2s.json"):
-            forms.append(tokens(OpenCC(name).convert(query)))
-    forms = list(dict.fromkeys(forms))
+            converted = OpenCC(name).convert(query)
+            raw_forms.setdefault(tokens(converted), converted)
+    forms = list(raw_forms)
     if not forms[0]:
         return [query]
     supplemental = islice(unique_phrases(forms, aliases, translations), 1, MAX_VARIANTS + 1)
-    return [query, *(" ".join(phrase) for phrase in supplemental)]
+    return [query, *(raw_forms.get(phrase, " ".join(phrase)) for phrase in supplemental)]

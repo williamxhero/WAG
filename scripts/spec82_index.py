@@ -29,6 +29,12 @@ RELEASE_VERSION = re.compile(
 GITHUB_TAG_PATH = re.compile(r"/([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)/releases/tag/([^/]+)")
 GITHUB_TAG_URL = re.compile(r"https://github\.com(/[^\s?#<>()]+)", re.I)
 PORTAL_INTENT = re.compile(r"官方网站|官方入口|办事门户|网站首页|官网")
+PORTAL_SHORT_NAME = re.compile(
+    r"([㐀-鿿]{4,9}?)(?:官方网站|官方入口|官网)"
+    r"(?:\s*(?:[和与及]\s*)?(?:政策|办事|政务服务|公共服务)?(?:入口|首页|网址|地址)"
+    r"|\s*(?:在)?(?:哪里|哪裡|哪裏)|\s*(?:怎么进入|如何访问))?\s*[?？。]?"
+)
+PUBLICATION_CHANNEL = re.compile(r"(?:科研|学术|研究|政策)?(?:新闻|成果|公告|公报|文件)原始发布(?:在)?(?:哪里|哪裡|哪裏)[?？。]?$")
 PORTAL_ENGLISH_INTENT = re.compile(
     r"\bofficial (?:(?:[a-z]+ ){0,5}(?:web\s?site|homepage|portal)|data and releases)\b", re.I,
 )
@@ -86,6 +92,13 @@ def field_terms(text):
                 start = span.start() + position
                 terms.setdefault(value[position:position + size], (start, start + size))
     return terms
+
+
+def supports_field_query(terms, ascii_terms, title, body):
+    minimum = max(2, (len(terms) + 1) // 2) if all(term.isascii() for term in terms) else 2
+    positions = [position for term, position in terms.items()
+                 if (term in ascii_terms if term.isascii() else term in title or term in body)]
+    return len(positions) >= minimum and min(end for _, end in positions) <= max(start for start, _ in positions)
 
 
 def release_version(value):
@@ -316,20 +329,25 @@ class OfflineIndex:
         candidates.sort(key=lambda item: (-item[0], -item[1], item[2]["raw_score"], item[2]["document_id"]))
         return [row for _, _, row in candidates[:20]]
 
-    def field_fallback(self, text, now, source_id=None):
+    def field_fallback(self, text, now, source_id=None, *, variants=()):
         if self.arm != "pretokenized" or len(text) > 256:
             return []
-        terms = field_terms(text)
-        if not 2 <= len(terms) <= 120:
+        forms = []
+        terms = {}
+        for form in (text, *variants):
+            if len(form) > 256:
+                continue
+            spans = field_terms(form)
+            if 2 <= len(spans) <= 120 and len(terms.keys() | spans.keys()) <= 240:
+                forms.append(spans)
+                terms.update(spans)
+        if not forms:
             return []
-        minimum = max(2, (len(terms) + 1) // 2) if all(term.isascii() for term in terms) else 2
         match = " OR ".join(f'"{pretokenize(term)}"' for term in terms)
         candidates = []
         for row in self._match_candidates(match, now, source_id, scan_limit=80, title_weight=3):
             words = ascii_words(row["title"]) | ascii_words(row["body"])
-            positions = [position for term, position in terms.items()
-                         if (term in words if term.isascii() else term in row["title"] or term in row["body"])]
-            if len(positions) >= minimum and min(end for _, end in positions) <= max(start for start, _ in positions):
+            if any(supports_field_query(form, words, row["title"], row["body"]) for form in forms):
                 candidates.append(row)
         return candidates[:20]
 
@@ -378,25 +396,45 @@ class OfflineIndex:
                 break
         return candidates
 
-    def official_portal(self, text, now, source_id=None):
+    def official_portal(self, text, now, registry, source_id=None):
         if len(text) > 256:
             return None
         english = PORTAL_ENGLISH_INTENT.search(text)
-        if not english and not PORTAL_INTENT.search(text):
+        chinese = PORTAL_INTENT.search(text)
+        publication = PUBLICATION_CHANNEL.search(text)
+        if not english and not chinese and not publication:
             return None
+        shorthand = PORTAL_SHORT_NAME.fullmatch(text.strip())
+        short_name = shorthand[1] if shorthand else ""
+        named_publisher = text[:publication.start()].strip() if publication else ""
         rows = self.db.execute("""
             SELECT canonical_url, document_id, json_extract(payload, '$.title') AS title,
-                   json_extract(payload, '$.page.source.site_name') AS site_name
+                   json_extract(payload, '$.page.source.site_name') AS site_name,
+                   json_extract(payload, '$.source_id') AS source_id
             FROM documents WHERE expires_at >= ?
               AND (? IS NULL OR json_extract(payload, '$.source_id') = ?)
         """, (timestamp(clock(now)), source_id, source_id))
         best_id = None
-        best_score = 0
+        best_rank = (False, 0)
         for row in rows:
             url = urlsplit(row["canonical_url"])
             if url.query or not PORTAL_PATH.fullmatch(url.path):
                 continue
-            score = portal_identity_score(text, row["title"][:256], url.hostname)
+            title = row["title"][:256]
+            score = portal_identity_score(text, title, url.hostname) if chinese or english else 0
+            registered_alias = False
+            if url.path == "/":
+                if named_publisher == title and len(title) >= 4:
+                    score = max(score, len(title))
+                if short_name:
+                    registered_portal = registry.get(row["source_id"], {}).get("portal")
+                    registered_alias = (
+                        isinstance(registered_portal, dict)
+                        and registered_portal.get("url") == row["canonical_url"]
+                        and registered_portal.get("title") == row["title"]
+                        and isinstance(registered_portal.get("aliases"), list)
+                        and short_name in registered_portal["aliases"]
+                    )
             site = (row["site_name"] or "").lower()
             if english and re.fullmatch(r"[a-z]{2,6}", site) and site in url.hostname.split("."):
                 if site in ascii_words(text):
@@ -407,9 +445,10 @@ class OfflineIndex:
                     body = self.get(row["document_id"])["body"]
                     if mentions_project(body, " ".join(name)):
                         score = max(score, 3 * len(name) + 1)
-            if score > best_score:
-                best_id, best_score = row["document_id"], score
-            elif score and score == best_score:
+            rank = (True, 0) if registered_alias else (False, score)
+            if rank > best_rank:
+                best_id, best_rank = row["document_id"], rank
+            elif rank == best_rank:
                 best_id = None
         return self.get(best_id) if best_id is not None else None
 

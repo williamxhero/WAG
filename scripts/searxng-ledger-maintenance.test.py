@@ -15,6 +15,13 @@ Failure = maintenance["MaintenanceError"]
 
 
 class SenderTests(unittest.TestCase):
+    def test_stopped_set_includes_both_healthcheck_schedulers(self):
+        self.assertEqual(
+            maintenance["UNITS"][-4:],
+            ("web-access-healthcheck.timer", "web-access-healthcheck.service",
+             "searxng-healthcheck.timer", "searxng-healthcheck.service"),
+        )
+
     def test_stopped_system_units(self):
         def response(args, **kwargs):
             fields = "LoadState=loaded\nActiveState=inactive\n"

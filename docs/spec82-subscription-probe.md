@@ -156,6 +156,8 @@ The example illustrates the schema. A run uses only the explicitly admitted rout
 
 Without a configured title selector, site roots prefer the document title. Article pages use a visible heading, then the publisher's `ArticleTitle` metadata or the document title. The exporter removes scripts and hidden elements from heading text without executing page scripts.
 
+The Kubernetes Simplified Chinese blog can use the contributor-site URL for its original article as the canonical link. The exporter admits a translation only when the localized page, its own Open Graph URL, the English alternate and the article's link to the contributor site agree on the same dated article path. This permits text indexing. Publication verification still requires evidence bound to the exact page.
+
 Pass the resulting `*.batch.json` to the index maintenance entry point. The importer rechecks the snapshot digest and independently evaluates the publication evidence. The batch does not update the scheduler’s `current.json` pointer. Move it through the separately approved spool handoff.
 
 ## Score page dates and strict day queries

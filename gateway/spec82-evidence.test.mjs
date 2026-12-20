@@ -118,6 +118,29 @@ test('the Census homepage alias requires the exact self-canonical root', () => {
     + '{"@type":"NewsArticle","url":"/other.html","datePublished":"2026-10-13"}</script>'), false);
 });
 
+test('a Kubernetes translation requires matching article paths for text admission only', () => {
+  const path = '/blog/2026/10/13/synthetic-project-update';
+  const url = `https://kubernetes.io/zh-cn${path}/`;
+  const original = `https://www.kubernetes.dev${path}`;
+  const og = `<meta property="og:url" content="${url}">`;
+  const canonical = `<link rel="canonical" href="${original}">`;
+  const alternate = `<link rel="alternate" hreflang="en" href="https://kubernetes.io${path}/">`;
+  const source = `<main><a href="${original}">原文</a><p>本文是作者批准的译文。</p></main>`;
+  const page = (content, language = 'zh-cn') => `<html lang="${language}">${content}</html>`;
+  const matches = (html, opt = { allowTranslatedCanonical: true }, address = url) =>
+    !mismatchedPageIdentity(html, address, normalizeUrlForDedup, opt);
+  assert.equal(matches(page(og + canonical + alternate + source)), true);
+  assert.equal(matches(page(og + canonical + alternate + source), {}), false);
+  for (const candidate of [
+    page(canonical + alternate + source), page(og + canonical + source), page(og + canonical + alternate),
+    page(og + canonical + alternate + source, 'en'),
+    page(og + canonical.replace('/2026/', '/2025/') + alternate + source),
+    page(og + canonical + alternate + source + '<link rel="canonical" href="/other">'),
+    page(og + canonical + alternate + source + '<script type="application/ld+json">'
+      + '{"@type":"Article","url":"/other","datePublished":"2026-10-13"}</script>'),
+  ]) assert.equal(matches(candidate), false);
+});
+
 test('CSRC page generation metadata cannot replace a historical article date', () => {
   const url = 'https://www.csrc.gov.cn/csrc/c100028/c123456/content.shtml';
   const meta = '<meta name="PubDate" content="2026-10-13T03:00:00+08:00">';

@@ -317,6 +317,24 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsafe_tls_context'):
             self.http(self.journal('tls-insecure'), 18081, context=insecure)
 
+    def test_translation_export_admits_text_without_borrowing_original_publication(self):
+        path = "/blog/2026/10/13/synthetic-project-update"
+        url = f"https://kubernetes.io/zh-cn{path}/"
+        upstream = f"https://www.kubernetes.dev{path}"
+        html = ('<html lang="zh-cn"><head>'
+                f'<link rel="canonical" href="{upstream}"><meta property="og:url" content="{url}">'
+                f'<link rel="alternate" hreflang="en" href="https://kubernetes.io{path}/">'
+                '<meta property="article:published_time" content="2026-10-13T03:30:00Z"></head>'
+                f'<body><main><h1>项目更新译文</h1><a href="{upstream}">原文</a><p>公开正文。</p></main></body></html>')
+        request = {"html": html, "now": CLOCK, "window": "rolling_24h"}
+        extract = probe.evidence_bridge({**request, "operation": "snapshot_article", "url": url, "selector": "main"})
+        self.assertEqual(extract, {"title": "项目更新译文", "body": "公开正文。"})
+        verdict = probe.evidence_bridge({**request, "operation": "evaluate", "page_url": url,
+                                         "validated_url": url, "retrieved_at": CLOCK})
+        self.assertEqual(verdict["evidence"]["status"], "unknown")
+        self.assertEqual(verdict["evidence"]["reason"], "mismatched_evidence_url")
+        self.assertIsNone(verdict["evidence"]["published_at"])
+
     def test_snapshot_title_ignores_scripts_and_uses_homepage_title(self):
         url = "https://synthetic.example"
         html = ('<title>Publisher home</title><meta name="ArticleTitle" content="Publisher bulletin">'

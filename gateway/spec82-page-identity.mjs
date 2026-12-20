@@ -21,9 +21,23 @@ function boundCensusHomepageAlias(document, finalUrl, value) {
   return canonical.length === 1 && canonical[0].getAttribute('href') === root;
 }
 
+function boundKubernetesTranslation(document, finalUrl, value) {
+  const localized = /^https:\/\/kubernetes\.io\/zh-cn(\/blog\/\d{4}\/\d{2}\/\d{2}\/[a-z0-9-]+)\/$/.exec(finalUrl);
+  if (!localized || document.documentElement.lang.toLowerCase() !== 'zh-cn') return false;
+  const [, article] = localized;
+  const original = `https://www.kubernetes.dev${article}`;
+  if (value !== original) return false;
+  const canonical = document.querySelectorAll('link[rel~="canonical"]');
+  const social = document.querySelectorAll('meta[property="og:url"]');
+  const alternate = document.querySelectorAll('link[rel~="alternate"][hreflang="en" i]');
+  return canonical.length === 1 && social.length === 1 && social[0].content === finalUrl
+    && alternate.length === 1 && alternate[0].getAttribute('href') === `https://kubernetes.io${article}/`
+    && [...document.querySelectorAll('main a[href]')].some(link => link.getAttribute('href') === original);
+}
+
 // This is an identity gate, not another date extractor. A declaration for another article
 // cannot lend its proof to the acquired page; uncertainty fails closed for the whole sample.
-export function mismatchedPageIdentity(html, finalUrl, normalize) {
+export function mismatchedPageIdentity(html, finalUrl, normalize, { allowTranslatedCanonical = false } = {}) {
   const dom = new JSDOM(html, { url: finalUrl });
   try {
     const document = dom.window.document;
@@ -33,6 +47,9 @@ export function mismatchedPageIdentity(html, finalUrl, normalize) {
     };
     for (const node of document.querySelectorAll('link[rel~="canonical"], meta[property="og:url"]')) {
       const value = node.getAttribute('href') ?? node.getAttribute('content');
+      // The translation may be indexed as text, while publication evidence still binds to the exact page.
+      if (allowTranslatedCanonical && node.matches('link[rel~="canonical"]')
+        && boundKubernetesTranslation(document, finalUrl, value)) continue;
       // The publisher's unexpanded OG placeholder is usable only with both
       // article ID markers. Real canonical and JSON-LD URLs still have to agree.
       if (node.matches('meta[property="og:url"]') && (

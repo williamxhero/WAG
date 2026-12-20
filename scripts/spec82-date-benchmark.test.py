@@ -36,22 +36,28 @@ class DateBenchmarkTests(unittest.TestCase):
     def test_separates_date_accuracy_from_strict_status_and_false_verification(self):
         date = {"published_on": "2026-10-13", "published_at": None, "precision": "day"}
         positive = '<meta name="pubdate" content="2026-10-13">'
-        valid = self.sample("published", positive, {"status": "verified", "publication": date})
+        valid = self.sample("published", positive, {"status": "verified", "publication": date, "reason": None})
         missing = self.sample("missing", "<article><p>正文</p></article>", {
             "status": "verified", "publication": date,
         })
         false_verified = self.sample("false-verified", positive, {"status": "unknown", "publication": None})
         conflict = self.sample("conflict", positive + '<meta name="pubdate" content="2026-10-14">',
-                               {"status": "unknown", "publication": None})
-        result = self.run_benchmark([valid, missing, false_verified, conflict])
+                               {"status": "unknown", "publication": None, "reason": "conflicting_evidence"})
+        missed_conflict = self.sample("missed-conflict", "<article></article>", {
+            "status": "unknown", "publication": None, "reason": "conflicting_evidence",
+        })
+        result = self.run_benchmark([valid, missing, false_verified, missed_conflict, conflict])
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertEqual(report["page_count"], 4)
+        self.assertEqual(report["page_count"], 5)
         self.assertEqual(report["date_denominator"], 2)
         self.assertEqual(report["date_accuracy"], 0.5)
-        self.assertEqual(report["status_correct"], 2)
+        self.assertEqual(report["status_correct"], 3)
+        self.assertEqual(report["reason_denominator"], 3)
+        self.assertEqual(report["reasons_correct"], 2)
         self.assertEqual(report["false_verified"], 1)
         self.assertEqual(report["outcomes"][-1]["reason"], "conflicting_evidence")
+        self.assertFalse(report["outcomes"][-2]["reason_match"])
 
     def test_refuses_changed_snapshot_instead_of_dropping_it_from_denominator(self):
         sample = self.sample("changed", "<article></article>", {"status": "unknown", "publication": None})

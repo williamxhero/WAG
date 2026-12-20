@@ -160,6 +160,8 @@ Pass the resulting `*.batch.json` to the index maintenance entry point. The impo
 
 Run `python scripts/spec82-date-benchmark.py <page-labels.json>` to compare annotated dates and states against hashed HTML snapshots. Use `--strict-plan <plan.json> --strict-captures <captures.json>` to score strict day separately or in the same invocation.
 
+A page label may include `expected.reason` to check that the verdict has the specified reason. Use `conflicting_evidence` or `mismatched_evidence_url` with expected status `unknown`. Set the field to `null` to require an ordinary verdict without a fail-closed reason. The report gives reason matches their own denominator.
+
 Freeze the query plan before collecting responses. The plan contains a `queries` array. Each entry has a distinct `id` and the exact `web_search` `arguments`, including `query`, `time_range` set to `day`, `time_window_strict` set to `true`, `news_mode` set to `verified`, and an explicit `news_window`. Capture JSON supplies the SHA-256 of the plan bytes as `plan_sha256` and an `attempts` array. Each attempt repeats the query `id` and `arguments` and includes the returned MCP envelope in `response` or one transport `failure` code (`connection`, `timeout`, `refused`, `upstream_error`, `invalid_response`).
 
 The report counts every planned query, including refusals, empty results and missing captures. Coverage requires at least one returned publisher-verified result per qualifying query. The numerical gate requires a complete capture, at least 80% coverage, and zero non-verified results. The report contains counts and query IDs. Keep captures and independent annotations as evidence of how the queries were selected and run.

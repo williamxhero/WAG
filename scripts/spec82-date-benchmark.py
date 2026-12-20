@@ -13,6 +13,7 @@ BRIDGE = Path(__file__).resolve().parents[1] / "gateway/spec82-subscription-evid
 MAX_HTML_BYTES = 1048576
 DATE_FIELDS = ("published_on", "published_at", "precision")
 STATUSES = {"verified", "claimed", "unknown", "out_of_window"}
+FAIL_CLOSED_REASONS = {"conflicting_evidence", "mismatched_evidence_url"}
 WINDOWS = {"calendar_today", "rolling_24h"}
 PRECISIONS = {"day", "instant", "month", "unknown-timezone"}
 CAPTURE_FAILURES = {"connection", "timeout", "refused", "upstream_error", "invalid_response"}
@@ -50,6 +51,9 @@ def validate_label(sample):
     expected = sample["expected"]
     if expected["status"] not in STATUSES or sample["window"] not in WINDOWS:
         raise ValueError("invalid window or expected status")
+    reason = expected.get("reason")
+    if reason is not None and (reason not in FAIL_CLOSED_REASONS or expected["status"] != "unknown"):
+        raise ValueError("invalid expected fail-closed reason")
     publication = expected["publication"]
     if publication is not None and (
         set(publication) != set(DATE_FIELDS)
@@ -82,16 +86,17 @@ def score(manifest, node):
         evidence_urls.add(result["evidence_url"])
         actual = {key: result[key] for key in DATE_FIELDS}
         publication = expected["publication"]
+        reason = result.get("reason")
         date_match = (
-            actual == publication and result.get("reason") not in {
-                "conflicting_evidence", "mismatched_evidence_url",
-            }
+            actual == publication and reason not in FAIL_CLOSED_REASONS
             if publication is not None else None
         )
         outcomes.append({
             "id": sample["id"], "date_match": date_match,
             "expected_status": expected["status"], "status": result["status"],
-            "reason": result.get("reason"), "publication": actual,
+            "reason": reason, "publication": actual,
+            **({"expected_reason": expected["reason"], "reason_match": reason == expected["reason"]}
+               if "reason" in expected else {}),
         })
 
     date_samples = [row for row in outcomes if row["date_match"] is not None]
@@ -103,6 +108,8 @@ def score(manifest, node):
         "dates_correct": dates_correct,
         "date_accuracy": dates_correct / len(date_samples) if date_samples else None,
         "status_correct": sum(row["status"] == row["expected_status"] for row in outcomes),
+        "reason_denominator": sum("reason_match" in row for row in outcomes),
+        "reasons_correct": sum(row.get("reason_match", False) for row in outcomes),
         "false_verified": sum(row["status"] == "verified" and row["expected_status"] != "verified" for row in outcomes),
         "outcomes": outcomes,
     }

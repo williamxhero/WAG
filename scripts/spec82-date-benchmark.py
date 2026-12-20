@@ -149,9 +149,8 @@ def publication_in_window(row, window, evaluated_at):
     return start <= published <= evaluated_at
 
 
-def bound_publisher_url(row, evidence, news):
-    url = row.get("url")
-    if not isinstance(url, str) or not url or url != evidence.get("evidence_url") or url != news.get("evidence_url"):
+def publisher_url(url):
+    if not isinstance(url, str) or not url:
         return False
     try:
         parsed = urlsplit(url)
@@ -166,6 +165,7 @@ def verified_result(row, window, evaluated_at):
     if not isinstance(evidence, dict) or not isinstance(news, dict):
         return False
     source = evidence.get("source")
+    url = row.get("url")
     return (
         row.get("state") == "verified"
         and row.get("policy") == "spec82_page_only"
@@ -179,28 +179,28 @@ def verified_result(row, window, evaluated_at):
         and news.get("source_kind") == "page_publisher"
         and news.get("conflict_count") == 0
         and isinstance(source, str) and source.startswith("html.") and len(source) > 5 and news.get("source") == source
-        and bound_publisher_url(row, evidence, news)
+        and publisher_url(url) and url == evidence.get("evidence_url") == news.get("evidence_url")
         and all(row.get(key) == evidence.get(key) == news.get(key) for key in DATE_FIELDS)
         and publication_in_window(row, window, evaluated_at)
     )
 
 
-def score_attempt(arguments, attempt):
+def score_attempt(arguments, attempt, reference=None):
     if attempt is None:
-        return "not_run", 0, 0
+        return "not_run", 0, 0, 0
     if attempt["arguments"] != arguments:
         raise ValueError("capture arguments do not match the frozen query")
     if "failure" in attempt:
         if attempt["failure"] not in CAPTURE_FAILURES or "response" in attempt:
             raise ValueError("invalid capture failure")
-        return attempt["failure"], 0, 0
+        return attempt["failure"], 0, 0, 0
     response = attempt["response"]
     payload = response.get("structuredContent") or {}
     rows = payload.get("results", [])
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("invalid result list in strict query capture")
     if response.get("isError") is True:
-        return "tool_error", 0, len(rows)
+        return "tool_error", 0, len(rows), 0
     window = arguments["news_window"]
     verification = payload.get("news_verification") or {}
     evaluated_at = instant(verification.get("evaluated_at"))
@@ -210,16 +210,42 @@ def score_attempt(arguments, attempt):
             or payload.get("time_window_strict") is not True
             or payload.get("evidence_policy") != "spec82_page_only"
             or verification.get("window") != window or evaluated_at is None
+            or (reference is not None and evaluated_at != reference[0])
             or "results" not in payload):
-        return "invalid_response", 0, len(rows)
-    verified = sum(verified_result(row, window, evaluated_at) for row in rows)
-    return ("returned" if rows else "empty"), verified, len(rows) - verified
+        return "invalid_response", 0, len(rows), 0
+    verified = [row for row in rows if verified_result(row, window, evaluated_at)]
+    expected = sum((row["url"], row["published_on"]) in reference[1] for row in verified) if reference else 0
+    return ("returned" if rows else "empty"), len(verified), len(rows) - len(verified), expected
 
 
-def score_strict_queries(plan, captures):
+def golden_references(golden, plan, queries):
+    golden_bytes = golden.read_bytes()
+    digest = hashlib.sha256(golden_bytes).hexdigest()
+    if plan.get("golden_plan_sha256") != digest:
+        raise ValueError("strict plan does not match the golden file digest")
+    labels = [label for label in json.loads(golden_bytes)["queries"] if label["category"] == "strict_day"]
+    by_id = {label["id"]: label for label in labels}
+    if len(by_id) != len(labels) or by_id.keys() != {row["id"] for row in queries}:
+        raise ValueError("strict plan must cover all golden strict-day query IDs")
+    references = {}
+    for row in queries:
+        label = by_id[row["id"]]
+        arguments = row["arguments"]
+        if arguments["query"] != label["query"] or arguments["news_window"] != label["window"]:
+            raise ValueError("strict plan query or window does not match the golden label")
+        clock = instant(label["reference_clock"])
+        targets = {(target["url"], date.fromisoformat(target["published_on"]).isoformat()) for target in label["expected"]}
+        if clock is None or not targets or not all(publisher_url(url) for url, _ in targets):
+            raise ValueError("golden label requires a reference clock and publisher URLs")
+        references[row["id"]] = (clock, targets)
+    return digest, references
+
+
+def score_strict_queries(plan, captures, golden=None):
     plan_bytes = plan.read_bytes()
     plan_digest = hashlib.sha256(plan_bytes).hexdigest()
-    queries = json.loads(plan_bytes)["queries"]
+    plan_data = json.loads(plan_bytes)
+    queries = plan_data["queries"]
     capture_bytes = captures.read_bytes()
     capture = json.loads(capture_bytes)
     if capture["plan_sha256"] != plan_digest:
@@ -230,6 +256,7 @@ def score_strict_queries(plan, captures):
             or attempts.keys() - ids):
         raise ValueError("strict plan and captures require unique, matching query IDs")
 
+    golden_digest, references = golden_references(golden, plan_data, queries) if golden else (None, {})
     seen = set()
     outcomes = []
     for row in queries:
@@ -240,13 +267,16 @@ def score_strict_queries(plan, captures):
                 or arguments.get("news_window") not in WINDOWS):
             raise ValueError("plan requires distinct strict day queries with explicit news windows")
         seen.add(query_key)
-        status, verified, nonverified = score_attempt(arguments, attempts.get(row["id"]))
-        outcomes.append({"id": row["id"], "status": status, "verified": verified, "nonverified": nonverified})
+        status, verified, nonverified, expected = score_attempt(arguments, attempts.get(row["id"]), references.get(row["id"]))
+        outcome = {"id": row["id"], "status": status, "verified": verified, "nonverified": nonverified}
+        if golden_digest:
+            outcome["verified_expected"] = expected
+        outcomes.append(outcome)
     count = len(outcomes)
     with_verified = sum(row["verified"] > 0 for row in outcomes)
     nonverified = sum(row["nonverified"] for row in outcomes)
     complete = all(row["status"] != "not_run" for row in outcomes)
-    return {
+    result = {
         "plan_sha256": plan_digest,
         "captures_sha256": hashlib.sha256(capture_bytes).hexdigest(),
         "queries": count,
@@ -257,6 +287,11 @@ def score_strict_queries(plan, captures):
         "thresholds_met": complete and 5 * with_verified >= 4 * count and nonverified == 0,
         "outcomes": outcomes,
     }
+    if golden_digest:
+        expected_queries = sum(row["verified_expected"] > 0 for row in outcomes)
+        result.update(golden_sha256=golden_digest, queries_with_verified_expected=expected_queries,
+                      verified_expected_query_rate=expected_queries / count)
+    return result
 
 
 def main():
@@ -273,8 +308,10 @@ def main():
                         help="JSON with a samples array and relative HTML snapshot paths.")
     parser.add_argument("--strict-plan", type=Path, help="Frozen JSON query plan for strict day scoring.")
     parser.add_argument("--strict-captures", type=Path, help="Saved MCP envelopes for the frozen strict plan.")
+    parser.add_argument("--strict-golden", type=Path, help="Golden file for strict-day reference clocks and expected publisher matches.")
     args = parser.parse_args()
-    if bool(args.strict_plan) != bool(args.strict_captures) or not (args.manifest or args.strict_plan):
+    if (bool(args.strict_plan) != bool(args.strict_captures) or not (args.manifest or args.strict_plan)
+            or (args.strict_golden and not args.strict_plan)):
         parser.error("supply a page manifest, both strict query files, or both inputs")
     node = shutil.which("node") if args.manifest else None
     if args.manifest and not node:
@@ -282,7 +319,7 @@ def main():
     try:
         result = score(args.manifest.resolve(), node) if args.manifest else {}
         if args.strict_plan:
-            result["strict_day"] = score_strict_queries(args.strict_plan, args.strict_captures)
+            result["strict_day"] = score_strict_queries(args.strict_plan, args.strict_captures, args.strict_golden)
     except (AttributeError, KeyError, OSError, ValueError, OverflowError, TypeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Date benchmark could not be evaluated ({type(error).__name__}).\n")
     json.dump(result, sys.stdout, indent=2)

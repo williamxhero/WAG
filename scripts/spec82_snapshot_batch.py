@@ -130,6 +130,7 @@ class SnapshotBatch:
             documents[canonical] = {
                 "document_id": hashlib.sha256(canonical.encode()).hexdigest(),
                 "canonical_url": canonical, "page_url": final, "source_id": source["source_id"],
+                "registered_publisher": source["publisher"],
                 "source_tier": source["tier"], "route": sample["route"], "sha256": sha256,
                 "retrieved_at": page["retrieved_at"], "snapshot": self.snapshot_path(sha256).relative_to(self.artifact.parent).as_posix(),
                 "title": content["title"], "body": content["body"],

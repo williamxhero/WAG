@@ -6,7 +6,9 @@ import json
 import os
 from pathlib import Path
 import runpy
+import signal
 import subprocess
+import sys
 import tempfile
 from threading import Event, Thread
 import time
@@ -94,6 +96,39 @@ class ReleaseCheckTests(unittest.TestCase):
                     except Exception as error:
                         self.fail(f"Native release callback would swallow {type(error).__name__}")
                 child_outcome.assert_called_once()
+
+    def test_interruption_during_spawn_reaps_the_new_process(self):
+        spawn = subprocess._fork_exec
+        for event in (signal.SIGALRM, signal.SIGTERM):
+            with self.subTest(event=event):
+                pid = None
+
+                def spawn_then_interrupt(*args):
+                    nonlocal pid
+                    # Popen does not yet have the PID when the handler runs.
+                    pid = spawn(*args)
+                    os.kill(os.getpid(), event)
+                    return pid
+
+                previous = signal.signal(event, self.scope["expire"])
+                try:
+                    with patch.object(subprocess, "_fork_exec", spawn_then_interrupt):
+                        with self.assertRaises(self.scope["DeadlineExceeded"]):
+                            self.scope["run_bounded"]([sys.executable, "-c", "import time; time.sleep(5)"],
+                                                      time.monotonic() + 3)
+                    self.assertIsNotNone(pid)
+                    self.assertIs(signal.getsignal(event), self.scope["expire"])
+                    with self.assertRaises(ChildProcessError):
+                        os.waitpid(pid, os.WNOHANG)
+                finally:
+                    signal.signal(event, previous)
+                    if pid is not None:
+                        try:
+                            if os.waitpid(pid, os.WNOHANG)[0] == 0:
+                                os.kill(pid, signal.SIGKILL)
+                                os.waitpid(pid, 0)
+                        except (ProcessLookupError, ChildProcessError):
+                            pass
 
     def test_mcp_process_reports_deadline_separately_from_http_failure(self):
         release_response = Event()

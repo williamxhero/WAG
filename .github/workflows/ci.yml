@@ -80,6 +80,8 @@ jobs:
       - name: Deterministic gateway, evaluator, UI, health and shared-proxy acceptance
         # Serialize process-heavy files; explicit in-test concurrency remains intact.
         run: node --test --test-concurrency=1 gateway/*.test.mjs proxy/*.test.mjs
+      - name: Provider contract, P1 quality and monthly cost release gate
+        run: bash scripts/provider-release-gate.sh
       - name: Deterministic bootstrap, coordinated release and overlay CLI acceptance
         env:
           WAG_OFFLINE_EVIDENCE_DIR: ${{ github.workspace }}/reports/offline-release

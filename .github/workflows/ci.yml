@@ -181,7 +181,6 @@ jobs:
             PYTHONPATH="$runtime_lib" "$stage/build/bin/python" setup.py bdist_wheel -d "$stage/wheels")
           wheels=("$stage"/wheels/*.whl)
           test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
-          sha256sum "${wheels[0]}"
           printf '%s  %s\n' "$WHEEL_SHA256" "${wheels[0]}" | sha256sum --check -
           "$stage/runtime/bin/python" -m pip install --no-compile --no-index --no-deps "${wheels[0]}"
       - name: Exercise installed native parser, loopback proxy, ledger and MCP release

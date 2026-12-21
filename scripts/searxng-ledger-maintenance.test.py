@@ -91,6 +91,10 @@ class ClockReanchorTests(unittest.TestCase):
         def __init__(self, reason):
             self.reason = reason
 
+    class NativeFailure(Exception):
+        def __init__(self, reason):
+            self.reason = reason
+
     class Session:
         def __init__(self, selections=(), failure=None):
             self.selections = selections
@@ -165,6 +169,18 @@ class ClockReanchorTests(unittest.TestCase):
             )
 
         self.assertEqual(stopped.call_count, 1)
+        self.assertTrue(session.closed)
+        self.assertEqual([call[0] for call in calls], ["begin"])
+
+    def test_native_protection_error_is_normalized_to_structured_maintenance_failure(self):
+        session = self.Session(failure=self.NativeFailure("evidence_unknown"))
+        package, calls = self.package(session, None)
+
+        with self.assertRaisesRegex(Failure, "evidence_unknown"):
+            maintenance["clock_reanchor"](
+                package, {}, Path("/fixture"), "window-native-error", Mock()
+            )
+
         self.assertTrue(session.closed)
         self.assertEqual([call[0] for call in calls], ["begin"])
 

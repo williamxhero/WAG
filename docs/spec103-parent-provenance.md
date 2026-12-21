@@ -25,5 +25,5 @@ WSL network GitHub 只读可用，但无 Node/Claude/Linuxgh 已登录；不为�
 更新（父后续补核，不是重复现场读）：目录外 /var/lib/wag-route-probe.identity 已实核 metadata：root UID0/GID0，0600，32bytes，未读值。它与目录内 identity0644 是两个不同真实路径；C AC 保原值并验证最小跨UID安全访问。
 
 父已对 AI_POLICY 适用范围作精确裁定并真实发布 https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091 ，Hermes 读回原文：
-协调者已完整核fixedfork AI_POLICY.rst：原文our discussion forums、向upstreammaintainers贡献的上下文，不能据此要求用户重答已明确授权的自己的fork开发。此轮仅用户williamxhero downstreamfork内记录SPEC/PR，文本明确AIauthored(ClaudeCode)/Hermes独立验收，不伪humanwritten、不声称用户逐行审过；原policy/AGPL保持不变。不向searxng/searxng、Matrix提交或向其maintainers转嫁审阅。本裁定是已有用户fork授权的适用范围说明，未豁免upstream规定。设计卡继续真实同会话to-spec/to-tickets，当前工程/部署均NOT RUN。
+协调者已完整核fixedfork AI_POLICY.rst：原文our discussion forums、向upstreammaintainers贡献的上下文，不能据此要求用户重答已明确授权的自己的fork开发。此轮仅用户williamxhero downstreamfork内记录SPEC/PR，文本明确 AI-authored（ClaudeCode），由项目 owner 账号完成验收，不伪humanwritten、不声称用户逐行审过；原policy/AGPL保持不变。不向searxng/searxng、Matrix提交或向其maintainers转嫁审阅。本裁定是已有用户fork授权的适用范围说明，未豁免upstream规定。设计卡继续真实同会话to-spec/to-tickets，当前工程/部署均NOT RUN。
 下一阶段必须在 forkissue 首部及 WAG103引用本裁定，不再标 missinghumaninput，不修改政策、不扩大任何权限。

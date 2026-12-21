@@ -10,7 +10,7 @@
 
 作为WAG集成scope，调用A唯一migrator/store/claim/API与B零搜索readiness/真实拒绝入口；交付有限migration/recovery runbook、artifact绑定、durable release-attempt一次search/质量证据、compatible rollback和隔离演练/CI收据。**不重写release平台、不创建第二套schema，不把offline positive send当production通过。**
 
-状态：**draft / needs-triage，全部未来AC NOT RUN。** 本delivery ticket为[WAG #108](https://github.com/williamxhero/WAG/issues/108)，Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)及[B WAG #107](https://github.com/williamxhero/WAG/issues/107)；同仓parent [WAG #103](https://github.com/williamxhero/WAG/issues/103)保持OPEN/integration index。父已登记issues/needs-triage/native parent/dependencies，本轮未GitHub核验或更新；修订供Hermes更新原body，不新增issue/card。Hermes独立审批/协调执行，预建todo卡非审批，本writer不建卡、不部署；跨repo parent只用URL。
+状态：**draft / needs-triage，全部未来AC NOT RUN。** 本delivery ticket为[WAG #108](https://github.com/williamxhero/WAG/issues/108)，Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)及[B WAG #107](https://github.com/williamxhero/WAG/issues/107)；同仓parent [WAG #103](https://github.com/williamxhero/WAG/issues/103)保持OPEN/integration index。父已登记issues/needs-triage/native parent/dependencies，本轮未GitHub核验或更新；修订供Hermes更新原body，不新增issue/card。项目 owner 账号验收/协调执行，预建todo卡非审批，本writer不建卡、不部署；跨repo parent只用URL。
 
 ## User Stories
 
@@ -87,7 +87,7 @@ later live gate若获授权，搜索输入必须是父审阅的无bang固定quer
 - 新配置rollback到旧配置意味着fingerprint变化；已消费claim仍消费，但旧publicevidence不得移花接木成currentpass。可重复B core/config checks，不再search；public_unknown/degraded诚实保留。
 - 回退artifact必须属于manifest批准的schema-v2-compatible protectedset，能够继续使用同identity/core。若只有pre-A legacy/unprotectedfork，**stop/hold native search服务**，保留state与artifact，报告core/public实际降级，不能在原服务裸发状态下宣称rollback成功保护。
 - WAG降回pre-B版本时，也不能让old /readyz/overlay/eval隐藏搜索穿透：保留compatible B caller层或停止其search/运维调用并hold。不能仅因为native有gate就接受回退caller会不停耗预算；不把hold当供给healthy。
-- migration是forward-only；旧程序若不识别v2拒绝，不自动down-migrate。compatibleartifact代码rollback不等于schemarollback。partialpermission/migration/claim/reportfailure均保留审计并人工/父独立审阅恢复；没有“retry publiccheck”快捷路径。
+- migration是forward-only；旧程序若不识别v2拒绝，不自动down-migrate。compatibleartifact代码rollback不等于schemarollback。partialpermission/migration/claim/reportfailure均保留审计并人工/父owner 账号核对恢复；没有“retry publiccheck”快捷路径。
 
 ### C5. Artifact provisioning、exact-head Linux CI（G4/G5 定稿）
 
@@ -131,7 +131,7 @@ C不写B的server/search/readiness/eval模块/probe/healthcheck及其tests；B�
 7. **AC-C7 standalone/继承路由**：standaloneoverlay无ID只core；active restore/coretimer零search；operatorproxy/network precedence、disabled/inactive、additivemerge与原服务配置保留，不能为了测试换direct/启用engine。quarkhold即使until已过仍0send；onlysyntheticpositive fixture可有quarkparser发送。
 8. **AC-C8 focused→broad**：先两个thinhelper与overlay/deploy/permissions/mandatorynativefocusedgates，再现全部scripts、serialgateway/proxy、crawler与trackedsyntax及A existingcore/broad；保有效测试并记录所有失败/skip。没有依赖provision或native source就BLOCKED，不能用普通CI绿替代。
 9. **AC-C9 exactHEAD证明**：wag-production PR及拟mergeHEAD的A非空Linuxchecks、WAG实际HEAD和exactforkartifact的C mandatory integratedchecks均真实触发/成功，positivecounts>0、hashes/HEAD/versions与approvalmanifest一致；无containerpush/机器人工流作为保护gate。项目 owner 账号核对 AC、source owned map 和收据后，再安排 implementation/release，不把本 writer 的自检扩大为已完成门禁。
-10. **AC-C10 later live gate — NOT RUN / 本阶段未授权**：独立批准exactartifact/受控迁移window/canonical只读核对、actualUID/路径/anchor、compatible rollback、oneID/一次search预算、最终refs/stopconditions；准入未知全部hold。任何quark/unknown/disabled展开、CAPTCHA/state/clock/unfinished、deadline/供给不满足立即停，不retry/refund/newidentity。以真实currentevidence执行原supply/date/quality/robots与人工finalgate；historical三笔、P1canary、mock/CI均不能抵作此pass。
+10. **AC-C10 later live gate — NOT RUN / 本阶段未授权**：项目 owner 账号批准 exact artifact/受控迁移window/canonical只读核对、actualUID/路径/anchor、compatible rollback、oneID/一次search预算、最终refs/stopconditions；准入未知全部hold。任何quark/unknown/disabled展开、CAPTCHA/state/clock/unfinished、deadline/供给不满足立即停，不retry/refund/newidentity。以真实currentevidence执行原supply/date/quality/robots与人工finalgate；historical三笔、P1canary、mock/CI均不能抵作此pass。
 
 ## Out of Scope
 
@@ -140,6 +140,6 @@ C不写B的server/search/readiness/eval模块/probe/healthcheck及其tests；B�
 ## Further Notes
 
 - 长Stage2被owner中断，未形成完整completion收据。本轮用户显式同会话`/to-tickets` command-name/正文授权仅定向修A/B/C与ticket map；不创建issue/card、不gh更新，由Hermes发布修订body。此前Skill(to-spec)失败不是成功receipt；原生/to-spec证据限度与父真实init model/UUID见A。技能默认询问/ready-for-agent/新增发布被覆盖，保持needs-triage、推荐自确认、无subagents。
-- Stage1 publication6158086439来自Hermes的exact-readback收据，本轮没有GitHub/API读回。父已发布/readback适用范围裁定：[WAG103 comment6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)；只限用户downstream fork，完整AI-authored/Hermes独立验收披露见A。后续fork issue首部及WAG103必须引用裁定，不再标missing human input，不假称human-written/用户逐行审过，不删除policy/AGPL、不扩任何工程或部署权限。绝不向searxng/searxng/Matrix提交。
+- Stage1 publication6158086439来自Hermes的exact-readback收据，本轮没有GitHub/API读回。父已发布/readback适用范围裁定：[WAG103 comment6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)；只限用户downstream fork，完整AI-authored/项目 owner 账号验收披露见A。后续fork issue首部及WAG103必须引用裁定，不再标missing human input，不假称human-written/用户逐行审过，不删除policy/AGPL、不扩任何工程或部署权限。绝不向searxng/searxng/Matrix提交。
 - G1由A窄backend/支持矩阵、真实trace/connectgate收敛；G2/G3唯一Acontract；G4由C1/C2确定artifact/UID/权限与strictgate；G5由C5/Aworkflow收敛为具体非空exactHEADjobs。尚未实测的dependencyABI/productionmetadata不是无限研究分支：失败即BLOCKED，不扩大scope、不替换路由、不放行。
-- Hermes是唯一integration/releaseowner；已有用户fork开发及验收后受控deployment授权继续有效，不重设所有例行操作的用户同意关卡。具体跨UID安全权限、不兼容rollback停止等严重动作仍依原授权安全边界评估，具体livebudget/stopconditions、独立AC、原supply/quality与人工finalgate必须满足；本轮没有工程/生产权限。先独立审批，再目标owningsession实施，最后执行经Hermes核准的boundedlivegate。
+- Hermes是唯一integration/releaseowner；已有用户fork开发及验收后受控deployment授权继续有效，不重设所有例行操作的用户同意关卡。具体跨UID安全权限、不兼容rollback停止等严重动作仍依原授权安全边界评估，具体livebudget/stopconditions、owner 账号 AC、原supply/quality与人工finalgate必须满足；本轮没有工程/生产权限。先owner 账号验收，再目标owningsession实施，最后执行经Hermes核准的boundedlivegate。

@@ -6,13 +6,13 @@
 
 本票是一体 native delivery，不拆成“只写 SQLite”或“只改发送函数”的票。
 
-**发布首部披露：AI-authored，Claude Code宿主内当前会话为唯一设计writer，Hermes协调并独立验收；不是human-written，不声称用户逐行审过。** 用户自己的downstream fork适用范围按父已发布/readback的[裁定6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)；原AI_POLICY/AGPL不变，不豁免upstream规定、不向searxng/searxng或Matrix提交。
+**发布首部披露：AI-authored，Claude Code宿主内当前会话为唯一设计writer，项目 owner 账号完成验收并协调；不是human-written，不声称用户逐行审过。** 用户自己的downstream fork适用范围按父已发布/readback的[裁定6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)；原AI_POLICY/AGPL不变，不豁免upstream规定、不向searxng/searxng或Matrix提交。
 
 ## Solution
 
 在用户委托的 `williamxhero/searxng` 下游 fork 内交付一个 canonical 标准库保护包、可审阅 capability registry、真实 native network/processors/parser 闭环及版本化诊断。native 和 WAG probe 导入同一个批准 artifact 的包、访问同一账本/identity；非空成功 loopback 是必要验收，公开流量不是本设计阶段的验证手段。
 
-状态：**draft / needs-triage；全部未来 AC NOT RUN；独立审批后才实施。** 本票单独不代表生产放行，依赖 B/C 的 caller 闭合与迁移/回滚验收。集成索引：[WAG #103](https://github.com/williamxhero/WAG/issues/103)，父：[WAG #82](https://github.com/williamxhero/WAG/issues/82)。父已发布/readback的delivery SPEC：[本票fork #1](https://github.com/williamxhero/searxng/issues/1)、[B WAG #107](https://github.com/williamxhero/WAG/issues/107)、[C WAG #108](https://github.com/williamxhero/WAG/issues/108)；本轮修订尚待更新原body，不duplicate create。跨repo仅真实URL，不伪造native parent；配套body的canonical消费方就是上述B/C真实issue。
+状态：**draft / needs-triage；全部未来 AC NOT RUN；项目 owner 账号验收后才实施。** 本票单独不代表生产放行，依赖 B/C 的 caller 闭合与迁移/回滚验收。集成索引：[WAG #103](https://github.com/williamxhero/WAG/issues/103)，父：[WAG #82](https://github.com/williamxhero/WAG/issues/82)。父已发布/readback的delivery SPEC：[本票fork #1](https://github.com/williamxhero/searxng/issues/1)、[B WAG #107](https://github.com/williamxhero/WAG/issues/107)、[C WAG #108](https://github.com/williamxhero/WAG/issues/108)；本轮修订尚待更新原body，不duplicate create。跨repo仅真实URL，不伪造native parent；配套body的canonical消费方就是上述B/C真实issue。
 
 ## User Stories
 
@@ -38,7 +38,7 @@
 
 ### A1. 固定版本、包与启用条件
 
-- fork trunk/base：`wag-production` / `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。父已预备future owning WSL worktree `/home/will/projects/searxng-spec103-a`、branch `claude/spec103-a-native`，报告pristine fixed base；仅目标A owning session在独立审批后使用，本writer未触碰/未新核其状态。不以新版master替代，不改default/upstream/rollback branches。Hermes是integration owner。
+- fork trunk/base：`wag-production` / `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。父已预备future owning WSL worktree `/home/will/projects/searxng-spec103-a`、branch `claude/spec103-a-native`，报告pristine fixed base；仅目标A owning session在owner 账号验收后使用，本writer未触碰/未新核其状态。不以新版master替代，不改default/upstream/rollback branches。Hermes是integration owner。
 - 新 `wag_protection` 顶层小包纳入现有 setuptools 包清单；核心仅用 sqlite3/fcntl/time/os/pathlib/json/hashlib 等标准库。`import wag_protection` 不导入 searx、不解析 settings、不建 DB、不接触网络。不得发布成新的第三方服务/平台。
 - contract 常量 `CONTRACT = "wag.outbound.v2"`，SQLite `user_version=2`，协议整数 `version=2`。artifact manifest 固定 fork commit、保护包/相关 native/parser/traits 文件 digest、registry digest、dependency distribution versions 和 wheel hashes；拒绝未声明、影子模块、symlink 跳转、版本/digest 不符。
 - manifest JSON精确顶层字段：`schema="wag.protection-artifact.v2"`、`contract`、`mode`（production/synthetic）、`fork_commit`（40hex）、`artifact_digest/registry_digest/config_digest/python_digest`（64hex）、`module_root/python_executable`（canonical absolute TEXT，解释器resolved target显式批准并核python_digest）、`root`、`shared_gid`（正int）、`allowed_uids`（去重非负int数组，root及已核准writers）、`files`（artifact相对path→64hex，含core/native/parser/traits）、`distributions`（name→exact版本TEXT）、`wheels`（filename→64hex）、`registry`（按engine排序的A2 identity/alias/profile声明）。production 的 `module_root` 必须位于 `/opt/wag-searxng/artifacts/<artifact_digest>/` 下，目录段与 manifest `artifact_digest` 完全相同；不得用 fork commit、branch、`latest` 或可变别名代替。synthetic fixture 可使用隔离临时目录。production root固定；unknown/missing字段拒绝。canonical JSON统一UTF-8、key排序、无额外空白、禁NaN。artifact_digest只hash `{contract,fork_commit,files,distributions,wheels,registry_digest,python_digest}` 内容投影，不含digest本身、含digest的安装路径或部署config，避免自引用；registry_digest为registry canonical JSON摘要。config_digest只覆盖resolved非secret allowlist：engine/profile/active/categories/timeout、network-reference/source-family及去userinfo的route scheme/host/port结构摘要；不存proxy URL/credential，不hash整个secret-bearing settings。三个摘要均不含identity值；manifest≤128KiB，relativepath无绝对路径/`..`，大小/路径逃逸检查是import prerequisite。
@@ -163,7 +163,7 @@ Search finalrefs记录缺processor/capability拒绝、原suspended、unsupported
 | `tests/unit/test_{engines_init,search,results,webutils,webapp}.py` | registry/refs/JSON与off兼容回归；原retry valid tests保留off模式 |
 | `.github/workflows/integration.yml` | 保master trigger，加wag-production push/PR；显式Linux exact-head protection gate，保现Python3.11–3.14/core回归，不触container/data-update/l10n/AI-policy机器人 |
 
-A不写B/C文件；B的probe adapter依赖A artifact，不把canonical core文件复制回WAG。C的permissions/artifact/provenance编排依赖A接口；schema变更只由A writer在A issue评审。CI artifact/codegate做完仍须Hermes独立审阅，不给ready-for-agent自动标签。
+A不写B/C文件；B的probe adapter依赖A artifact，不把canonical core文件复制回WAG。C的permissions/artifact/provenance编排依赖A接口；schema变更只由A writer在A issue评审。CI artifact/codegate做完仍须项目 owner 账号核对，不给ready-for-agent自动标签。
 
 ## Testing Decisions
 
@@ -193,5 +193,5 @@ P0原chinaso2/quark1与CAPTCHA pause保留；P1 canonical7c、baidu2/Ali1/Tencen
 - 原生入口证据：父记录CLI `-p '/to-spec …'`；当前会话上下文有显式/to-spec命令与技能正文，但model自述加载不能替代原生session加载日志，不伪造Skill成功。此前Skill(to-spec)确实因disable-model-invocation失败；Stage1 Skill(grilling)成功。长Stage2被owner中断，未形成完整completion收据。本轮用户显式`/to-tickets` command-name与技能正文已提供，同会话仅做定向docs修订/map，不重执行技能setup或绕禁用Skill。
 - 同一continuing conversation、唯一设计writer，无subagents。父已真实init核会话UUID `3f2873e1-0e08-47b5-8ddd-d63fd1151d4d`、init model `gpt-6.1-sol`；这里记录父init证据而非本writer新runtime查询。宿主Claude Code不等于Anthropic模型身份，不从宿主推断Claude/Fable/Mythos型号。
 - 已读AGENTS/domain/issue-tracker/triage及fork AI_POLICY/CONTRIBUTING；WAG没有CONTEXT/ADR，fork根absence由固定ls-tree确认。仅写A/B/C设计Markdown，未动fork或已有文档。
-- 披露：用户委托的downstream-only工作；Hermes协调，Claude Code宿主内当前AI会话是设计文本唯一writer，非human-written、无实现/生产claim。父已提供适用范围裁定与发布/readback证据：[WAG103 comment6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)，见最新parent provenance；这不是本writer自行GitHub核验或重新解释policy。裁定限定用户自己的williamxhero下游fork，明确AI-authored(Claude Code)/Hermes独立验收，不伪human-written或声称用户逐行审过；原AI_POLICY/AGPL保持，不豁免upstream规定。未来fork issue首部及WAG103必须引用该裁定，不再标missing human input，不扩大工程/部署权限；绝不向searxng/searxng或Matrix发布。
+- 披露：用户委托的downstream-only工作；Hermes协调，Claude Code宿主内当前AI会话是设计文本唯一writer，非human-written、无实现/生产claim。父已提供适用范围裁定与发布/readback证据：[WAG103 comment6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)，见最新parent provenance；这不是本writer自行GitHub核验或重新解释policy。裁定限定用户自己的williamxhero下游fork，明确AI-authored(Claude Code)/项目 owner 账号验收，不伪human-written或声称用户逐行审过；原AI_POLICY/AGPL保持，不豁免upstream规定。未来fork issue首部及WAG103必须引用该裁定，不再标missing human input，不扩大工程/部署权限；绝不向searxng/searxng或Matrix发布。
 - G1由A4受支持矩阵/明确before-send seam收敛；G2由A2/A3/A5定稿；G3由A6定稿；G4由A1/A5及C落实；G5由A7/AC-A9及C exact-artifact gate落实。所有代码/CI/production成立性仍是未运行AC，而非设计已证明生产通过。

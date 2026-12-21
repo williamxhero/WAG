@@ -661,7 +661,8 @@ def snapshot(tx, state):
         active, _ = run(["systemctl", "is-active", unit], "service snapshot", allowed=(0, 3, 4))
         enabled, _ = run(["systemctl", "is-enabled", unit], "unit snapshot", allowed=(0, 1, 4))
         if active not in {"active", "inactive", "failed", "unknown"} or enabled not in {
-                "enabled", "disabled", "static", "not-found", "masked", "enabled-runtime"}:
+                "enabled", "disabled", "static", "not-found", "masked", "masked-runtime",
+                "enabled-runtime"}:
             raise ReleaseError("unsupported prior service state")
         services[unit] = {"active": active == "active", "enabled": enabled}
     state["services"] = services
@@ -792,8 +793,12 @@ def restore_runtime(tx, state, root, unit_dir, finalize=True, held_units=()):
             enabled = previous["enabled"]
             if enabled in {"enabled", "enabled-runtime"}:
                 run(["systemctl", "enable", *(["--runtime"] if enabled == "enabled-runtime" else []), unit], "rollback enable")
-            elif enabled == "masked":
-                run(["systemctl", "mask", unit], "rollback mask")
+            elif enabled in {"masked", "masked-runtime"}:
+                mask_args = ["systemctl", "mask"]
+                if enabled == "masked-runtime":
+                    mask_args.append("--runtime")
+                mask_args.append(unit)
+                run(mask_args, "rollback mask")
             elif enabled == "disabled":
                 run(["systemctl", "disable", unit], "rollback disable")
             # not-found needs no enablement command: snapshot copying already

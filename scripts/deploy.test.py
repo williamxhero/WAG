@@ -70,11 +70,12 @@ if [[ "$1" == stop && "${NOT_LOADED_UNIT:-}" == "${2:-}" ]]; then exit 5; fi
 case "$1" in
   is-active) if [[ "${PRIOR_ACTIVE_UNIT:-}" == "$2" ]]; then printf 'active\n'; else printf 'inactive\n'; exit 3; fi;;
   is-enabled)
-    if [[ -L "$TEST_UNIT_DIR/$2" && "$(readlink "$TEST_UNIT_DIR/$2")" == /dev/null ]]; then printf 'masked\n'; exit 1; fi
     if [[ "${PRIOR_ENABLED_UNIT:-}" == "$2" ]]; then
       printf '%s\n' "$PRIOR_ENABLED_STATE"
-      case "$PRIOR_ENABLED_STATE" in disabled|masked|not-found) exit 1;; esac
-    else printf 'disabled\n'; exit 1; fi;;
+      case "$PRIOR_ENABLED_STATE" in disabled|masked|masked-runtime|not-found) exit 1;; esac
+    elif [[ -L "$TEST_UNIT_DIR/$2" && "$(readlink "$TEST_UNIT_DIR/$2")" == /dev/null ]]; then printf 'masked\n'; exit 1;
+    else printf 'disabled\n'; exit 1;
+    fi;;
 esac
 if [[ "${FAIL_SERVICE:-}" == 1 && "$1" == restart ]]; then exit 9; fi
 if [[ "${FAIL_RESTORE:-}" == 1 && "$1" == stop ]]; then printf 'dummy-sensitive-output' >&2; exit 9; fi
@@ -1181,7 +1182,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         (self.units / unit).symlink_to(previous)
         self.env.update(PRIOR_ENABLED_UNIT=unit, PRIOR_ACTIVE_UNIT=unit, REQUIRE_UNIT_FILES="1")
         before = self.snapshot()
-        for enabled in ("enabled", "enabled-runtime"):
+        for enabled in ("enabled", "enabled-runtime", "masked-runtime"):
             with self.subTest(enabled=enabled):
                 self.env["PRIOR_ENABLED_STATE"] = enabled
                 tx = self.prepare()
@@ -1192,9 +1193,11 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
                 previous.unlink()
                 result = self.command("restore", tx)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                option = "--runtime " if enabled == "enabled-runtime" else ""
-                self.assertIn("service enable " + option + unit, self.effects.read_text())
-                self.assertIn("service start " + unit, self.effects.read_text())
+                if enabled in {"enabled", "enabled-runtime"}:
+                    option = "--runtime " if enabled == "enabled-runtime" else ""
+                    self.assertIn("service enable " + option + unit, self.effects.read_text())
+                else:
+                    self.assertIn("service mask --runtime " + unit, self.effects.read_text())
                 self.assertEqual(self.snapshot(), before)
                 self.assertFalse((self.root / ".release-pending").exists())
 

@@ -1,8 +1,25 @@
 # SearXNG 版本与中文引擎评估
 
-[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-20
+[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-21
 
-当前交付分支 `wag-production` 的固定基线仍为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。本文记录 2026-12-19 发布的最新官方镜像身份，并复核它相对 12 月 16 日候选的差异。结论保持为不升级、不启用新引擎。本文是来源、配置和运行时身份评估，不是生产部署或真实出口验收。
+当前交付分支 `wag-production` 的固定基线仍为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。本文记录 2026-12-20 发布的最新官方镜像身份，并复核它相对 12 月 19 日候选的差异。结论保持为不升级、不启用新引擎。本文是来源、配置和运行时身份评估，不是生产部署或真实出口验收。
+
+## 2026-12-21 最新镜像复核
+
+本地只读查询 GHCR `latest` 后拉取精确 Linux amd64 镜像进行静态核对。OCI revision 与 version 标签一致；镜像配置标签创建时间为 `16:08:32Z`，amd64 manifest 注记创建时间为 `16:08:50Z`。容器未启动 SearXNG 服务，也未发送搜索请求。
+
+| 可复验身份 | 2026-12-21 核对值 |
+| --- | --- |
+| 镜像标签 | `2026.12.20-7338ddb46` |
+| 上游源码 SHA | `7338ddb4683a620c534c4803b7c29dc091949131` |
+| Linux amd64 manifest SHA-256 | `f8722f426612075bfad6877757da0c2a86f8f2b3e63afa0908f9c63297914c96` |
+| amd64 config SHA-256 | `e88fd12909f0dc627773ebc486c80afdad17e43dee52414b15241be9d9052c8d` |
+| 配置标签 / amd64 manifest 创建时间 | `2026-12-20T16:08:32Z` / `2026-12-20T16:08:50Z` |
+| 容器 Python / ABI | `3.14.8` / `cpython-314-x86_64-linux-gnu` |
+
+相对上一节记录的 `d32e8c0b9d3457cb8fac222ab7696fe0dd1a7504`，上游 master 前进 2 个提交：新增 `parallelapi` 官方 API 引擎及其 inactive 配置，并修复 Keenable 结果中 description 缺失时的字段处理。`parallelapi` 需要 API key，随包配置为空且 inactive，不启用它，也不发起付费请求。百度、搜狗、搜狗微信、360 网页/视频、Quark 和 ChinaSo news 的源码相对 `d32e8c0b9` 未改变，配置仍停用，ChinaSo news 仍 inactive。该镜像更新不改变本报告对中文引擎的准入结论。
+
+对固定基线的提交差为 277（前一候选为 275）。上一个候选已记录的 `network.py` debug 日志仍会打印抽取后的客户端 kwargs，可能包含自定义 `curl_options` 值。此次两个提交未改动该网络日志；任何升级或启用 debug 之前仍需确认不会记录秘密。此处没有确认现网正在泄露敏感值。
 
 ## 上游候选
 

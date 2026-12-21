@@ -190,11 +190,17 @@ def clock_reanchor(package, manifest, root, authorization, check_stopped):
     try:
         if not all(callable(getattr(session, name, None)) for name in ("clock_reanchor_poison", "seal", "close")):
             raise MaintenanceError("maintenance_refused")
-        selections = session.clock_reanchor_poison()
-        proof = session.seal(clear_poison=selections)
-        result = package.recover(
-            root, authorization=authorization, decision="clock_reanchor", proof=proof
-        )
+        try:
+            selections = session.clock_reanchor_poison()
+            proof = session.seal(clear_poison=selections)
+            result = package.recover(
+                root, authorization=authorization, decision="clock_reanchor", proof=proof
+            )
+        except MaintenanceError:
+            raise
+        except Exception as error:
+            reason = getattr(error, "reason", None)
+            raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused") from None
         if isinstance(result, package.Refusal):
             raise MaintenanceError(result.reason)
         check_stopped()

@@ -2,7 +2,7 @@
   "fork_repository": "williamxhero/searxng-ex",
   "wheel_code_repository": "williamxhero/searxng",
   "wheel_sha256": "e5d55f189c87d73c15cba7ee86b9d47edc66f1ebf93b44934840d7dd481fdc3f",
-  "fork_commit": "a86e34536befb132f0ea283b50bee1827c29d52c",
-  "fork_tree": "12ea1f3fd60c7ce7b5e8a4fd929f9671fdebd05d",
+  "fork_commit": "79f06b3fac515cba1df5f433ed802b5adf61953a",
+  "fork_tree": "fa5d353980d6fdb9fff8439668814fafd1ae202f",
   "dependency_lock_sha256": "b8becf59015b5e464f75cad0aa86da9a8c20dae07b3e91ec04b0914932bc9541"
 }

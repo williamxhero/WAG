@@ -17,7 +17,7 @@
 
 ❓ **Q1 — 是否继续 config-only？**
 
-➡️ **自确认：否。** 最新父授权已解决“能否改用户 fork 源码”的旧问题；config-only 无法覆盖实际 sends 与 durable pause。选择 exactly **A/B/C 三个有意义、互相依赖的 SPEC**，不按单函数拆票、不扩为平台；独立审批在实现之前。
+➡️ **自确认：否。** 最新父授权已解决“能否改用户 fork 源码”的旧问题；config-only 无法覆盖实际 sends 与 durable pause。选择 exactly **A/B/C 三个有意义、互相依赖的 SPEC**，不按单函数拆票、不扩为平台；项目 owner 账号验收在实现之前。
 
 ❓ **Q2 — 谁拥有保护真源与发布？**
 
@@ -69,7 +69,7 @@ rollback 只恢复配置/程序，不恢复保护状态；退回无 native gate 
 
 ❓ **Q9 — 怎样避免 all-deny/CI 冒充生产保护？**
 
-➡️ **自确认：要求真实固定 fork imports + synthetic loopback settings + packaged traits 的正向 admitted sends 和真实 parser 结果，再测安全拒绝。** 禁 AST 提取、手写替代 parser 或 all-deny vacuous pass。先 focused core/network/processor/probe/readiness/search/eval/release fixtures，再既有 broad gates、exact-head Linux CI、Hermes 独立 review；所有未来 AC/演练/live gate 此轮 **NOT RUN**。合成旧账迁移与跨 UID 演练不代表生产迁移完成。live gate 后续另行批准 bounded budget/stop conditions；本轮无任何 live 授权。
+➡️ **自确认：要求真实固定 fork imports + synthetic loopback settings + packaged traits 的正向 admitted sends 和真实 parser 结果，再测安全拒绝。** 禁 AST 提取、手写替代 parser 或 all-deny vacuous pass。先 focused core/network/processor/probe/readiness/search/eval/release fixtures，再既有 broad gates、exact-head Linux CI、Hermes owner 账号核对；所有未来 AC/演练/live gate 此轮 **NOT RUN**。合成旧账迁移与跨 UID 演练不代表生产迁移完成。live gate 后续另行批准 bounded budget/stop conditions；本轮无任何 live 授权。
 
 ## 3. 有界源码证据与不能越过的缺口
 
@@ -80,7 +80,7 @@ rollback 只恢复配置/程序，不恢复保护状态；退回无 native gate 
 | retries=0 仍可能一次 RemoteProtocolError 重发；redirect 转为 follow_redirects | fork `searx/network/network.py:227-235,272-301` | 不能只改 retries 配置；在实际补发前 gate/deny |
 | direct/HTTP-proxy/SOCKS mounts 各建 transport；httpx-socks 路径不同 | fork `searx/network/client.py:97-155,178-205`；`network.py:190-214` | 一处 wrapper 未证明所有底层 connect 都覆盖；Tor get_client 可额外发请求 |
 | sync helper 提交到共用 async loop；future timeout 未 cancel；multi_requests 先排全组 | fork `searx/network/__init__.py:96-134,173-180,204-276` | dispatch admission 必须早于 scheduling/send，total deadline/unfinished 必须持久 |
-| import→setup 在 processor init 前；init 是独立线程；online request/HTTP/response 后才 extend | fork `searx/engines/__init__.py:126-165,271-293`；`processors/abstract.py:124-173`；`online.py:118-130,225-284` | 不能只罩 `_send_http_request`；parse 前不得 unlock，已审阅 import/setup 才允许 |
+| import→setup 在 processor init 前；init 是独立线程；online request/HTTP/response 后才 extend | fork `searx/engines/__init__.py:126-165,271-293`；`processors/abstract.py:124-173`；`online.py:118-130,225-284` | 不能只罩 `_send_http_request`；parse 前不得 unlock，已核对 import/setup 才允许 |
 | native suspension 仅内存，extend 的空结果也可能 resume；join 只标 timeout | fork `processors/abstract.py:78-122,175-240`；`searx/search/__init__.py:136-157` | canonical pause/strikes 不受 native resume 清除，join 不是终止证明 |
 | quark challenge explicit900；Yandex captcha header；403/429 分类不同 | fork `engines/quark.py:35-48,83-90`、`yandex.py:51-53,88-108`、`network/raise_for_httperror.py:61-79` | 实际 parser 分类，floor1800；probe 现把403/429统称 captcha 的差异需 adapter 校正 |
 | 四 parser 常规 request/response 未见 helper；quark/chinaso init 本地校验；Bing fetch_traits 会 GET | fork `engines/{quark,chinaso,bing,yandex}.py` 已读相关函数；`bing.py:158-176` | 四审阅 capability 不能推广所有继承 engine；traits 使用 packaged data，不在 test/release 下载 |
@@ -107,18 +107,18 @@ rollback 只恢复配置/程序，不恢复保护状态；退回无 native gate 
 |---|---|---|
 | **A — fork durable core + native network/processors 闭环** / `williamxhero/searxng` | 新 `wag_protection` 最小 stdlib 包、canonical contract/migrator/claim API；`setup.py` 包清单；`searx/network/{__init__,network,client}.py`、`searx/search/processors/{abstract,online}.py`、`searx/engines/__init__.py` admission、`searx/webutils.py` JSON machine-field；需要的最小 settings/schema 声明与 integration workflow trigger。保留 AGPL。 | fixed fork base；真实 native imports/traits、successful loopback sends、connection/retry/redirect/helper/init/parser/clock/concurrency/legacy fixtures。不是只做一函数或只做 ledger 的票。 |
 | **B — WAG checks + truthful refusal** / `williamxhero/WAG` | `scripts/searxng-route-probe.py` 与对应 test 的 canonical adapter/provenance/classification；`gateway/readiness.mjs`、`gateway/search.mjs` body/refusal-before-retry 切片、`gateway/server.mjs` 仅 readiness/error envelope 接线、`gateway/eval-{case,core,runner}.mjs` 保护拒绝传播/不重试切片；`scripts/healthcheck{.sh,-diagnostics.py}`。 | 依赖 A contract/artifact；对应 health/healthcheck/search/eval tests + MCP boundary；核心 zero engine/public search、partial/degraded/public_unknown 真实。 |
-| **C — WAG migration/release/rollback + genuine acceptance** / `williamxhero/WAG` | `scripts/{release.py,searxng-overlay.py,searxng-apply-overlay.sh,eval-release.sh}` 的 release ID/claim/evidence/import/兼容回滚切片；对应 overlay/deploy fixtures；必要的 release inventory/provisioning/CI 最小接线和迁移/recovery操作文档。调用 A migrator，不另写 schema；调用 B readiness/healthcheck，不改这些同文件。 | 依赖 A+B；isolated legacy/UID/restart/restore 故障演练、release claim ≤1、exact-artifact gates、之后独立审批的有界 live acceptance。 |
+| **C — WAG migration/release/rollback + genuine acceptance** / `williamxhero/WAG` | `scripts/{release.py,searxng-overlay.py,searxng-apply-overlay.sh,eval-release.sh}` 的 release ID/claim/evidence/import/兼容回滚切片；对应 overlay/deploy fixtures；必要的 release inventory/provisioning/CI 最小接线和迁移/recovery操作文档。调用 A migrator，不另写 schema；调用 B readiness/healthcheck，不改这些同文件。 | 依赖 A+B；isolated legacy/UID/restart/restore 故障演练、release claim ≤1、exact-artifact gates、之后owner 账号验收的有界 live acceptance。 |
 
 - A fork owning session 从固定 wag-production base 单独 branch/worktree 实现；B/C 从 WAG main96b4cba，C 在 A/B 接口验收后串行集成。A 不写 WAG，B/C 不写 fork；需跨项目实现时由目标 owning session 承接。所有细化改由 Hermes 批准；此表不是执行卡。
 - **冻结热点归属**：必要的 `gateway/server.mjs`/`search.mjs` 最小切片只给 B，理由是现有 envelope/readiness/empty-retry 会丢保护拒绝；`provider-routing.mjs`、`provider-adapters.mjs` 零修改。不并发同文件 writer；C 不重复改 B 的 healthcheck/probe。
 - 后续 focused gate 后保留既有 WAG serial `node --test --test-concurrency=1 gateway/*.test.mjs proxy/*.test.mjs`、`scripts/*.test.py`、crawler unittest 和 tracked syntax；fork 以 Makefile `test.unit` 起步、继承 integration 的 `make V=1 ci.test` broad gate，并明确公共网络/自动 provisioning 与离线 gate 的隔离，不在本轮运行。不得削弱/跳过有效测试。
-- 将来每票 `needs-triage`，独立审批前无 `ready-for-agent`。WAG 同仓关系使用 native parent/dependency（若可用），fork↔WAG 用 URL；不把 fork issue 原生挂到 WAG parent。发布前去重、发布后 body/schema/relations 读回；本轮均未执行。
+- 将来每票 `needs-triage`，项目 owner 账号验收前无 `ready-for-agent`。WAG 同仓关系使用 native parent/dependency（若可用），fork↔WAG 用 URL；不把 fork issue 原生挂到 WAG parent。发布前去重、发布后 body/schema/relations 读回；本轮均未执行。
 
 ## 5. 政策、保留门槛与 Hermes 处理项
 
 **具体政策冲突：** fork `AI_POLICY.rst:8` 要求披露全部 AI，`:9` 要求 human-in-loop 理解，`:10` 禁 AI 作 PR 主要作者，**`:11` 要求 Issues/PR descriptions 完全 human-written，禁止 LLM 讨论内容**。本任务要求唯一 AI design writer 并未来发布 authored fork issue，若原样采用会与该明文要求冲突。用户 commissioning downstream 并不由本 writer 擅自判定为 policy 豁免。Hermes 须在 fork 发布前获得/记录 owner 对 downstream-only policy applicability 的明确裁定或采用符合政策的发表流程；**不删/改 policy、不虚称 human-written，也不要求用户本轮回答**。fork `.github/workflows/ai-policy.yml` 另有自动检查，未修改或运行。此项不妨碍 Hermes 将下方 WAG 检查点及时发布到 WAG #103。
 
-未来 fork 文本必须诚实披露：由用户委托的 downstream fork；Hermes 协调；Claude Code 辅助并作为本阶段设计文本的唯一 writer；尚未经独立审批、无实现/生产 claim。不得向 `searxng/searxng` 或 Matrix 提交 issue/PR/comment，不借 fork 向 upstream maintainers 转嫁评审；保留 AGPL 和 policy。
+未来 fork 文本必须诚实披露：由用户委托的 downstream fork；Hermes 协调；Claude Code 辅助并作为本阶段设计文本的唯一 writer；尚未经owner 账号验收、无实现/生产 claim。不得向 `searxng/searxng` 或 Matrix 提交 issue/PR/comment，不借 fork 向 upstream maintainers 转嫁评审；保留 AGPL 和 policy。
 
 Inherited history 保持：P0 chinaso news2/quark1、CAPTCHA pause/strikes/unknown；P1 canonical7c、baidu2/Ali1/Tencent2。Tencent 仍技术未知，不扩诊断工流。91 retained candidates 不等于 robots/safety/date release admission；原 #49/#60/#74 与 #82 supply/date/quality、人审门槛、disabled engines、operator routes/proxies、auth/SSRF/API/provider budgets 均保留。不 reset/refund/new identity，不追加 quark 请求。
 
@@ -126,7 +126,7 @@ Inherited history 保持：P0 chinaso news2/quark1、CAPTCHA pause/strikes/unkno
 
 > Stage 1 设计检查点已完成（只读源码 + 文档；无实现、测试或现场操作）。实际通过 Skill 调用的是 `grilling`；会话未暴露名为 `grill` 的技能，未伪称 slash 调用。
 >
-> 推荐并自行确认三份 linked SPEC：A 在 `williamxhero/searxng`，负责唯一 durable core/schema/import 及 native 发送—真实 parser 闭环；B 在 WAG，负责真正零搜索 core readiness、保护拒绝/partial-degraded 传播和不补搜；C 在 WAG，负责保留 canonical identity/旧账的跨 UID 迁移、durable release-attempt 一次 search claim、回滚与真实验收。#103 保持 OPEN 作集成索引，各票先 needs-triage，独立审批后才实施。
+> 推荐并自行确认三份 linked SPEC：A 在 `williamxhero/searxng`，负责唯一 durable core/schema/import 及 native 发送—真实 parser 闭环；B 在 WAG，负责真正零搜索 core readiness、保护拒绝/partial-degraded 传播和不补搜；C 在 WAG，负责保留 canonical identity/旧账的跨 UID 迁移、durable release-attempt 一次 search claim、回滚与真实验收。#103 保持 OPEN 作集成索引，各票先 needs-triage，项目 owner 账号验收后才实施。
 >
 > 已核对隐藏 protocol retry、helper/future 未终止、quark900 与 JSON 翻译丢异常类型等具体 seam。Stage 2 尚须定稿底层连接计费/阻止边界、v2 字段与迁移、机器拒绝协议、包/provenance/权限及 exact-head CI；现 CI/mock 不代表生产保护通过。root ledger 内实际文件为 lock/identity/ledger.sqlite，目录外 anchor 单独保留，不改身份/不退款/不追加 quark。
 >

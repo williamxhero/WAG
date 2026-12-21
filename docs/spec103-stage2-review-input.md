@@ -26,9 +26,9 @@ A run_engine context“跨线程失效”与 ContextVar native线程→async必�
 
 CLI以 -p '/to-spec …' 明确原生入口执行；stream中model声称加载，不足以伪造command-name收据，如原生session记录无技能加载证据须如实保留证据限度，不声称Skill成功。actual Skill(to-spec)曾disable-model-invocation失败，grilling Skill实际成功。后续显式/to-tickets同session，不用Skill绕限制，不修改技能。宿主ClaudeCode但init实际model=gpt-6.1-sol，UUID已真实init核，不说未查/Anthropicmodel。
 
-先小范围修A/B/C，发布needs-triage实际issues+ownedmap/native关系；G1 targeted gap/全部futuretests NOT RUN如实标，不无限研究。父独立AC审批后才能implementation，no Kanban graphs byworker。
+先小范围修A/B/C，发布needs-triage实际issues+ownedmap/native关系；G1 targeted gap/全部futuretests NOT RUN如实标，不无限研究。父owner 账号 AC 验收后才能implementation，no Kanban graphs byworker。
 
-父 C145line review：C5/C39外anchormetadata已核，值未读分开；C67 只有顶层 prepare 唯一 origin 产生 durable ID，nestedoverlay 必须继承并拒 missing/mismatch，真正 standalone 独立顶层才能产生一次，apply/verify/restore不新 ID。C76 quality_evidence_digest 若A已定义需逐项对齐，不另建schema。C134/145不泛化已批准 controlled deploy为所有例行配置/窗口/只读API需用户重授权；具体跨UID安全权限及不兼容rollbackstop严重动作依原授权安全门槛单独评估。livebudget/独立AC/quality保留。补 native admitted/refused deadline 阳性、old backend卸载相位顺序测试。
+父 C145line review：C5/C39外anchormetadata已核，值未读分开；C67 只有顶层 prepare 唯一 origin 产生 durable ID，nestedoverlay 必须继承并拒 missing/mismatch，真正 standalone 独立顶层才能产生一次，apply/verify/restore不新 ID。C76 quality_evidence_digest 若A已定义需逐项对齐，不另建schema。C134/145不泛化已批准 controlled deploy为所有例行配置/窗口/只读API需用户重授权；具体跨UID安全权限及不兼容rollbackstop严重动作依原授权安全门槛单独评估。livebudget/owner 账号 AC/quality保留。补 native admitted/refused deadline 阳性、old backend卸载相位顺序测试。
 
 父forkActions actual enabled=true/allowedall，但workflowsAPI[]；未来真实PR注册运行exactHEAD验证，不能原master/emptyrollup当绿。AI-policy.yml/cjs过滤first-time非owner贡献者，用户owner不匹配；不虚勾humanpolicy，不加humanunderstands/humanwritten声明，不改政策机器人文件。
 

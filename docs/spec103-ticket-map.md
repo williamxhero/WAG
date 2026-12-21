@@ -4,15 +4,15 @@
 
 - 本轮用户显式同会话 `/to-tickets` command-name、技能正文及定向参数已提供；只修现有 A/B/C 与本map。技能默认问答/新增发布/ready-for-agent被本次授权覆盖，不重新调用Skill、不创建issue/card/Kanban图。
 - 长Stage2曾被owner中断，未形成完整completion收据；不把中断前草稿或model自述加载当完成证明。Skill(to-spec)曾因disable-model-invocation失败；原生入口/父init证据限度见A Further Notes。父真实init记录UUID `3f2873e1-0e08-47b5-8ddd-d63fd1151d4d`、model `gpt-6.1-sol`，宿主Claude Code不等于模型身份。本writer无新runtime查询。
-- 下列issue/label/native关系与预建todo卡均为父提供证据，**不是本轮GitHub读回、更新或独立AC批准**。只沿用三票；Hermes随后更新原body并核对关系，不duplicate create。#103保持OPEN/integration index。
-- **全部implementation、tests、CI、migration、permissions、deployment、live AC：NOT RUN。** 全部needs-triage，非ready-for-agent；预建todo卡仍gated，Hermes独立审批AC/owned map前不能实施。
+- 下列issue/label/native关系与预建todo卡均为父提供证据，**不是本轮GitHub读回、更新或owner 账号 AC批准**。只沿用三票；Hermes随后更新原body并核对关系，不duplicate create。#103保持OPEN/integration index。
+- **全部implementation、tests、CI、migration、permissions、deployment、live AC：NOT RUN。** 全部needs-triage，非ready-for-agent；预建todo卡仍gated，项目 owner 账号验收AC/owned map前不能实施。
 - AI-authored、downstream-only；[父policy裁定](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)须保留于fork issue首部与#103引用。原AI_POLICY/AGPL不改、不伪human-written、不向upstream/Matrix提交。
 
 ## 唯一三票与依赖
 
 | Ticket | 既有delivery SPEC | Blocked by | Parent / execution映射 |
 |---|---|---|---|
-| A | [williamxhero/searxng #1 — durable core + native闭环](https://github.com/williamxhero/searxng/issues/1) | 无delivery ticket blocker；仍须独立审批，不等于可立即执行 | WAG103只作跨repo URL；父预建 `t_cc61ca11` todo/gated |
+| A | [williamxhero/searxng #1 — durable core + native闭环](https://github.com/williamxhero/searxng/issues/1) | 无delivery ticket blocker；仍须owner 账号验收，不等于可立即执行 | WAG103只作跨repo URL；父预建 `t_cc61ca11` todo/gated |
 | B | [williamxhero/WAG #107 — 零搜索readiness与真实拒绝](https://github.com/williamxhero/WAG/issues/107) | [A fork #1](https://github.com/williamxhero/searxng/issues/1) | 同仓parent [WAG103](https://github.com/williamxhero/WAG/issues/103)；父预建 `t_fc9b1636` todo/gated |
 | C | [williamxhero/WAG #108 — 迁移/一次release/兼容回滚](https://github.com/williamxhero/WAG/issues/108) | [B WAG #107](https://github.com/williamxhero/WAG/issues/107) + [A fork #1](https://github.com/williamxhero/searxng/issues/1) | 同仓parent [WAG103](https://github.com/williamxhero/WAG/issues/103)；父预建 `t_17c0d33a` todo/gated |
 
@@ -59,7 +59,7 @@
 
 **AC，全部NOT RUN：** C正文AC-C1–C10全部保留。synthetic三笔legacy+旧pause完整迁移、真实跨UIDjournal/lock成功与拒绝；多次流程one ID/≤1 backend transaction，nativeattempts仍各自charged；10s public总预算/native3s不续时；quality证据不可伪造/重搜；故障/不兼容rollback hold不裸发；exactHEAD非空CI不拿master绿/empty rollup抵过。
 
-**授权边界：** 用户fork源码开发和独立验收后受控deployment已授权，不重问所有例行发布/只读API。Hermes仍须核具体跨UID权限/严重停止动作的安全边界、livebudget/stopconditions、独立AC及原supply/date/quality/robots/人工finalgate。本轮无工程/生产执行权限，quark hold绝不自动解除。
+**授权边界：** 用户fork源码开发和owner 账号验收后受控 deployment已授权，不重问所有例行发布/只读API。Hermes仍须核具体跨UID权限/严重停止动作的安全边界、livebudget/stopconditions、owner 账号 AC及原supply/date/quality/robots/人工finalgate。本轮无工程/生产执行权限，quark hold绝不自动解除。
 
 ## 最小交接与停止
 

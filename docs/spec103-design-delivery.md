@@ -34,7 +34,7 @@
 
 该补充到达短目标writer运行中，不作为worker现场访问/运行证据。父实际非破坏 preflight：web-access-gateway active User/Group=yosef（actual UID1000），UMask0022，ProtectSystemfull，ReadWritePaths仅artifacts+data；searxng active Usersearxng UID999，UMask0077，ProtectSystemstrict，ReadWritePaths空；两者 SupplementaryGroups空。父只输出 boolean：anchor_internal_equal/state_identity_equal/state_root_equal 全 true，state1row，quick_checkok，无身份值。
 
-C正文39的“值一致性未来待核/不推断actualUID”是此前草稿快照，现已被父上述current-only证据补齐；不能把它当缺人类输入。未来 activation仍必须重新核current metadata/identitybooleans与unit写路径，不能宣称以后恒成立。权限/write-path gap是真实，targetgroup/modes仅设计，未现场chmod/chown/group/drop-in。此current补充由父独立审阅时一并采用；不派新writer重写设计。
+C正文39的“值一致性未来待核/不推断actualUID”是此前草稿快照，现已被父上述current-only证据补齐；不能把它当缺人类输入。未来 activation仍必须重新核current metadata/identitybooleans与unit写路径，不能宣称以后恒成立。权限/write-path gap是真实，targetgroup/modes仅设计，未现场chmod/chown/group/drop-in。此current补充由父owner 账号核对时一并采用；不派新writer重写设计。
 
 ## 限制与后续门槛
 

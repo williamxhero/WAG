@@ -10,7 +10,7 @@
 
 接入 A 的唯一包与机器协议，保留现有 endpoint/MCP/auth。WAG core readiness只读config和core依赖，不发搜索/公共egress；public证据只消费同一durable release-attempt的已有记录。搜索在retry/provider阶段前处理typed protection refusal，evaluator不对拒绝或partial补齐。probe只保留transport/parser adapter，调用A同一core。
 
-状态：**draft / needs-triage；全部未来AC NOT RUN；独立审批前不实施。** 本delivery ticket为[WAG #107](https://github.com/williamxhero/WAG/issues/107)，同仓parent [#103](https://github.com/williamxhero/WAG/issues/103)。Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)，供[C WAG #108](https://github.com/williamxhero/WAG/issues/108)集成。issue/needs-triage/native parent/dependency由父登记提供，非本轮GitHub核验；本轮仅修订body供Hermes更新，不duplicate create，跨repo不native错挂parent。
+状态：**draft / needs-triage；全部未来AC NOT RUN；项目 owner 账号验收前不实施。** 本delivery ticket为[WAG #107](https://github.com/williamxhero/WAG/issues/107)，同仓parent [#103](https://github.com/williamxhero/WAG/issues/103)。Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)，供[C WAG #108](https://github.com/williamxhero/WAG/issues/108)集成。issue/needs-triage/native parent/dependency由父登记提供，非本轮GitHub核验；本轮仅修订body供Hermes更新，不duplicate create，跨repo不native错挂parent。
 
 ## User Stories
 
@@ -120,6 +120,6 @@ A独占fork/core/schema；C独占release/overlay/wrapper/provisioning/CI/权限�
 
 ## Further Notes
 
-- A的canonical contract唯一；C只编排B的readonlyhealth/one-shot evaluator接口。#103保持OPEN作为索引，future needs-triage；独立审批前非ready-for-agent，不生成实施任务/执行卡。
+- A的canonical contract唯一；C只编排B的readonlyhealth/one-shot evaluator接口。#103保持OPEN作为索引，future needs-triage；项目 owner 账号验收前非 ready-for-agent，不生成实施任务/执行卡。
 - Stage2中断前未形成完整completion收据；本轮显式同会话 `/to-tickets` command-name/技能正文已提供，仅执行指定docs RED修订与ticket map。之前Skill(to-spec) disable-model-invocation失败不是成功；Stage2原生入口/模型/会话证据限度引用A。推荐自行确认、无subagents；不按技能默认询问/ready-for-agent/新增发布，而沿用needs-triage和既有三票，由Hermes更新body。
 - Stage1已由Hermes发布/读回6158086439；本阶段不做GitHub调用。父已发布/readback downstream-only AI policy适用范围裁定：[6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)，完整披露与后续fork issue首部/WAG103引用义务见A。不是本writer自行裁定/核验，不修改policy/AGPL、不扩权限，不再标missing human input；A/B/C是AI-authored草稿，非human-written或production收据。

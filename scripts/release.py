@@ -1105,17 +1105,22 @@ def activation(tx, state, root, unit_dir):
     if state.get("protection") and not state.get("searxng"):
         raise ReleaseError("protected activation requires coordinated native settings")
     candidate = tx / "candidate"
+    stage = "validate_candidate"
     try:
         validate_candidate(tx, state, root)
         write_state(tx, state, "activating")
         if state.get("searxng"):
+            stage = "overlay_apply"
             overlay_command(tx, "apply")
+        stage = "service_stop"
         for unit in RUNTIME + TIMERS:
             # First deployments may not have every unit installed yet (exit 5).
             run(["systemctl", "stop", unit], "activation stop", allowed=(0, 5))
         for name in state["obsolete"]:
+            stage = "obsolete_remove"
             remove(root / name)
         for name, item in state["inventory"].items():
+            stage = "inventory_copy"
             file = root / name
             check_parents(file, root)
             remove(file)
@@ -1123,22 +1128,29 @@ def activation(tx, state, root, unit_dir):
         if not exists(root / "config/playwright.env"):
             copy(candidate / "config/playwright.env", root / "config/playwright.env")
         for name in ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv"):
+            stage = "dependency_link"
             file = root / name
             check_parents(file, root)
             remove(file)
             file.parent.mkdir(parents=True, exist_ok=True)
             file.symlink_to(candidate / name, target_is_directory=True)
         for unit in UNITS:
+            stage = "unit_link"
             if unit.startswith("web-access-artifact-cleanup."):
                 continue  # Reuse the cleanup installer's authoritative contract.
             file = unit_dir / unit
             remove(file)
             file.symlink_to(root / "systemd" / unit)
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
+        stage = "daemon_reload"
         run(["systemctl", "daemon-reload"], "activation reload")
+        stage = "service_enable"
         run(["systemctl", "enable", *RUNTIME, TIMERS[0]], "activation enable")
+        stage = "service_restart"
         run(["systemctl", "restart", *RUNTIME], "activation restart")
+        stage = "timer_start"
         run(["systemctl", "start", TIMERS[0]], "activation timers")
+        stage = "cleanup_install"
         run(["bash", root / "scripts/install-artifact-cleanup.sh"], "artifact cleanup installation", env=env)
         attempts = int(os.environ.get("WAG_RELEASE_ATTEMPTS", "12"))
         delay = float(os.environ.get("WAG_RELEASE_DELAY", "5"))
@@ -1149,6 +1161,7 @@ def activation(tx, state, root, unit_dir):
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
         deadline = time.monotonic() + seconds
         ready = False
+        stage = "core_readiness"
         for _ in range(attempts):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1172,15 +1185,22 @@ def activation(tx, state, root, unit_dir):
         state["public_readiness"] = "degraded"
         # A protected transaction's release check is eligible only after activation.
         if not state.get("protection"):
+            stage = "public_readiness"
             try:
                 run(["bash", health], "public readiness", env=env, timeout=47,
                     diagnostics=state.setdefault("readiness_diagnostics", []))
                 state["public_readiness"] = "passed"
             except (ReleaseError, subprocess.TimeoutExpired):
                 pass
+        stage = "runtime_verify"
         verify(root, state["inventory"])
         write_state(tx, state, "activated")
     except BaseException:
+        state["failure_stage"] = stage
+        # Preserve a prepared state when validation failed before any mutation.
+        # Changing it to activating would make restore stop services that were
+        # never touched.
+        write_state(tx, state, state.get("status", "activating"))
         restore(tx, state, root, unit_dir)
         raise
 

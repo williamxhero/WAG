@@ -1303,6 +1303,7 @@ def main():
                       "release_id": state.get("release_id"),
                       "public_readiness": state.get("public_readiness"),
                       "rollback_readiness": state.get("rollback_readiness"),
+                       "failure_stage": state.get("failure_stage"),
                       "restore_errors": state.get("restore_errors", []),
                       "overlay_restore_errors": state.get("overlay_restore_errors", [])}))
 

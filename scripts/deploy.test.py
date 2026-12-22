@@ -383,6 +383,30 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(self.command("restore", tx).returncode, 0)
         self.assertEqual(self.effects.read_text(), effects)
 
+    def test_protected_commit_rejects_native_hold_before_promotion(self):
+        manifest = self.protected_overlay_fixture()
+        original = self.settings.read_bytes()
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--searxng-settings", self.settings, "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        tx = Path(json.loads(result.stdout)["transaction"])
+        self.assertEqual(self.command("activate", tx).returncode, 0)
+
+        config = Path(self.env["TEST_PROTECTED_CONFIG"])
+        response = json.loads(config.read_text())
+        response["outbound_protection"].update({"admission": "blocked", "reason": "operator_hold"})
+        config.write_text(json.dumps(response))
+
+        result = self.command("commit", tx)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["status"], "restored")
+        self.assertEqual(state["rollback_readiness"], "held")
+        self.assertEqual(self.settings.read_bytes(), original)
+        for unit in ("searxng.service", "web-access-gateway.service", "web-access-healthcheck.timer"):
+            hold = self.units / (unit + ".d") / "90-wag-protection-rollback.conf"
+            self.assertTrue(hold.is_file())
+
     def test_verified_protected_rollback_resumes_native_and_prior_gateway(self):
         manifest = self.protected_overlay_fixture()
         self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"

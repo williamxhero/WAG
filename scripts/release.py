@@ -736,6 +736,14 @@ def pending(root, tx):
         raise ReleaseError("transaction is not the pending release")
 
 
+def reject_sender_holds(unit_dir):
+    """A protected activation cannot apply settings while rollback holds remain."""
+    for unit in PROTECTED_SENDERS:
+        file = unit_dir / (unit + ".d") / "90-wag-protection-rollback.conf"
+        if exists(file):
+            raise ReleaseError("protected activation blocked by rollback hold")
+
+
 def restore_runtime(tx, state, root, unit_dir, finalize=True, held_units=()):
     if state["status"] == "restored":
         file = root / ".release-pending"
@@ -1104,6 +1112,8 @@ def activation(tx, state, root, unit_dir):
     # readiness failure and can obscure the actual migration prerequisite.
     if state.get("protection") and not state.get("searxng"):
         raise ReleaseError("protected activation requires coordinated native settings")
+    if state.get("protection"):
+        reject_sender_holds(unit_dir)
     candidate = tx / "candidate"
     stage = "validate_candidate"
     try:

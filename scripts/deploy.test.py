@@ -204,6 +204,22 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         self.assertEqual(state["status"], "prepared")
         self.assertTrue((self.root / ".release-pending").is_file())
 
+    def test_protected_activation_rejects_existing_rollback_hold_before_mutation(self):
+        manifest = self.protected_overlay_fixture()
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--searxng-settings", self.settings, "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tx = Path(json.loads(result.stdout)["transaction"])
+        hold = self.units / "searxng.service.d" / "90-wag-protection-rollback.conf"
+        hold.parent.mkdir(parents=True)
+        hold.write_text("[Unit]\nConditionPathExists=!/\n")
+        result = self.command("activate", tx)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rollback hold", result.stderr)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "prepared")
+        self.assertTrue((self.root / ".release-pending").is_file())
+        self.assertNotIn("service stop", self.effects.read_text())
+
     def test_binding_rejects_unpinned_production_module_root(self):
         release = runpy.run_path(str(SOURCE / "scripts/release.py"))
         manifest = self.protected_overlay_fixture()

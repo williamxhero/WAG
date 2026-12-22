@@ -1304,7 +1304,7 @@ def main():
                         # release. Re-check the read-only native descriptor so
                         # an operator hold or provenance failure cannot be
                         # committed after activation.
-                        prove_native(state["protection"], allow_operator_hold=True)
+                        prove_native(state["protection"])
                     verify(root, state["inventory"])
                     for name in ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv"):
                         file = root / name

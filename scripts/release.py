@@ -1230,6 +1230,12 @@ def main():
                         observed = overlay_command(tx, "verify")
                         if observed != state["searxng"] or observed != load(tx / "provenance.json").get("searxng"):
                             raise ReleaseError("effective overlay provenance drift")
+                    if state.get("protection"):
+                        # Commit is the promotion boundary for a protected
+                        # release. Re-check the read-only native descriptor so
+                        # an operator hold or provenance failure cannot be
+                        # committed after activation.
+                        prove_native(state["protection"])
                     verify(root, state["inventory"])
                     for name in ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv"):
                         file = root / name

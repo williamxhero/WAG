@@ -10,7 +10,7 @@
 
 作为WAG集成scope，调用A唯一migrator/store/claim/API与B零搜索readiness/真实拒绝入口；交付有限migration/recovery runbook、artifact绑定、durable release-attempt一次search/质量证据、compatible rollback和隔离演练/CI收据。**不重写release平台、不创建第二套schema，不把offline positive send当production通过。**
 
-状态：**draft / needs-triage，全部未来AC NOT RUN。** 本delivery ticket为[WAG #108](https://github.com/williamxhero/WAG/issues/108)，Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)及[B WAG #107](https://github.com/williamxhero/WAG/issues/107)；同仓parent [WAG #103](https://github.com/williamxhero/WAG/issues/103)保持OPEN/integration index。父已登记issues/needs-triage/native parent/dependencies，本轮未GitHub核验或更新；修订供Hermes更新原body，不新增issue/card。项目 owner 账号验收/协调执行，预建todo卡非审批，本writer不建卡、不部署；跨repo parent只用URL。
+状态：**draft / needs-triage，全部未来AC NOT RUN。** 本delivery ticket为[WAG #108](https://github.com/williamxhero/WAG/issues/108)，Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)及[B WAG #107](https://github.com/williamxhero/WAG/issues/107)；同仓parent [WAG #103](https://github.com/williamxhero/WAG/issues/103)保持OPEN/integration index。父已登记issues/needs-triage/native parent/dependencies，本轮未GitHub核验或更新；修订供Hermes更新原body，不新增issue/card。项目 owner 账号验收、协调和执行，预建 todo 卡仅作进度记录；跨repo parent只用URL。
 
 ## User Stories
 

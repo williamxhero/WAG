@@ -1099,6 +1099,11 @@ def activation(tx, state, root, unit_dir):
     pending(root, tx)
     if state["status"] != "prepared":
         raise ReleaseError("only a prepared transaction can activate")
+    # A protected release must carry the coordinated native settings snapshot.
+    # Starting only the gateway while native is held creates a guaranteed core
+    # readiness failure and can obscure the actual migration prerequisite.
+    if state.get("protection") and not state.get("searxng"):
+        raise ReleaseError("protected activation requires coordinated native settings")
     candidate = tx / "candidate"
     try:
         validate_candidate(tx, state, root)

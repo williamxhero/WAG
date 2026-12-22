@@ -1404,6 +1404,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
                 self.assertEqual(state["status"], "restored")
                 if "FAIL_CORE" in failure:
                     self.assertEqual(state["failure_stage"], "core_readiness")
+                    self.assertEqual(json.loads(result.stdout)["failure_stage"], "core_readiness")
                     self.assertEqual(state["readiness_diagnostics"][-1]["error"]["kind"], "core_failure")
                     self.assertNotIn("dummy-sensitive-output", json.dumps(state))
                 self.assertNotIn("dummy-preserve-credential", result.stdout + result.stderr)

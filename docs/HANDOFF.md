@@ -10,6 +10,8 @@ This section is the current handoff for the active delivery goal. The historical
 - Owner-only acceptance wording is in main. Issues #159, #158, #107, #108, #49, #60, #74 and #82 remain open where their real gates are incomplete. #164 is closed for artifact reconciliation only.
 - Target `yosef-server` currently has SearXNG, WAG gateway, egress proxy, Crawl4AI and Playwright active. Gateway `/healthz` returns 200. Authenticated `/readyz` returns 503 with `core_ok=true`, `public_connectivity_ok=false`, and a SearXNG dependency timeout. The target `/config` descriptor is `enabled=false`, `version=2`, `contract=wag.outbound.v2`.
 - The target already runs the approved artifact through `uwsgi-wag-artifact.ini`. A bounded attempt to bind `outgoing.wag_protection` was automatically rolled back after the service failed to remain available during restart. The backup and rollback are recorded in #108 and #60. No live hold, registry flag, sender permission, or production policy was changed.
+- A disposable copy of the target settings loaded successfully with the canonical protection mapping. It resolved the manifest and registry digests and returned `admission=blocked, reason=operator_hold`, without changing the live settings or restarting a service.
+- The target ledger read-only audit found one contract row, three retained legacy attempts, one Quark pause, one recovery record preserving those rows, and zero `release_checks` rows. No protected release evidence was created by the audit.
 
 ## Remaining acceptance frontier
 

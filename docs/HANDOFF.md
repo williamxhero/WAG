@@ -4,7 +4,7 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current authoritative state
 
-- WAG `main` is `c65a6352388a8acb38bab5276036ee6036962639`. Merged-head reliability run `51011854029` passed both `test` and `SPEC103 installed native acceptance`.
+- The latest recorded handoff correction is merged in PR #358 at `2d2c6c93a8eb5f2b205b57ca86f56dfe051ab7b8`; its exact-head reliability run `51016828601` passed both `test` and `SPEC103 installed native acceptance`. Read the repository `main` ref directly for the current tip.
 - The canonical protection artifact is `config/searxng/protection-artifact.json` with artifact digest `9878d9b534b3dc24734df7112d45ff4ff5d448ace134b7d1fe6399497358e080`, manifest SHA-256 `5fb5578bd0574d5183dbaab0546319091182d2fa012792a59f18f83f78e0a4c0`, fork commit `79f06b3fac515cba1df5f433ed802b5adf61953a`, config digest `0e640d05817632eb99caafb6f4aef36ad3d46b433467d3f5b228927be9a02016`, shared GID `987`, and allowed UIDs `0,999,1000`.
 - The exact current fork protection and full unit receipts are 70/70 and 512/512. Fork Integration run `50733062491` passed six jobs. The fork production hold and all registry `live_hold=true` values remain intact.
 - Owner-only acceptance wording is in main. Issues #159, #158, #107, #108, #49, #60, #74 and #82 remain open where their real gates are incomplete. #164 is closed for artifact reconciliation only.

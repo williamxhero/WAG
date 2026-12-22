@@ -88,6 +88,12 @@ The four document views omit inline repository path/line badges by design. The f
 
 These are limits of the views, not changes to the delivery gates or authorization.
 
+## Gateway listener startup race fix (2026-12-23)
+
+Merged main commit [`87c01c240887b656e0c446bea1e24ed4aaf4d5d2`](https://github.com/williamxhero/WAG/commit/87c01c240887b656e0c446bea1e24ed4aaf4d5d2) bounds the observed `Type=simple` startup race. The healthcheck retries only a local gateway `/healthz` connection refusal while the listener binds, inside the existing overall deadline. It does not retry `/readyz`, public search, providers or engines. The focused healthcheck suite passed 36/36 on Windows and 36/36 on Linux/WSL. Merged-main run [`51145366066`](https://github.com/williamxhero/WAG/actions/runs/51145366066) passed both `test` and `SPEC103 installed native acceptance`.
+
+The target has not been redeployed. Its installed healthcheck script predates this commit, rollback holds remain present, and sender units remain inactive. The next activation window must provision this exact merged artifact before evaluating the repaired lifecycle. This receipt does not claim production readiness or live-provider success.
+
 ## Merged-main reliability receipt (2026-12-23)
 
 Merged `main` at [`321631ff2cbf4fd9829b4a44d6c52fe0f1144709`](https://github.com/williamxhero/WAG/commit/321631ff2cbf4fd9829b4a44d6c52fe0f1144709) completed reliability run [`51132329574`](https://github.com/williamxhero/WAG/actions/runs/51132329574) successfully. The run passed both `SPEC103 installed native acceptance` and `test`, including deterministic gateway/evaluator/UI/health/shared-proxy, provider contract/P1/monthly cost, bootstrap/release/overlay CLI, crawler lifecycle/readiness and sanitized offline evidence steps. This is exact merged-head engineering evidence. It does not establish production migration, live provider supply, strict-date corpus, or readiness while the target rollback holds remain installed.

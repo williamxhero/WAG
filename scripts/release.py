@@ -173,6 +173,12 @@ def record_diagnostics(out, error, records):
     records[:] = records[-20:]
 
 
+def record_readiness_failure(records, error):
+    """Retain a bounded, classification-only record when the checker emitted nothing."""
+    kind = "healthcheck_timeout" if isinstance(error, subprocess.TimeoutExpired) else "command_error"
+    records.append({"layer": "healthcheck", "ok": False, "error": {"kind": kind}})
+
+
 def run(args, label, env=None, timeout=120, allowed=(0,), diagnostics=None):
     # Never forward dependency-manager output or secret-bearing command errors.
     process = subprocess.Popen(list(map(str, args)), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -1142,12 +1148,18 @@ def activation(tx, state, root, unit_dir):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
+            diagnostics = state.setdefault("readiness_diagnostics", [])
             try:
+                before = len(diagnostics)
                 run(["bash", health, "--core-only"], "core readiness", env=env, timeout=min(47, remaining),
-                    diagnostics=state.setdefault("readiness_diagnostics", []))
+                    diagnostics=diagnostics)
                 ready = True
                 break
-            except (ReleaseError, subprocess.TimeoutExpired):
+            except (ReleaseError, subprocess.TimeoutExpired) as error:
+                if len(diagnostics) == before:
+                    record_readiness_failure(diagnostics, error)
+                # Persist the last sanitized observation before another retry or rollback.
+                write_state(tx, state, "activating")
                 pass
             time.sleep(min(delay, max(0, deadline - time.monotonic())))
         if not ready:

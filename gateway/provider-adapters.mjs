@@ -18,6 +18,13 @@ function valueType(value) {
   return typeof value === 'object' ? 'object' : typeof value;
 }
 
+// Keep only bounded structural field names in diagnostics. Response values and
+// nested content are never exposed.
+function safeResponseKeys(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+  return Object.keys(value).filter(key => /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key)).slice(0, 32);
+}
+
 function inputQuery(input = {}) {
   if (typeof input === 'string') input = { query: input };
   const { query, mode = 'general', timeWindow = null } = input;
@@ -141,7 +148,9 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
       }
       if (tencentDiagnostic) stage = 'pages_array';
       let items = name === 'baidu' ? data.references : name === 'aliyun' ? data.pageItems : data.Response?.Pages;
-      if (!Array.isArray(items)) fail('invalid_response', tencentDiagnostic ? { stage: 'pages_array', pages_type: valueType(items), auth_success: null } : null);
+      if (!Array.isArray(items)) fail('invalid_response', tencentDiagnostic ? {
+        stage: 'pages_array', pages_type: valueType(items), response_keys: safeResponseKeys(data.Response), auth_success: null,
+      } : null);
       const pageCount = items.length;
       let parsedPageCount = 0;
       if (tencentDiagnostic) stage = 'page_json';

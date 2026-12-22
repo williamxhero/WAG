@@ -24,6 +24,8 @@ const fixtures = Object.freeze({
 test('Tencent diagnostic projector accepts only typed allowlisted fields and rejects poison', () => {
   const valid = { stage: 'record_validation', auth_success: null, page_count: 2, parsed_page_count: 1, record_type: 'object' };
   assert.deepEqual(projectProviderDiagnostic(valid), valid);
+  const pagesShape = { stage: 'pages_array', auth_success: null, pages_type: 'undefined', response_keys: ['Version', 'RequestId'] };
+  assert.deepEqual(projectProviderDiagnostic(pagesShape), pagesShape);
   const complete = { stage: 'complete', auth_success: true, page_count: 1, parsed_page_count: 1, result_count: 1 };
   assert.deepEqual(projectProviderDiagnostic(complete), complete);
   for (const diagnostic of [
@@ -39,6 +41,9 @@ test('Tencent diagnostic projector accepts only typed allowlisted fields and rej
     { ...valid, auth_success: 'true' },
     { ...valid, record_type: 'private sentinel' },
     { ...valid, nested: { key: 'private sentinel' } },
+    { ...pagesShape, response_keys: ['bad key'] },
+    { ...pagesShape, response_keys: Array(33).fill('Version') },
+    { ...pagesShape, response_keys: ['Version'], stage: 'page_json' },
   ]) assert.equal(projectProviderDiagnostic(diagnostic), null);
   assert.equal(projectProviderDiagnostic({ ...valid, stage: 'unknown' }), null);
 });

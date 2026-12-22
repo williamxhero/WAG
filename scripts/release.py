@@ -1197,7 +1197,10 @@ def activation(tx, state, root, unit_dir):
         write_state(tx, state, "activated")
     except BaseException:
         state["failure_stage"] = stage
-        write_state(tx, state, "activating")
+        # Preserve a prepared state when validation failed before any mutation.
+        # Changing it to activating would make restore stop services that were
+        # never touched.
+        write_state(tx, state, state.get("status", "activating"))
         restore(tx, state, root, unit_dir)
         raise
 

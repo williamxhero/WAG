@@ -12,6 +12,7 @@ This section is the current handoff for the active delivery goal. The historical
 - The target already runs the approved artifact through `uwsgi-wag-artifact.ini`. A bounded attempt to bind `outgoing.wag_protection` was automatically rolled back after the service failed to remain available during restart. The backup and rollback are recorded in #108 and #60. No live hold, registry flag, sender permission, or production policy was changed.
 - A disposable copy of the target settings loaded successfully with the canonical protection mapping. It resolved the manifest and registry digests and returned `admission=blocked, reason=operator_hold`, without changing the live settings or restarting a service.
 - The target ledger read-only audit found one contract row, three retained legacy attempts, one Quark pause, one recovery record preserving those rows, and zero `release_checks` rows. No protected release evidence was created by the audit.
+- The protected-promotion hold recheck from PR #352 is merged at `e95e692d5fb25bae775aa3ee4101c1110231a7f1`. Its exact-head CI run `50992583295` passed both `test` and `SPEC103 installed native acceptance`. The commit boundary now re-proves the native descriptor and routes `operator_hold`, blocked admission and provenance drift through the existing restore/hold path. This strengthens rollback safety without changing production hold, registry `live_hold`, ledger or provider state.
 
 ## Remaining acceptance frontier
 

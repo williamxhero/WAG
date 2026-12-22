@@ -133,7 +133,12 @@ def load_package(args, *, manifest_digest=None):
         raise AdapterError('import_error')
     if any(name == 'wag_protection' or name.startswith('wag_protection.') for name in sys.modules):
         raise AdapterError('import_error')
-    sys.path.append(str(module_root))
+    # The isolated helper starts with system paths ahead of the artifact.  On
+    # hosts that ship the same distribution in /usr/lib, importlib.metadata
+    # would otherwise validate the wrong installed RECORD files.  Put the
+    # digest-pinned artifact first so dependency provenance is evaluated
+    # against the exact runtime selected by the manifest.
+    sys.path.insert(0, str(module_root))
     spec = importlib.machinery.PathFinder.find_spec('wag_protection')
     if spec is None or spec.origin != str(package):
         raise AdapterError('import_error')

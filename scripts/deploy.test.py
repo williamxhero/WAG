@@ -268,7 +268,7 @@ if sys.argv[1] == "consume-release-ingress":
     def test_protected_commit_refuses_gateway_pin_drift(self):
         manifest = self.protected_overlay_fixture()
         result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
-                              "--protection-manifest", manifest)
+                              "--protection-manifest", manifest, "--searxng-settings", self.settings)
         self.assertEqual(result.returncode, 0, result.stderr)
         tx = Path(json.loads(result.stdout)["transaction"])
         activated = self.command("activate", tx)

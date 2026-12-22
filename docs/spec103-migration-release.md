@@ -10,7 +10,7 @@
 
 作为WAG集成scope，调用A唯一migrator/store/claim/API与B零搜索readiness/真实拒绝入口；交付有限migration/recovery runbook、artifact绑定、durable release-attempt一次search/质量证据、compatible rollback和隔离演练/CI收据。**不重写release平台、不创建第二套schema，不把offline positive send当production通过。**
 
-状态：**draft / needs-triage，全部未来AC NOT RUN。** 本delivery ticket为[WAG #108](https://github.com/williamxhero/WAG/issues/108)，Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)及[B WAG #107](https://github.com/williamxhero/WAG/issues/107)；同仓parent [WAG #103](https://github.com/williamxhero/WAG/issues/103)保持OPEN/integration index。父已登记issues/needs-triage/native parent/dependencies，本轮未GitHub核验或更新；修订供Hermes更新原body，不新增issue/card。项目 owner 账号验收、协调和执行，预建 todo 卡仅作进度记录；跨repo parent只用URL。
+状态：**draft / needs-triage，全部未来AC NOT RUN。** 本delivery ticket为[WAG #108](https://github.com/williamxhero/WAG/issues/108)，Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)及[B WAG #107](https://github.com/williamxhero/WAG/issues/107)；同仓parent [WAG #103](https://github.com/williamxhero/WAG/issues/103)保持OPEN/integration index。父已登记issues/needs-triage/native parent/dependencies，本轮未GitHub核验或更新；修订供项目 owner 账号更新原 body，不新增issue/card。项目 owner 账号验收、协调和执行，预建 todo 卡仅作进度记录；跨repo parent只用URL。
 
 ## User Stories
 
@@ -34,7 +34,7 @@
 
 **canonical schema、枚举、计费、clock、migration/recovery、claim/ingress/evidence仅由[A fork #1 的 A1–A6](https://github.com/williamxhero/searxng/issues/1)定义。** C调用，不复制DDL或自行决定新namespace；B负责gateway/probe/healthcheck/evaluatorconsumer。以下是编排与验收，不另造core。
 
-固定base：WAG main `96b4cba0b4b3796d4479365119c43017584d8bf3`；fork wag-production `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。C独立WAG owning worktree，在A/B批准接口并合入后serial integration，Hermes协调所有权，不与B并发同文件。fork源实现只由fork owning session处理；本设计session不写fork。没有Windows checkout/失败bootstrap cache/new master。
+固定base：WAG main `96b4cba0b4b3796d4479365119c43017584d8bf3`；fork wag-production `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。C独立WAG owning worktree，在A/B批准接口并合入后serial integration，项目 owner 账号协调所有权，不与B并发同文件。fork源实现只由fork owning session处理；本设计session不写fork。没有Windows checkout/失败bootstrap cache/new master。
 
 父只读事实（**非本轮现场核验**）：native服务active、UID999/GID988；root ledger root0700 UID0/GID0，内部lock0600、identity0644/32bytes、ledger.sqlite0644/24576bytes，actual legacy四表/三笔、quarkuntil是旧mono。父后续补核目录外anchor为UID0/GID0、0600、32bytes，未读值；与内部identity是两个真实路径。未来authorized gate仍须核current metadata及state/internalidentity/anchor值一致性，不输出值、不从metadata推定byte-equal。WAG仓库unit声明User/Group=yosef，但**不据此推断actual UID1000/probe身份**。
 
@@ -48,9 +48,9 @@ root controlled专用组（建议名称wag-outbound，实际GID在授权迁移�
 
 目标权限沿A storage协议：canonical root root:专用组/setgid2770、lock/ledger0660、identity0640，目录外anchor root:专用组0640，parent /var/lib不可由caller改写；journal由setgid/受控umask0007产生，包每次验证group/mode/regularfile/nosymlink/root+identity。目录是trusted cooperative writers边界，不宣称可以防止恶意同组删除/写DB；anchor由root控制且在不可写parent，缺失/替换发现就failclosed。
 
-用户已授权自己的fork源码开发及独立验收后的受控deployment，不要求重新同意所有例行发布/只读API。迁移在Hermes核准具体window与安全前提后按顺序执行；跨UID权限、停止sender、不兼容rollback等严重动作按既有授权边界单独评估，本轮无执行权限：
+用户已授权自己的fork源码开发及owner 账号验收后的受控 deployment，不要求重新同意所有例行发布/只读API。迁移在项目 owner 账号核准具体 window 与安全前提后按顺序执行；跨UID权限、停止sender、不兼容rollback等严重动作按既有授权边界单独评估，本轮无执行权限：
 
-1. 核验exact service/package/manifest及actual UID/GID、组、unit硬化、解释器路径。不凭源码unit或父历史推断当前runtime一致；该核验在已批准受控deployment的独立验收流程中完成，不重设例行用户授权关卡；本轮不读现场。
+1. 核验exact service/package/manifest及actual UID/GID、组、unit硬化、解释器路径。不凭源码unit或父历史推断当前runtime一致；该核验在已批准受控deployment的owner 账号验收流程中完成，不重设例行用户授权关卡；本轮不读现场。
 2. 停止所有cooperative send入口（native/probe、WAGinteractive/eval/release/运维自动搜索），证明后台sender已终止；不只停前端线程。取得原flock与root维护权限。若停止证明不足，A unfinished拒绝，不能迁移后先试一次。
 3. A migrator以原canonical path/anchor/state验证schema、quick_check/identity/root/clock与parent继承历史。read-only backup若父授权仅为forensic evidence，**标记never-admission/never-restore**；不另copy live namespace、不把backup用于退款。没有anchor或identity差异就停，不initialize。
 4. 调用A transactional legacy→v2 importer，保留原token/root/checkpoint/rowid/clock/NULL/poison/旧三笔与pause/strikes；quark operator_hold独立保留。新schema提交失败留旧DB并保持发送hold；不要求运行native“试一下”。
@@ -73,7 +73,7 @@ top-level `release.py` prepare在transaction/state.json生成一个32hex release
 1. prepare批准artifact、配置snapshot、release_id、非secretfingerprints与已有safe_configuration/provenance，拒stale/supersededtx；canonicalstate/anchor不在snapshot/inventory里，禁止恢复它们。
 2. 只在A保护已ready/identity迁移完毕前提下切native配置/兼容artifact；启动engine只允许A reviewed本地init。新native和WAG code接线完成、B core-only实际零search通过后，才允许explicit public check。旧WAG存在时不会在overlay apply先search。
 3. C的有界helper `scripts/searxng-release-check.py`（拟新增，thin orchestrator）调用A claim/run_release_check；一次operation通过现authenticated MCP web_search→B one-ingress/onebackendtransaction→A native attempts。helper不实现SQLite/secondHTTPengineclient，不持flock跨RPC，不回收claim。total publiccheck≤10s含claim/MCP/body/report，native仍≤3s，各阶段不续时。
-4. 用B提供的one-shot evaluator入口保留同一response的原quality evidence section（existing reports directory，publicresults正常source URL可用于quality，不进canonicaldiagnostics）；A record counts/status/quality_evidence_digest。可在同explicitoperation里运行现bounded example.com/proxy诊断，作为独立egress evidence，而不是engine supply证明；无默认/轮询egress流量。此项具体livebudget/stopconditions须经Hermes核准，沿用已有受控deployment授权而不重问全部例行发布；本轮NOT RUN。
+4. 用B提供的one-shot evaluator入口保留同一response的原quality evidence section（existing reports directory，publicresults正常source URL可用于quality，不进canonicaldiagnostics）；A record counts/status/quality_evidence_digest。可在同explicitoperation里运行现bounded example.com/proxy诊断，作为独立egress evidence，而不是engine supply证明；无默认/轮询egress流量。此项具体 live budget/stop conditions 由项目 owner 账号核准，沿用已有受控deployment授权而不重问全部例行发布；本轮NOT RUN。
 5. 同ID再次verify/fullhealthcheck/apply/restore/restart只读A snapshot +绑定artifact。B release evaluator复用同一次artifact重跑原断言，不重调web_search；C `eval-release.sh`传该ID/path而不是先full healthcheck又制造新search。missing/stale/refused/failed/empty/unknown均不retry-to-fill，也不调用provider换结果。
 6. completed zerohit/partial/pause/rate/storage等→public degraded/not_checked/failed evidence；core依据真实core检查，不为第三方publicfail自动rollbackcore，也不把activated=productionpassed。原releasegate与#49/#60/#74/#82质量/日期/供给及人工finalgate仍单独阻断promotion。
 
@@ -139,7 +139,7 @@ C不写B的server/search/readiness/eval模块/probe/healthcheck及其tests；B�
 
 ## Further Notes
 
-- 长Stage2被owner中断，未形成完整completion收据。本轮用户显式同会话`/to-tickets` command-name/正文授权仅定向修A/B/C与ticket map；不创建issue/card、不gh更新，由Hermes发布修订body。此前Skill(to-spec)失败不是成功receipt；原生/to-spec证据限度与父真实init model/UUID见A。技能默认询问/ready-for-agent/新增发布被覆盖，保持needs-triage、推荐自确认、无subagents。
-- Stage1 publication6158086439来自Hermes的exact-readback收据，本轮没有GitHub/API读回。父已发布/readback适用范围裁定：[WAG103 comment6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)；只限用户downstream fork，完整AI-authored/项目 owner 账号验收披露见A。后续fork issue首部及WAG103必须引用裁定，不再标missing human input，不假称human-written/用户逐行审过，不删除policy/AGPL、不扩任何工程或部署权限。绝不向searxng/searxng/Matrix提交。
+- 长Stage2被owner中断，未形成完整completion收据。本轮用户显式同会话`/to-tickets` command-name/正文授权仅定向修A/B/C与ticket map；不创建issue/card、不gh更新，由项目 owner 账号发布修订 body。此前Skill(to-spec)失败不是成功receipt；原生/to-spec证据限度与父真实init model/UUID见A。技能默认询问/ready-for-agent/新增发布被覆盖，保持needs-triage、推荐自确认、无subagents。
+- Stage1 publication6158086439来自 owner 账号的 exact-readback 收据，本轮没有GitHub/API读回。父已发布/readback适用范围裁定：[WAG103 comment6158126091](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)；只限用户downstream fork，完整AI-authored/项目 owner 账号验收披露见A。后续fork issue首部及WAG103必须引用裁定，不再标missing human input，不假称human-written/用户逐行审过，不删除policy/AGPL、不扩任何工程或部署权限。绝不向searxng/searxng/Matrix提交。
 - G1由A窄backend/支持矩阵、真实trace/connectgate收敛；G2/G3唯一Acontract；G4由C1/C2确定artifact/UID/权限与strictgate；G5由C5/Aworkflow收敛为具体非空exactHEADjobs。尚未实测的dependencyABI/productionmetadata不是无限研究分支：失败即BLOCKED，不扩大scope、不替换路由、不放行。
-- Hermes是唯一integration/releaseowner；已有用户fork开发及验收后受控deployment授权继续有效，不重设所有例行操作的用户同意关卡。具体跨UID安全权限、不兼容rollback停止等严重动作仍依原授权安全边界评估，具体livebudget/stopconditions、owner 账号 AC、原supply/quality与人工finalgate必须满足；本轮没有工程/生产权限。先owner 账号验收，再目标owningsession实施，最后执行经Hermes核准的boundedlivegate。
+- 项目 owner 账号是唯一 integration/release owner；已有用户fork开发及验收后受控deployment授权继续有效，不重设所有例行操作的用户同意关卡。具体跨UID安全权限、不兼容rollback停止等严重动作仍依原授权安全边界评估，具体livebudget/stopconditions、owner 账号 AC、原supply/quality与人工finalgate必须满足；本轮没有工程/生产权限。先owner 账号验收，再目标owningsession实施，最后执行经项目 owner 账号核准的 bounded live gate。

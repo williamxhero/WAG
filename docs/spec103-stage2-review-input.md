@@ -2,7 +2,7 @@
 
 先读 docs/spec103-parent-provenance.md 新末段：policy applicability 已裁定并 GH103comment6158126091 readback；外anchor已metadata核root0600 32bytes。不再humanblocked或未核anchor元数据；身份值仍未读/不输出。
 
-已批准 userfork/source+验收后受控deploy，C 不重设“用户再同意所有例行发布”关卡；仅具体livebudget/stopconditions/原supply质量/独立验收必须满足，本轮无工程/生产权限。
+已批准 userfork/source+验收后受控deploy，C 不重设“用户再同意所有例行发布”关卡；仅具体livebudget/stopconditions/原supply质量及项目 owner 账号验收必须满足，本轮无工程/生产权限。
 
 ## G1 父真实部署包source证据（只读，不需要安装）
 

@@ -69,7 +69,7 @@ rollback 只恢复配置/程序，不恢复保护状态；退回无 native gate 
 
 ❓ **Q9 — 怎样避免 all-deny/CI 冒充生产保护？**
 
-➡️ **自确认：要求真实固定 fork imports + synthetic loopback settings + packaged traits 的正向 admitted sends 和真实 parser 结果，再测安全拒绝。** 禁 AST 提取、手写替代 parser 或 all-deny vacuous pass。先 focused core/network/processor/probe/readiness/search/eval/release fixtures，再既有 broad gates、exact-head Linux CI、Hermes owner 账号核对；所有未来 AC/演练/live gate 此轮 **NOT RUN**。合成旧账迁移与跨 UID 演练不代表生产迁移完成。live gate 后续另行批准 bounded budget/stop conditions；本轮无任何 live 授权。
+➡️ **自确认：要求真实固定 fork imports + synthetic loopback settings + packaged traits 的正向 admitted sends 和真实 parser 结果，再测安全拒绝。** 禁 AST 提取、手写替代 parser 或 all-deny vacuous pass。先 focused core/network/processor/probe/readiness/search/eval/release fixtures，再既有 broad gates、exact-head Linux CI、项目 owner 账号核对；所有未来 AC/演练/live gate 此轮 **NOT RUN**。合成旧账迁移与跨 UID 演练不代表生产迁移完成。live gate 后续另行批准 bounded budget/stop conditions；本轮无任何 live 授权。
 
 ## 3. 有界源码证据与不能越过的缺口
 
@@ -109,7 +109,7 @@ rollback 只恢复配置/程序，不恢复保护状态；退回无 native gate 
 | **B — WAG checks + truthful refusal** / `williamxhero/WAG` | `scripts/searxng-route-probe.py` 与对应 test 的 canonical adapter/provenance/classification；`gateway/readiness.mjs`、`gateway/search.mjs` body/refusal-before-retry 切片、`gateway/server.mjs` 仅 readiness/error envelope 接线、`gateway/eval-{case,core,runner}.mjs` 保护拒绝传播/不重试切片；`scripts/healthcheck{.sh,-diagnostics.py}`。 | 依赖 A contract/artifact；对应 health/healthcheck/search/eval tests + MCP boundary；核心 zero engine/public search、partial/degraded/public_unknown 真实。 |
 | **C — WAG migration/release/rollback + genuine acceptance** / `williamxhero/WAG` | `scripts/{release.py,searxng-overlay.py,searxng-apply-overlay.sh,eval-release.sh}` 的 release ID/claim/evidence/import/兼容回滚切片；对应 overlay/deploy fixtures；必要的 release inventory/provisioning/CI 最小接线和迁移/recovery操作文档。调用 A migrator，不另写 schema；调用 B readiness/healthcheck，不改这些同文件。 | 依赖 A+B；isolated legacy/UID/restart/restore 故障演练、release claim ≤1、exact-artifact gates、之后owner 账号验收的有界 live acceptance。 |
 
-- A fork owning session 从固定 wag-production base 单独 branch/worktree 实现；B/C 从 WAG main96b4cba，C 在 A/B 接口验收后串行集成。A 不写 WAG，B/C 不写 fork；需跨项目实现时由目标 owning session 承接。所有细化改由 Hermes 批准；此表不是执行卡。
+- A fork owning session 从固定 wag-production base 单独 branch/worktree 实现；B/C 从 WAG main96b4cba，C 在 A/B 接口验收后串行集成。A 不写 WAG，B/C 不写 fork；需跨项目实现时由目标 owning session 承接。所有细化由项目 owner 账号确认，Hermes 仅负责协调；此表不是执行卡。
 - **冻结热点归属**：必要的 `gateway/server.mjs`/`search.mjs` 最小切片只给 B，理由是现有 envelope/readiness/empty-retry 会丢保护拒绝；`provider-routing.mjs`、`provider-adapters.mjs` 零修改。不并发同文件 writer；C 不重复改 B 的 healthcheck/probe。
 - 后续 focused gate 后保留既有 WAG serial `node --test --test-concurrency=1 gateway/*.test.mjs proxy/*.test.mjs`、`scripts/*.test.py`、crawler unittest 和 tracked syntax；fork 以 Makefile `test.unit` 起步、继承 integration 的 `make V=1 ci.test` broad gate，并明确公共网络/自动 provisioning 与离线 gate 的隔离，不在本轮运行。不得削弱/跳过有效测试。
 - 将来每票 `needs-triage`，项目 owner 账号验收前无 `ready-for-agent`。WAG 同仓关系使用 native parent/dependency（若可用），fork↔WAG 用 URL；不把 fork issue 原生挂到 WAG parent。发布前去重、发布后 body/schema/relations 读回；本轮均未执行。

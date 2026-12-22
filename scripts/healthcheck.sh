@@ -50,6 +50,7 @@ check_command() {
 }
 check_http() {
   local layer="$1" validation="$2" status=0 request_seconds=8 remaining; shift 2
+  local startup_connect_retry=0
   local -a header_args=()
   if [[ "$validation" == search ]]; then
     : > "$work/headers"
@@ -95,8 +96,20 @@ PY
     printf '{"layer":"%s","ok":false,"error":{"kind":"healthcheck_timeout","message":"No HTTP request budget remains"}}\n' "$layer" >&2
     return 1
   fi
-  : > "$work/body"
-  timeout --foreground --signal=TERM --kill-after=1 "$((request_seconds + 1))s" curl --silent --show-error --max-time "$request_seconds" --max-filesize 65536 --output "$work/body" --write-out '%{http_code}' "${header_args[@]}" "$@" > "$work/status" 2> "$work/error" || status=$?
+  # A Type=simple gateway is considered started by systemd before Node has
+  # bound its listener. Retry only that local health endpoint on connection
+  # refusal, within the existing outer deadline. Never retry readiness,
+  # public search, or any provider request.
+  [[ "$layer" == gateway && "$validation" == http ]] && startup_connect_retry=1
+  while :; do
+    status=0
+    : > "$work/body"
+    timeout --foreground --signal=TERM --kill-after=1 "$((request_seconds + 1))s" curl --silent --show-error --max-time "$request_seconds" --max-filesize 65536 --output "$work/body" --write-out '%{http_code}' "${header_args[@]}" "$@" > "$work/status" 2> "$work/error" || status=$?
+    if [[ "$startup_connect_retry" != 1 || "$status" != 7 || $((healthcheck_seconds - SECONDS - 3)) -lt 1 ]]; then
+      break
+    fi
+    sleep 1
+  done
   diagnose "$layer" "$status" "$validation"
 }
 

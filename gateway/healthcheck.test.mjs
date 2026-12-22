@@ -68,6 +68,13 @@ while (($#)); do
 done
 printf '%s %s\\n' "$max_time" "$url" >> "$WAG_ROOT/request-deadlines"
 if [[ "$FIXTURE_MODE" == slow-health && "$url" == *":$GATEWAY_PORT/healthz" ]]; then sleep 3; fi
+if [[ "$FIXTURE_MODE" == gateway-connect-late && "$url" == *":$GATEWAY_PORT/healthz" ]]; then
+  attempts=0
+  [[ -f "$WAG_ROOT/gateway-attempts" ]] && attempts=$(cat "$WAG_ROOT/gateway-attempts")
+  attempts=$((attempts + 1))
+  printf '%s' "$attempts" > "$WAG_ROOT/gateway-attempts"
+  if ((attempts < 3)); then printf 'curl: (7) gateway listener is still starting\n' >&2; exit 7; fi
+fi
 if [[ "$FIXTURE_REAL_GATEWAY" == 1 && "$url" == *":$GATEWAY_PORT/"* ]]; then
   exec "$FIXTURE_REAL_CURL" --noproxy '*' "\${original[@]}"
 fi
@@ -125,7 +132,8 @@ if [[ "$writeout" == true ]]; then printf '%s' "$status"; fi
       return { seconds: Number(seconds), url };
     });
     const wrappers = (await readFile(path.join(root, 'request-wrappers'), 'utf8').catch(() => '')).trim().split(/\r?\n/).filter(Boolean);
-    return { ...result, stdout, stderr, requests, wrappers, lines: (stdout + stderr).split(/\r?\n/).filter(line => line.startsWith('{')).map(line => JSON.parse(line)) };
+    const gatewayAttempts = Number(await readFile(path.join(root, 'gateway-attempts'), 'utf8').catch(() => '0'));
+    return { ...result, stdout, stderr, requests, wrappers, gatewayAttempts, lines: (stdout + stderr).split(/\r?\n/).filter(line => line.startsWith('{')).map(line => JSON.parse(line)) };
   };
 }
 
@@ -223,6 +231,16 @@ test('shell core-only still gates promptly without additional public checks or w
   assert.equal(result.requests.length, 4);
   assert.equal(result.requests.find(request => request.url.endsWith('/readyz')).seconds, Math.ceil(DEFAULT_PROBE_TIMEOUT_MS / 1000) + 2);
   assert.ok(performance.now() - started < 5000, 'core-only must return as soon as readiness answers');
+});
+
+test('shell retries only a local gateway connection while the listener starts', async t => {
+  const run = await fixture(t);
+  const result = await run('gateway-connect-late', ['--core-only']);
+  assert.equal(result.code, 0, JSON.stringify(result));
+  assert.equal(result.gatewayAttempts, 3);
+  assert.deepEqual(result.lines.map(line => line.layer), ['process', 'gateway', 'crawl4ai', 'playwright', 'gateway-ready']);
+  assert.equal(result.requests.filter(({ url }) => url.includes('/readyz')).length, 1);
+  assert.ok(!result.requests.some(({ url }) => url.includes('/search') || url.includes('example.com')));
 });
 
 test('shell rejects readiness deadlines that cannot fit the actual overall budget', async t => {

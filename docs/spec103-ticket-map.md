@@ -5,7 +5,7 @@
 - 本轮用户显式同会话 `/to-tickets` command-name、技能正文及定向参数已提供；只修现有 A/B/C 与本map。技能默认问答/新增发布/ready-for-agent被本次授权覆盖，不重新调用Skill、不创建issue/card/Kanban图。
 - 长Stage2曾被owner中断，未形成完整completion收据；不把中断前草稿或model自述加载当完成证明。Skill(to-spec)曾因disable-model-invocation失败；原生入口/父init证据限度见A Further Notes。父真实init记录UUID `3f2873e1-0e08-47b5-8ddd-d63fd1151d4d`、model `gpt-6.1-sol`，宿主Claude Code不等于模型身份。本writer无新runtime查询。
 - 下列issue/label/native关系与预建todo卡均为父提供证据，**不是本轮GitHub读回、更新或owner 账号 AC批准**。只沿用三票；Hermes随后更新原body并核对关系，不duplicate create。#103保持OPEN/integration index。
-- **全部implementation、tests、CI、migration、permissions、deployment、live AC：NOT RUN。** 全部needs-triage，非ready-for-agent；预建todo卡仍gated，项目 owner 账号验收AC/owned map前不能实施。
+- **全部implementation、tests、CI、migration、permissions、deployment、live AC：NOT RUN。** 全部needs-triage，非ready-for-agent；预建todo卡仍gated，项目 owner 账号完成 AC/owned map 验收后按依赖顺序实施。
 - AI-authored、downstream-only；[父policy裁定](https://github.com/williamxhero/WAG/issues/103#issuecomment-6158126091)须保留于fork issue首部与#103引用。原AI_POLICY/AGPL不改、不伪human-written、不向upstream/Matrix提交。
 
 ## 唯一三票与依赖
@@ -65,4 +65,4 @@
 
 - 本轮只对既有A/B/C作定向Edit，并新增本map；schema仍只在A，具体完整file/test owned map与AC在各原body。
 - Hermes更新既有fork1/WAG107/WAG108 body及#103引用后，逐body/链接/schema/parent/blocked_by/needs-triage读回；本轮未调用gh，不声称修订已上线或关系新核验。
-- 不close/merge，不创建更多issue/card，不触目标A worktree。**到此停止，等待独立验收；全部implementationNOTRUN。**
+- 不close/merge，不创建更多issue/card，不触目标A worktree。**到此停止，等待项目 owner 账号验收；全部implementationNOTRUN。**

@@ -40,4 +40,4 @@ C正文39的“值一致性未来待核/不推断actualUID”是此前草稿快�
 
 三票设计接口已具体化，不代表guarded TCP/TLS/stream cancellation/HTTP计数/native multi-engine loopback已经通过。G1 actual dependency/source与conditionalarchitect evidence由父提供，仅source事实；所有 A/B/C AC、CI、migration/recovery、production/live = NOT RUN。本轮未读secrets、未SSH、未读取/复制/写canonicalledger、未生产发送/重启/权限变更；P0三笔/quarkhold/P1canonical7c等保留。
 
-提交独立设计验收；Hermes逐AC批准前不complete本卡释放A，不ready-for-agent，不merge/closeissues。用户已有fork源码与验收后受控deployment授权有效，不重问所有例行动作；具体 livebudget/stopconditions、安全严重动作、原supply/date/quality/robots/人工finalgate仍保留。仅文档commit/push保存已父授权，不是工程合并/部署。
+提交由项目 owner 账号完成的设计验收；owner 账号逐AC确认后即可 complete 本卡并按依赖顺序释放 A，不ready-for-agent，不merge/closeissues。用户已有fork源码与验收后受控deployment授权有效，不重问所有例行动作；具体 livebudget/stopconditions、安全严重动作、原supply/date/quality/robots/人工finalgate仍保留。仅文档commit/push保存已父授权，不是工程合并/部署。

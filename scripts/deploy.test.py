@@ -183,6 +183,27 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         self.assertEqual(provenance["protection"], state["protection"])
         self.assertEqual(provenance["verified_cli_pin"], ["snapshot", "consume-release-ingress"])
 
+    def test_protected_activation_requires_coordinated_native_settings(self):
+        import hashlib
+        manifest = self.base / "approved-protection.json"
+        value = {"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2", "mode": "production",
+                 "module_root": "/opt/wag-searxng/artifacts/" + "a" * 64 + "/runtime",
+                 "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
+        manifest.write_text(json.dumps(value))
+        with (self.root / "secrets/gateway.env").open("a") as env:
+            env.write("WAG_PROTECTION_MANIFEST=" + str(manifest) + "\n")
+            env.write("WAG_PROTECTION_MANIFEST_SHA256=" + hashlib.sha256(manifest.read_bytes()).hexdigest() + "\n")
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tx = Path(json.loads(result.stdout)["transaction"])
+        result = self.command("activate", tx)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("coordinated native settings", result.stderr)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["status"], "prepared")
+        self.assertTrue((self.root / ".release-pending").is_file())
+
     def test_binding_rejects_unpinned_production_module_root(self):
         release = runpy.run_path(str(SOURCE / "scripts/release.py"))
         manifest = self.protected_overlay_fixture()

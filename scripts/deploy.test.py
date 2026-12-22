@@ -120,6 +120,7 @@ esac''')
         self.stub("venv-python", '''if [[ "$*" == '--version' ]]; then printf 'Python 3.12.3\n'; else printf '["%s"]\n' "$TEST_BROWSER"; fi''')
         self.stub("health", '''printf 'health %s\n' "$*" >> "$TEST_EFFECTS"
 if [[ "$*" == --core-only ]]; then
+  if [[ "${HEALTH_TIMEOUT:-}" == 1 ]]; then sleep 2; fi
   if [[ "${INTERRUPT:-}" == 1 ]]; then kill -TERM "$PPID"; exit 9; fi
   if [[ "${CRASH:-}" == 1 ]]; then kill -KILL "$PPID"; exit 9; fi
   if [[ "${INTERRUPT_ONCE:-}" == 1 && ! -f "$TEST_EFFECTS.interrupted" ]]; then touch "$TEST_EFFECTS.interrupted"; kill -TERM "$PPID"; exit 0; fi
@@ -143,7 +144,7 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
                         WAG_RELEASE_HEALTHCHECK=str(self.bin / "health"),
                         TEST_BASE=str(self.base), TEST_EFFECTS=str(self.effects), TEST_NPM=str(npm_helper), TEST_BIN=str(self.bin),
                         TEST_BROWSER=str(browser), TEST_UNIT_DIR=str(self.units), WAG_RELEASE_ATTEMPTS="2", WAG_RELEASE_DELAY="0",
-                        WAG_OVERLAY_ATTEMPTS="1", WAG_OVERLAY_DELAY="0")
+                         WAG_OVERLAY_ATTEMPTS="1", WAG_OVERLAY_DELAY="0", WAG_RELEASE_READY_SECONDS="60")
 
     def stub(self, name, body):
         file = self.bin / name
@@ -1376,6 +1377,18 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(self.command("restore", tx).returncode, 0)
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.command("restore", tx).returncode, 0, "restore is idempotent")
+
+    def test_readiness_timeout_retains_sanitized_failure_diagnostic(self):
+        self.previous_runtime()
+        tx = self.prepare()
+        result = self.command("activate", tx, HEALTH_TIMEOUT="1", WAG_RELEASE_READY_SECONDS="1")
+        self.assertNotEqual(result.returncode, 0)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["status"], "restored")
+        self.assertEqual(state["readiness_diagnostics"][-1], {
+            "layer": "healthcheck", "ok": False,
+            "error": {"kind": "healthcheck_timeout"}})
+        self.assertNotIn("dummy-sensitive-output", json.dumps(state))
 
     def test_dependency_failures_leave_runtime_untouched_and_clear_staging(self):
         self.previous_runtime()

@@ -1,3 +1,22 @@
+# WAG operator handoff — current owner-account reconciliation (2026-12-22)
+
+This section is the current handoff for the active delivery goal. The historical 2026-11-19 snapshot follows unchanged below for provenance.
+
+## Current authoritative state
+
+- WAG `main` is `f68494e3ae67a1ddb5fe90172c38d6b2b51c605b`. Merged-head reliability run `50977558806` passed both `test` and `SPEC103 installed native acceptance`.
+- The canonical protection artifact is `config/searxng/protection-artifact.json` with artifact digest `9878d9b534b3dc24734df7112d45ff4ff5d448ace134b7d1fe6399497358e080`, manifest SHA-256 `5fb5578bd0574d5183dbaab0546319091182d2fa012792a59f18f83f78e0a4c0`, fork commit `79f06b3fac515cba1df5f433ed802b5adf61953a`, config digest `0e640d05817632eb99caafb6f4aef36ad3d46b433467d3f5b228927be9a02016`, shared GID `987`, and allowed UIDs `0,999,1000`.
+- The exact current fork protection and full unit receipts are 70/70 and 512/512. Fork Integration run `50733062491` passed six jobs. The fork production hold and all registry `live_hold=true` values remain intact.
+- Owner-only acceptance wording is in main. Issues #159, #158, #107, #108, #49, #60, #74 and #82 remain open where their real gates are incomplete. #164 is closed for artifact reconciliation only.
+- Target `yosef-server` currently has SearXNG, WAG gateway, egress proxy, Crawl4AI and Playwright active. Gateway `/healthz` returns 200. Authenticated `/readyz` returns 503 with `core_ok=true`, `public_connectivity_ok=false`, and a SearXNG dependency timeout. The target `/config` descriptor is `enabled=false`, `version=2`, `contract=wag.outbound.v2`.
+- The target already runs the approved artifact through `uwsgi-wag-artifact.ini`. A bounded attempt to bind `outgoing.wag_protection` was automatically rolled back after the service failed to remain available during restart. The backup and rollback are recorded in #108 and #60. No live hold, registry flag, sender permission, or production policy was changed.
+
+## Remaining acceptance frontier
+
+Production migration, recovery, sender-stop, compatible rollback, live provider supply, real native positive lifecycle, provider quality, strict-date coverage and final production readiness remain incomplete. Offline tests, CI, artifact installation and read-only observations must not be promoted to those claims.
+
+The specified temporary handoff file `C:/Users/will/AppData/Local/Temp/wag159-164-handoff.md` was not present. This checked-in handoff is the current durable replacement and keeps the historical snapshot below.
+
 # WAG operator handoff — 2026-11-19 candidate snapshot
 
 Use this checked-in handoff for #157. It records a snapshot, not a live dashboard, approval to operate, or a claim of merged delivery. See the [delivery model and diagrams](architecture/wag157/README.md). Archlens checked the document citations locally; the four repository citations were checked separately with Git at the restored source pin. The elevated Chrome attempt could not connect to its inspection pipe. After that failure, normal-integrity desktop Chrome checks passed for all four regenerated document views, with SHA-256 digests matching the exact HTML committed at `5ac6614b9bcbaad156e429032433e074189546c0`. This is visual evidence only, not evidence of Linux reliability, product acceptance, runtime verification, or production operation. GitHub source links for the candidate pin depend on publishing that commit.

@@ -30,6 +30,7 @@ test('Tencent response failures expose only the last allowlisted stage and never
       if (name === 'malformed page JSON') assert.equal(error.diagnostic?.parsed_page_count, 1);
       if (name === 'non-string page') assert.equal(error.diagnostic?.page_type, 'object');
       if (name === 'null Pages') assert.equal(error.diagnostic?.pages_type, 'null');
+      if (name === 'missing Pages') assert.deepEqual(error.diagnostic?.response_keys, ['Version']);
       assert.notEqual(error.diagnostic?.auth_success, true);
       assert.equal(JSON.stringify({ message: error.message, diagnostic: error.diagnostic }).includes('sentinel'), false);
       return true;

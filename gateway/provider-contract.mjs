@@ -26,13 +26,18 @@ const DIAGNOSTIC_STAGE_FIELDS = Object.freeze({
   response_json: ['auth_success', 'kind', 'response_type'],
   response_envelope: ['auth_success', 'envelope_type', 'kind'],
   version_validation: ['auth_success', 'envelope_type', 'kind', 'version_type'],
-  pages_array: ['auth_success', 'kind', 'page_count', 'page_type', 'pages_type'],
+  pages_array: ['auth_success', 'kind', 'page_count', 'page_type', 'pages_type', 'response_keys'],
   page_json: ['auth_success', 'kind', 'page_count', 'page_type', 'parsed_page_count'],
   record_validation: ['auth_success', 'kind', 'page_count', 'parsed_page_count', 'record_type', 'result_count'],
   complete: ['auth_success', 'page_count', 'parsed_page_count', 'result_count'],
 });
 const DIAGNOSTIC_TYPE_FIELDS = ['response_type', 'envelope_type', 'version_type', 'pages_type', 'page_type', 'record_type'];
 const DIAGNOSTIC_COUNT_FIELDS = ['page_count', 'parsed_page_count', 'result_count'];
+
+function validResponseKeys(value) {
+  return Array.isArray(value) && value.length <= 32 && value.every(key =>
+    typeof key === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key));
+}
 
 export function projectProviderDiagnostic(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !DIAGNOSTIC_STAGES.has(value.stage)) return null;
@@ -54,6 +59,10 @@ export function projectProviderDiagnostic(value) {
       if (!DIAGNOSTIC_TYPES.has(value[key])) return null;
       projected[key] = value[key];
     }
+  }
+  if (Object.hasOwn(value, 'response_keys')) {
+    if (value.stage !== 'pages_array' || !validResponseKeys(value.response_keys)) return null;
+    projected.response_keys = [...value.response_keys];
   }
   for (const key of DIAGNOSTIC_COUNT_FIELDS) {
     if (Object.hasOwn(value, key)) {

@@ -20,6 +20,11 @@ This section is the current handoff for the active delivery goal. The historical
 - PR #357 (`3722453b4`) adds a bounded fallback classification for readiness attempts that time out or emit no machine-readable diagnostic, and persists the sanitized observation before retry or automatic rollback. The change does not relax core readiness, native admission, sender hold or production promotion gates. Merged-main CI run `51011854029` passed both `test` and `SPEC103 installed native acceptance`.
 - PR #360 (556bfae4985d6bad48d8c94439833d1737dc38ad) adds a protected-activation preflight requiring coordinated native settings before any service mutation. Its merged-main CI run 51028713622 passed both 	est and SPEC103 installed native acceptance; production hold and rollback semantics remain unchanged.
 
+## Exact current-head regression receipt (2026-12-23)
+
+The exact current WAG main `0cd9518f8262ec83755019f2eed78006a3905b33` was exported to a Linux-native checkout with Node `v24.19.0` and locked gateway dependencies. The complete gateway suite reported `722 tests, 721 passed, 0 failed, 1 skipped`, with the existing opt-in live GDELT sample as the only skip. The exact-head `python3.12 scripts/deploy.test.py` run reported `67 tests` and `OK`. Focused protection, route-probe, P0, date, subscription, wheel and launcher suites also passed, with the route-probe suite retaining its existing one skip.
+
+These are engineering and offline/loopback receipts. The target remains held. Its production settings do not currently bind `wag_protection`, all four registry entries retain `live_hold=true`, and no provider/live request or sender activation was performed during this verification.
 ## Remaining acceptance frontier
 
 Production migration, recovery, sender-stop, compatible rollback, live provider supply, real native positive lifecycle, provider quality, strict-date coverage and final production readiness remain incomplete. Offline tests, CI, artifact installation and read-only observations must not be promoted to those claims.

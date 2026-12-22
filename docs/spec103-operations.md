@@ -21,7 +21,7 @@ If the command returns a refusal or is interrupted, keep the senders stopped. Re
 
 ## Reanchor a legacy clock checkpoint
 
-Use this only when the approved maintenance decision explicitly selects `clock_reanchor` for the canonical ledger. The installed A package must export `begin_production_maintenance`, `ProductionRecoveryProof`, and the clock-poison selection API, and its exact artifact and manifest must already pass their independent approval gate. This command does not install or promote an A artifact.
+Use this only when the approved maintenance decision explicitly selects `clock_reanchor` for the canonical ledger. The installed A package must export `begin_production_maintenance`, `ProductionRecoveryProof`, and the clock-poison selection API, and its exact artifact and manifest must already pass the project owner acceptance gate. This command does not install or promote an A artifact.
 
 Keep the SearXNG, WAG gateway, healthcheck service and timers, standalone probes, evaluators and release callers stopped and held. Invoke the maintenance command from the installed WAG release using the approved interpreter and manifest pin:
 

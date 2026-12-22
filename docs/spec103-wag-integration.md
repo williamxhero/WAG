@@ -10,7 +10,7 @@
 
 接入 A 的唯一包与机器协议，保留现有 endpoint/MCP/auth。WAG core readiness只读config和core依赖，不发搜索/公共egress；public证据只消费同一durable release-attempt的已有记录。搜索在retry/provider阶段前处理typed protection refusal，evaluator不对拒绝或partial补齐。probe只保留transport/parser adapter，调用A同一core。
 
-状态：**draft / needs-triage；全部未来AC NOT RUN；项目 owner 账号验收前不实施。** 本delivery ticket为[WAG #107](https://github.com/williamxhero/WAG/issues/107)，同仓parent [#103](https://github.com/williamxhero/WAG/issues/103)。Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)，供[C WAG #108](https://github.com/williamxhero/WAG/issues/108)集成。issue/needs-triage/native parent/dependency由父登记提供，非本轮GitHub核验；本轮仅修订body供Hermes更新，不duplicate create，跨repo不native错挂parent。
+状态：**draft / needs-triage；全部未来AC NOT RUN；项目 owner 账号完成验收后实施。** 本delivery ticket为[WAG #107](https://github.com/williamxhero/WAG/issues/107)，同仓parent [#103](https://github.com/williamxhero/WAG/issues/103)。Blocked by [A fork #1](https://github.com/williamxhero/searxng/issues/1)，供[C WAG #108](https://github.com/williamxhero/WAG/issues/108)集成。issue/needs-triage/native parent/dependency由父登记提供，非本轮GitHub核验；本轮仅修订body供Hermes更新，不duplicate create，跨repo不native错挂parent。
 
 ## User Stories
 

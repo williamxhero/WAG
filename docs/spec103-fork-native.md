@@ -12,7 +12,7 @@
 
 在用户委托的 `williamxhero/searxng` 下游 fork 内交付一个 canonical 标准库保护包、可审阅 capability registry、真实 native network/processors/parser 闭环及版本化诊断。native 和 WAG probe 导入同一个批准 artifact 的包、访问同一账本/identity；非空成功 loopback 是必要验收，公开流量不是本设计阶段的验证手段。
 
-状态：**draft / needs-triage；全部未来 AC NOT RUN；项目 owner 账号验收后才实施。** 本票单独不代表生产放行，依赖 B/C 的 caller 闭合与迁移/回滚验收。集成索引：[WAG #103](https://github.com/williamxhero/WAG/issues/103)，父：[WAG #82](https://github.com/williamxhero/WAG/issues/82)。父已发布/readback的delivery SPEC：[本票fork #1](https://github.com/williamxhero/searxng/issues/1)、[B WAG #107](https://github.com/williamxhero/WAG/issues/107)、[C WAG #108](https://github.com/williamxhero/WAG/issues/108)；本轮修订尚待更新原body，不duplicate create。跨repo仅真实URL，不伪造native parent；配套body的canonical消费方就是上述B/C真实issue。
+状态：**draft / needs-triage；全部未来 AC NOT RUN；项目 owner 账号完成验收后实施。** 本票单独不代表生产放行，依赖 B/C 的 caller 闭合与迁移/回滚验收。集成索引：[WAG #103](https://github.com/williamxhero/WAG/issues/103)，父：[WAG #82](https://github.com/williamxhero/WAG/issues/82)。父已发布/readback的delivery SPEC：[本票fork #1](https://github.com/williamxhero/searxng/issues/1)、[B WAG #107](https://github.com/williamxhero/WAG/issues/107)、[C WAG #108](https://github.com/williamxhero/WAG/issues/108)；本轮修订尚待更新原body，不duplicate create。跨repo仅真实URL，不伪造native parent；配套body的canonical消费方就是上述B/C真实issue。
 
 ## User Stories
 

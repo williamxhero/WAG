@@ -42,6 +42,7 @@ DISABLED = {
     "naver", "privacywall",
 }
 BUDGET = 3.0
+CURRENT_A_ARTIFACT = "3ab059fa1e6541e7b87b01575ce6fc69208fa42baa4644d89989216bd30b43dd"
 
 # A fixture shaped like the live file: unrelated sections, a secret_key, an
 # operator backend engine with an api key and an operator proxy map that the
@@ -131,6 +132,15 @@ class OverlayReviewTests(unittest.TestCase):
         # would let one engine's `timeout:` raise the whole query again.
         self.assertEqual(outgoing["retries"], 1)
         self.assertIs(outgoing["retry_on_http_error"], False)
+
+    def test_native_protection_binds_the_current_a_artifact(self):
+        protection = self.overlay["outgoing"]["wag_protection"]
+        self.assertIs(protection["enabled"], True)
+        self.assertEqual(protection["root"], "/var/lib/wag-route-probe")
+        self.assertEqual(
+            protection["artifact_manifest"],
+            f"/opt/wag-searxng/artifacts/{CURRENT_A_ARTIFACT}/review.json",
+        )
 
     def test_enabled_engine_timeouts_cannot_raise_the_budget(self):
         merged = self.engines(self.merged)

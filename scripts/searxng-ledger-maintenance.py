@@ -220,8 +220,10 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
     )
     if isinstance(session, package.Refusal):
         raise MaintenanceError(session.reason)
+    if not callable(getattr(session, "close", None)):
+        raise MaintenanceError("maintenance_refused")
     try:
-        if not callable(getattr(session, "seal", None)) or not callable(getattr(session, "close", None)):
+        if not callable(getattr(session, "seal", None)):
             raise MaintenanceError("maintenance_refused")
         try:
             proof = session.seal()

@@ -974,7 +974,7 @@ def resume_compatible(tx, state, root, unit_dir, binding, inventory):
         run(["systemctl", "start", gateway], "rollback protected gateway start")
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
         health = os.environ.get("WAG_RELEASE_HEALTHCHECK", str(root / "scripts/healthcheck.sh"))
-        run([health, "--core-only"], "rollback core readiness", env=env, timeout=47)
+        run(["bash", health, "--core-only"], "rollback core readiness", env=env, timeout=47)
     timers = ("web-access-healthcheck.timer", "web-access-healthcheck.service")
     hold_senders(unit_dir, timers, False)
     if state["services"][timers[0]]["active"]:
@@ -1342,4 +1342,5 @@ if __name__ == "__main__":
         # Never print raw subprocess/env/OS values (including dependency output).
         print('{"ok":false,"error":"runtime release prerequisite or filesystem failure"}', file=sys.stderr)
         sys.exit(1)
+
 

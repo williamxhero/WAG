@@ -142,6 +142,28 @@ class OverlayReviewTests(unittest.TestCase):
             f"/opt/wag-searxng/artifacts/{CURRENT_A_ARTIFACT}/review.json",
         )
 
+    def test_approved_native_projection_is_preserved(self):
+        base = yaml.safe_load(BASE)
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "approved-manifest.json"
+            base["outgoing"]["wag_protection"] = {
+                "enabled": True,
+                "root": "/var/lib/wag-route-probe",
+                "artifact_manifest": str(manifest),
+            }
+            old = os.environ.get("WAG_UWSGI_CONFIG")
+            os.environ["WAG_UWSGI_CONFIG"] = str(Path(folder) / "missing.ini")
+            try:
+                expected = self.helper.digest(self.helper.canonical(
+                    self.helper.native_digest_projection(base)))
+                manifest.write_text(json.dumps({"config_digest": expected}), encoding="utf-8")
+                self.assertTrue(self.helper.preserve_approved_native_config(base))
+            finally:
+                if old is None:
+                    os.environ.pop("WAG_UWSGI_CONFIG", None)
+                else:
+                    os.environ["WAG_UWSGI_CONFIG"] = old
+
     def test_enabled_engine_timeouts_cannot_raise_the_budget(self):
         merged = self.engines(self.merged)
         for name in ENABLED:

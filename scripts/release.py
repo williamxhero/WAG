@@ -1187,6 +1187,7 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
         seconds = int(os.environ.get("WAG_RELEASE_READY_SECONDS", "60"))
         if not (1 <= attempts <= 12 and 0 <= delay <= 5 and 1 <= seconds <= 600):
             raise ReleaseError("invalid readiness bounds")
+        health = os.environ.get("WAG_RELEASE_HEALTHCHECK", str(root / "scripts/healthcheck.sh"))
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
         deadline = time.monotonic() + seconds
         ready = False
@@ -1198,9 +1199,8 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
             diagnostics = state.setdefault("readiness_diagnostics", [])
             try:
                 before = len(diagnostics)
-        run(["bash", root / "scripts/healthcheck.sh", "--core-only"], "rollback core readiness", env=env, timeout=47)
+                run(["bash", health, "--core-only"], "core readiness", env=env, timeout=min(47, remaining),
                     diagnostics=diagnostics)
-                ready = True
                 break
             except (ReleaseError, subprocess.TimeoutExpired) as error:
                 if len(diagnostics) == before:

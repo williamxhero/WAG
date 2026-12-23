@@ -151,6 +151,8 @@ jobs:
           repository: ${{ steps.native.outputs.fork_repository }}
           ref: ${{ steps.native.outputs.fork_commit }}
           path: .native-fork
+          # Git's abbreviated commit length affects the wheel version and digest.
+          fetch-depth: 1
           persist-credentials: false
       - name: Build and install the exact pinned fork wheel
         env:

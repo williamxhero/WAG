@@ -165,3 +165,15 @@ WAG-side support is committed locally on `codex/a-artifact-3ab-20261224` as `0d5
 The target remains on its existing approved A artifact and was not given either local source change. Therefore the new maintenance command is not yet usable against production. Next steps are to restore GitHub authentication, publish both commits for exact-head CI, build and approve a new A artifact, deploy that artifact through the controlled process, then use the audited recovery action before any further live acceptance attempt.
 
 The WAG release/deploy regression suite was rerun from a clean Linux clone after installing the locked gateway dependencies with `npm ci`. All 67 tests passed. The initial run without `node_modules` had 65 passes and two expected prerequisite failures for `jsdom`; this was an environment setup issue, not a code failure.
+
+## Published recovery heads and exact-head CI recheck (2026-12-24)
+
+A local SOCKS tunnel through the existing `yosef-server` SSH connection restored authenticated GitHub access without moving the credential to the target. The authenticated owner account was confirmed as `williamxhero` with `repo` and `workflow` scopes.
+
+WAG recovery branch `codex/a-artifact-3ab-20261224` is published at `817410a31ad7b363b764e22aeca01a1fc9ea6933`; draft PR [#378](https://github.com/williamxhero/WAG/pull/378) remains open. Exact-head run [51463738847](https://github.com/williamxhero/WAG/actions/runs/51463738847) passed both `test` and `SPEC103 installed native acceptance`. The first native job failed because the pinned SearXNG commit had not yet been published when checkout started. After the SearXNG ref became available, rerunning only that failed job passed. The earlier full test job passed.
+
+SearXNG recovery branch `codex/terminated-sender-recovery` is published at `b9310637f92b67eb8a39c8285af77d8fb91defcc`; draft PR [#26](https://github.com/williamxhero/searxng-ex/pull/26) has all integration checks green, including the offline protection gate and Python 3.11 through 3.14. Its 73-test suite passed locally and the repository-configured Black check passed after formatting only the new test block.
+
+The SearXNG fork's checked-in `AI_POLICY.rst` says AI must not be the main PR author and PR descriptions must be human-written. The current PR contains AI-authored implementation and description, so it must remain draft and must not be merged or presented as policy-compliant. A human must take over with a materially human-authored change and description. The existing WAG PR #376 remains closed as its owner requested on the record, to avoid unrelated commits and conflicts.
+
+The target ledger was not modified, no provider request was made, and no production deployment or recovery has occurred. Existing untracked `target-protection-artifact.json` and `wag-7d19c44f3.tar` remain preserved.

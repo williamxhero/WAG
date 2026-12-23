@@ -1201,6 +1201,7 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
                 before = len(diagnostics)
                 run(["bash", health, "--core-only"], "core readiness", env=env, timeout=min(47, remaining),
                     diagnostics=diagnostics)
+                ready = True
                 break
             except (ReleaseError, subprocess.TimeoutExpired) as error:
                 if len(diagnostics) == before:

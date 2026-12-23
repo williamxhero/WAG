@@ -107,7 +107,7 @@ class ClockReanchorTests(unittest.TestCase):
                 raise self.failure
             return self.selections
 
-        def seal(self, *, clear_poison):
+        def seal(self, *, clear_poison=()):
             if clear_poison != self.selections:
                 raise AssertionError("proof selection changed")
             return self.proof
@@ -207,6 +207,38 @@ class ClockReanchorTests(unittest.TestCase):
 
         session.close.assert_called_once_with()
         self.assertEqual([call[0] for call in calls], ["begin"])
+
+
+class TerminatedSenderTests(ClockReanchorTests):
+    def test_terminated_sender_checks_hold_and_consumes_one_proof(self):
+        session = self.Session()
+        result = SimpleNamespace(recovery_id=19, terminated_count=1)
+        package, calls = self.package(session, result)
+        stopped = Mock()
+
+        actual = maintenance["terminated_sender"](
+            package, {"artifact_digest": "a" * 64}, Path("/fixture"), "window-19", stopped
+        )
+
+        self.assertIs(actual, result)
+        self.assertEqual(stopped.call_count, 2)
+        self.assertTrue(session.closed)
+        self.assertEqual(calls, [
+            ("begin", Path("/fixture"), {"artifact_digest": "a" * 64}, "window-19", "terminated_sender"),
+            ("recover", Path("/fixture"), "window-19", "terminated_sender", session.proof),
+        ])
+
+    def test_terminated_sender_native_refusal_keeps_hold_and_closes_session(self):
+        session = self.Session()
+        package, calls = self.package(session, self.Refusal("evidence_unknown"))
+
+        with self.assertRaisesRegex(Failure, "evidence_unknown"):
+            maintenance["terminated_sender"](
+                package, {}, Path("/fixture"), "window-refused", Mock()
+            )
+
+        self.assertTrue(session.closed)
+        self.assertEqual([call[0] for call in calls], ["begin", "recover"])
 
 
 @unittest.skipUnless(os.geteuid() == 0, "needs real Linux root for ownership and permission transitions")

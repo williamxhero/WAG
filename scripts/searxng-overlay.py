@@ -221,7 +221,7 @@ def unique_config_fields(pairs):
     return value
 
 
-def healthy(expected_protection=None):
+def healthy(expected_protection=None, allow_operator_hold=False):
     attempts = int(os.environ.get("WAG_OVERLAY_ATTEMPTS", "30"))
     delay = float(os.environ.get("WAG_OVERLAY_DELAY", "1"))
     if not (1 <= attempts <= 30 and 0 <= delay <= 1):
@@ -253,8 +253,18 @@ def healthy(expected_protection=None):
                                 "admission": "available", "reason": None,
                                 **{key: expected_protection[key] for key in
                                    ("artifact_digest", "registry_digest", "config_digest")}}
-                    if canonical(body.get("outbound_protection")) != canonical(expected):
-                        raise ReleaseError("native rollback protection is unavailable")
+                    observed = body.get("outbound_protection")
+                    if canonical(observed) != canonical(expected):
+                        held = (allow_operator_hold and isinstance(observed, dict)
+                                and observed.get("enabled") is True
+                                and observed.get("version") == 2
+                                and observed.get("contract") == "wag.outbound.v2"
+                                and observed.get("admission") == "blocked"
+                                and observed.get("reason") == "operator_hold"
+                                and all(observed.get(key) == expected[key]
+                                        for key in ("artifact_digest", "registry_digest", "config_digest")))
+                        if not held:
+                            raise ReleaseError("native rollback protection is unavailable")
                 return
             except (ReleaseError, OSError, ValueError):
                 if attempt + 1 < attempts:
@@ -353,6 +363,7 @@ def main():
             command.add_argument("--hold-native", action="store_true")
     for name in ("prove-protection", "prove-rollback-settings"):
         command = sub.add_parser(name)
+        command.add_argument("--allow-operator-hold", action="store_true")
         if name == "prove-rollback-settings":
             command.add_argument("backup")
         command.add_argument("--manifest", required=True)
@@ -365,7 +376,7 @@ def main():
         if binding["manifest_sha256"] != args.manifest_digest:
             raise ReleaseError("rollback protection manifest changed")
         if args.command == "prove-protection":
-            healthy(binding)
+            healthy(binding, allow_operator_hold=args.allow_operator_hold)
             result = {"protected": True}
         else:
             result = operate(args.command, args.backup, expected_protection=binding)

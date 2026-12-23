@@ -674,11 +674,14 @@ def snapshot(tx, state):
     state["services"] = services
 
 
-def prove_native(binding, command="prove-protection", tx=None):
+def prove_native(binding, command="prove-protection", tx=None, allow_operator_hold=False):
     helper = Path(__file__).with_name("searxng-overlay.py")
     positional = [tx / "searxng"] if tx is not None else []
-    run(["python3", helper, command, *positional, "--manifest", binding["manifest"],
-         "--manifest-digest", binding["manifest_sha256"]], "rollback protection proof", timeout=60)
+    args = ["python3", helper, command, *positional, "--manifest", binding["manifest"],
+            "--manifest-digest", binding["manifest_sha256"]]
+    if allow_operator_hold:
+        args.append("--allow-operator-hold")
+    run(args, "rollback protection proof", timeout=60)
 
 
 def prior_protection(root, state):
@@ -697,7 +700,7 @@ def prior_protection(root, state):
         if retained_pin(previous, old["inventory"]) != binding:
             return
         verify(root, old["inventory"])
-        prove_native(binding)
+        prove_native(binding, allow_operator_hold=True)
     except (ReleaseError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         return
     state["rollback_target"] = {"transaction": str(previous), "protection": binding}
@@ -962,7 +965,7 @@ def resume_compatible(tx, state, root, unit_dir, binding, inventory):
     if state["rollback_native_active"]:
         hold_senders(unit_dir, (native,), False)
         run(["systemctl", "start", native], "rollback protected native start")
-        prove_native(binding)
+        prove_native(binding, allow_operator_hold=True)
     else:
         raise ReleaseError("prior native service was inactive")
     gateway = "web-access-gateway.service"
@@ -1103,7 +1106,7 @@ def validate_candidate(tx, state, root):
             raise ReleaseError("browser changed after prepare")
 
 
-def activation(tx, state, root, unit_dir):
+def activation(tx, state, root, unit_dir, bootstrap=False):
     pending(root, tx)
     if state["status"] != "prepared":
         raise ReleaseError("only a prepared transaction can activate")
@@ -1113,10 +1116,27 @@ def activation(tx, state, root, unit_dir):
     if state.get("protection") and not state.get("searxng"):
         raise ReleaseError("protected activation requires coordinated native settings")
     if state.get("protection"):
-        reject_sender_holds(unit_dir)
+        if bootstrap:
+            current = root / ".release-current"
+            if not current.is_file():
+                raise ReleaseError("protected bootstrap requires a committed legacy release")
+            previous, old, _, _ = transaction(current.read_text().strip())
+            if previous.parent != root / "releases" or old.get("status") != "committed" or old.get("protection") is not None:
+                raise ReleaseError("protected bootstrap requires an unprotected committed release")
+            for unit in PROTECTED_SENDERS:
+                file = unit_dir / (unit + ".d") / "90-wag-protection-rollback.conf"
+                if not exists(file) or file.is_symlink() or not file.is_file() or file.read_text(encoding="ascii") != ROLLBACK_HOLD + "\n":
+                    raise ReleaseError("protected bootstrap requires the standard rollback holds")
+        else:
+            reject_sender_holds(unit_dir)
     candidate = tx / "candidate"
     stage = "validate_candidate"
     try:
+        if bootstrap:
+            # This is the only first-install path that may remove the holds.
+            # Any failure below enters restore(), which reinstalls them first.
+            write_state(tx, state, "activating")
+            hold_senders(unit_dir, PROTECTED_SENDERS, False)
         validate_candidate(tx, state, root)
         write_state(tx, state, "activating")
         if state.get("searxng"):
@@ -1228,7 +1248,7 @@ def main():
     stage.add_argument("--units", required=True)
     stage.add_argument("--searxng-settings", help="opt in to coordinated reviewed overlay and runtime release")
     stage.add_argument("--protection-manifest", help="bind an externally approved A artifact to this release")
-    for name in ("activate", "commit", "abort", "restore", "status"):
+    for name in ("activate", "bootstrap", "commit", "abort", "restore", "status"):
         sub.add_parser(name).add_argument("transaction")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
@@ -1267,6 +1287,8 @@ def main():
                 raise ReleaseError("release transaction moved between roots")
             if args.command == "activate":
                 activation(tx, state, root, unit_dir)
+            elif args.command == "bootstrap":
+                activation(tx, state, root, unit_dir, bootstrap=True)
             elif args.command == "commit":
                 pending(root, tx)
                 if state["status"] != "activated":
@@ -1282,7 +1304,7 @@ def main():
                         # release. Re-check the read-only native descriptor so
                         # an operator hold or provenance failure cannot be
                         # committed after activation.
-                        prove_native(state["protection"])
+                        prove_native(state["protection"], allow_operator_hold=True)
                     verify(root, state["inventory"])
                     for name in ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv"):
                         file = root / name

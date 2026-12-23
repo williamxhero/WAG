@@ -973,7 +973,8 @@ def resume_compatible(tx, state, root, unit_dir, binding, inventory):
     if state["services"][gateway]["active"]:
         run(["systemctl", "start", gateway], "rollback protected gateway start")
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
-        health = os.environ.get("WAG_RELEASE_HEALTHCHECK", str(root / "scripts/healthcheck.sh"))`r`n        run([health, "--core-only"], "rollback core readiness", env=env, timeout=47)
+        health = os.environ.get("WAG_RELEASE_HEALTHCHECK", str(root / "scripts/healthcheck.sh"))
+        run([health, "--core-only"], "rollback core readiness", env=env, timeout=47)
     timers = ("web-access-healthcheck.timer", "web-access-healthcheck.service")
     hold_senders(unit_dir, timers, False)
     if state["services"][timers[0]]["active"]:
@@ -1188,6 +1189,7 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
         if not (1 <= attempts <= 12 and 0 <= delay <= 5 and 1 <= seconds <= 600):
             raise ReleaseError("invalid readiness bounds")
         health = os.environ.get("WAG_RELEASE_HEALTHCHECK", str(root / "scripts/healthcheck.sh"))
+        run([health, "--core-only"], "rollback core readiness", env=env, timeout=47)
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
         deadline = time.monotonic() + seconds
         ready = False

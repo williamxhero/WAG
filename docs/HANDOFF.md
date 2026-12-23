@@ -94,8 +94,14 @@ Merged main commit [`87c01c240887b656e0c446bea1e24ed4aaf4d5d2`](https://github.c
 
 The target has not been redeployed. Its installed healthcheck script predates this commit, rollback holds remain present, and sender units remain inactive. The next activation window must provision this exact merged artifact before evaluating the repaired lifecycle. This receipt does not claim production readiness or live-provider success.
 
-=======
->>>>>>> theirs
+## Exact protected release prepared on target (2026-12-23)
+
+The controlled release flow prepared transaction `runtime-b49uwk_t` on `yosef-server` from the exact merged `main` revision `f3b195111877e3d11c5635d6296248e4240f2632`. Preparation ran as the release owner and completed the full tracked inventory, target runtime snapshot, coordinated SearXNG overlay preparation, and native protection binding without starting a unit or changing the production pointer. The transaction remains at `/data/web-access-gateway/.release-pending` with status `prepared`.
+
+The prepared transaction is bound to artifact digest `9878d9b534b3dc24734df7112d45ff4ff5d448ace134b7d1fe6399497358e080`, manifest SHA-256 `5fb5578bd0574d5183dbaab0546319091182d2fa012792a59f18f83f78e0a4c0`, registry digest `a4b010e3a4a7c9fb1b325e282d3cfaf92f07c3cea5f8830b02b764deee6c51e0`, config digest `0e640d05817632eb99caafb6f4aef36ad3d46b433467d3f5b228927be9a02016`, inventory digest `c3dc0054ba0ab25003c95e9c143c3e4ae227680369db246cd1e27d1be58b2ae0`, and 106 tracked inventory entries. The overlay receipt has effective digest `4ccd8e14a8c40badea2580a84676937c8c8ac2520fa711445af934056f0a4c5b`.
+
+The activation frontier remains blocked by the existing generated rollback holds. `searxng.service`, `web-access-gateway.service`, and `web-access-healthcheck.timer` are inactive under those holds. No hold was removed, no sender was started, and no public or provider request was made. The prepared transaction is the safe handoff for a later authorized activation window. It does not establish native positive lifecycle, live provider supply, or production readiness.
+
 ## Merged-main reliability receipt (2026-12-23)
 
 Merged `main` at [`321631ff2cbf4fd9829b4a44d6c52fe0f1144709`](https://github.com/williamxhero/WAG/commit/321631ff2cbf4fd9829b4a44d6c52fe0f1144709) completed reliability run [`51132329574`](https://github.com/williamxhero/WAG/actions/runs/51132329574) successfully. The run passed both `SPEC103 installed native acceptance` and `test`, including deterministic gateway/evaluator/UI/health/shared-proxy, provider contract/P1/monthly cost, bootstrap/release/overlay CLI, crawler lifecycle/readiness and sanitized offline evidence steps. This is exact merged-head engineering evidence. It does not establish production migration, live provider supply, strict-date corpus, or readiness while the target rollback holds remain installed.

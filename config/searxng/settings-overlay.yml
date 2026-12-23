@@ -12,6 +12,13 @@
 # read-only GET/POST /search probes, 2026-10-08).
 
 outgoing:
+  # Bind native SearXNG to the same externally approved protection artifact
+  # consumed by the WAG gateway. The release manifest and gateway environment
+  # must carry the matching canonical path and SHA-256 pin.
+  wag_protection:
+    enabled: true
+    root: /var/lib/wag-route-probe
+    artifact_manifest: /data/searxng/config/protection-artifact.json
   # Google, Bing, DuckDuckGo and the other public engines are not reachable
   # directly from yosef-server.  HTTPX's all:// route covers HTTP and HTTPS.
   proxies:

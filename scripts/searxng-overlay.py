@@ -211,16 +211,27 @@ def resolved_native_digest(merged):
                 virtualenv = value
             elif key == "pythonpath":
                 pythonpath = value
-    if not virtualenv or not pythonpath:
+    interpreter = None
+    if virtualenv:
+        interpreter = Path(virtualenv) / "bin" / "python3"
+        if not interpreter.is_file():
+            interpreter = Path(virtualenv) / "bin" / "python"
+    if (interpreter is None or not interpreter.is_file()) and pythonpath:
+        # Production A artifacts pin the interpreter in the external manifest
+        # while uWSGI supplies only the package path.
+        protection = merged.get("outgoing", {}).get("wag_protection", {})
+        manifest_path = protection.get("artifact_manifest") if isinstance(protection, dict) else None
+        try:
+            manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+            candidate = Path(manifest.get("python_executable", ""))
+            if candidate.is_file():
+                interpreter = candidate
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    if interpreter is None or not interpreter.is_file() or not pythonpath:
         # Offline CI and standalone overlay tests do not have the production
         # SearXNG installation. Keep those checks deterministic with the same
-        # projection used before native resolution was available. Production
-        # always has the authoritative uwsgi paths and takes the loader path.
-        return digest(canonical(native_digest_projection(merged)))
-    interpreter = Path(virtualenv) / "bin" / "python3"
-    if not interpreter.is_file():
-        interpreter = Path(virtualenv) / "bin" / "python"
-    if not interpreter.is_file():
+        # projection used before native resolution was available.
         return digest(canonical(native_digest_projection(merged)))
     with tempfile.NamedTemporaryFile("w", suffix=".yml", encoding="utf-8", delete=False) as handle:
         yaml.safe_dump(merged, handle, sort_keys=False, allow_unicode=True)

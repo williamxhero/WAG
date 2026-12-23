@@ -64,7 +64,12 @@ async function responseText(response) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 64 * 1024) throw failure('dependency_response_too_large', 'Dependency probe response exceeds 64 KiB');
+      // The native SearXNG /config response includes the complete configured
+      // engine inventory. The production inventory is currently about 114 KiB
+      // before the protection descriptor is enabled, so 64 KiB rejects a
+      // legitimate core response. Keep a bounded 256 KiB ceiling instead of
+      // accepting an unbounded dependency body.
+      if (bytes > 256 * 1024) throw failure('dependency_response_too_large', 'Dependency probe response exceeds 256 KiB');
       chunks.push(Buffer.from(value));
     }
     return Buffer.concat(chunks).toString('utf8');

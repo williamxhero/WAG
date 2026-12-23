@@ -27,7 +27,7 @@ def discover_units():
     units = set()
     commands = (
         ("list-unit-files", "--no-pager", "--no-legend"),
-        ("list-units", "--all", "--type=service,timer", "--no-pager", "--no-legend"),
+        ("list-units", "--all", "--plain", "--type=service,timer", "--no-pager", "--no-legend"),
     )
     for command in commands:
         result = subprocess.run(

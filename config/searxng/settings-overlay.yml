@@ -18,7 +18,7 @@ outgoing:
   wag_protection:
     enabled: true
     root: /var/lib/wag-route-probe
-    artifact_manifest: /data/searxng/config/protection-artifact.json
+    artifact_manifest: /opt/wag-searxng/artifacts/b7edd01025e093488ae1c60345110d8a02fa817fe7600e45864ce9402917f7c1/review.json
   # Google, Bing, DuckDuckGo and the other public engines are not reachable
   # directly from yosef-server.  HTTPX's all:// route covers HTTP and HTTPS.
   proxies:

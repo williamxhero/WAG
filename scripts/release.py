@@ -700,7 +700,7 @@ def prior_protection(root, state):
         if retained_pin(previous, old["inventory"]) != binding:
             return
         verify(root, old["inventory"])
-        prove_native(binding, allow_operator_hold=True)
+        prove_native(binding)
     except (ReleaseError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         return
     state["rollback_target"] = {"transaction": str(previous), "protection": binding}
@@ -994,7 +994,7 @@ def restore_protected(tx, state, root, unit_dir):
             bindings.append(current)
         for binding in bindings:
             try:
-                prove_native(binding, allow_operator_hold=True)
+        prove_native(binding)
                 state["rollback_native_verified"] = True
                 break
             except (ReleaseError, OSError, ValueError, subprocess.TimeoutExpired):

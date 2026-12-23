@@ -535,7 +535,7 @@ test('readiness never echoes quoted authorization or credential fields from back
 });
 
 test('readiness bounds oversized dependency responses and reports lookup failure as unknown', async t => {
-  const oversized = await readinessFixture(t, { state: { configRaw: 'x'.repeat(65537) } });
+  const oversized = await readinessFixture(t, { state: { configRaw: 'x'.repeat(262145) } });
   assert.equal((await oversized.read()).dependencies[0].error.kind, 'dependency_response_too_large');
   const network = await readinessFixture(t, { state: { snapshotError: new Error('unavailable sensitive detail') } });
   const readiness = await network.read();

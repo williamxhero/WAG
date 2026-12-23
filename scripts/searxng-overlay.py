@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -29,6 +30,15 @@ from release import (ReleaseError, Interrupted, canonical, digest, load, run,
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
             "retries", "retry_on_http_error", "using_tor", "enable_http2")
+NATIVE_ENGINE_FIELDS = frozenset((
+    "name", "engine", "categories", "shortcut", "timeout", "disabled", "inactive", "weight",
+    "language_support", "quark_category", "chinaso_news_source", "search_type",
+))
+NATIVE_NETWORK_FIELDS = (
+    "enable_http", "verify", "enable_http2", "pool_connections", "pool_maxsize", "keepalive_expiry",
+    "source_ips", "local_addresses", "using_tor_proxy", "max_redirects", "retries",
+    "retry_on_http_error", "request_timeout", "max_request_timeout",
+)
 
 
 def mapping(file):
@@ -55,7 +65,7 @@ def merge(base, overlay, key=None):
         for name, value in overlay.items():
             # Operator/backend proxy choices are authoritative; fill only absent
             # proxy maps. This includes per-engine overrides, not just outgoing.
-            if name == "proxies" and name in result:
+            if name in {"proxies", "wag_protection"} and name in result:
                 continue
             result[name] = merge(result[name], value, name) if name in result else copy.deepcopy(value)
         return result
@@ -140,9 +150,107 @@ def effective(settings, names):
     return result
 
 
+def native_digest_projection(settings):
+    """Build the same non-secret projection used by native resolved_config_digest."""
+    outgoing = settings.get("outgoing", {})
+
+    def native_proxies(value):
+        result = {}
+        for route, urls in (value or {}).items():
+            urls = [urls] if isinstance(urls, str) else urls
+            result[route] = []
+            for url in urls:
+                parsed = urlsplit(url)
+                result[route].append({"scheme": parsed.scheme, "host": parsed.hostname, "port": parsed.port})
+        return result
+
+    def native_engine_proxy_digest(value):
+        routes = {}
+        for route, urls in (value or {}).items():
+            urls = [urls] if isinstance(urls, str) else urls
+            routes[route.rstrip(":/")] = [
+                {"scheme": urlsplit(url).scheme, "host": urlsplit(url).hostname, "port": urlsplit(url).port}
+                for url in urls
+            ]
+        return digest(canonical(routes))
+
+    def network_projection(value):
+        result = {key: value[key] for key in NATIVE_NETWORK_FIELDS if key in value}
+        result["proxies"] = native_proxies(value.get("proxies", {}))
+        return result
+
+    engines = []
+    for engine in sorted(settings.get("engines", []), key=lambda item: item["name"]):
+        item = {key: engine[key] for key in sorted(NATIVE_ENGINE_FIELDS) if key in engine}
+        if "proxies" in engine:
+            item["proxy_digest"] = native_engine_proxy_digest(engine["proxies"])
+        engines.append(item)
+    return {"engines": engines, "outgoing": network_projection(outgoing),
+            "networks": {name: network_projection(value)
+                         for name, value in sorted((outgoing.get("networks") or {}).items())}}
+
+
+def resolved_native_digest(merged):
+    """Ask the installed SearXNG runtime for the digest of its final settings.
+
+    SearXNG fills defaults and expands engine definitions while loading settings.
+    Computing the digest from the raw YAML here would therefore disagree with the
+    native runtime.  The uwsgi file is the deployment authority for the artifact
+    interpreter and pythonpath, so use those same values for this check.
+    """
+    uwsgi = Path(os.environ.get("WAG_UWSGI_CONFIG", "/data/searxng/config/uwsgi-wag-artifact.ini"))
+    virtualenv = None
+    pythonpath = None
+    if uwsgi.is_file():
+        for line in uwsgi.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition("=")
+            if not sep:
+                continue
+            key, value = key.strip(), value.strip()
+            if key == "virtualenv":
+                virtualenv = value
+            elif key == "pythonpath":
+                pythonpath = value
+    if not virtualenv or not pythonpath:
+        # Offline CI and standalone overlay tests do not have the production
+        # SearXNG installation. Keep those checks deterministic with the same
+        # projection used before native resolution was available. Production
+        # always has the authoritative uwsgi paths and takes the loader path.
+        return digest(canonical(native_digest_projection(merged)))
+    interpreter = Path(virtualenv) / "bin" / "python3"
+    if not interpreter.is_file():
+        interpreter = Path(virtualenv) / "bin" / "python"
+    if not interpreter.is_file():
+        return digest(canonical(native_digest_projection(merged)))
+    with tempfile.NamedTemporaryFile("w", suffix=".yml", encoding="utf-8", delete=False) as handle:
+        yaml.safe_dump(merged, handle, sort_keys=False, allow_unicode=True)
+        settings_path = handle.name
+    code = ("from searx import settings\n"
+            "from searx.network.protected import resolved_config_digest\n"
+            "print(resolved_config_digest(settings['engines'], settings['outgoing']))")
+    env = os.environ.copy()
+    env["SEARXNG_SETTINGS_PATH"] = settings_path
+    env["PYTHONPATH"] = pythonpath + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        result = subprocess.run([str(interpreter), "-c", code], env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=60, check=False)
+    finally:
+        try:
+            os.unlink(settings_path)
+        except OSError:
+            pass
+    if result.returncode != 0 or not result.stdout.strip():
+        raise ReleaseError("native SearXNG settings resolution failed")
+    value = result.stdout.strip().splitlines()[-1]
+    if not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise ReleaseError("native SearXNG digest response invalid")
+    return value
+
+
 def provenance(projection):
     return {"schema": 1, "tool_versions": {"PyYAML": yaml.__version__},
-            "effective_digest": digest(canonical(projection)),
+            "effective_digest": projection.get("native_digest", digest(canonical(projection))),
             "engines_digest": digest(canonical(projection["engines"])),
             "outgoing_digest": digest(canonical(projection["outgoing"]))}
 
@@ -185,6 +293,7 @@ def prepare(settings, overlay, backup, transaction=None):
     active, _ = run(["systemctl", "is-active", UNIT], "overlay service snapshot", allowed=(0, 3, 4))
     if active not in {"active", "inactive", "failed", "unknown"}:
         raise ReleaseError("unsupported prior overlay service state")
+    projection["native_digest"] = resolved_native_digest(merged)
     save(backup / "state.json", {"schema": 1, "status": "prepared", "settings": str(settings),
                                 "release_id": release_id,
                                 "active": active == "active", "names": names,
@@ -221,7 +330,7 @@ def unique_config_fields(pairs):
     return value
 
 
-def healthy(expected_protection=None):
+def healthy(expected_protection=None, allow_operator_hold=False):
     attempts = int(os.environ.get("WAG_OVERLAY_ATTEMPTS", "30"))
     delay = float(os.environ.get("WAG_OVERLAY_DELAY", "1"))
     if not (1 <= attempts <= 30 and 0 <= delay <= 1):
@@ -253,8 +362,18 @@ def healthy(expected_protection=None):
                                 "admission": "available", "reason": None,
                                 **{key: expected_protection[key] for key in
                                    ("artifact_digest", "registry_digest", "config_digest")}}
-                    if canonical(body.get("outbound_protection")) != canonical(expected):
-                        raise ReleaseError("native rollback protection is unavailable")
+                    observed = body.get("outbound_protection")
+                    if canonical(observed) != canonical(expected):
+                        held = (allow_operator_hold and isinstance(observed, dict)
+                                and observed.get("enabled") is True
+                                and observed.get("version") == 2
+                                and observed.get("contract") == "wag.outbound.v2"
+                                and observed.get("admission") == "blocked"
+                                and observed.get("reason") == "operator_hold"
+                                and all(observed.get(key) == expected[key]
+                                        for key in ("artifact_digest", "registry_digest", "config_digest")))
+                        if not held:
+                            raise ReleaseError("native rollback protection is unavailable")
                 return
             except (ReleaseError, OSError, ValueError):
                 if attempt + 1 < attempts:
@@ -263,7 +382,9 @@ def healthy(expected_protection=None):
 
 
 def verify(backup, state, service=True):
-    observed = effective(mapping(Path(state["settings"])), state["names"])
+    full = mapping(Path(state["settings"]))
+    observed = effective(full, state["names"])
+    observed["native_digest"] = resolved_native_digest(full)
     if observed != state["expected"] or provenance(observed) != state["provenance"]:
         raise ReleaseError("effective overlay configuration drift")
     if service:
@@ -321,8 +442,10 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
         staged = mapping(backup / "merged.yml")
         # Compare full values in memory to catch secret/unrelated-field drift,
         # without persisting or printing a hash of secret-bearing settings.
+        staged_expected = effective(staged, state["names"])
+        staged_expected["native_digest"] = resolved_native_digest(staged)
         if (staged != merge(mapping(snapshot), mapping(Path(state["overlay"])))
-                or effective(staged, state["names"]) != state["expected"]):
+                or staged_expected != state["expected"]):
             raise ReleaseError("staged effective overlay drift")
         state["status"] = "applying"
         save(backup / "state.json", state)
@@ -353,6 +476,7 @@ def main():
             command.add_argument("--hold-native", action="store_true")
     for name in ("prove-protection", "prove-rollback-settings"):
         command = sub.add_parser(name)
+        command.add_argument("--allow-operator-hold", action="store_true")
         if name == "prove-rollback-settings":
             command.add_argument("backup")
         command.add_argument("--manifest", required=True)
@@ -365,7 +489,7 @@ def main():
         if binding["manifest_sha256"] != args.manifest_digest:
             raise ReleaseError("rollback protection manifest changed")
         if args.command == "prove-protection":
-            healthy(binding)
+            healthy(binding, allow_operator_hold=args.allow_operator_hold)
             result = {"protected": True}
         else:
             result = operate(args.command, args.backup, expected_protection=binding)

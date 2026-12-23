@@ -104,6 +104,12 @@ The activation frontier remains blocked by the existing generated rollback holds
 
 The controlled activation preflight was run against `runtime-b49uwk_t` and returned `protected activation blocked by rollback hold`. The transaction remained `prepared` and the pending marker was preserved. This is the current technical blocker, rather than a missing operator credential or deployment parameter.
 
+## Native protection binding correction (2026-12-23)
+
+The reviewed SearXNG overlay previously omitted `outgoing.wag_protection`, which would have left native `/config` unbound even after a successful runtime activation. Main now pins that mapping to `/var/lib/wag-route-probe` and `/data/searxng/config/protection-artifact.json` in commit `d5cb15d80525e5ef6f8e51eb191d9c781451fb2f`. Linux overlay tests passed 12/12 and release tests passed 6/6 with one existing skip.
+
+The earlier prepared transaction was aborted through `release.py`, and a replacement transaction `runtime-s8ho_eva` was prepared from that exact commit. Its merged settings contain the native binding and its manifest/artifact digests match the approved record. Activation remains refused by the existing rollback hold. The target registry entries retain their recorded `live_hold=true` state, so this correction does not authorize provider traffic or claim production readiness.
+
 ## Merged-main reliability receipt (2026-12-23)
 
 Merged `main` at [`321631ff2cbf4fd9829b4a44d6c52fe0f1144709`](https://github.com/williamxhero/WAG/commit/321631ff2cbf4fd9829b4a44d6c52fe0f1144709) completed reliability run [`51132329574`](https://github.com/williamxhero/WAG/actions/runs/51132329574) successfully. The run passed both `SPEC103 installed native acceptance` and `test`, including deterministic gateway/evaluator/UI/health/shared-proxy, provider contract/P1/monthly cost, bootstrap/release/overlay CLI, crawler lifecycle/readiness and sanitized offline evidence steps. This is exact merged-head engineering evidence. It does not establish production migration, live provider supply, strict-date corpus, or readiness while the target rollback holds remain installed.

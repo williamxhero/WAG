@@ -29,6 +29,15 @@ from release import (ReleaseError, Interrupted, canonical, digest, load, run,
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
             "retries", "retry_on_http_error", "using_tor", "enable_http2")
+NATIVE_ENGINE_FIELDS = frozenset((
+    "name", "engine", "categories", "shortcut", "timeout", "disabled", "inactive", "weight",
+    "language_support", "quark_category", "chinaso_news_source", "search_type",
+))
+NATIVE_NETWORK_FIELDS = (
+    "enable_http", "verify", "enable_http2", "pool_connections", "pool_maxsize", "keepalive_expiry",
+    "source_ips", "local_addresses", "using_tor_proxy", "max_redirects", "retries",
+    "retry_on_http_error", "request_timeout", "max_request_timeout",
+)
 
 
 def mapping(file):
@@ -140,9 +149,43 @@ def effective(settings, names):
     return result
 
 
+def native_digest_projection(settings):
+    """Build the same non-secret projection used by native resolved_config_digest."""
+    outgoing = settings.get("outgoing", {})
+
+    def native_proxies(value):
+        result = {}
+        for route, urls in (value or {}).items():
+            urls = [urls] if isinstance(urls, str) else urls
+            result[route] = []
+            for url in urls:
+                parsed = urlsplit(url)
+                result[route].append({"scheme": parsed.scheme, "host": parsed.hostname, "port": parsed.port})
+        return result
+
+    def network_projection(value):
+        result = {key: value[key] for key in NATIVE_NETWORK_FIELDS if key in value}
+        result["proxies"] = native_proxies(value.get("proxies", {}))
+        result["networks"] = {
+            name: network_projection(item)
+            for name, item in sorted((value.get("networks") or {}).items())
+        }
+        return result
+
+    engines = []
+    for engine in sorted(settings.get("engines", []), key=lambda item: item["name"]):
+        item = {key: engine[key] for key in sorted(NATIVE_ENGINE_FIELDS) if key in engine}
+        if "proxies" in engine:
+            item["proxy_digest"] = digest(canonical(native_proxies(engine["proxies"])))
+        engines.append(item)
+    return {"engines": engines, "outgoing": network_projection(outgoing),
+            "networks": {name: network_projection(value)
+                         for name, value in sorted((outgoing.get("networks") or {}).items())}}
+
+
 def provenance(projection):
     return {"schema": 1, "tool_versions": {"PyYAML": yaml.__version__},
-            "effective_digest": digest(canonical(projection)),
+            "effective_digest": projection.get("native_digest", digest(canonical(projection))),
             "engines_digest": digest(canonical(projection["engines"])),
             "outgoing_digest": digest(canonical(projection["outgoing"]))}
 
@@ -185,6 +228,7 @@ def prepare(settings, overlay, backup, transaction=None):
     active, _ = run(["systemctl", "is-active", UNIT], "overlay service snapshot", allowed=(0, 3, 4))
     if active not in {"active", "inactive", "failed", "unknown"}:
         raise ReleaseError("unsupported prior overlay service state")
+    projection["native_digest"] = digest(canonical(native_digest_projection(merged)))
     save(backup / "state.json", {"schema": 1, "status": "prepared", "settings": str(settings),
                                 "release_id": release_id,
                                 "active": active == "active", "names": names,

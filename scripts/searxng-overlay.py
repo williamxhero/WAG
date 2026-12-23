@@ -55,7 +55,7 @@ def merge(base, overlay, key=None):
         for name, value in overlay.items():
             # Operator/backend proxy choices are authoritative; fill only absent
             # proxy maps. This includes per-engine overrides, not just outgoing.
-            if name == "proxies" and name in result:
+            if name in {"proxies", "wag_protection"} and name in result:
                 continue
             result[name] = merge(result[name], value, name) if name in result else copy.deepcopy(value)
         return result

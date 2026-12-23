@@ -102,6 +102,8 @@ The prepared transaction is bound to artifact digest `9878d9b534b3dc24734df7112d
 
 The activation frontier remains blocked by the existing generated rollback holds. `searxng.service`, `web-access-gateway.service`, and `web-access-healthcheck.timer` are inactive under those holds. No hold was removed, no sender was started, and no public or provider request was made. The prepared transaction is the safe handoff for a later authorized activation window. It does not establish native positive lifecycle, live provider supply, or production readiness.
 
+The controlled activation preflight was run against `runtime-b49uwk_t` and returned `protected activation blocked by rollback hold`. The transaction remained `prepared` and the pending marker was preserved. This is the current technical blocker, rather than a missing operator credential or deployment parameter.
+
 ## Merged-main reliability receipt (2026-12-23)
 
 Merged `main` at [`321631ff2cbf4fd9829b4a44d6c52fe0f1144709`](https://github.com/williamxhero/WAG/commit/321631ff2cbf4fd9829b4a44d6c52fe0f1144709) completed reliability run [`51132329574`](https://github.com/williamxhero/WAG/actions/runs/51132329574) successfully. The run passed both `SPEC103 installed native acceptance` and `test`, including deterministic gateway/evaluator/UI/health/shared-proxy, provider contract/P1/monthly cost, bootstrap/release/overlay CLI, crawler lifecycle/readiness and sanitized offline evidence steps. This is exact merged-head engineering evidence. It does not establish production migration, live provider supply, strict-date corpus, or readiness while the target rollback holds remain installed.

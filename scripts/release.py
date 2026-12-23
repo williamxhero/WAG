@@ -1189,7 +1189,6 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
         if not (1 <= attempts <= 12 and 0 <= delay <= 5 and 1 <= seconds <= 600):
             raise ReleaseError("invalid readiness bounds")
         health = os.environ.get("WAG_RELEASE_HEALTHCHECK", str(root / "scripts/healthcheck.sh"))
-        run([health, "--core-only"], "rollback core readiness", env=env, timeout=47)
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
         deadline = time.monotonic() + seconds
         ready = False

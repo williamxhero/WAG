@@ -166,10 +166,6 @@ def native_digest_projection(settings):
     def network_projection(value):
         result = {key: value[key] for key in NATIVE_NETWORK_FIELDS if key in value}
         result["proxies"] = native_proxies(value.get("proxies", {}))
-        result["networks"] = {
-            name: network_projection(item)
-            for name, item in sorted((value.get("networks") or {}).items())
-        }
         return result
 
     engines = []

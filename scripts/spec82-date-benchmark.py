@@ -1,6 +1,7 @@
 """Score SPEC82 page dates and strict day MCP results from saved evidence."""
 
 import argparse
+from collections import Counter
 from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 import hashlib
@@ -430,6 +431,52 @@ def golden_references(golden, plan, queries):
     return digest, references
 
 
+def result_diagnostics(results):
+    """Check the public diagnostics independently of relevance and date verification."""
+    issues = {}
+    for rank, row in enumerate(results, 1):
+        invalid = []
+        provider = row.get("provider")
+        level = row.get("date_level")
+        state = row.get("state")
+        representative = row.get("cluster_representative")
+        if provider not in ("searxng", "gdelt", "local_index", "baidu", "aliyun", "tencent"):
+            invalid.append("provider")
+        if level not in ("E1", "E2", "E3", "E4", "E5"):
+            invalid.append("date_level")
+        if state not in ("verified", "claimed", "unknown", "out_of_window", "read_failure"):
+            invalid.append("state")
+        elif ((state in ("verified", "out_of_window") and level not in ("E1", "E2"))
+              or (state == "claimed" and level != "E4")):
+            invalid.append("state_level_mismatch")
+        if type(representative) is not bool:
+            invalid.append("cluster_representative")
+        if provider == "local_index":
+            proof = row.get("spec82_evidence")
+            proof = proof if isinstance(proof, dict) else {}
+            if not isinstance(proof.get("publisher"), str) or not proof["publisher"].strip():
+                invalid.append("publisher")
+            if proof.get("source_tier") not in ("T1", "T2", "T3", "T4", "T5"):
+                invalid.append("source_tier")
+            copies = proof.get("reprint_count")
+            if type(copies) is not int or not 0 <= copies < 2**53:
+                invalid.append("reprint_count")
+            elif type(representative) is bool and representative != (copies > 0):
+                invalid.append("cluster_count_mismatch")
+        if invalid:
+            issues[str(rank)] = invalid
+    return {"results": len(results), "invalid_by_rank": issues}
+
+
+def diagnostic_summary(outcomes):
+    checked = [row["diagnostics"] for row in outcomes if "diagnostics" in row]
+    total = sum(item["results"] for item in checked)
+    invalid = sum(len(item["invalid_by_rank"]) for item in checked)
+    counts = Counter(field for item in checked for fields in item["invalid_by_rank"].values() for field in fields)
+    return {"results": total, "invalid_results": invalid, "issues": dict(counts),
+            "complete_rate": (total - invalid) / total if total else None}
+
+
 def validate_local_capture(attempt, reference):
     payload = attempt["response"]["structuredContent"]
     verification = payload["news_verification"]
@@ -480,6 +527,8 @@ def score_strict_queries(plan, captures, golden=None):
         if local and status not in ("returned", "empty", "not_run"):
             raise ValueError("failed local replay")
         outcome = {"id": row["id"], "status": status, "verified": verified, "nonverified": nonverified}
+        if status == "returned":
+            outcome["diagnostics"] = result_diagnostics(attempts[row["id"]]["response"]["structuredContent"]["results"])
         if golden_digest:
             outcome["verified_expected"] = expected
         outcomes.append(outcome)
@@ -496,6 +545,7 @@ def score_strict_queries(plan, captures, golden=None):
         "nonverified_results": nonverified,
         "capture_complete": complete,
         "thresholds_met": complete and 5 * with_verified >= 4 * count and nonverified == 0,
+        "diagnostics": diagnostic_summary(outcomes),
         "outcomes": outcomes,
     }
     if golden_digest:

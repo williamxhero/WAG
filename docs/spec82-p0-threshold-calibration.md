@@ -33,6 +33,12 @@ python3 -B scripts/spec82-gateway-benchmark.py --captures live/a.json live/b.jso
 - `coverage.both_slices_captured` 只表示两组回执齐全。超时和拒绝都算有回执，不能据此判定验收通过。
 - 各组 `partial_responses` 统计带出站保护 `partial` 的有效非空响应。这些响应计入网关成功率。`nonpartial_success_rate` 以全部计划题为分母，仅计无部分拒绝的成功响应。`nonpartial_zero_rate` 只在这些成功响应内计算空集占比。带部分拒绝的空集按异常响应处理。新闻验证中的来源不足与出站保护分开判断。
 
+### 逐条核对结果诊断
+
+网关各分组和历史回放的 `diagnostics` 检查成功返回的全部结果，包括部分返回和第十名之后的条目。逐题查看 `outcomes[].diagnostics.invalid_by_rank`，键从 1 开始。只记录名次和异常字段，不复制标题、网址或出版者标识。
+
+每条检查 `provider`、`date_level`、`state` 和布尔值 `cluster_representative`。已验证或窗外结果应有 E1 或 E2，声明日期应有 E4。本地索引还检查出版者、T1–T5 分级及转载数与代表标记的一致性。每条异常结果只计一次，`issues` 分项可重复计数。没有结果时 `complete_rate` 为 null。字段完整率与严格日期验收分开计算，仍需人工核对原发来源和聚类归属。
+
 ### 同题对照 P0 与 P1
 
 将两个阶段各自留存的网关原始回执交给同一版本的评分器。两边都可以给多个文件，顺序不影响按题号配对。以下命令仅做离线复算。

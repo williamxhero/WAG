@@ -57,6 +57,8 @@ class StrictReplayTests(unittest.TestCase):
             self.assertEqual(report["nonverified_results"], 0)
             saved = json.loads((output / "score.json").read_bytes())
             self.assertEqual(saved["outcomes"][0]["verified"], 1)
+            self.assertEqual(saved["diagnostics"]["complete_rate"], 1)
+            self.assertEqual(saved["outcomes"][0]["diagnostics"], {"results": 1, "invalid_by_rank": {}})
             scorer = replay["BENCH"]["DATES"]["score_strict_queries"]
             plan, records = output / "plan.json", output / "captures.json"
             self.assertEqual(saved, scorer(plan, records, replay["BENCH"]["GOLDEN"]))

@@ -37,6 +37,33 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_diagnostics_check_every_returned_rank_without_exposing_result_values(self):
+        good = dict(rows[0]["expected"][0], provider="baidu", date_level="E4",
+                    state="claimed", cluster_representative=False)
+        local = dict(good, provider="local_index", date_level="E2", state="verified",
+                     cluster_representative=True, spec82_evidence={
+                         "publisher": "private-publisher", "source_tier": "T2", "reprint_count": 1})
+        results = [good] * 9 + [local, dict(local, cluster_representative=False),
+                   dict(local, spec82_evidence={"reprint_count": True}, cluster_representative=1),
+                   dict(good, provider="private-provider", state="verified"), {"url": good["url"]}]
+        item = attempt(rows[0]["id"], results)
+        item["response"]["structuredContent"]["outbound_protection"] = {"status": "partial"}
+        failure = attempt(rows[1]["id"], [good])
+        failure["response"]["isError"] = True
+        report = bench["score"](capture([item, failure]))
+        self.assertNotIn("private-", str(report))
+        summary = report["overall"]["diagnostics"]
+        self.assertEqual(summary["results"], 14)
+        self.assertEqual(summary["invalid_results"], 4)
+        self.assertEqual(summary["complete_rate"], 10 / 14)
+        self.assertEqual(summary["issues"]["cluster_representative"], 2)
+        self.assertIsNone(report["categories"]["news"]["diagnostics"]["complete_rate"])
+        issues = report["outcomes"][0]["diagnostics"]["invalid_by_rank"]
+        self.assertEqual(issues["11"], ["cluster_count_mismatch"])
+        self.assertEqual(issues["12"], ["cluster_representative", "publisher", "source_tier", "reprint_count"])
+        self.assertEqual(issues["13"], ["provider", "state_level_mismatch"])
+        self.assertEqual(issues["14"], ["provider", "date_level", "state", "cluster_representative"])
+
     def test_comparison_rescores_raw_batches_without_treating_failed_pairs_as_losses(self):
         other = {"url": "https://private.example/unrelated"}
         def hit(i, rank=1):

@@ -157,6 +157,8 @@ def evaluate(row, planned, attempt):
         ranked = [r["url"] if valid and (r["url"], r["published_on"]) in reference[1] else None
                   for r, valid in zip(results[:10], flags)]
     hosts = {urlsplit(r["url"]).hostname.lower().removeprefix("www.") for r in eligible}
+    if results:
+        outcome["diagnostics"] = DATES["result_diagnostics"](results)
     if "provider_attempts" in payload:
         outcome["provider_outcomes"] = provider_outcomes(payload, results, ranked, expected, flags)
     outcome.update(status="returned" if results else "empty", result_count=len(results),
@@ -173,6 +175,7 @@ def summarize(rows):
     nonempty = sorted(r["elapsed_ms"] for r in successful if r["status"] == "returned")
     total = len(rows)
     return {"planned": total, "captured": len(times), "successful": len(successful),
+            "diagnostics": DATES["diagnostic_summary"](successful),
             "statuses": dict(Counter(r["status"] for r in rows)),
             "protection": dict(Counter(r["protection"] for r in rows if r["protection"])),
             "success_rate": len(successful) / total,
@@ -376,7 +379,7 @@ def compare(baseline, candidate):
     pairs = list(zip(baseline["outcomes"], candidate["outcomes"], strict=True))
     if any(a["id"] != b["id"] for a, b in pairs):
         raise ValueError("comparison requires the same query order")
-    fields = ("status", "protection", "first_expected_rank_at_10", "elapsed_ms", "verified", "nonverified")
+    fields = ("status", "protection", "first_expected_rank_at_10", "elapsed_ms", "verified", "nonverified", "diagnostics")
     return {
         "schema": "wag.spec82.gateway-comparison.v1", "mode": candidate["mode"],
         "plan_sha256": candidate["plan_sha256"], "golden_sha256": PIN,

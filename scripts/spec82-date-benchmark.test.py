@@ -235,6 +235,8 @@ class DateBenchmarkTests(unittest.TestCase):
         report = score(complete)
         self.assertTrue(report["thresholds_met"])
         self.assertEqual(report["outcomes"][-1]["status"], "refused")
+        self.assertEqual(report["diagnostics"], {"results": 4, "invalid_results": 4,
+                         "issues": {"provider": 4, "cluster_representative": 4}, "complete_rate": 0})
 
         payload = complete[0]["response"]["structuredContent"]
         payload["results"] = [verified, {**verified, "spec82_evidence": {"status": "claimed", "evidence_level": "E4"}}]

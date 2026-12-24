@@ -985,6 +985,40 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
                     if not unit.startswith("--"):
                         self.assertIn(unit, allowed, "all service actions are scoped to WAG/SearXNG stubs")
 
+    def check_installed_monthly_reports(self, node):
+        import hashlib
+        folder = self.base / "monthly"
+        folder.mkdir(mode=0o700)
+        rows = ["utc_month,provider,settled_cny_cents,statement_sha256"]
+        for name, cents in (("baidu", 0), ("aliyun", 1), ("tencent", 0)):
+            statement = f"fixture {name} {cents}".encode()
+            (folder / f"{name}.statement").write_bytes(statement)
+            rows.append(f"2024-02,{name},{cents},{hashlib.sha256(statement).hexdigest()}")
+        (folder / "settled.csv").write_text("\n".join(rows))
+        # Explicit fixture database only. Never invoke the production-path CLI.
+        script = """
+import { createPersistentBudgetLedger } from './provider-budget.mjs';
+import { reconcile } from './provider-month.mjs';
+const dir = process.argv[1];
+const databasePath = dir + '/fixture.sqlite';
+const ledger = createPersistentBudgetLedger({databasePath, initialize: true, now: () => Date.parse('2024-02-28')});
+try { ledger.reserve('aliyun', 1); } finally { ledger.close(); }
+console.log(JSON.stringify(reconcile(dir, '2024-02', {databasePath, now: () => Date.parse('2024-03-01')})));
+"""
+        receipt = json.loads(subprocess.check_output(
+            [node, "--input-type=module", "-e", script, folder], cwd=self.root / "runtime/gateway", env={}, timeout=10))
+        self.assertEqual((receipt["settled_cents"], receipt["reserved_cents"]), (1, 1))
+        registry = folder / "active.json"
+        registry.write_text('{"version":1,"routes":{}}')
+        audit = folder / "gateway.jsonl"
+        audit.write_text("".join(json.dumps({"trace_id": f"00000000-0000-4000-8000-{i:012}", "tool": "web_search",
+            "outcome": "ok", "verified_sources": {"month": "2024-02", "hosts": ["news.example.org"]}}) + "\n"
+            for i in range(2)))
+        candidates = json.loads(subprocess.check_output([
+            "python3", "-B", self.root / "scripts/spec82-subscription-candidates.py", "--month", "2024-02",
+            "--audit", audit, "--subscriptions", registry, "--minimum-searches", "2"], cwd=folder, timeout=10))
+        self.assertEqual(candidates["candidates"], [{"host": "news.example.org", "searches": 2}])
+
     def test_staged_release_wrapper_exercises_complete_offline_evaluation_before_commit(self):
         self.previous_runtime()
         self.overlay_fixture()
@@ -1009,6 +1043,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         activated = self.command("activate", tx, FAIL_PUBLIC="1")
         self.assertEqual(activated.returncode, 0, activated.stderr)
         self.assertEqual(json.loads(activated.stdout)["public_readiness"], "degraded")
+        self.check_installed_monthly_reports(node)
         result = subprocess.run([str(node), "--test", str(SOURCE / "gateway/release-rehearsal.test.mjs")],
                                 env={**self.env, "WAG_TEST_RELEASE_ROOT": str(self.root),
                                      "WAG_TEST_GATEWAY_DIRECTORY": str(self.root / "runtime/gateway"),
@@ -1020,7 +1055,8 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(self.command("commit", tx).returncode, 0)
         provenance = json.loads((tx / "provenance.json").read_text())
         import hashlib
-        for module in ("server.mjs", "search.mjs", "evidence-metadata.mjs", "eval-runner.mjs", "eval-case.mjs", "eval-core.mjs"):
+        for module in ("server.mjs", "search.mjs", "evidence-metadata.mjs", "eval-runner.mjs", "eval-case.mjs", "eval-core.mjs",
+                       "provider-month.mjs", "spec82-evidence.mjs"):
             name = "runtime/gateway/" + module
             self.assertEqual(hashlib.sha256((self.root / name).read_bytes()).hexdigest(),
                              provenance["inventory"][name]["sha256"])

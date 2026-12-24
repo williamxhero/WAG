@@ -50,6 +50,11 @@ A single authorized fixed-corpus Yandex direct/proxy pair invocation used q008 a
 
 ## Current authoritative state
 
+## RSSHub isolated offline image verification — 2026-12-25
+
+- The pinned RSSHub `chromium-bundled` image (`sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa`, `linux/amd64`) was already cached locally. Its Compose configuration passed `runtime/rsshub/verify.py`. A disposable `offline` service ran with network mode `none`, no port bindings, no mounts, and a healthy container state. The image ID matched the pinned reference. Local `/healthz` returned 200 and bundled Chromium rendered inline HTML. The container and temporary Compose project were removed. Full receipt: [RSSHub offline image acceptance](spec82-rsshub-offline-acceptance-20261225.md).
+- The WSL Docker integration is unavailable, so the repository smoke script could not run through WSL. The equivalent Compose verification and no-network runtime checks used the Windows Docker CLI. No route or publisher was contacted. #141 still requires route/source admission and an approved live feed sample. #142 still requires live strict-day evidence.
+
 ## Continuation recheck and offline regression — 2026-12-24
 
 - Remote `main` advanced to `790062e004367a7ce83b7232e83594ea78f64a94` (#386). It updates the pinned native build input and adds production recovery witness coverage. The exact-main reliability run `51564386202` passed both required jobs, including the full test job and installed-native acceptance. This continuation branch merged that main commit as `52cc361e1`; the current A overlay remains bound to the target's canonical `ec7caa...` artifact. The pushed draft PR #385 head `dbbf6285b85ab78665786eb7038c747a32cb60c7` then passed exact-head reliability run `51590749053`, including both full test and installed-native jobs.

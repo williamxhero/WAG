@@ -17,6 +17,26 @@ Inside the container, `GET http://127.0.0.1:1200/healthz` returned HTTP 200 with
 
 The temporary Compose project and its volumes were removed after the check.
 
+## Offline catalog check
+
+After the browser test, `python3 -I -B runtime/rsshub/catalog.py` ran in a
+separate read-only container using the same image with networking disabled.
+The check registers each bundled route pattern separately with a local Hono
+handler returning an empty response. It makes no publisher request. The
+subscription tests separately compare the JSON catalog with `sources/feeds.yaml`.
+
+All 91 candidate paths matched a pattern. Eleven matched multiple patterns,
+including all three `/gov/zhengce` candidates. The report keeps every match
+for review without predicting which handler RSSHub would select.
+
+| Registry flag on at least one matching pattern | Candidate paths |
+| --- | --- |
+| Browser required | `/nytimes/daily_briefing_chinese`, `/bilibili/hot-search` |
+| Anti-crawler warning | `/gov/ccdi/yaowenn`, `/huxiu/article`, `/zhihu/hot`, `/toutiao/channel/news_hot` |
+
+Route parameters can match a pattern even when a publisher does not support
+the requested category. Keep all candidates disabled pending individual review.
+
 ## Acceptance boundary
 
 No RSSHub route, publisher page, or provider was contacted. This receipt does not establish route terms, robots permission, source admission, feed availability, publication-date quality, the first approved live sample, or production deployment. Those #141 and downstream #142 gates remain open.

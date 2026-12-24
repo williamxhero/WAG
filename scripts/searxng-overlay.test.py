@@ -295,6 +295,33 @@ class OverlayCliTests(unittest.TestCase):
         self.assertNotEqual(*attempts)
         self.assertIn("config", self.effects.read_text().splitlines())
 
+    def test_held_apply_writes_settings_without_restarting_native(self):
+        backup = Path(self.temp.name) / "held-backup"
+        prepare = subprocess.run(
+            [sys.executable, str(HELPER), "prepare", str(self.settings), str(OVERLAY), "--backup", str(backup)],
+            capture_output=True, text=True, env=self.env, timeout=30,
+        )
+        self.assertEqual(prepare.returncode, 0, prepare.stdout + prepare.stderr)
+
+        apply = subprocess.run(
+            [sys.executable, str(HELPER), "apply", str(backup), "--hold-native"],
+            capture_output=True, text=True, env=self.env, timeout=30,
+        )
+        self.assertEqual(apply.returncode, 0, apply.stdout + apply.stderr)
+        self.assertTrue(yaml.safe_load(self.settings.read_text())["outgoing"]["wag_protection"]["enabled"])
+        self.assertTrue(json.loads((backup / "state.json").read_text())["native_held"])
+        self.assertIn("systemctl stop searxng.service", self.effects.read_text())
+        self.assertNotIn("systemctl restart searxng.service", self.effects.read_text())
+        self.assertEqual(self.effects.read_text().splitlines().count("config"), 1)
+
+        restore = subprocess.run(
+            [sys.executable, str(HELPER), "restore", str(backup)],
+            capture_output=True, text=True, env=self.env, timeout=30,
+        )
+        self.assertEqual(restore.returncode, 0, restore.stdout + restore.stderr)
+        self.assertEqual(self.settings.read_bytes(), BASE.encode())
+        self.assertNotIn("systemctl restart searxng.service", self.effects.read_text())
+
     def test_nested_overlay_requires_parent_attempt_before_creating_backup(self):
         tx = Path(self.temp.name) / "runtime-transaction"
         tx.mkdir()

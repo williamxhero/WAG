@@ -81,6 +81,14 @@ if [[ "${FAIL_SERVICE:-}" == 1 && "$1" == restart ]]; then exit 9; fi
 if [[ "${FAIL_RESTORE:-}" == 1 && "$1" == stop ]]; then printf 'dummy-sensitive-output' >&2; exit 9; fi
 # systemctl disable can remove the top-level link as well as wants links.
 if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
+        self.stub("python3", '''case " $* " in
+  *"searxng-protection-state.py snapshot "*)
+    [[ "${TEST_RECOVERY_READY:-}" == 1 ]] || exit 1
+    printf '%s\\n' "$TEST_RECOVERY_RESULT"
+    exit 0
+    ;;
+esac
+exec /usr/bin/python3 "$@"''')
         self.stub("install", '''for arg in "$@"; do
   if [[ "$arg" == /* && "$arg" != "$TEST_BASE/"* ]]; then exit 91; fi
 done
@@ -360,7 +368,8 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         manifest = self.base / "rollback-manifest.json"
         fingerprints = {"artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
         manifest.write_text(json.dumps({"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2",
-                                        "mode": "production", "module_root": "/opt/wag-searxng/artifacts/" + "a" * 64 + "/runtime", **fingerprints}))
+                                        "mode": "production", "module_root": "/opt/wag-searxng/artifacts/" + "a" * 64 + "/runtime",
+                                        "python_executable": str(self.bin / "python3"), **fingerprints}))
         settings = yaml.safe_load(self.settings.read_text())
         settings["outgoing"]["wag_protection"] = {
             "enabled": True, "root": "/var/lib/wag-route-probe", "artifact_manifest": str(manifest),
@@ -394,6 +403,127 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
                 self.assertEqual(json.loads(result.stdout)["public_readiness"], "degraded")
                 self.assertNotIn("health ", self.effects.read_text().splitlines())
         return tx
+
+    def prepare_protected(self, manifest):
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--searxng-settings", self.settings, "--protection-manifest", manifest)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return Path(json.loads(result.stdout)["transaction"])
+
+    def recovery_snapshot(self):
+        return json.dumps({"enabled": True, "descriptor": {
+            "version": 2, "contract": "wag.outbound.v2", "artifact_digest": "a" * 64,
+            "config_digest": "c" * 64, "registry_digest": "b" * 64,
+        }})
+
+    def test_held_activation_waits_for_recovery_snapshot_before_resuming(self):
+        manifest = self.protected_overlay_fixture()
+        original = self.settings.read_bytes()
+        ledger = self.base / "external-ledger"
+        ledger.write_bytes(b"unfinished external attempt")
+        tx = self.prepare_protected(manifest)
+        self.effects.write_text("")
+
+        result = self.command("activate-held", tx)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["status"], "activated_held")
+        held_state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(held_state["status"], "activated_held")
+        self.assertTrue((self.root / ".release-pending").is_file())
+        self.assertNotEqual(self.settings.read_bytes(), original)
+        self.assertEqual(ledger.read_bytes(), b"unfinished external attempt")
+        effects = self.effects.read_text()
+        for unit in ("searxng.service", "web-access-gateway.service", "web-access-healthcheck.service",
+                     "web-access-healthcheck.timer"):
+            self.assertTrue((self.units / (unit + ".d") / "90-wag-protection-rollback.conf").is_file())
+            self.assertIn("service stop " + unit, effects)
+            self.assertNotIn("service start " + unit, effects)
+            self.assertNotIn("service restart " + unit, effects)
+
+        rejected_commit = self.command("commit", tx)
+        self.assertNotEqual(rejected_commit.returncode, 0)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "activated_held")
+
+        rejected_resume = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="0")
+        self.assertNotEqual(rejected_resume.returncode, 0)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "activated_held")
+        self.assertFalse(any(" start " in line or " restart " in line for line in self.effects.read_text().splitlines()))
+
+        result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
+                              TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["status"], "activated")
+        effects = self.effects.read_text()
+        self.assertTrue(any(line.startswith("service restart ") and "web-access-gateway.service" in line
+                            for line in effects.splitlines()))
+        self.assertIn("service start web-access-healthcheck.timer", effects)
+        self.assertIn("health --core-only", effects)
+        self.assertFalse(list(self.units.rglob("90-wag-protection-rollback.conf")))
+        self.assertEqual(ledger.read_bytes(), b"unfinished external attempt")
+
+        result = self.command("commit", tx, TEST_RECOVERY_READY="1", TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "committed")
+
+    def test_held_resume_failure_restores_with_senders_held(self):
+        manifest = self.protected_overlay_fixture()
+        original = self.settings.read_bytes()
+        tx = self.prepare_protected(manifest)
+        self.assertEqual(self.command("activate-held", tx).returncode, 0)
+        self.effects.write_text("")
+
+        result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
+                              TEST_RECOVERY_RESULT=self.recovery_snapshot(),
+                              FAIL_CORE="1")
+        self.assertNotEqual(result.returncode, 0)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["rollback_readiness"], "held")
+        self.assertEqual(state["recovery_id"], 41)
+        self.assertTrue(state["recovery_verified"])
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertTrue(list(self.units.rglob("90-wag-protection-rollback.conf")))
+        self.assertNotIn("dummy-sensitive-output", result.stdout + result.stderr)
+        self.assertNotIn("service start web-access-gateway.service", self.effects.read_text())
+
+    def test_interrupted_held_resume_restores_with_senders_held(self):
+        manifest = self.protected_overlay_fixture()
+        original = self.settings.read_bytes()
+        tx = self.prepare_protected(manifest)
+        self.assertEqual(self.command("activate-held", tx).returncode, 0)
+        result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
+                              TEST_RECOVERY_RESULT=self.recovery_snapshot(), INTERRUPT="1")
+        self.assertNotEqual(result.returncode, 0)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["status"], "restored")
+        self.assertTrue(state["recovery_verified"])
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertTrue(list(self.units.rglob("90-wag-protection-rollback.conf")))
+        effects = self.effects.read_text()
+        self.assertNotIn("service start web-access-gateway.service", effects)
+        self.assertNotIn("service start web-access-healthcheck.timer", effects)
+
+    def test_recovery_verified_commit_failure_never_resumes_old_senders(self):
+        manifest = self.protected_overlay_fixture()
+        previous = self.activate_protected(manifest)
+        tx = self.prepare_protected(manifest)
+        self.assertEqual(self.command("activate-held", tx).returncode, 0)
+        result = self.command("resume", tx, "--recovery-id", "42", TEST_RECOVERY_READY="1",
+                              TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = self.root / "runtime/gateway/search.mjs"
+        installed.write_text(installed.read_text() + "\n// post-recovery drift\n")
+        self.effects.write_text("")
+
+        result = self.command("commit", tx)
+        self.assertNotEqual(result.returncode, 0)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["rollback_readiness"], "held")
+        self.assertTrue(state["recovery_verified"])
+        self.assertEqual(state["rollback_target"]["transaction"], str(previous))
+        self.assertTrue(list(self.units.rglob("90-wag-protection-rollback.conf")))
+        effects = self.effects.read_text()
+        self.assertNotIn("service start web-access-gateway.service", effects)
+        self.assertNotIn("service restart web-access-gateway.service", effects)
 
     def test_protected_rollback_holds_legacy_native_and_callers(self):
         self.previous_runtime()

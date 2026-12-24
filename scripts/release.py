@@ -10,6 +10,9 @@ runtime, and commit rechecks effective engines/proxies. Abort/restore and ALL
 activation/commit errors restore both sides, with retryable sanitized diagnostics.
 Without that option the #24 runtime-only CLI/contract remains unchanged.
 Snapshots and candidate venvs must be retained: venv scripts are not relocatable.
+For terminated-sender recovery, activate-held installs a coordinated release while
+protected senders stay held. Resume requires an owner-supplied recovery ID and a
+clean native ledger snapshot before the release can pass core readiness and commit.
 This offline contract does not authorize deployment or assert #9 acceptance.
 """
 import argparse
@@ -1012,7 +1015,7 @@ def restore_protected(tx, state, root, unit_dir):
         state["restore_errors"] = sorted(set(state.get("restore_errors", []) + ["protected_restore"]))
         write_state(tx, state, "restore_failed")
         raise
-    if target and state.get("rollback_native_verified"):
+    if target and state.get("rollback_native_verified") and not state.get("recovery_verified"):
         try:
             resume_compatible(tx, state, root, unit_dir, *target)
             state["rollback_readiness"] = "compatible"
@@ -1235,6 +1238,155 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
         raise
 
 
+def held_activation(tx, state, root, unit_dir):
+    pending(root, tx)
+    if state["status"] != "prepared":
+        raise ReleaseError("only a prepared transaction can activate held")
+    if not state.get("protection") or not state.get("searxng"):
+        raise ReleaseError("held activation requires coordinated protection")
+    candidate = tx / "candidate"
+    stage = "validate_candidate"
+    try:
+        validate_candidate(tx, state, root)
+        write_state(tx, state, "activating_held")
+        stage = "sender_hold"
+        establish_hold(unit_dir)
+        stage = "overlay_apply"
+        overlay_command(tx, "apply", "--hold-native")
+        stage = "service_stop"
+        for unit in RUNTIME + TIMERS:
+            run(["systemctl", "stop", unit], "held activation stop", allowed=(0, 5))
+        for name in state["obsolete"]:
+            stage = "obsolete_remove"
+            remove(root / name)
+        for name, item in state["inventory"].items():
+            stage = "inventory_copy"
+            file = root / name
+            check_parents(file, root)
+            remove(file)
+            copy(candidate / name, file)
+        if not exists(root / "config/playwright.env"):
+            copy(candidate / "config/playwright.env", root / "config/playwright.env")
+        for name in ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv"):
+            stage = "dependency_link"
+            file = root / name
+            check_parents(file, root)
+            remove(file)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.symlink_to(candidate / name, target_is_directory=True)
+        for unit in UNITS:
+            stage = "unit_link"
+            if unit.startswith("web-access-artifact-cleanup."):
+                continue
+            file = unit_dir / unit
+            remove(file)
+            file.symlink_to(root / "systemd" / unit)
+        stage = "daemon_reload"
+        run(["systemctl", "daemon-reload"], "held activation reload")
+        verify(root, state["inventory"])
+        state["public_readiness"] = "degraded"
+        write_state(tx, state, "activated_held")
+    except BaseException:
+        state["failure_stage"] = stage
+        write_state(tx, state, state.get("status", "activating_held"))
+        restore(tx, state, root, unit_dir)
+        raise
+
+
+def verify_recovery_ready(binding):
+    manifest_path = Path(binding["manifest"])
+    manifest = load(manifest_path)
+    interpreter = manifest.get("python_executable")
+    if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
+        raise ReleaseError("recovery manifest has no approved interpreter")
+    cli = Path(__file__).with_name("searxng-protection-state.py")
+    output, _ = run([interpreter, "-I", "-S", "-B", cli, "snapshot", "--root",
+                     "/var/lib/wag-route-probe", "--manifest", manifest_path,
+                     "--manifest-digest", binding["manifest_sha256"]],
+                    "native recovery snapshot", timeout=30)
+    try:
+        result = json.loads(output)
+        descriptor = result["descriptor"]
+        expected = {"version": 2, "contract": "wag.outbound.v2",
+                    "artifact_digest": binding["artifact_digest"],
+                    "config_digest": binding["config_digest"],
+                    "registry_digest": binding["registry_digest"]}
+        if result.get("enabled") is not True or descriptor != expected:
+            raise ValueError("descriptor mismatch")
+    except (ValueError, TypeError, KeyError):
+        raise ReleaseError("native recovery snapshot is invalid") from None
+
+
+def resume_held(tx, state, root, unit_dir, recovery_id):
+    pending(root, tx)
+    if state["status"] != "activated_held":
+        raise ReleaseError("only a held activation can resume")
+    binding = state.get("protection")
+    if not binding or not state.get("searxng"):
+        raise ReleaseError("held activation has no coordinated protection")
+    if not re.fullmatch(r"[1-9][0-9]{0,17}", recovery_id):
+        raise ReleaseError("a native recovery receipt is required")
+    verify_transaction_binding(tx, state, root)
+    validate_candidate(tx, state, root)
+    observed = overlay_command(tx, "verify")
+    if observed != state["searxng"]:
+        raise ReleaseError("held native overlay changed")
+    verify_recovery_ready(binding)
+    stage = "resume_holds"
+    try:
+        state["recovery_id"] = int(recovery_id)
+        state["recovery_verified"] = True
+        write_state(tx, state, "resuming_held")
+        hold_senders(unit_dir, PROTECTED_SENDERS, False)
+        run(["systemctl", "daemon-reload"], "held resume reload")
+        stage = "service_enable"
+        run(["systemctl", "enable", *RUNTIME, TIMERS[0]], "held resume enable")
+        stage = "service_restart"
+        run(["systemctl", "restart", *RUNTIME], "held resume restart")
+        env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
+        stage = "cleanup_install"
+        run(["bash", root / "scripts/install-artifact-cleanup.sh"], "artifact cleanup installation", env=env)
+        attempts = int(os.environ.get("WAG_RELEASE_ATTEMPTS", "12"))
+        delay = float(os.environ.get("WAG_RELEASE_DELAY", "5"))
+        seconds = int(os.environ.get("WAG_RELEASE_READY_SECONDS", "60"))
+        if not (1 <= attempts <= 12 and 0 <= delay <= 5 and 1 <= seconds <= 600):
+            raise ReleaseError("invalid readiness bounds")
+        health = os.environ.get("WAG_RELEASE_HEALTHCHECK", str(root / "scripts/healthcheck.sh"))
+        deadline = time.monotonic() + seconds
+        ready = False
+        stage = "core_readiness"
+        for _ in range(attempts):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            diagnostics = state.setdefault("readiness_diagnostics", [])
+            try:
+                before = len(diagnostics)
+                run(["bash", health, "--core-only"], "core readiness", env=env,
+                    timeout=min(47, remaining), diagnostics=diagnostics)
+                ready = True
+                break
+            except (ReleaseError, subprocess.TimeoutExpired) as error:
+                if len(diagnostics) == before:
+                    record_readiness_failure(diagnostics, error)
+                write_state(tx, state, "resuming_held")
+                time.sleep(min(delay, max(0, deadline - time.monotonic())))
+        if not ready:
+            raise ReleaseError("core readiness exhausted")
+        stage = "native_recovery_proof"
+        prove_native(binding)
+        stage = "health_timer_start"
+        run(["systemctl", "start", TIMERS[0]], "held resume timer")
+        state["public_readiness"] = "degraded"
+        verify(root, state["inventory"])
+        write_state(tx, state, "activated")
+    except BaseException:
+        state["failure_stage"] = stage
+        write_state(tx, state, state.get("status", "resuming_held"))
+        restore(tx, state, root, unit_dir)
+        raise
+
+
 def interrupt(signum, frame):
     raise Interrupted("transaction interrupted")
 
@@ -1250,6 +1402,12 @@ def main():
     stage.add_argument("--protection-manifest", help="bind an externally approved A artifact to this release")
     for name in ("activate", "bootstrap", "commit", "abort", "restore", "status"):
         sub.add_parser(name).add_argument("transaction")
+    held = sub.add_parser("activate-held", help="install coordinated files while protected senders remain held")
+    held.add_argument("transaction")
+    resume = sub.add_parser("resume")
+    resume.add_argument("transaction")
+    resume.add_argument("--recovery-id", required=True,
+                        help="recovery ID returned by the native terminated-sender maintenance action")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGINT, interrupt)
@@ -1287,6 +1445,10 @@ def main():
                 raise ReleaseError("release transaction moved between roots")
             if args.command == "activate":
                 activation(tx, state, root, unit_dir)
+            elif args.command == "activate-held":
+                held_activation(tx, state, root, unit_dir)
+            elif args.command == "resume":
+                resume_held(tx, state, root, unit_dir, args.recovery_id)
             elif args.command == "bootstrap":
                 activation(tx, state, root, unit_dir, bootstrap=True)
             elif args.command == "commit":

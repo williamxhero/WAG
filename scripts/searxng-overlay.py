@@ -451,7 +451,7 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
         stage = "snapshot_copy"
         try:
             replace(backup / "settings.yml", settings)
-            if not hold_native:
+            if not hold_native and not state.get("native_held"):
                 stage = "service_restore"
                 run(["systemctl", "restart" if state["active"] else "stop", UNIT], "overlay service restore")
                 if state["active"]:
@@ -482,9 +482,13 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
                 or staged_expected != state["expected"]):
             raise ReleaseError("staged effective overlay drift")
         state["status"] = "applying"
+        state["native_held"] = hold_native
         save(backup / "state.json", state)
         replace(backup / "merged.yml", settings)
-        run(["systemctl", "restart", UNIT], "overlay restart")
+        if hold_native:
+            run(["systemctl", "stop", UNIT], "overlay held stop", allowed=(0, 5))
+        else:
+            run(["systemctl", "restart", UNIT], "overlay restart")
         verify(backup, state)
         state["status"] = "applied"
         save(backup / "state.json", state)
@@ -506,6 +510,8 @@ def main():
     for name in ("apply", "verify", "restore"):
         command = sub.add_parser(name)
         command.add_argument("backup")
+        if name == "apply":
+            command.add_argument("--hold-native", action="store_true")
         if name == "restore":
             command.add_argument("--hold-native", action="store_true")
     for name in ("prove-protection", "prove-rollback-settings"):

@@ -21,6 +21,10 @@ def read_policy(path, catalog):
         row["route"] for row in catalog
     }:
         raise ValueError("invalid snapshot source policy")
+    return routes, validate_source_identities(routes), hashlib.sha256(content).hexdigest()
+
+
+def validate_source_identities(routes):
     sources = {}
     publishers = {}
     for entry in routes.values():
@@ -39,7 +43,7 @@ def read_policy(path, catalog):
             raise ValueError("invalid snapshot source identity")
         sources[source] = {"publisher": publisher, "tier": tier}
         publishers[publisher] = tier
-    return routes, sources, hashlib.sha256(content).hexdigest()
+    return sources
 
 
 def permitted(url, entry):

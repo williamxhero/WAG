@@ -1,0 +1,91 @@
+"""Rank verified publisher hosts for operator review. Never edits a subscription."""
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from spec82_snapshot_batch import validate_source_identities
+
+
+def normalize(host):
+    host = host.lower().removesuffix(".").removeprefix("www.")
+    if (len(host) > 253 or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}", host)
+            or host.split(".")[-1] in {"local", "internal", "localhost", "invalid", "test", "example", "onion"}):
+        raise ValueError("invalid publisher")
+    return host
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate field")
+    return result
+
+
+def candidates(stream, month, policy, minimum):
+    if not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", month) or minimum < 2:
+        raise ValueError("month or minimum")
+    if month >= datetime.now(timezone.utc).strftime("%Y-%m"):
+        raise ValueError("open month")
+    # Use the actual subscription registry, not the disabled candidate catalog.
+    raw_policy = policy.read_bytes()
+    data = json.loads(raw_policy, object_pairs_hook=unique)
+    routes = data["routes"]
+    if type(data["version"]) is not int or data["version"] != 1 or not isinstance(routes, dict) or len(routes) > 300:
+        raise ValueError("invalid registry")
+    policy_hash = hashlib.sha256(raw_policy).hexdigest()
+    validate_source_identities(routes)
+    subscribed = {normalize(row["host"]) for row in routes.values()}
+    counts = Counter()
+    traces = {}
+    digest = hashlib.sha256()
+    for raw in stream:
+        digest.update(raw)
+        if not raw.strip() or not raw.lstrip().startswith(b"{"):
+            continue
+        event = json.loads(raw, object_pairs_hook=unique)
+        if event.get("tool") != "web_search" or event.get("outcome") != "ok":
+            continue
+        sample = event.get("verified_sources")
+        if sample is None or sample["month"] != month:
+            continue
+        trace = event["trace_id"]
+        hosts = sample["hosts"]
+        if (not isinstance(trace, str) or not re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", trace)
+                or not isinstance(hosts, list)):
+            raise ValueError("invalid audit row")
+        distinct = frozenset(normalize(host) for host in hosts)
+        if trace in traces:
+            if distinct != traces[trace]:
+                raise ValueError("conflicting audit rows")
+            continue
+        traces[trace] = distinct
+        counts.update(distinct - subscribed)
+    if not traces:
+        raise ValueError("no monthly audit evidence")
+    ranked = sorted(((host, hits) for host, hits in counts.items() if hits >= minimum),
+                    key=lambda row: (-row[1], row[0]))
+    room = 300 - len(routes)
+    return {"schema": "wag.spec82.subscription-candidates.v1", "utc_month": month,
+            "audit_sha256": digest.hexdigest(), "subscriptions_sha256": policy_hash,
+            "observed_searches": len(traces), "minimum_searches": minimum, "subscriptions": len(routes),
+            "available_slots": room, "omitted_for_capacity": max(0, len(ranked) - room),
+            "requires_confirmation": True,
+            "candidates": [{"host": host, "searches": hits} for host, hits in ranked[:room]]}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--audit", type=Path, required=True)
+    parser.add_argument("--subscriptions", type=Path, required=True)
+    parser.add_argument("--month", required=True)
+    parser.add_argument("--minimum-searches", type=int, required=True)
+    args = parser.parse_args()
+    try:
+        with args.audit.open("rb") as stream:
+            print(json.dumps(candidates(stream, args.month, args.subscriptions, args.minimum_searches)))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        parser.exit(1, "Cannot verify monthly audit or subscription registry.\n")

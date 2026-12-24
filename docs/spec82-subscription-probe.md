@@ -245,6 +245,35 @@ Save the original result URL, publication fields, and both evidence records in e
 
 For a frozen golden-set replay, add `--strict-golden eval/spec82-golden-v1.json` and include `golden_plan_sha256` in the frozen plan. Supply the same file bytes used to create the plan, including line endings. The scorer binds all strict-day query IDs, text, windows and evaluation times to that file. `queries_with_verified_expected` counts queries whose verified results match an annotated publisher URL and publication day. `queries_with_verified` still measures publisher date coverage for the original 80% gate.
 
+## Monthly discovery from verified results
+
+For successful SPEC82 page-only searches the gateway adds `verified_sources`
+to its existing audit event. It records the UTC completion month and distinct
+hosts of verified E1/E2 publisher pages. Release probes are excluded. The
+field contains no query, article path, title or response body. Keep these
+logs and the resulting candidate list private.
+
+Export the gateway's message text as one JSON event per line for a closed
+UTC month. Include all rotated segments. Supply the active subscriptions
+in the version 1 routes format above, including any other admitted feeds.
+An empty registry must be explicit (`{"version":1,"routes":{}}`). Do not
+substitute the disabled candidate catalog for the active registry.
+
+```sh
+python3 scripts/spec82-subscription-candidates.py --month 2026-11 \
+  --audit /private/gateway.jsonl --subscriptions /private/active.json \
+  --minimum-searches 5
+```
+
+Five searches is an example. Select the minimum frequency for the review
+before ranking. Each trace contributes at most one hit per host, merging
+the www prefix with the bare host. The report excludes active hosts, ranks
+by descending search count then hostname, and limits suggestions to the
+remaining slots below 300 routes. The script never edits the registry.
+Obtain user confirmation and complete normal admission before adding a feed.
+Missing monthly audit events prevent scoring. Partial logs only describe
+observed activity and cannot establish complete monthly coverage.
+
 ## Offline acceptance / handoff
 
 ```sh

@@ -21,7 +21,7 @@ import * as z from 'zod/v4';
 import { extractPageEvidence, prependPublishedEvidence, normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { searchSearxng } from './search.mjs';
 import { createSearchProviderRuntime } from './provider-routing.mjs';
-import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
+import { evaluateIndexedEvidence, verifiedHostAudit } from './spec82-evidence.mjs';
 import { boundScienceNetPlaceholder } from './spec82-page-identity.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 import { discoverGdeltCandidates, GDELT_ORIGIN } from './news-gdelt.mjs';
@@ -409,6 +409,7 @@ async function executeTool(tool, traceId, operation, defaultHost = null) {
       target_host: value.source?.host ?? value.target_host ?? (value.url ? new URL(value.url).hostname : null) ?? defaultHost,
       http_status: value.http_status ?? null,
       stages_ms: value.telemetry?.stages_ms ?? {},
+      ...(tool === 'web_search' ? verifiedHostAudit(value) : {}),
     });
     return result;
   } catch (error) {

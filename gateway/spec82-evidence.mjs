@@ -1,7 +1,31 @@
 // SPEC82 offline page-only policy. No route integration, I/O, credentials or provider calls.
 // SPEC78's separate controlled-feed policy is intentionally unchanged.
-import { matchingPublisherDay, normalizePagePublicationDate, pagePublicationDateText, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
+import { matchingPublisherDay, normalizePagePublicationDate, normalizeUrlForDedup, pagePublicationDateText, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
 import { classifyVerifiedWindow, resolveNewsWindow } from './news-verified.mjs';
+
+// The gateway audit already supplies the trace ID. Never copy query text,
+// page paths, titles or unverified discovery hosts into the monthly rollup.
+export function verifiedHostAudit(search, now = Date.now()) {
+  if (search?.release_id || search?.evidence_policy !== 'spec82_page_only' || !Array.isArray(search.results)) return {};
+  const hosts = new Set();
+  for (const row of search.results) {
+    const proof = row?.spec82_evidence;
+    if (row?.state !== 'verified' || row.policy !== 'spec82_page_only' || proof?.status !== 'verified'
+        || proof.conflict_count !== 0 || !['E1', 'E2'].includes(proof.evidence_level)
+        || proof.evidence_level !== row.date_level || typeof proof.source !== 'string' || !proof.source.startsWith('html.')
+        || !proof.published_on || !['day', 'instant'].includes(proof.precision)
+        || ['published_on', 'published_at', 'precision'].some(key => proof[key] !== row[key])) continue;
+    try {
+      const url = new URL(proof.evidence_url);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
+          || normalizeUrlForDedup(url.href) !== normalizeUrlForDedup(row.final_url ?? row.url)) continue;
+      const host = url.hostname.replace(/\.$/, '');
+      if (host.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(host)
+          && !/\.(?:local|internal|localhost|invalid|test|example|onion)$/.test(host)) hosts.add(host);
+    } catch { /* Bad metadata cannot interrupt a search or produce a candidate. */ }
+  }
+  return { verified_sources: { month: new Date(now).toISOString().slice(0, 7), hosts: [...hosts].sort() } };
+}
 
 // Replaying a stored page cannot attest to a release that had not happened
 // when it was captured. Historical queries may predate the capture itself.

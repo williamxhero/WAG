@@ -987,8 +987,21 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
 
     def check_installed_monthly_reports(self, node):
         import hashlib
+        import sys
         folder = self.base / "monthly"
         folder.mkdir(mode=0o700)
+        html = b'<meta name="pubdate" content="2024-02-10">'
+        (folder / "article.html").write_bytes(html)
+        sample = {"id": "fixture", "url": "https://publisher.example/article", "snapshot": "article.html",
+                  "sha256": hashlib.sha256(html).hexdigest(), "retrieved_at": "2024-02-10T04:00:00Z",
+                  "now": "2024-02-10T04:00:00Z", "window": "calendar_today",
+                  "expected": {"status": "verified", "publication": {
+                      "published_on": "2024-02-10", "published_at": None, "precision": "day"}}}
+        (folder / "dates.json").write_text(json.dumps({"samples": [sample]}))
+        dates = json.loads(subprocess.check_output(
+            [sys.executable, "-B", self.root / "scripts/spec82-date-benchmark.py", folder / "dates.json"],
+            cwd=folder, env={"PATH": ""}, timeout=15))
+        self.assertEqual((dates["dates_correct"], dates["status_correct"]), (1, 1))
         rows = ["utc_month,provider,settled_cny_cents,statement_sha256"]
         for name, cents in (("baidu", 0), ("aliyun", 1), ("tencent", 0)):
             statement = f"fixture {name} {cents}".encode()

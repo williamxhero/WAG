@@ -1,9 +1,11 @@
 """Score SPEC82 page dates and strict day MCP results from saved evidence."""
 
 import argparse
+from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,7 +13,9 @@ import sys
 from urllib.parse import urlsplit
 
 
-BRIDGE = Path(__file__).resolve().parents[1] / "gateway/spec82-subscription-evidence.mjs"
+from spec82_index import GATEWAY, NODE
+
+BRIDGE = GATEWAY / "spec82-subscription-evidence.mjs"
 MAX_HTML_BYTES = 1048576
 DATE_FIELDS = ("published_on", "published_at", "precision")
 STATUSES = {"verified", "claimed", "unknown", "out_of_window"}
@@ -24,9 +28,16 @@ CAPTURE_FAILURES = {"connection", "timeout", "refused", "upstream_error", "inval
 CALENDAR_ZONE = timezone(timedelta(hours=8))
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate field")
+    return fields
+
+
 def read_snapshot(directory, sample):
     path = (directory / sample["snapshot"]).resolve()
-    if not path.is_relative_to(directory):
+    if not path.is_relative_to(directory) or not path.is_file():
         raise ValueError("snapshot path outside manifest directory")
     with path.open("rb") as stream:
         body = stream.read(MAX_HTML_BYTES + 1)
@@ -81,9 +92,57 @@ def validate_label(sample):
     return expected
 
 
-def score(manifest, node):
+def label_template(batch):
+    raw = batch.read_bytes()
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    if type(data["version"]) is not int or data["version"] != 1 or not data["documents"]:
+        raise ValueError("expected a nonempty snapshot batch")
+    samples = []
+    seen = set()
+    pages = tuple(document["page_url"] for document in data["documents"])
+    canonical = local_urls(pages)
+    for document in data["documents"]:
+        url = document["canonical_url"]
+        stamp = document["retrieved_at"]
+        if (not publisher_url(url) or urlsplit(url).scheme != "https" or urlsplit(url).query
+                or urlsplit(url).fragment or not publisher_url(document["page_url"])
+                or urlsplit(document["page_url"]).query or canonical[document["page_url"]] != url
+                or document["document_id"] != hashlib.sha256(url.encode()).hexdigest()
+                or url in seen or instant(stamp) is None or Path(document["snapshot"]).is_absolute()):
+            raise ValueError("invalid snapshot identity")
+        seen.add(url)
+        read_snapshot(batch.parent, document)
+        samples.append({"id": document["document_id"], "url": url, "snapshot": document["snapshot"],
+                        "sha256": document["sha256"], "retrieved_at": stamp, "now": stamp,
+                        "window": "calendar_today", "expected": {"status": None, "publication": None}})
+    return {"batch_sha256": hashlib.sha256(raw).hexdigest(), "samples": samples}
+
+
+def host_coverage(path, hosts):
+    raw = path.read_bytes()
+    names = json.loads(raw)
+    if not isinstance(names, list) or len(names) != 50:
+        raise ValueError("expected 50 target hosts")
+    targets = {name.lower().removesuffix(".").removeprefix("www.") for name in names}
+    if len(targets) != 50 or any(len(name) > 253 or not re.fullmatch(
+            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}", name) for name in targets):
+        raise ValueError("invalid or duplicate target hosts")
+    missing = sorted(name for name in targets if not hosts.get(name, {}).get("dated"))
+    return {"target_hosts_sha256": hashlib.sha256(raw).hexdigest(),
+            "dated_target_hosts": 50 - len(missing), "missing_dated_target_hosts": missing}
+
+
+def score(manifest, node, batch=None, target_hosts=None):
     manifest_bytes = manifest.read_bytes()
-    samples = json.loads(manifest_bytes)["samples"]
+    labels = json.loads(manifest_bytes, object_pairs_hook=unique_fields)
+    samples = labels["samples"]
+    if batch or "batch_sha256" in labels:
+        if not batch or batch.parent != manifest.parent:
+            raise ValueError("supply original batch beside labels")
+        template = label_template(batch)
+        blank = [dict(row, expected={"status": None, "publication": None}) for row in samples]
+        if labels.get("batch_sha256") != template["batch_sha256"] or blank != template["samples"]:
+            raise ValueError("labels do not match the snapshot batch")
     ids = [row["id"] for row in samples]
     urls = [row["url"] for row in samples]
     if not samples or len(ids) != len(set(ids)) or len(urls) != len(set(urls)):
@@ -124,9 +183,12 @@ def score(manifest, node):
     date_samples = [row for row in outcomes if row["date_match"] is not None]
     dates_correct = sum(row["date_match"] for row in date_samples)
     return {
+        **({"batch_sha256": labels["batch_sha256"]} if batch else {}),
         "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "page_count": len(outcomes),
         "coverage": {
+            **(host_coverage(target_hosts, hosts) if target_hosts else {}),
+            "pages_short_of_200": max(0, 200 - len(outcomes)),
             "unique_snapshots": len(bodies),
             "hosts": len(hosts),
             "dated_hosts": sum(stats["dated"] > 0 for stats in hosts.values()),
@@ -136,6 +198,7 @@ def score(manifest, node):
         "date_denominator": len(date_samples),
         "dates_correct": dates_correct,
         "date_accuracy": dates_correct / len(date_samples) if date_samples else None,
+        "date_accuracy_at_least_95_percent": bool(date_samples) and 20 * dates_correct >= 19 * len(date_samples),
         "status_correct": sum(row["status"] == row["expected_status"] for row in outcomes),
         "reason_denominator": sum("reason_match" in row for row in outcomes),
         "reasons_correct": sum(row.get("reason_match", False) for row in outcomes),
@@ -182,18 +245,54 @@ def publisher_url(url):
         return False
     try:
         parsed = urlsplit(url)
-        return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and parsed.username is None
+        _ = parsed.port
+        return (parsed.scheme in {"http", "https"} and bool(parsed.hostname) and parsed.username is None
+                and not any(c.isspace() or c == "\\" for c in url))
     except ValueError:
         return False
 
 
-def verified_result(row, window, evaluated_at):
+@lru_cache(maxsize=64)
+def local_urls(urls):
+    if not urls:
+        return {}
+    request = json.dumps({"operation": "local_urls", "urls": urls}).encode()
+    try:
+        result = subprocess.run([NODE, str(BRIDGE)], input=request, capture_output=True, timeout=20, check=True)
+    except subprocess.SubprocessError as error:
+        raise ValueError("local URL normalization failed") from error
+    return dict(zip(urls, json.loads(result.stdout), strict=True))
+
+
+def verified_flags(rows, window, evaluated_at):
+    urls = []
+    for row in rows:
+        proof = row.get("spec82_evidence")
+        raw = proof.get("evidence_url") if isinstance(proof, dict) else None
+        if row.get("provider") == "local_index" and raw != row.get("url") and publisher_url(raw):
+            urls.append(raw)
+    normalized = local_urls(tuple(dict.fromkeys(urls)))
+    return [verified_result(row, window, evaluated_at, normalized) for row in rows]
+
+
+def verified_result(row, window, evaluated_at, normalized=None):
     evidence = row.get("spec82_evidence") or {}
     news = row.get("news_evidence") or {}
     if not isinstance(evidence, dict) or not isinstance(news, dict):
         return False
     source = evidence.get("source")
     url = row.get("url")
+    raw = evidence.get("evidence_url")
+    if not publisher_url(url) or not publisher_url(raw) or raw != news.get("evidence_url"):
+        return False
+    if raw != url:
+        origin = row.get("source")
+        if (row.get("provider") != "local_index" or row.get("engine") != "local_index"
+                or not isinstance(origin, dict) or origin.get("url") != url
+                or origin.get("search_engine") != "local_index"):
+            return False
+        if (normalized if normalized is not None else local_urls((raw,))).get(raw) != url:
+            return False
     return (
         row.get("state") == "verified"
         and row.get("policy") == "spec82_page_only"
@@ -201,13 +300,12 @@ def verified_result(row, window, evaluated_at):
         and evidence.get("status") == "verified"
         and evidence.get("evidence_level") in {"E1", "E2"}
         and row.get("date_level") == evidence["evidence_level"]
-        and evidence.get("conflict_count") == 0
+        and type(evidence.get("conflict_count")) is int and evidence["conflict_count"] == 0
         and news.get("status") == "verified"
         and news.get("verified_eligible") is True
         and news.get("source_kind") == "page_publisher"
-        and news.get("conflict_count") == 0
+        and type(news.get("conflict_count")) is int and news["conflict_count"] == 0
         and isinstance(source, str) and source.startswith("html.") and len(source) > 5 and news.get("source") == source
-        and publisher_url(url) and url == evidence.get("evidence_url") == news.get("evidence_url")
         and all(row.get(key) == evidence.get(key) == news.get(key) for key in DATE_FIELDS)
         and publication_in_window(row, window, evaluated_at)
     )
@@ -216,7 +314,7 @@ def verified_result(row, window, evaluated_at):
 def score_attempt(arguments, attempt, reference=None):
     if attempt is None:
         return "not_run", 0, 0, 0
-    if attempt["arguments"] != arguments:
+    if json.dumps(attempt["arguments"], sort_keys=True, allow_nan=False) != json.dumps(arguments, sort_keys=True, allow_nan=False):
         raise ValueError("capture arguments do not match the frozen query")
     if "failure" in attempt:
         if attempt["failure"] not in CAPTURE_FAILURES or "response" in attempt:
@@ -227,8 +325,17 @@ def score_attempt(arguments, attempt, reference=None):
     rows = payload.get("results", [])
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("invalid result list in strict query capture")
-    if response.get("isError") is True:
+    if "outbound_protection" in payload:
+        protection = payload["outbound_protection"]
+        status = protection.get("status") if isinstance(protection, dict) else None
+        if status in ("refused", "unfinished"):
+            return status, 0, len(rows), 0
+        if status not in ("complete", "partial"):
+            return "invalid_response", 0, len(rows), 0
+    if response.get("isError") is True or "error" in payload or "error" in response:
         return "tool_error", 0, len(rows), 0
+    if response.get("isError", False) is not False:
+        return "invalid_response", 0, len(rows), 0
     window = arguments["news_window"]
     verification = payload.get("news_verification") or {}
     evaluated_at = instant(verification.get("evaluated_at"))
@@ -241,7 +348,7 @@ def score_attempt(arguments, attempt, reference=None):
             or (reference is not None and evaluated_at != reference[0])
             or "results" not in payload):
         return "invalid_response", 0, len(rows), 0
-    verified = [row for row in rows if verified_result(row, window, evaluated_at)]
+    verified = [row for row, valid in zip(rows, verified_flags(rows, window, evaluated_at)) if valid]
     expected = sum((row["url"], row["published_on"]) in reference[1] for row in verified) if reference else 0
     return ("returned" if rows else "empty"), len(verified), len(rows) - len(verified), expected
 
@@ -251,7 +358,7 @@ def golden_references(golden, plan, queries):
     digest = hashlib.sha256(golden_bytes).hexdigest()
     if plan.get("golden_plan_sha256") != digest:
         raise ValueError("strict plan does not match the golden file digest")
-    labels = [label for label in json.loads(golden_bytes)["queries"] if label["category"] == "strict_day"]
+    labels = [label for label in json.loads(golden_bytes, object_pairs_hook=unique_fields)["queries"] if label["category"] == "strict_day"]
     by_id = {label["id"]: label for label in labels}
     if len(by_id) != len(labels) or by_id.keys() != {row["id"] for row in queries}:
         raise ValueError("strict plan must cover all golden strict-day query IDs")
@@ -272,10 +379,10 @@ def golden_references(golden, plan, queries):
 def score_strict_queries(plan, captures, golden=None):
     plan_bytes = plan.read_bytes()
     plan_digest = hashlib.sha256(plan_bytes).hexdigest()
-    plan_data = json.loads(plan_bytes)
+    plan_data = json.loads(plan_bytes, object_pairs_hook=unique_fields)
     queries = plan_data["queries"]
     capture_bytes = captures.read_bytes()
-    capture = json.loads(capture_bytes)
+    capture = json.loads(capture_bytes, object_pairs_hook=unique_fields)
     if capture["plan_sha256"] != plan_digest:
         raise ValueError("capture does not match the frozen query plan digest")
     attempts = {row["id"]: row for row in capture["attempts"]}
@@ -334,18 +441,25 @@ def main():
     )
     parser.add_argument("manifest", nargs="?", type=Path,
                         help="JSON with a samples array and relative HTML snapshot paths.")
+    parser.add_argument("--batch", type=Path, help="Prepare blank labels or validate labels against the original snapshot batch.")
+    parser.add_argument("--target-hosts", type=Path, help="Frozen JSON array of 50 common publisher hostnames.")
     parser.add_argument("--strict-plan", type=Path, help="Frozen JSON query plan for strict day scoring.")
     parser.add_argument("--strict-captures", type=Path, help="Saved MCP envelopes for the frozen strict plan.")
     parser.add_argument("--strict-golden", type=Path, help="Golden file for strict-day reference clocks and expected publisher matches.")
     args = parser.parse_args()
-    if (bool(args.strict_plan) != bool(args.strict_captures) or not (args.manifest or args.strict_plan)
+    prepare = args.batch and not args.manifest
+    if (bool(args.strict_plan) != bool(args.strict_captures) or not (args.manifest or args.strict_plan or prepare)
+            or (prepare and args.strict_plan) or (args.target_hosts and not args.manifest)
             or (args.strict_golden and not args.strict_plan)):
         parser.error("supply a page manifest, both strict query files, or both inputs")
-    node = shutil.which("node") if args.manifest else None
+    node = shutil.which(NODE) if args.manifest else None
     if args.manifest and not node:
         parser.exit(1, "Node is required to run the existing SPEC82 evidence bridge.\n")
     try:
-        result = score(args.manifest.resolve(), node) if args.manifest else {}
+        batch = args.batch.resolve() if args.batch else None
+        result = label_template(batch) if prepare else {}
+        if args.manifest:
+            result = score(args.manifest.resolve(), node, batch, args.target_hosts)
         if args.strict_plan:
             result["strict_day"] = score_strict_queries(args.strict_plan, args.strict_captures, args.strict_golden)
     except (AttributeError, KeyError, OSError, ValueError, OverflowError, TypeError, subprocess.SubprocessError) as error:

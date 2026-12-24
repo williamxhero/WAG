@@ -76,6 +76,15 @@ try {
   const request = JSON.parse(input);
   const window = resolveNewsWindow({ now: request.now, window: request.window });
   if (request.operation === 'window') process.stdout.write(JSON.stringify(window));
+  else if (request.operation === 'local_urls') {
+    process.stdout.write(JSON.stringify(request.urls.map(value => {
+      try {
+        const url = new URL(value);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+        return normalizeUrlForDedup(value);
+      } catch { return null; }
+    })));
+  }
   else if (request.operation === 'snapshot_article') {
     if (typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
       || typeof request.selector !== 'string' || !request.selector.length || request.selector.length > 160

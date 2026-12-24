@@ -98,6 +98,45 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual((coverage["hosts"], coverage["dated_hosts"], coverage["wechat_dated_pages"]), (3, 2, 1))
         self.assertEqual(coverage["unique_snapshots"], 1)
 
+    def test_batch_labels_require_review_and_preserve_the_input_population(self):
+        sample = self.sample("article", '<meta name="pubdate" content="2026-10-13">', {})
+        doc = {k: sample[k] for k in ("snapshot", "retrieved_at", "sha256")}
+        doc.update(canonical_url=sample["url"], page_url=sample["url"], body="private text",
+                   document_id=hashlib.sha256(sample["url"].encode()).hexdigest())
+        batch = self.directory / "private.batch.json"
+        batch.write_text(json.dumps({"version": 1, "documents": [doc]}))
+        command = [sys.executable, str(SCRIPT), "--batch", str(batch)]
+        raw = subprocess.check_output(command, timeout=15)
+        self.assertNotIn(b"private text", raw)
+        labels = json.loads(raw)
+        row = labels["samples"][0]
+        self.assertEqual(row["expected"], {"publication": None, "status": None})
+        path = self.directory / "labels.json"
+        path.write_bytes(raw)
+        self.assertNotEqual(subprocess.run(command + [str(path)], capture_output=True, timeout=15).returncode, 0)
+        row["expected"] = {"status": "verified", "publication": {
+            "published_on": "2026-10-13", "published_at": None, "precision": "day"}}
+        path.write_text(json.dumps(labels))
+        hosts = self.directory / "hosts.json"
+        names = ["www.publisher.example"] + [f"other{i}.example" for i in range(49)]
+        hosts.write_text(json.dumps(names))
+        report = json.loads(subprocess.check_output(command + [str(path), "--target-hosts", str(hosts)], timeout=15))
+        self.assertTrue(report["date_accuracy_at_least_95_percent"])
+        self.assertEqual(report["coverage"]["dated_target_hosts"], 1)
+        self.assertEqual(len(report["coverage"]["missing_dated_target_hosts"]), 49)
+        self.assertEqual(report["coverage"]["pages_short_of_200"], 199)
+        hosts.write_text(json.dumps(names[:-1] + ["publisher.example"]))
+        bench = runpy.run_path(str(SCRIPT))
+        with self.assertRaises(ValueError):
+            bench["host_coverage"](hosts, {})
+        row["url"] += "/changed"
+        path.write_text(json.dumps(labels))
+        with self.assertRaises(ValueError):
+            bench["score"](path, "node", batch)
+        (self.directory / doc["snapshot"]).write_text("changed")
+        with self.assertRaises(ValueError):
+            bench["label_template"](batch)
+
     def test_invalid_human_labels_are_rejected_before_extraction(self):
         validate = runpy.run_path(str(SCRIPT))["validate_label"]
         for day, stamp, precision in [("2026-02-29", None, "day"), ("2026-13", None, "month"),
@@ -193,6 +232,43 @@ class DateBenchmarkTests(unittest.TestCase):
             publisher_result(),
         ]
         self.assertEqual(score_attempt(arguments, attempt), ("returned", 0, 6, 0))
+
+    def test_local_index_preserves_original_proof_on_canonical_result(self):
+        bench = runpy.run_path(str(SCRIPT))
+        def local(raw):
+            row = publisher_result()
+            row.update(provider="local_index", engine="local_index",
+                       source={"url": row["url"], "search_engine": "local_index"})
+            for key in ("news_evidence", "spec82_evidence"):
+                row[key]["evidence_url"] = raw
+            return row
+        url = "https://publisher.example/report"
+        raw = url + "?utm_source=archive#intro"
+        rows = [local(raw), local(url + "?id=2"), local(url + "/other"), local("https://other.example/report"),
+                local("https://user@publisher.example/report"), dict(local(raw), engine="other"),
+                dict(local(raw), source={}), local(raw), local(raw)]
+        rows[-2]["news_evidence"]["evidence_url"] = url
+        rows[-1]["spec82_evidence"]["conflict_count"] = False
+        self.assertEqual(bench["verified_flags"](rows, "calendar_today", bench["instant"]("2026-10-13T04:00:00Z")),
+                         [True] + [False] * 8)
+
+    def test_failed_envelopes_never_contribute_verified_hits(self):
+        score = runpy.run_path(str(SCRIPT))["score_attempt"]
+        args = {"query": "test", "news_window": "calendar_today", "time_window_strict": True}
+        payload = {"query": "test", "time_range": "day", "time_window_strict": True,
+                   "time_range_applied": True, "evidence_policy": "spec82_page_only",
+                   "news_verification": {"window": "calendar_today", "evaluated_at": "2026-10-13T04:00:00Z"},
+                   "results": [publisher_result()]}
+        for status, extra, envelope in [
+            ("refused", {"outbound_protection": {"status": "refused"}}, {}),
+            ("unfinished", {"outbound_protection": {"status": "unfinished"}}, {}),
+            ("invalid_response", {"outbound_protection": None}, {}),
+            ("invalid_response", {}, {"isError": 0}), ("tool_error", {"error": {}}, {}),
+        ]:
+            attempt = {"arguments": args, "response": {"structuredContent": {**payload, **extra}, **envelope}}
+            self.assertEqual(score(args, attempt), (status, 0, 1, 0))
+        with self.assertRaises(ValueError):
+            score(args, dict(attempt, arguments=dict(args, time_window_strict=1)))
 
     def test_instant_requires_utc_publication_day_even_across_beijing_midnight(self):
         benchmark = runpy.run_path(str(SCRIPT))

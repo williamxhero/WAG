@@ -75,7 +75,8 @@ def evaluate(row, planned, attempt):
     if strict:
         outcome["nonverified"] = len(results)
     if "outbound_protection" in payload:
-        status = payload["outbound_protection"].get("status")
+        protection = payload["outbound_protection"]
+        status = protection.get("status") if isinstance(protection, dict) else None
         if status not in ("complete", "partial", "refused", "unfinished"):
             return outcome
         outcome["protection"] = status
@@ -83,7 +84,8 @@ def evaluate(row, planned, attempt):
             return dict(outcome, status=status)
     if response.get("isError") is True and payload.get("error", {}).get("kind") == "outbound_protection_refused":
         return dict(outcome, status="refused")
-    if (response.get("isError", False) is not False or payload.get("query") != row["query"]
+    if (response.get("isError", False) is not False or "error" in payload or "error" in response
+            or payload.get("query") != row["query"]
             or "results" not in payload or any(not DATES["publisher_url"](r.get("url")) for r in results)):
         return outcome
     expected = {e["url"] for e in row["expected"]}
@@ -96,10 +98,11 @@ def evaluate(row, planned, attempt):
         if status not in ("returned", "empty"):
             return outcome
         outcome.update(verified=verified, nonverified=leaks)
-        eligible = [r for r in results if DATES["verified_result"](r, row["window"], clock)]
+        flags = DATES["verified_flags"](results, row["window"], clock)
+        eligible = [r for r, valid in zip(results, flags) if valid]
         # Never promote a lower-ranked relevant result when a leaked row is excluded.
-        ranked = [r["url"] if DATES["verified_result"](r, row["window"], clock)
-                  and (r["url"], r["published_on"]) in reference[1] else None for r in results[:10]]
+        ranked = [r["url"] if valid and (r["url"], r["published_on"]) in reference[1] else None
+                  for r, valid in zip(results[:10], flags)]
     hosts = {urlsplit(r["url"]).hostname.lower().removeprefix("www.") for r in eligible}
     outcome.update(status="returned" if results else "empty", result_count=len(results),
                    distinct_hosts=len(hosts), first_expected=bool(ranked and ranked[0] in expected),
@@ -163,7 +166,9 @@ def apply_review(report, attempts, rows, review):
         results = attempts[item["id"]]["response"]["structuredContent"]["results"]
         origins, clusters, publishers, top = {}, {}, set(), Counter()
         first = False
-        for slot, decision, result in zip(item["results"], answer["results"], results, strict=True):
+        flags = (DATES["verified_flags"](results, label["window"], DATES["instant"](label["reference_clock"]))
+                 if label["category"] == "strict_day" else [True] * len(results))
+        for slot, decision, valid in zip(item["results"], answer["results"], flags, strict=True):
             publisher, cluster = decision["original_publisher"], decision["cluster"]
             if any(not isinstance(key, str) or not key or key.strip() != key for key in (publisher, cluster)):
                 raise ValueError("missing attribution")
@@ -174,8 +179,7 @@ def apply_review(report, attempts, rows, review):
             slot.update(original_publisher=publisher, cluster=cluster)
             if slot["rank"] <= 10:
                 top[cluster] += 1
-            if label["category"] == "strict_day" and not DATES["verified_result"](
-                    result, label["window"], DATES["instant"](label["reference_clock"])):
+            if not valid:
                 continue
             publishers.add(publisher)
             if slot["rank"] == 1:

@@ -231,6 +231,19 @@ The producer publishes the original manifest bytes to `current.json` only after 
 
 Run `python scripts/spec82-date-benchmark.py <page-labels.json>` to compare annotated dates and states against hashed HTML snapshots. Use `--strict-plan <plan.json> --strict-captures <captures.json>` to score strict day separately or in the same invocation.
 
+For an admitted snapshot batch, run the following commands in the private spool with a restrictive umask. Choose a fresh labels filename. Between commands, review each saved page independently and fill in only `expected`. The template uses the capture instant and the UTC+8 calendar day. It leaves the status and publication blank and omits the article body.
+
+```sh
+umask 077
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" --batch run.batch.json > run.labels.json
+# Complete the labels before scoring.
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" --batch run.batch.json run.labels.json --target-hosts common-hosts.json
+```
+
+Scoring rechecks the batch digest, page identities, order, timestamps and HTML digests. Keep the original batch beside its labels. Freeze the optional host list independently as a JSON array of 50 distinct common hostnames. The report identifies targets without dated labels and records the list digest. The 200-page shortfall is a planning aid. The 95% indicator applies only to dated labels and cannot establish coverage or independent review.
+
+For a local index hit, both evidence records must identify the same original URL. The gateway's URL normalizer may remove tracking parameters from that URL to match the local source and result. A refusal, unfinished protection check or error contributes no verified hits. Any rows accompanying such a response count as unverified.
+
 Review `coverage.by_host` alongside the accuracy figure. It separates all pages, pages with an annotated publication date and correct extractions. Hostnames combine the www prefix and bare host. The report counts distinct HTML digests, hosts with dated samples and dated pages from mp.weixin.qq.com. Check repeated snapshots and compare the hosts against the intended 50 common domains before using the roughly 200-page set for acceptance. Host counts alone cannot establish popularity or publisher independence. Keep reports private because they include source hostnames.
 
 Use YYYY-MM for month labels and YYYY-MM-DD for other publication dates. Instant labels also require a UTC timestamp with milliseconds, such as `2026-10-13T05:00:00.000Z`. An invalid label stops scoring the manifest.

@@ -23,6 +23,34 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_strict_fallback_after_stale_phrase_preserves_source_and_valid_phrase_priority(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            db, registry = root / "index.sqlite", root / "publishers.json"
+            registry.write_text(json.dumps({key: {"publisher": key, "tier": "T1"} for key in ("old", "fresh")}))
+            query = "satellite cloud mapping"
+            documents = [
+                {"document_id": key, "canonical_url": f"https://{key}.example/", "title": title,
+                 "body": "Cloud data", "source_id": source, "source_tier": "T1",
+                 "html": f'<meta name="pubdate" content="2026-10-{day}T03:00Z">', "retrieved_at": NOW}
+                for key, title, source, day in [("archive", query, "old", "10"),
+                                                ("topic", "Satellite imagery", "fresh", "13"),
+                                                ("exact", query, "fresh", "13")]]
+            command = [sys.executable, "-B", SCRIPTS / "spec82-index-search.py", "--database", db,
+                       "--publishers", registry, "--now", NOW, "--ascii-fallback"]
+
+            def search(*options):
+                report = json.loads(subprocess.check_output([*command, *options], input=json.dumps(query).encode(), timeout=30))
+                return report["recall_mode"], [row["url"] for row in report["results"]]
+
+            with closing(OfflineIndex(db, "pretokenized")) as index:
+                index.ingest(documents[:2], NOW)
+                self.assertEqual(search("--query", query), ("phrase", ["https://archive.example/"]))
+                self.assertEqual(search("--strict", "--gateway", "--source", "old"), ("phrase", []))
+                self.assertEqual(search("--strict", "--gateway"), ("ascii_fallback", ["https://topic.example/"]))
+                index.ingest(documents[2:], NOW)
+                self.assertEqual(search("--strict", "--gateway"), ("phrase", ["https://exact.example/"]))
+
     def test_strict_gateway_uses_oldest_compatible_witness_before_truncation(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -390,6 +418,7 @@ class LocalSearchTests(unittest.TestCase):
                 (urls[0], ("--strict",), {urls[0]}),
                 ("GitHub acme/tool-kit release v1.2.3", ("--source", "other"), set()),
                 ("GitHub acme/tool-kit release 1.2.2", (), set()),
+                ("GitHub acme/tool-kit release 1.2.2", ("--strict", "--ascii-fallback", "--field-fallback"), set()),
                 ("GitHub wrong/tool-kit release v1.2.3", (), set()),
                 ("tool kit GitHub release 1.2.4", (), set()),
                 ("tool kit GitHub release 1.2.3+arm64", (), set()),

@@ -9,6 +9,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
+      WAG_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/wag-playwright
       PLAYWRIGHT_SKIP_BROWSER_GC: '1'
     steps:
@@ -53,7 +54,7 @@ jobs:
           stage="$RUNNER_TEMP/wag-release-browser"
           mkdir "$stage/home"
           git rev-parse HEAD
-          sudo -n unshare --net --fork -- bash -c '
+          python3 scripts/ci-test-receipt.py release.test.py sudo -n unshare --net --fork -- bash -c '
             set -euo pipefail
             ip link set lo up
             exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
@@ -79,25 +80,26 @@ jobs:
           PY
       - name: Deterministic gateway, evaluator, UI, health and shared-proxy acceptance
         # Serialize process-heavy files; explicit in-test concurrency remains intact.
-        run: node --test --test-concurrency=1 gateway/*.test.mjs proxy/*.test.mjs
+        run: python3 scripts/ci-test-receipt.py node node --test --test-reporter=tap --test-concurrency=1 gateway/*.test.mjs proxy/*.test.mjs
       - name: Provider contract, P1 quality and monthly cost release gate
-        run: bash scripts/provider-release-gate.sh
+        run: python3 scripts/ci-test-receipt.py provider bash scripts/provider-release-gate.sh
       - name: Deterministic bootstrap, coordinated release and overlay CLI acceptance
         env:
           WAG_OFFLINE_EVIDENCE_DIR: ${{ github.workspace }}/reports/offline-release
         run: |
           set -euo pipefail
           for test in scripts/*.test.py; do
+            selection=()
             case "$test" in
-              scripts/descendant_preflight.test.py) continue ;;
+              scripts/descendant_preflight.test.py) selection=(PreparationTests StateTests) ;; # NativeTests requires Windows.
               scripts/release.test.py) continue ;; # Ran above in the isolated release venv.
             esac
-            python3 "$test"
+            python3 scripts/ci-test-receipt.py "${test##*/}" python3 "$test" -v "${selection[@]}"
           done
-          python3 -I -S -B scripts/wag119-receipt/run_tests.py
+          python3 scripts/ci-test-receipt.py wag119 python3 -I -S -B scripts/wag119-receipt/run_tests.py
           python3 -I -S -B scripts/wag119-receipt/alias_mutant.py
       - name: Deterministic crawler lifecycle and readiness acceptance
-        run: python3 -m unittest discover --start-directory crawl4ai --pattern '*_test.py'
+        run: python3 scripts/ci-test-receipt.py crawler python3 -m unittest discover -v --start-directory crawl4ai --pattern '*_test.py'
       - name: Retain sanitized offline release evidence (not live acceptance)
         if: always()
         uses: actions/upload-artifact@v4

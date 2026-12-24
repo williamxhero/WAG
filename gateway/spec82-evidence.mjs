@@ -7,7 +7,8 @@ export function verifiedPublisherPage(row) {
   const proof = row?.spec82_evidence;
   if (row?.state !== 'verified' || row.policy !== 'spec82_page_only' || proof?.status !== 'verified'
       || proof.conflict_count !== 0 || !['E1', 'E2'].includes(proof.evidence_level)
-      || proof.evidence_level !== row.date_level || typeof proof.source !== 'string' || !proof.source.startsWith('html.')
+      || proof.evidence_level !== row.date_level || typeof proof.source !== 'string'
+      || pagePublicationEvidenceLevel(proof.source) !== proof.evidence_level
       || !proof.published_on || !['day', 'instant'].includes(proof.precision)
       || ['published_on', 'published_at', 'precision'].some(key => proof[key] !== row[key])) return null;
   try {

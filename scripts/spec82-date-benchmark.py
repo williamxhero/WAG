@@ -311,18 +311,35 @@ def local_urls(urls):
     return dict(zip(urls, json.loads(result.stdout), strict=True))
 
 
+@lru_cache(maxsize=64)
+def publication_levels(sources):
+    """Use the extractor's selector rules once per distinct batch of sources."""
+    if not sources:
+        return {}
+    request = json.dumps({"operation": "publication_levels", "sources": sources}).encode()
+    try:
+        result = subprocess.run([NODE, str(BRIDGE)], input=request, capture_output=True, timeout=20, check=True)
+    except subprocess.SubprocessError as error:
+        raise ValueError("publication selector validation failed") from error
+    return dict(zip(sources, json.loads(result.stdout), strict=True))
+
+
 def verified_flags(rows, window, evaluated_at):
     urls = []
+    sources = set()
     for row in rows:
         proof = row.get("spec82_evidence")
+        if isinstance(proof, dict) and isinstance(proof.get("source"), str):
+            sources.add(proof["source"])
         raw = proof.get("evidence_url") if isinstance(proof, dict) else None
         if row.get("provider") == "local_index" and raw != row.get("url") and publisher_url(raw):
             urls.append(raw)
     normalized = local_urls(tuple(dict.fromkeys(urls)))
-    return [verified_result(row, window, evaluated_at, normalized) for row in rows]
+    levels = publication_levels(tuple(sorted(sources)))
+    return [verified_result(row, window, evaluated_at, normalized, levels) for row in rows]
 
 
-def verified_result(row, window, evaluated_at, normalized=None):
+def verified_result(row, window, evaluated_at, normalized=None, levels=None):
     evidence = row.get("spec82_evidence") or {}
     news = row.get("news_evidence") or {}
     if not isinstance(evidence, dict) or not isinstance(news, dict):
@@ -345,14 +362,15 @@ def verified_result(row, window, evaluated_at, normalized=None):
         and row.get("policy") == "spec82_page_only"
         and row.get("time_range_status") == "within"
         and evidence.get("status") == "verified"
-        and evidence.get("evidence_level") in {"E1", "E2"}
+        and evidence.get("evidence_level") in ("E1", "E2")
         and row.get("date_level") == evidence["evidence_level"]
         and type(evidence.get("conflict_count")) is int and evidence["conflict_count"] == 0
         and news.get("status") == "verified"
         and news.get("verified_eligible") is True
         and news.get("source_kind") == "page_publisher"
         and type(news.get("conflict_count")) is int and news["conflict_count"] == 0
-        and isinstance(source, str) and source.startswith("html.") and len(source) > 5 and news.get("source") == source
+        and isinstance(source, str) and news.get("source") == source
+        and (levels if levels is not None else publication_levels((source,))).get(source) == evidence["evidence_level"]
         and all(row.get(key) == evidence.get(key) == news.get(key) for key in DATE_FIELDS)
         and publication_in_window(row, window, evaluated_at)
     )

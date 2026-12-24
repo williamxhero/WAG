@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
-import { extractPageEvidence, normalizePagePublicationDate, normalizeUrlForDedup } from './evidence-metadata.mjs';
+import { extractPageEvidence, normalizePagePublicationDate, normalizeUrlForDedup, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
 import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 
@@ -17,8 +17,11 @@ function rawDate(value) {
 }
 function dateRecord(record) {
   const raw = rawDate(record.raw);
+  const source = record.source;
+  const known = typeof source === 'string' && (pagePublicationEvidenceLevel(source)
+    || /^(?:html\.|feed\.item\.)[\w.[\]=" -]+$/.test(source));
   return Object.fromEntries(Object.entries({
-    source: typeof record.source === 'string' && /^(?:html\.|feed\.item\.)[\w.[\]=" -]+$/.test(record.source) ? record.source.slice(0, 160) : null,
+    source: known ? source.slice(0, 160) : null,
     raw, value: record.value ?? null, on: record.on ?? null, precision: record.precision ?? null,
     evidence_level: record.evidence_level ?? null, valid_date: record.valid_date ?? null,
   }).filter(([, value]) => value !== undefined));
@@ -76,6 +79,10 @@ try {
   const request = JSON.parse(input);
   const window = resolveNewsWindow({ now: request.now, window: request.window });
   if (request.operation === 'window') process.stdout.write(JSON.stringify(window));
+  else if (request.operation === 'publication_levels') {
+    process.stdout.write(JSON.stringify(request.sources.map(source =>
+      typeof source === 'string' ? pagePublicationEvidenceLevel(source) : null)));
+  }
   else if (request.operation === 'local_urls') {
     process.stdout.write(JSON.stringify(request.urls.map(value => {
       try {

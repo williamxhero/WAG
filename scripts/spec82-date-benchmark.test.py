@@ -44,6 +44,14 @@ class DateBenchmarkTests(unittest.TestCase):
         manifest.write_text(json.dumps({"samples": samples}), encoding="utf-8")
         return subprocess.run([sys.executable, str(SCRIPT), str(manifest)], capture_output=True, timeout=30)
 
+    def test_diagnostics_preserve_publication_selectors_with_namespaces(self):
+        bench = runpy.run_path(str(SCRIPT))
+        html = '<meta property="article:published_time" content="2026-10-13T03:00:00Z">'
+        sample = self.sample("namespaced", html, {})
+        evidence = bench["evaluate"](bench["NODE"], sample, html)
+        self.assertEqual(evidence["source"], 'html.meta[property="article:published_time"]')
+        self.assertEqual(evidence["diagnostics"][0]["source"], evidence["source"])
+
     def test_capture_cutoff_preserves_extraction_but_disallows_verification(self):
         sample = self.sample('scheduled', '<meta name="pubdate" content="2026-10-13T05:00:00Z">', {
             "status": "unknown", "reason": "publication_after_capture",
@@ -280,6 +288,20 @@ class DateBenchmarkTests(unittest.TestCase):
             publisher_result(),
         ]
         self.assertEqual(score_attempt(arguments, attempt), ("returned", 0, 6, 0))
+
+    def test_only_publication_selectors_at_their_actual_level_count_as_verified(self):
+        bench = runpy.run_path(str(SCRIPT))
+        rows = []
+        for source, level in [('html.jsonld[2].datePublished', 'E1'), ('html.time[pubdate]', 'E2'),
+                              ('html.jsonld[2].dateCreated', 'E1'), ('html.meta[name="DC.date"]', 'E1'),
+                              ('html.chinese.publication_label', 'E1'), ('html.meta[name="pubdate"]', 'E2'),
+                              ('html.unknown', 'E2'), (['html.jsonld[2].datePublished'], 'E1')]:
+            row = publisher_result()
+            row["date_level"] = row["spec82_evidence"]["evidence_level"] = level
+            row["news_evidence"]["source"] = row["spec82_evidence"]["source"] = source
+            rows.append(row)
+        now = bench["instant"]("2026-10-13T04:00:00Z")
+        self.assertEqual(bench["verified_flags"](rows, "calendar_today", now), [True, True] + [False] * 6)
 
     def test_local_index_preserves_original_proof_on_canonical_result(self):
         bench = runpy.run_path(str(SCRIPT))

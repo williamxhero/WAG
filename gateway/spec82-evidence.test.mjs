@@ -2,13 +2,30 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractPageEvidence, normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
-import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateSpec82Evidence, verifiedHostAudit } from './spec82-evidence.mjs';
 import { evaluateResultEvidence, feedItemEvidence, resolveNewsWindow } from './news-verified.mjs';
 
 // Explicitly synthetic HTML, not sampled publisher pages or a 200-page accuracy corpus.
 const URL = 'https://synthetic.example/article';
 const CLOCK = '2026-10-13T04:00:00.000Z';
 const extract = html => extractPageEvidence(html, URL, {}, CLOCK, { chinesePublicationDates: true });
+
+test('monthly verified hosts require the actual publication selector and its evidence level', () => {
+  const dates = { precision: 'day', published_at: null, published_on: '2026-10-13' };
+  const results = [
+    ['article', 'html.jsonld[1].datePublished', 'E1'],
+    ['label', 'html.chinese.publication_label', 'E2'],
+    ['created', 'html.jsonld[1].dateCreated', 'E1'],
+    ['updated', 'html.meta[property="article:modified_time"]', 'E1'],
+    ['wrong', 'html.chinese.publication_label', 'E1'],
+  ].map(([host, source, level]) => {
+    const url = `https://${host}.example.org/story`;
+    return { ...dates, url, state: 'verified', policy: 'spec82_page_only', date_level: level,
+      spec82_evidence: { ...dates, status: 'verified', evidence_level: level, source, evidence_url: url, conflict_count: 0 } };
+  });
+  assert.deepEqual(verifiedHostAudit({ evidence_policy: 'spec82_page_only', results }, Date.parse(CLOCK)),
+    { verified_sources: { month: '2026-10', hosts: ['article.example.org', 'label.example.org'] } });
+});
 
 test('a published day can coexist with one same-day unzoned time without proving an instant', () => {
   const day = '<meta name="publishdate" content="2026-10-13">';

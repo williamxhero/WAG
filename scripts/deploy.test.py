@@ -82,7 +82,7 @@ if [[ "${FAIL_RESTORE:-}" == 1 && "$1" == stop ]]; then printf 'dummy-sensitive-
 # systemctl disable can remove the top-level link as well as wants links.
 if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.stub("python3", '''case " $* " in
-  *"searxng-protection-state.py snapshot "*)
+  *"searxng-protection-state.py check-admission "*)
     [[ "${TEST_RECOVERY_READY:-}" == 1 ]] || exit 1
     printf '%s\\n' "$TEST_RECOVERY_RESULT"
     exit 0
@@ -418,7 +418,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         return result
 
     def recovery_snapshot(self):
-        return json.dumps({"enabled": True, "descriptor": {
+        return json.dumps({"enabled": True, "admission": "available", "descriptor": {
             "version": 2, "contract": "wag.outbound.v2", "artifact_digest": "a" * 64,
             "config_digest": "c" * 64, "registry_digest": "b" * 64,
         }})
@@ -455,6 +455,12 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "activated_held")
         self.assertFalse(any(" start " in line or " restart " in line for line in self.effects.read_text().splitlines()))
 
+        legacy = json.loads(self.recovery_snapshot())
+        del legacy["admission"]
+        result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
+                              TEST_RECOVERY_RESULT=json.dumps(legacy))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "activated_held")
         result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
                               TEST_RECOVERY_RESULT=self.recovery_snapshot())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

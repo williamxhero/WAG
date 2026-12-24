@@ -39,6 +39,16 @@ The command leaves every sender held and does not restart services. After succes
 
 ## Recover an interrupted sender transaction
 
+Check service admission separately from public release evidence. With the approved interpreter and the release's pinned manifest, run
+
+```sh
+"$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-protection-state.py" check-admission \
+    --root /var/lib/wag-route-probe --manifest "$APPROVED_MANIFEST" \
+    --manifest-digest "$APPROVED_MANIFEST_SHA256"
+```
+
+An `available` result means the read-only service check succeeded. It grants no engine permit and supplies no recovery ID. Missing or expired public evidence alone does not justify maintenance. The terminated-sender command now stops before opening a maintenance session with `no_unfinished_attempt` when admission succeeds. Only an explicit `unfinished_attempt` from the native admission check can proceed to witness validation. Keep holds in place on any refusal. Coordinated resume still requires the audited recovery ID and checks admission again before releasing holds.
+
 Use this only when the canonical snapshot identifies an unfinished attempt whose sender was terminated. Keep the WAG gateway, SearXNG, the healthcheck timer and service, standalone probes, evaluators, release checks, and other writers stopped. Confirm the full systemd sender inventory is inactive before invocation. The installed WAG maintenance CLI and A artifact must be the exact owner-accepted versions bound to the manifest.
 
 ```sh

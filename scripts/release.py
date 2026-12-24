@@ -1300,18 +1300,18 @@ def verify_recovery_ready(binding):
     if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
         raise ReleaseError("recovery manifest has no approved interpreter")
     cli = Path(__file__).with_name("searxng-protection-state.py")
-    output, _ = run([interpreter, "-I", "-S", "-B", cli, "snapshot", "--root",
+    output, _ = run([interpreter, "-I", "-S", "-B", cli, "check-admission", "--root",
                      "/var/lib/wag-route-probe", "--manifest", manifest_path,
                      "--manifest-digest", binding["manifest_sha256"]],
                     "native recovery snapshot", timeout=30)
     try:
         result = json.loads(output)
-        descriptor = result["descriptor"]
         expected = {"version": 2, "contract": "wag.outbound.v2",
                     "artifact_digest": binding["artifact_digest"],
                     "config_digest": binding["config_digest"],
                     "registry_digest": binding["registry_digest"]}
-        if result.get("enabled") is not True or descriptor != expected:
+        if (result != {"enabled": True, "descriptor": expected, "admission": "available"}
+                or result["enabled"] is not True):
             raise ValueError("descriptor mismatch")
     except (ValueError, TypeError, KeyError):
         raise ReleaseError("native recovery snapshot is invalid") from None

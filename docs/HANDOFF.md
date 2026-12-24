@@ -4,6 +4,12 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Latest production reconciliation — 2026-12-24
 
+### Read-only admission follow-up
+
+After the refused maintenance attempt recorded below, the candidate WAG adapter ran in memory as the target SearXNG user using isolated Python 3.12. The approved native `check_admission()` returned success for the pinned `ec7caa...` artifact and matching config and registry. The service admission check found no blocking unfinished attempt at that time. The previous inference of another unfinished attempt from missing public evidence is superseded. Native terminated-sender recovery requires exactly one unfinished dispatch and can return `evidence_unknown` when there are none. The earlier refusal alone cannot establish its precise cause.
+
+No recovery was retried, no new recovery ID was issued, and the sender holds remain in place. The committed pointer still names `runtime-xxba97fx` with degraded public readiness. Reconcile the earlier recovery ID 4 with the restored transaction before considering a coordinated resume. The new admission check cannot substitute for that receipt. See [the operator procedure](spec103-operations.md#recover-an-interrupted-sender-transaction).
+
 This dated section supersedes earlier live-state bullets below wherever the target state differs. WAG remains incomplete and production readiness is degraded.
 
 - The owner-authorized recovery candidate A is `ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c`; canonical manifest SHA-256 is `0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65`; config and registry digests are `a3c74f673a20630d1ab7ea1f62ff82d22fc20eef8f9259620fdb3d2ddf1f0cc1` and `70cee163a44e8605db16e1fc1c7b7fb7fe7fdbd675100e27f58abdf2d3fef03d`. Bing, ChinaSo News and Yandex have `live_hold=false`; Quark remains disabled and held.

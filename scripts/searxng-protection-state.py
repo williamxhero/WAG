@@ -193,18 +193,18 @@ def load_package(args, *, manifest_digest=None):
 
 
 def execute(args):
-    snapshot = args.command == 'snapshot'
-    if args.manifest is None and args.manifest_digest is None and snapshot and not args.synthetic:
+    readonly = args.command in ('snapshot', 'check-admission')
+    if args.manifest is None and args.manifest_digest is None and args.command == 'snapshot' and not args.synthetic:
         return {'enabled': False}
-    if not snapshot and not RELEASE_ID.fullmatch(args.release_id):
+    if not readonly and not RELEASE_ID.fullmatch(args.release_id):
         raise AdapterError('invalid_release_id')
     protection, manifest, root, mode = load_package(args, manifest_digest=args.manifest_digest)
-    handle = protection.open_store(root, manifest=manifest, mode=mode, readonly=snapshot)
+    handle = protection.open_store(root, manifest=manifest, mode=mode, readonly=readonly)
     if isinstance(handle, protection.Refusal):
         raise AdapterError(handle.reason)
     artifact = manifest['artifact_digest']
     config = manifest['config_digest']
-    if not snapshot:
+    if not readonly:
         value = handle.consume_release_ingress(args.release_id, artifact, config)
         if isinstance(value, protection.Refusal):
             raise AdapterError(value.reason)
@@ -214,6 +214,16 @@ def execute(args):
 
     result = {'enabled': True, 'descriptor': {'version': protection.VERSION, 'contract': CONTRACT,
               'artifact_digest': artifact, 'config_digest': config, 'registry_digest': manifest['registry_digest']}}
+    if args.command == 'check-admission':
+        check = getattr(handle, 'check_admission', None)
+        if not callable(check):
+            raise AdapterError('invalid_response')
+        value = check()
+        if isinstance(value, protection.Refusal):
+            raise AdapterError(value.reason)
+        if value is not None:
+            raise AdapterError('invalid_response')
+        return {**result, 'admission': 'available'}
     value = handle.public_snapshot(artifact, config)
     if isinstance(value, protection.Refusal):
         if value.reason != 'evidence_unknown':
@@ -226,7 +236,7 @@ def execute(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('snapshot', 'consume-release-ingress'):
+    for name in ('snapshot', 'check-admission', 'consume-release-ingress'):
         command = commands.add_parser(name)
         command.add_argument('--root', required=True)
         command.add_argument('--manifest')

@@ -213,6 +213,33 @@ class ClockReanchorTests(RecoveryFixtures, unittest.TestCase):
 
 
 class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
+    def package(self, session, result):
+        package, calls = super().package(session, result)
+        package.open_store = Mock(return_value=SimpleNamespace(
+            check_admission=Mock(return_value=self.Refusal("unfinished_attempt"))))
+        return package, calls
+
+    def test_only_unfinished_admission_can_start_maintenance(self):
+        for value, reason in [(None, "no_unfinished_attempt"), (True, "maintenance_refused"),
+                              (self.Refusal("lock_busy"), "lock_busy"),
+                              (self.Refusal("evidence_unknown"), "evidence_unknown"),
+                              (self.Refusal("clock_error"), "clock_error")]:
+            with self.subTest(reason=reason):
+                package, calls = self.package(self.Session(), None)
+                package.open_store.return_value.check_admission.return_value = value
+                with self.assertRaisesRegex(Failure, reason):
+                    self.invoke(package, Mock())
+                package.open_store.assert_called_once_with(
+                    Path("/fixture"), manifest={}, mode="production", readonly=True)
+                self.assertEqual(calls, [])
+
+    def test_failed_store_open_does_not_authorize_maintenance(self):
+        package, calls = self.package(self.Session(), None)
+        package.open_store.return_value = self.Refusal("unfinished_attempt")
+        with self.assertRaisesRegex(Failure, "unfinished_attempt"):
+            self.invoke(package, Mock())
+        self.assertEqual(calls, [])
+
     def invoke(self, package, stopped):
         return maintenance["terminated_sender"](
             package, {}, Path("/fixture"), "window-test", stopped

@@ -211,10 +211,26 @@ def clock_reanchor(package, manifest, root, authorization, check_stopped):
 
 def terminated_sender(package, manifest, root, authorization, check_stopped):
     """Finish an interrupted dispatch as unknown after every sender is stopped."""
-    required = ("begin_production_maintenance", "recover", "Refusal")
+    required = ("open_store", "begin_production_maintenance", "recover", "Refusal")
     if any(not hasattr(package, name) for name in required):
         raise MaintenanceError("maintenance_refused")
     check_stopped()
+    # A missing or expired public release result says nothing about sender
+    # termination. Require A's explicit admission refusal before opening a
+    # maintenance session. A still rechecks its witness under the write lock.
+    store = package.open_store(root, manifest=manifest, mode="production", readonly=True)
+    if isinstance(store, package.Refusal):
+        raise MaintenanceError(store.reason)
+    check = getattr(store, "check_admission", None)
+    if not callable(check):
+        raise MaintenanceError("maintenance_refused")
+    admission = check()
+    if admission is None:
+        raise MaintenanceError("no_unfinished_attempt")
+    if not isinstance(admission, package.Refusal):
+        raise MaintenanceError("maintenance_refused")
+    if admission.reason != "unfinished_attempt":
+        raise MaintenanceError(admission.reason)
     session = package.begin_production_maintenance(
         root, manifest=manifest, authorization=authorization, decision="terminated_sender"
     )

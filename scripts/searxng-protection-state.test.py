@@ -48,7 +48,7 @@ class ProtectionStateCli(unittest.TestCase):
         self.expect(self.invoke('snapshot', manifest=self.manifest), 1, {'error': True, 'reason': 'invalid_root'})
 
     @unittest.skipUnless(os.name == 'posix', 'production root is an absolute POSIX path')
-    def test_both_operations_require_the_approved_bytes_before_package_import(self):
+    def test_all_operations_require_the_approved_bytes_before_package_import(self):
         root = '/var/lib/wag-route-probe'
         # No package is present. Only the exact byte match may reach package lookup.
         self.manifest.write_text(json.dumps({
@@ -60,7 +60,7 @@ class ProtectionStateCli(unittest.TestCase):
         }), encoding='utf-8')
         approved = self.manifest.read_bytes()
         digest = hashlib.sha256(approved).hexdigest()
-        for command in [('snapshot',), ('consume-release-ingress', '--release-id', 'a' * 32)]:
+        for command in [('snapshot',), ('check-admission',), ('consume-release-ingress', '--release-id', 'a' * 32)]:
             self.manifest.write_bytes(approved)
             for extra in [(), ('--manifest-digest', 'bad'), ('--manifest-digest', '0' * 64)]:
                 self.expect(self.invoke(*command, *extra, root=root, manifest=self.manifest), 1,
@@ -89,6 +89,40 @@ class ProtectionStateCli(unittest.TestCase):
             digest = hashlib.sha256(self.manifest.read_bytes()).hexdigest()
             self.expect(self.invoke('snapshot', '--manifest-digest', digest, root=root, manifest=self.manifest), 1,
                         {'error': True, 'reason': 'provenance_error'})
+
+    def test_admission_is_readonly_and_independent_of_public_evidence(self):
+        self.expect(self.invoke('check-admission'), 1, {'error': True, 'reason': 'manifest_required'})
+        package = self.root / 'wag_protection'
+        package.mkdir()
+        source = package / '__init__.py'
+        fields = {'artifact_digest': 'a' * 64, 'config_digest': 'b' * 64, 'registry_digest': 'c' * 64}
+        for response, reason in [('None', None), ('True', 'invalid_response'), ('False', 'invalid_response'),
+                                 ("Refusal('unfinished_attempt')", 'unfinished_attempt'),
+                                 ("Refusal('lock_busy')", 'lock_busy'), ("Refusal('evidence_unknown')", 'evidence_unknown')]:
+            with self.subTest(response=response):
+                source.write_text(f"""CONTRACT = 'wag.outbound.v2'
+VERSION = 2
+class Refusal:
+    def __init__(self, reason): self.reason = reason
+class Store:
+    def check_admission(self): return {response}
+def open_store(*args, **kwargs):
+    assert kwargs['readonly'] is True
+    return Store()
+""", encoding='utf-8')
+                self.manifest.write_text(json.dumps({
+                    'schema': 'wag.protection-artifact.v2', 'contract': 'wag.outbound.v2', 'mode': 'synthetic',
+                    'root': str(self.root), **fields, 'python_executable': str(Path(sys.executable).resolve()),
+                    'python_digest': hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+                    'module_root': str(self.root),
+                    'files': {'wag_protection/__init__.py': hashlib.sha256(source.read_bytes()).hexdigest()},
+                }), encoding='utf-8')
+                result = self.invoke('check-admission', manifest=self.manifest, synthetic=True)
+                if reason:
+                    self.expect(result, 1, {'error': True, 'reason': reason})
+                else:
+                    self.expect(result, 0, {'enabled': True, 'admission': 'available',
+                                            'descriptor': {'contract': 'wag.outbound.v2', 'version': 2, **fields}})
 
     def test_synthetic_snapshot_and_consumption_use_manifest_digests(self):
         package = self.root / 'wag_protection'

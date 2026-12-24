@@ -37,6 +37,34 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_provider_contribution_distinguishes_cached_shared_and_exclusive_hits(self):
+        items = []
+        for i, status in enumerate(("success", "cache_hit", "timeout", "provider_unconfigured")):
+            target = rows[i]["expected"][0]
+            hit = dict(target, providers=["baidu"])
+            shared = dict(target, providers=["searxng"])
+            results = [[hit, hit], [hit, shared], [], [shared]][i]
+            item = attempt(rows[i]["id"], results)
+            payload = item["response"]["structuredContent"]
+            payload["provider_attempts"] = [{"provider": "baidu", "status": status, "diagnostic": "private"}]
+            items.append(item)
+        items.append(attempt(rows[4]["id"], []))
+        report = bench["score"](capture(items))
+        summary = report["official_api"]
+        self.assertNotIn("private", str(report))
+        self.assertEqual(summary["responses_with_routing"], 4)
+        self.assertEqual(summary["providers"]["baidu"], {
+            "decisions": 4, "statuses": {"success": 1, "cache_hit": 1, "timeout": 1, "provider_unconfigured": 1},
+            "queries_with_url_at_10": 2, "queries_with_expected_at_10": 2,
+            "queries_with_exclusive_expected_at_10": 1})
+        self.assertEqual(report["outcomes"][0]["provider_outcomes"]["baidu"]["urls_at_10"], 1)
+        self.assertEqual(summary["providers"]["aliyun"]["decisions"], 0)
+        for statuses in ([], ["timeout"], ["private"], ["success", "success"]):
+            items[0]["response"]["structuredContent"]["provider_attempts"] = [
+                {"provider": "baidu", "status": status} for status in statuses]
+            with self.assertRaises(ValueError):
+                bench["score"](capture(items))
+
     def test_review_cli_counts_original_publishers_and_top_ten_only(self):
         results = [{"url": f"https://host{i}.example/a", "title": "样本"} for i in range(11)]
         raw = capture([attempt("general-zh-01", results), attempt("general-zh-02", [results[0], {"url": "https://b.example"}]),
@@ -137,6 +165,17 @@ class GatewayBenchmarkTests(unittest.TestCase):
         result = bench["score"](capture([item]))
         self.assertEqual(result["strict_day"], {"verified_query_rate": 1 / 30, "nonverified_results": 1})
         self.assertEqual(result["categories"]["strict_day"]["first_expected_rate"], 0)
+        routed = dict(verified, providers=["aliyun", "baidu"])
+        payload["provider_attempts"] = [{"provider": "aliyun", "status": "success"},
+                                        {"provider": "baidu", "status": "cache_hit"}]
+        payload["results"] = [dict(target, providers=["baidu"]), routed]
+        providers = bench["score"](capture([item]))["official_api"]["providers"]
+        self.assertEqual(providers["aliyun"]["queries_with_expected_at_10"], 1)
+        self.assertEqual(providers["baidu"]["queries_with_exclusive_expected_at_10"], 0)
+        payload["results"] = [target] * 10 + [routed]
+        providers = bench["score"](capture([item]))["official_api"]["providers"]
+        self.assertEqual(providers["aliyun"]["queries_with_url_at_10"], 0)
+        del payload["provider_attempts"]
         payload["results"] = [target] * 10 + [verified]
         raw = capture([item])
         review = annotate(raw)

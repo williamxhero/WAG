@@ -14,6 +14,13 @@ HERE = Path(__file__).resolve().parent
 GOLDEN = HERE.parent / "eval/spec82-golden-v2.json"
 PIN = "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc"
 DATES = runpy.run_path(str(HERE / "spec82-date-benchmark.py"))
+PROVIDERS = ("baidu", "aliyun", "tencent")
+PROVIDER_STATUSES = {
+    "success", "empty", "cache_hit", "timeout", "provider_unconfigured", "provider_configuration_error",
+    "provider_capacity_exhausted", "verification_budget_exhausted", "budget_exhausted", "budget_storage_error",
+    "budget_clock_regression", "budget_clock_invalid", "budget_period_changed", "authentication", "rate_limited",
+    "upstream_error", "invalid_response", "transport_error", "response_too_large", "provider_version_mismatch",
+}
 
 
 def encode(value):
@@ -46,6 +53,49 @@ def make_plan(rows):
             item["reference_clock"] = row["reference_clock"]
         queries.append(item)
     return {"schema": "wag.spec82.gateway-plan.v1", "golden_plan_sha256": PIN, "queries": queries}
+
+
+def provider_outcomes(payload, results, ranked, expected, flags):
+    # Route decisions include skipped and cached attempts. Never infer billed calls.
+    statuses = {}
+    attempts = payload["provider_attempts"]
+    if not isinstance(attempts, list):
+        raise ValueError("invalid routing decisions")
+    for item in attempts:
+        name = item["provider"]
+        if name not in PROVIDERS or name in statuses or item["status"] not in PROVIDER_STATUSES:
+            raise ValueError("invalid provider or status")
+        statuses[name] = item["status"]
+    attribution = {}
+    for result, valid in zip(results[:10], flags):
+        if not valid:
+            continue
+        names = result.get("providers")
+        if not isinstance(names, list) or not names or not all(
+                name in (*PROVIDERS, "searxng", "gdelt", "local_index") for name in names):
+            raise ValueError("missing provider attribution")
+        if any(statuses.get(name) not in ("success", "cache_hit") for name in names if name in PROVIDERS):
+            raise ValueError("unmatched provider result")
+        attribution.setdefault(result["url"], set()).update(names)
+    expected = expected.intersection(ranked)
+    return {name: {"status": status,
+                   "urls_at_10": sum(name in sources for sources in attribution.values()),
+                   "expected_at_10": sum(name in sources for url, sources in attribution.items() if url in expected),
+                   "exclusive_expected_at_10": sum(sources == {name} for url, sources in attribution.items()
+                                                   if url in expected)}
+            for name, status in statuses.items()}
+
+
+def provider_summary(rows):
+    routed = [r["provider_outcomes"] for r in rows if "provider_outcomes" in r]
+    summary = {}
+    for name in PROVIDERS:
+        entries = [route[name] for route in routed if name in route]
+        summary[name] = {"decisions": len(entries), "statuses": dict(Counter(e["status"] for e in entries)),
+                         "queries_with_url_at_10": sum(e["urls_at_10"] > 0 for e in entries),
+                         "queries_with_expected_at_10": sum(e["expected_at_10"] > 0 for e in entries),
+                         "queries_with_exclusive_expected_at_10": sum(e["exclusive_expected_at_10"] > 0 for e in entries)}
+    return {"responses_with_routing": len(routed), "providers": summary}
 
 
 def evaluate(row, planned, attempt):
@@ -90,6 +140,7 @@ def evaluate(row, planned, attempt):
         return outcome
     expected = {e["url"] for e in row["expected"]}
     eligible = results
+    flags = [True] * len(results)
     ranked = [r["url"] for r in results[:10]]
     if strict:
         clock = DATES["instant"](row["reference_clock"])
@@ -104,6 +155,8 @@ def evaluate(row, planned, attempt):
         ranked = [r["url"] if valid and (r["url"], r["published_on"]) in reference[1] else None
                   for r, valid in zip(results[:10], flags)]
     hosts = {urlsplit(r["url"]).hostname.lower().removeprefix("www.") for r in eligible}
+    if "provider_attempts" in payload:
+        outcome["provider_outcomes"] = provider_outcomes(payload, results, ranked, expected, flags)
     outcome.update(status="returned" if results else "empty", result_count=len(results),
                    distinct_hosts=len(hosts), first_expected=bool(ranked and ranked[0] in expected),
                    recall_at_10=len(set(ranked) & expected) / len(row["expected"]))
@@ -228,6 +281,7 @@ def score(raw, *more, template=False, review=None):
             "plan_sha256": plan_hash, "captures_sha256": digest(encode(capture) if more else raw),
             "input_sha256": [digest(data) for data in (raw, *more)], "golden_sha256": PIN,
             "capture_complete": len(attempts) == len(rows), "overall": summarize(outcomes),
+            "official_api": provider_summary(outcomes),
             "categories": {category: summarize([r for r in outcomes if r["category"] == category])
                            for category in sorted({r["category"] for r in outcomes})},
             "chinese": {category: summarize([r for r in outcomes if r["category"] == category

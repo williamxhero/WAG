@@ -242,11 +242,14 @@ class OverlayCliTests(unittest.TestCase):
         self.effects = root / "effects"
         self.effects.touch()
         self.stub("systemctl", 'printf "systemctl %s\\n" "$*" >> "$WAG_TEST_EFFECTS"\n'
-                               'if [[ "$1" == "is-active" ]]; then printf "active\\n"; fi\nexit 0\n')
+                               'if [[ "$1" == "is-active" ]]; then '
+                               'if [[ "${OVERLAY_INACTIVE:-}" == 1 ]]; then printf "inactive\\n"; exit 3; fi; '
+                               'printf "active\\n"; fi\nexit 0\n')
         self.stub("ss", "printf 'LISTEN 0 128 127.0.0.1:8801 0.0.0.0:*\\n'\n")
         self.stub("curl", 'out=""\nconfig=0\nwhile (($#)); do case "$1" in '
                           '--output) out="$2"; shift 2;; */config) config=1; shift;; */search*) exit 19;; *) shift;; esac; done\n'
                           '[[ "$config" == 1 ]] || exit 20\n'
+                          '[[ "${OVERLAY_INACTIVE:-}" != 1 ]] || exit 7\n'
                           'printf \'config\\n\' >> "$WAG_TEST_EFFECTS"\n'
                           'printf \'%s\\n\' \'{"categories":["general"],"engines":[{"name":"bing"}]}\' > "$out"\n')
         self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
@@ -297,6 +300,7 @@ class OverlayCliTests(unittest.TestCase):
 
     def test_held_apply_writes_settings_without_restarting_native(self):
         backup = Path(self.temp.name) / "held-backup"
+        stopped_env = {**self.env, "OVERLAY_INACTIVE": "1"}
         prepare = subprocess.run(
             [sys.executable, str(HELPER), "prepare", str(self.settings), str(OVERLAY), "--backup", str(backup)],
             capture_output=True, text=True, env=self.env, timeout=30,
@@ -305,14 +309,34 @@ class OverlayCliTests(unittest.TestCase):
 
         apply = subprocess.run(
             [sys.executable, str(HELPER), "apply", str(backup), "--hold-native"],
-            capture_output=True, text=True, env=self.env, timeout=30,
+            capture_output=True, text=True, env=stopped_env, timeout=30,
         )
         self.assertEqual(apply.returncode, 0, apply.stdout + apply.stderr)
         self.assertTrue(yaml.safe_load(self.settings.read_text())["outgoing"]["wag_protection"]["enabled"])
         self.assertTrue(json.loads((backup / "state.json").read_text())["native_held"])
         self.assertIn("systemctl stop searxng.service", self.effects.read_text())
         self.assertNotIn("systemctl restart searxng.service", self.effects.read_text())
-        self.assertEqual(self.effects.read_text().splitlines().count("config"), 1)
+        self.assertNotIn("config", self.effects.read_text().splitlines())
+
+        verify_held = subprocess.run(
+            [sys.executable, str(HELPER), "verify", str(backup), "--hold-native"],
+            capture_output=True, text=True, env=stopped_env, timeout=30,
+        )
+        self.assertEqual(verify_held.returncode, 0, verify_held.stdout + verify_held.stderr)
+        self.assertNotIn("config", self.effects.read_text().splitlines())
+
+        verify_active = subprocess.run(
+            [sys.executable, str(HELPER), "verify", str(backup), "--hold-native"],
+            capture_output=True, text=True, env=self.env, timeout=30,
+        )
+        self.assertNotEqual(verify_active.returncode, 0)
+
+        verify_live = subprocess.run(
+            [sys.executable, str(HELPER), "verify", str(backup)],
+            capture_output=True, text=True, env=stopped_env, timeout=30,
+        )
+        self.assertNotEqual(verify_live.returncode, 0)
+        self.assertNotIn("config", self.effects.read_text().splitlines())
 
         restore = subprocess.run(
             [sys.executable, str(HELPER), "restore", str(backup)],

@@ -11,7 +11,9 @@ const searchParameters = ['categories', 'engines', 'language'];
 // Engine-supply governance state (SPEC #74). The pool configuration is re-read from the environment on
 // every search (cheap, and operator-friendly), while the cooldown state is a single bounded in-memory
 // instance shared across requests — a process restart forgets it, which is intended.
-const defaultEngineHealth = createEngineHealth();
+// Health-state timing follows the deployment's validated pool config at startup. The engine list
+// itself is re-read per request, while the bounded state machine is shared across requests.
+const defaultEngineHealth = createEngineHealth(enginePoolConfig());
 
 export function buildSearchParams(input, { relaxed = false } = {}) {
   const params = new URLSearchParams({ q: input.query, format: 'json' });
@@ -400,7 +402,16 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const poolSelection = input.engines
     ? null
     : applyEnginePool({ layer: selectEngineLayer(input), pools, health: engineHealth, now });
-  const effectiveInput = poolSelection && poolSelection.engines.length
+  if (poolSelection && poolSelection.engines.length === 0) {
+    const error = searchError('configured engine pool has no available engines', 'search_engine_pool_empty', {
+      retryable: false,
+      engine_pool: poolSelection,
+    });
+    // This typed refusal is raised before release ingress consumption and before any backend work.
+    if (release) error.unsentReleaseId = releaseId;
+    throw error;
+  }
+  const effectiveInput = poolSelection
     ? { ...input, engines: poolSelection.engines.join(',') }
     : input;
   if (release) {

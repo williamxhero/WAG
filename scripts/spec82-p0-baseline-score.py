@@ -18,7 +18,7 @@ RECOGNIZED = PARSED | {"captcha", "challenge_unknown", "access_denied", "rate_li
                        "parser_error", "response_limit", "unfinished_attempt", "disabled", "aborted", "cooldown",
                        "unsupported_category", "unsupported_time_range", "engine_rate", "domestic_rate", "operator_hold",
                        "lock_busy", "storage_error", "clock_error", "deadline_exceeded", "runtime_error",
-                       "request_refused", "interrupted", "provenance_error"}
+                       "request_refused", "redirect_refused", "interrupted", "provenance_error"}
 
 
 def p95_seconds(values):

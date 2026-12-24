@@ -261,6 +261,18 @@ test('a strict pool only asks time_range engines over MCP', { timeout: 30000 }, 
   });
 });
 
+test('an empty strict pool returns a typed non-retryable error over MCP without backend work', { timeout: 30000 }, async t => {
+  await contract(t, { WAG_SEARCH_ENGINE_POOL_STRICT: 'bing,yandex' }, {}, async ({ search, requests, diagnostics }) => {
+    const result = await search({ query: 'report', categories: 'news', time_range: 'week' });
+    assert.equal(result.isError, true, diagnostics());
+    assert.equal(result.structuredContent.error.kind, 'search_engine_pool_empty');
+    assert.equal(result.structuredContent.retryable, false);
+    assert.deepEqual(result.structuredContent.engine_pool.rejected, ['bing', 'yandex']);
+    assert.deepEqual(result.structuredContent.engine_pool.engines, []);
+    assert.equal(requests.length, 0, 'empty strict pool must not issue a backend request');
+  });
+});
+
 test('a gateway with no pool configured forwards no pool keys', { timeout: 30000 }, async t => {
   await contract(t, {}, {}, async ({ search, requests, diagnostics }) => {
     const result = await search({ query: 'report' });

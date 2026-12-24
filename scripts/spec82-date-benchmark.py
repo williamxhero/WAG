@@ -144,7 +144,9 @@ def publication_in_window(row, window, evaluated_at):
     if row.get("precision") == "day":
         return window == "calendar_today" and row.get("published_at") is None and civil_date == local.date()
     published = instant(row.get("published_at"))
-    if row.get("precision") != "instant" or published is None:
+    # temporalValue derives an instant's published_on from its UTC ISO string.
+    # The UTC+8 calendar boundary applies only to window membership.
+    if row.get("precision") != "instant" or published is None or civil_date != published.date():
         return False
     start = (evaluated_at - timedelta(days=1) if window == "rolling_24h"
              else local.replace(hour=0, minute=0, second=0, microsecond=0))

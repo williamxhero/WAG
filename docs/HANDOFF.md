@@ -210,8 +210,54 @@ The first bounded #128 route-probe attempt against the active production manifes
 
 Focused Linux tests passed for the protection-state adapter (13 tests) and route probe (22 tests, one existing skip). Using the candidate code against the target's existing manifest in an isolated `/usr/bin/python3.12 -I -S -B` process successfully imported PyYAML and the approved Quark, ChinaSo, Bing and Yandex parser modules. This was an import/provenance check only. Full SPEC103 native acceptance subsequently passed in exact-head CI run `51508917200`, including its loopback-only network namespace. A bounded live increment using the fixed code is recorded below. Full #128 baseline and quality acceptance remain incomplete.
 
+
+
+## Engine-pool fail-closed correction (2026-12-24)
+
+`searchSearxng` now refuses before any backend request when an explicitly configured general/news/strict pool has no eligible engines because all entries are cooling or strict time-range validation rejected them. It returns the typed non-retryable `search_engine_pool_empty` diagnostic instead of falling back to SearXNG's default engine pool. The MCP error projection preserves `retryable=false` and the bounded pool diagnosis. Search/server regression coverage passed 74 tests with one existing skip.
+
+## Offline strict-date scorer correction (2026-12-24)
+
+The strict-day benchmark now requires an instant result's declared `published_on` to equal the UTC civil date derived from `published_at`, while retaining the configured Asia/Kuala_Lumpur window boundary for calendar-day membership. This rejects contradictory serialized date fields without changing the existing timezone-window policy. The regression suite passes 7/7, the page-evidence Node suite passes 68/68, and the scorer suite passes 12/12. This is an offline correctness fix and does not provide the required real strict-day ≥80% verified evidence.
+
 ## Bounded route-probe live increment (2026-12-24)
 
 WAG PR #383 merged as `8734ea0be258a815a60d88ce790eee0f167fb05a`. Its exact-head CI run `51508917200` and merged-main run `51510075471` passed both reliability and SPEC103 installed-native jobs. Using the fixed adapter with the unchanged approved target manifest, ChinaSo news pairs `q026`–`q028` and `q030` returned `ok` on direct and proxy arms, with 10, 10, 3 and 10 parsed results. The intervening q029 pair received `engine_rate` before reservation, so both arms were skipped. After the protected rolling 60-second engine window elapsed and the ledger admitted a new pair, q030 returned normally. Yandex general `q001` returned 10 results on each arm, with the proxy arm at 2.970 seconds and no deadline breach. Bing general `q001` returned `redirect_refused` on both arms, so no redirect was followed. Quark remains excluded because its registry entry is held.
 
-The compact sanitized report transcriptions and reproducible batch summary are in [`reports/spec82-p0-baseline-20261224`](../reports/spec82-p0-baseline-20261224/README.md). The batch has 14 planned arms, 12 attempted arms, 2 skipped arms, no unknown arms, and 18 underlying reservations including proxy CONNECT plus GET. It remains partial, covers six attempted engine/query pairs, and has no strict-day publisher evidence. It does not complete #128's 40 general/news IDs per supported engine, prove relevance/date quality, satisfy #49/#60/#74, or establish final public readiness. Production settings and manifest bytes remain unchanged. No retry during the refusal window or live-hold change was made.
+The compact sanitized report transcriptions and reproducible batch summary are in [`reports/spec82-p0-baseline-20261224`](../reports/spec82-p0-baseline-20261224/README.md). The saved batch now has 24 planned arms, 20 attempted and reserved arms, 4 skips, no unknowns, and 30 underlying reservations including proxy CONNECT plus GET. It remains partial, covering six Yandex, five ChinaSo, one Bing and no Quark general/news query IDs, with no strict-day publisher evidence. A separate Yandex q007 run reported an unfinished proxy attempt and is excluded pending shared-ledger reconciliation. This does not complete #128's 40 general/news IDs per supported engine, prove relevance/date quality, satisfy #49/#60/#74, or establish final public readiness. Production settings and manifest bytes remain unchanged. No retry during refusal windows or live-hold change was made.
+
+## Local continuation verification (2026-12-24)
+
+The release Python regression was run from the Linux verification checkout with its isolated environment: 6 tests, 5 passed, 0 failed, 1 skipped. The `alias_mutant.py` wrapper returned exit 0 after identifying the deliberate mutation. Its six embedded test failures are the expected mutation-detection result, not a clean suite result.
+
+The current Windows checkout's focused engine-health/search tests passed. The combined 77-test focused run had 71 passes and six MCP fixture failures tied to Windows native port reservation/error-code behavior (`EADDRINUSE` where the fixture requires the declared native boundary). On the Linux verification checkout, the full gateway suite reported 727 tests, 725 passed, 1 failed, and 1 existing skip. The sole failure was `release-rehearsal.test.mjs`, where the evaluator reported `blocked destination` for its loopback fixture endpoint. That checkout was at `bbb1c06dd`, before the two latest cooldown/release-ID commits. These environment-specific failures are not recorded as product passes.
+
+The current branch is ten commits ahead of `origin/main` and has no exact-head Actions run because it has not been published. No PR was created. The branch and pre-existing untracked materials remain untouched by bulk staging, cleanup, or reset. #74, #82/#132, #138, #141, #142, #159 and the live quality/readiness gates remain open as documented above.
+
+## Continuation recheck correction (2026-12-24)
+
+A current-HEAD rerun from the Windows-mounted checkout under WSL Linux used the same 77 focused engine-pool tests. The engine-health/search unit cases passed, while the 30-case MCP integration file had 9 failures before tool dispatch or during gateway startup. This Linux-mounted run is **68 passed, 9 failed** and does not supersede the Linux-native historical receipts above. The failures are consistent with the mounted-worktree subprocess/loopback restrictions observed in the same environment; a Linux-native exact-current-HEAD checkout is still needed for a conclusive integration result.
+
+P1 review found the three adapters and release-contract tests already present. The remaining provider blocker is the recorded real Tencent response lacking `Response.Pages`; no parser fallback was added because that would turn an unrecognized response into apparent success. The latest focused provider release gate remains offline/synthetic and does not establish provider quality or account billing.
+
+## Exact-HEAD Linux-native regression (2026-12-24)
+
+A disposable Linux-native worktree at current branch HEAD `51915aa03` resolved the Windows and mounted-filesystem MCP fixture failures without source changes. The focused engine-health/search/MCP suites passed **77/77**. The full gateway suite, run serially to avoid test-resource contention, completed with **727 tests, 726 passed, 0 failed, 1 existing skip**. The release Python regression on this same worktree completed **6 tests, 5 passed, 0 failed, 1 existing skip**. The provider release gate on the current checkout reports `status=passed`, `network=disabled`, 3 tests, no skips and 4 synthetic monthly cents.
+
+This is current-HEAD offline regression evidence. It does not establish a GitHub exact-head CI run, real provider supply/billing, strict-date quality, or production readiness. The temporary Linux worktree is retained at `/home/will/wag-current-verify` for follow-up local verification.
+
+## Python cross-platform script regression (2026-12-24)
+
+Across the 19 `scripts/*.test.py` files at code HEAD `51915aa03`, the 18 Linux-compatible suites passed in the isolated Linux environment, including deploy (71), route-probe (22, one existing skip), release (6, one existing skip), protection/overlay/release-check, and SPEC82 date/index/subscription tests. `descendant_preflight.test.py` is Windows-native and its Linux run correctly failed native backend construction. The same suite passed on Windows Python 3.13 with **47/47**. This platform split closes the apparent Linux batch failure without changing test assertions or product code.
+
+## Current-HEAD crawler and Python syntax verification (2026-12-24)
+
+On the Linux-native checkout at code HEAD `51915aa03`, the deterministic crawler lifecycle/readiness command from `.github/workflows/ci.yml` passed: `python3.12 -m unittest discover --start-directory crawl4ai --pattern '*_test.py' -v` ran **15 tests, 15 passed**. The workflow's tracked-Python syntax check was also repeated against this checkout and compiled **63 tracked Python files** successfully. These checks add offline engineering evidence only and do not change the previously recorded production/live quality gates.
+
+## Quarantined untracked protection placeholder (2026-12-24)
+
+A local untracked root package named `wag_protection` was found to return success unconditionally when marked enabled. It was not part of the approved native artifact and was not referenced by tracked product code. To prevent accidental import or packaging while preserving the files for inspection, it was moved to `tmp/quarantined-wag-protection-placeholder/` with a warning README. The active repository root no longer resolves a `wag_protection` module. Windows Python 3.13 `scripts/searxng-protection-state.test.py` passed 11 tests with 2 existing skips. This quarantine does not alter the installed/production A artifact or prove native production acceptance.
+
+## Residual #60 source-path audit (2026-12-24)
+
+A current-source review found the historical `published_at=0` symptom is no longer represented as a zero timestamp: missing publisher time remains `null`, and URL-only dates are retained separately as `published_on`. The formerly noted response-level diagnostic fields are declared in the MCP output schema and forwarded by `web_search`. On Linux-native code HEAD `51915aa03`, `node --test --test-concurrency=1 gateway/evidence-metadata.test.mjs gateway/search-boundary.test.mjs gateway/search.test.mjs` passed **80/80**. This closes the identified source-wiring questions only. #60's multi-engine availability, latency, and verified publication coverage remain real-supply gates.

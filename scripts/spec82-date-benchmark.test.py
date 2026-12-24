@@ -170,6 +170,17 @@ class DateBenchmarkTests(unittest.TestCase):
         ]
         self.assertEqual(score_attempt(arguments, attempt), ("returned", 0, 6, 0))
 
+    def test_instant_requires_utc_publication_day_even_across_beijing_midnight(self):
+        benchmark = runpy.run_path(str(SCRIPT))
+        now = benchmark["instant"]("2026-10-13T01:00:00+08:00")
+        for window in ("calendar_today", "rolling_24h"):
+            expected_by_day = {"2026-10-12": True, "2026-10-13": False}
+            for day, expected in expected_by_day.items():
+                with self.subTest(window=window, day=day):
+                    row = publisher_result(published_on=day, published_at="2026-10-12T16:30:00.000Z",
+                                           precision="instant")
+                    self.assertEqual(benchmark["verified_result"](row, window, now), expected)
+
     def test_golden_replay_binds_the_reference_clock_and_scores_annotated_publisher_separately(self):
         score_strict = runpy.run_path(str(SCRIPT))["score_strict_queries"]
         verified = publisher_result()

@@ -475,6 +475,19 @@ class ProbeTests(unittest.TestCase):
                    "retrieved_at": CLOCK, "feed_dates": [], **overrides}
         return probe.evidence_bridge(request)
 
+    def test_escaped_snapshot_limits_apply_to_decoded_utf8_bytes(self):
+        prefix = '<meta name="pubdate" content="2026-10-13T03:00:00Z"><main><h1>新闻</h1><p>正文</p></main><!--'
+        html = prefix + '"' * (1048576 - len(prefix.encode()) - 3) + '-->'
+        self.assertEqual(len(html.encode()), 1048576)
+        self.assertEqual(self.evidence(html)["classification"], "verified")
+        article = dict(operation="snapshot_article", url="https://synthetic.example/a", selector="main")
+        self.assertEqual(self.evidence(html, **article)["body"], "正文")
+        for options in ({}, article):
+            with self.assertRaisesRegex(ValueError, "evidence_unavailable"):
+                self.evidence(html + "x", **options)
+        with self.assertRaisesRegex(ValueError, "evidence_unavailable"):
+            self.evidence("<main/>", extra="a" * 1_100_000)
+
     def test_later_evaluation_cannot_validate_a_release_after_capture(self):
         html = '<meta name="pubdate" content="2026-10-13T04:00:00.001Z">'
         for now in ('2026-10-14T04:00:00.001Z', '2026-10-14T04:00:00.002Z'):

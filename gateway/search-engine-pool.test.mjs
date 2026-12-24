@@ -134,6 +134,35 @@ test('an engine that just failed is not asked again inside its cooldown, and the
   assert.deepEqual(third.result.engine_pool.engines, ['quark', 'yandex']);
 });
 
+test('an empty response cools timed-out engines before the relaxed retry', async () => {
+  const { result, requests } = await searchFixture([
+    { results: [], unresponsive_engines: [['quark', '超时']] },
+    { results: [{ title: 'One', url: 'https://example.org/one', engine: 'naver' }] },
+  ], {
+    input: { query: '英伟达', time_range: 'day' },
+    enginePools: { ...EMPTY_POOLS, strict: ['quark', 'naver'] },
+  });
+  assert.deepEqual(requests.map(url => url.searchParams.get('engines')), ['quark,naver', 'naver']);
+  assert.deepEqual(result.engine_pool.engines, ['naver']);
+  assert.deepEqual(result.engine_pool.cooling, ['quark']);
+  assert.deepEqual(result.cooldown_engines.map(entry => entry.engine), ['quark']);
+});
+
+test('all engines cooling after an empty response suppresses retry and preserves diagnostics', async () => {
+  const health = createEngineHealth({ cooldownMs: 1000 });
+  const { result, requests } = await searchFixture([
+    { results: [], unresponsive_engines: [['naver', 'timeout']] },
+  ], {
+    engineHealth: health, now: () => 500,
+    enginePools: { ...EMPTY_POOLS, general: ['naver'] },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(result.attempts, 1);
+  assert.deepEqual(result.failure_classes, { timeout: 1 });
+  assert.equal(health.shouldSkip('naver', 1499), true);
+  assert.equal(health.shouldSkip('naver', 1500), false);
+});
+
 test('a relaxed retry keeps the pooled engines and still drops only the time window', async () => {
   const { requests } = await searchFixture([
     { results: [] },

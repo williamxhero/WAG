@@ -62,6 +62,20 @@ test('enginePoolConfig defaults every pool to empty with bounded cooldown defaul
   assert.equal(config.stateTtlMs, DEFAULT_ENGINE_STATE_TTL_MS);
 });
 
+test('fractional and unsafe durations cannot disable cooldown or retain stale state', () => {
+  for (const value of ['0.5', '1.1', '9007199254740992']) {
+    const config = enginePoolConfig({ WAG_SEARCH_ENGINE_COOLDOWN_MS: value, WAG_SEARCH_ENGINE_STATE_TTL_MS: value });
+    assert.equal(config.cooldownMs, DEFAULT_ENGINE_COOLDOWN_MS);
+    assert.equal(config.stateTtlMs, DEFAULT_ENGINE_STATE_TTL_MS);
+  }
+  const health = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });
+  health.recordFailure('naver', 'timeout', 0);
+  // Direct engine selections can record failures without calling shouldSkip.
+  const next = health.recordFailure('naver', 'timeout', 100);
+  assert.equal(next.failures, 1);
+  assert.equal(next.until_ms, 110);
+});
+
 test('enginePoolConfig reads and clamps the opt-in pools', () => {
   const config = enginePoolConfig({
     WAG_SEARCH_ENGINE_POOL_GENERAL: 'yandex,quark,naver',

@@ -399,7 +399,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // and the outgoing query stays byte-for-byte the caller's own request.
   const pools = enginePools ?? enginePoolConfig().pools;
   // An explicit caller `engines` list is authoritative; a configured pool never overrides it.
-  const poolSelection = input.engines
+  let poolSelection = input.engines
     ? null
     : applyEnginePool({ layer: selectEngineLayer(input), pools, health: engineHealth, now });
   if (poolSelection && poolSelection.engines.length === 0) {
@@ -434,11 +434,29 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // Strict opt-in: when a caller pins a time window and asks for strict handling, an empty first
   // response is a real answer about that window — the filter is never silently dropped to retry.
   const mayRelax = !release && !(strictWindow && requestedTimeRange);
-  if (emptyFirst && mayRelax && protection?.status !== 'partial') {
+  function observeEngines(response) {
+    for (const item of Array.isArray(response.unresponsive_engines) ? response.unresponsive_engines : []) {
+      if (Array.isArray(item) && item[0]) engineHealth.recordFailure(item[0], item[1], now());
+    }
+    for (const result of Array.isArray(response.results) ? response.results : []) {
+      if (result?.engine) engineHealth.recordSuccess(result.engine);
+    }
+  }
+  observeEngines(body);
+  const retryEmpty = emptyFirst && mayRelax && protection?.status !== 'partial';
+  // Recheck only the original engines. Relaxing time must never broaden the pool.
+  const retryEngines = retryEmpty && poolSelection
+    ? poolSelection.engines.filter(engine => !engineHealth.shouldSkip(engine, now()))
+    : null;
+  if (retryEmpty && retryEngines?.length !== 0) {
+    if (retryEngines) {
+      const skipped = poolSelection.engines.filter(engine => !retryEngines.includes(engine));
+      poolSelection = { ...poolSelection, engines: retryEngines, cooling: [...poolSelection.cooling, ...skipped] };
+    }
     const retryStarted = Date.now();
     ({ body, protection } = await requestSearch({
       baseUrl,
-      input: { ...effectiveInput, time_range: undefined },
+      input: { ...effectiveInput, ...(retryEngines ? { engines: retryEngines.join(',') } : {}), time_range: undefined },
       fetchImpl,
       signal,
       deadlineSignal,
@@ -448,6 +466,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       relaxed: true,
     }));
     stages_ms.search_retry_ms = Date.now() - retryStarted;
+    observeEngines(body);
     attempts = 2;
   }
 
@@ -576,15 +595,6 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       read_failures: readFailures,
       source_failures: sourceFailures,
     };
-  }
-
-  // Feed the selected response back into the bounded local health state: engines that answered clear
-  // their cooldown, engines reported unresponsive get one (only for the locally-cooled classes).
-  for (const item of Array.isArray(body.unresponsive_engines) ? body.unresponsive_engines : []) {
-    if (Array.isArray(item) && item[0]) engineHealth.recordFailure(item[0], item[1], now());
-  }
-  for (const result of Array.isArray(body.results) ? body.results : []) {
-    if (result?.engine) engineHealth.recordSuccess(result.engine);
   }
 
   // Supply diagnostics are additive only: `engine_pool` appears when a configured layer actually

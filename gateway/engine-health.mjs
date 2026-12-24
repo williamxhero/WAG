@@ -109,7 +109,7 @@ export function parseEngineList(value) {
 
 function readPositiveInt(value, fallback) {
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 // Read the opt-in pool configuration. Every value defaults to empty (or a bounded default), so an
@@ -148,6 +148,7 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
 
   function recordFailure(engine, rawReason, t = now()) {
     if (!engine) return { engine, failureClass: 'unknown', cooled: false };
+    prune(t);
     const failureClass = classifyFailureReason(rawReason);
     if (!LOCALLY_COOLED_CLASSES.has(failureClass)) return { engine, failureClass, cooled: false };
     const prior = entries.get(engine);

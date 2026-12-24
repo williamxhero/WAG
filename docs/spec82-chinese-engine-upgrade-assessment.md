@@ -21,6 +21,25 @@
 
 对固定基线的提交差为 277（前一候选为 275）。上一个候选已记录的 `network.py` debug 日志仍会打印抽取后的客户端 kwargs，可能包含自定义 `curl_options` 值。此次两个提交未改动该网络日志；任何升级或启用 debug 之前仍需确认不会记录秘密。此处没有确认现网正在泄露敏感值。
 
+## 2026-12-25 最新镜像复核
+
+只读核对 GHCR `latest` 元数据后，当前 Linux amd64 候选为 `2026.12.23-83df62b08`。本次没有拉取镜像或启动容器，Python ABI 记录沿用前次已核验的同一基础镜像证据，未在本轮重新读取。
+
+| 可复验身份 | 2026-12-25 核对值 |
+| --- | --- |
+| 镜像标签 | `2026.12.23-83df62b08` |
+| 上游源码 SHA | `83df62b08fba75f8bc54de31e44a105291cbd125` |
+| Linux amd64 manifest SHA-256 | `1fa5cf15cee68f62cfd89b1a778e16f9177a02e39d5fc7c7674a311b2377688d` |
+| amd64 config SHA-256 | `a8264e0a0455cf162e0af7753a5dacc1c30037e52a5fd77f1c8a1ce526cb078e` |
+| config 标签 / amd64 manifest 创建时间 | `2026-12-23T11:14:15Z` / `2026-12-23T11:14:34.619858295Z` |
+| 基础镜像 digest | `sha256:557c207355e459c4517b80d94f5e40c672c3e5dc7ddcb7f9af3e8581c2d51a4e` |
+
+相较 12 月 20 日候选 `7338ddb4683a620c534c4803b7c29dc091949131`，上游前进 6 个提交。差异包括移除危险的 remote `command` 引擎、修复 Seznam 和 weather、校验 SQLite engine cache 名称，以及调整 Exa API search type。该六提交区间未修改本报告评估的百度、搜狗/微信、360、Quark 和 ChinaSo 引擎源码。当前固定基线仍落后 283 个提交。
+
+固定到新 revision 的官方 `searx/settings.yml` 静态核对显示，百度网页/图片/开发分类、搜狗网页/图片/视频/微信、360 网页/视频和 Quark 网页/图片均为 `disabled: true`；ChinaSo news 同时为 `disabled: true` 和 `inactive: true`。因此新镜像不改变中文引擎准入结论。没有执行搜索请求、真实出口采样或付费 API 请求，也没有升级生产。
+
+本轮未重新检查镜像内 Python/ABI，不能据基础镜像 digest 相同便将旧 ABI 核验表述为本轮复验。待生产采样的 admission 只读检查返回 `provenance_error` 后，按保护要求停止，没有重试、读取生产账本或启动采样。升级和引擎准入仍需独立完成工件绑定、保护 provenance 诊断及受控真实验收。
+
 ## 上游候选
 
 SearXNG 采用滚动发布。2026-12-20 通过 GHCR `latest` 解析到 2026-12-19 构建；OCI 标签 revision 与源码提交一致。[上游发布说明](https://docs.searxng.org/admin/update-searxng.html) · [官方镜像仓库](https://github.com/searxng/searxng/pkgs/container/searxng) · [源码提交](https://github.com/searxng/searxng/commit/d32e8c0b9d3457cb8fac222ab7696fe0dd1a7504)

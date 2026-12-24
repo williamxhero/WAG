@@ -307,6 +307,40 @@ class BaselinePlanTests(unittest.TestCase):
                     self.assertEqual([row["query_id"] for row in report["samples"]], ["q026", "q026"])
                     self.assertEqual(report["corpus_sha256"], helper().BASELINE_CORPUS_SHA256)
 
+    def test_preflight_refusal_is_written_to_the_requested_report(self):
+        script = ROOT / "scripts/searxng-route-probe.py"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            common = [sys.executable, "-I", "-S", "-B", str(script), "probe",
+                      "--isolated-dir", str(root), "--settings", str(root / "settings.yml"),
+                      "--manifest", str(root / "manifest.json"), "--manifest-digest", "0" * 64,
+                      "--proxy-map", str(root / "proxies.yml"), "--authorized-live"]
+            for name, extra, expected in (
+                ("refused.json", ["--baseline-pair", "bing", "q051"], "baseline_query_invalid"),
+                ("arguments.json", ["--baseline-pair", "bing", "q008", "--samples", "1"], "arguments_invalid"),
+            ):
+                output = root / name
+                result = subprocess.run([*common, *extra, "--output", str(output)],
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(json.loads(output.read_text()), {"status": expected, "partial": True})
+
+    def test_missing_frozen_corpus_is_written_as_a_sanitized_preflight_report(self):
+        probe = helper()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "input-error.json"
+            probe.BASELINE_CORPUS = Path("missing-frozen-corpus.json")
+            args = ["probe", "--isolated-dir", str(root), "--settings", str(root / "settings.yml"),
+                    "--manifest", str(root / "manifest.json"), "--manifest-digest", "0" * 64,
+                    "--proxy-map", str(root / "proxies.yml"), "--authorized-live",
+                    "--baseline-pair", "bing", "q008", "--output", str(output)]
+            self.assertEqual(probe.main(args), 2)
+            self.assertEqual(json.loads(output.read_text()), {
+                "status": "input_or_storage_error", "partial": True,
+            })
+
     def test_offline_plan_accounts_for_the_frozen_queries_and_keeps_publisher_dates(self):
         probe = helper()
         root = Path(__file__).resolve().parents[1]

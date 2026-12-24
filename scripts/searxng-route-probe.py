@@ -665,18 +665,28 @@ def main(argv=None):
     if output and output.exists():
         raise ProbeError("output_exists")
     if args.command == "candidate":
-        settings = read_input(isolated_path(args.settings, args.isolated_dir))
-        template = read_input(Path(__file__).resolve().parents[1] / "config/searxng/cn-routing-candidate.yml")
-        proposal = generate_candidate(settings, template)
-        if args.proposal:
-            proposal = read_input(isolated_path(args.proposal, args.isolated_dir))
-        validate_candidate(settings, proposal, template)
-        return emit_report(proposal, output)
+        try:
+            settings = read_input(isolated_path(args.settings, args.isolated_dir))
+            template = read_input(Path(__file__).resolve().parents[1] / "config/searxng/cn-routing-candidate.yml")
+            proposal = generate_candidate(settings, template)
+            if args.proposal:
+                proposal = read_input(isolated_path(args.proposal, args.isolated_dir))
+            validate_candidate(settings, proposal, template)
+            return emit_report(proposal, output)
+        except ProbeError as error:
+            return emit_preflight_error(error.code, output)
+        except Exception:
+            return emit_preflight_error("input_or_storage_error", output)
 
     if args.baseline_pair:
         if len(args.baseline_pair) != 1 or args.samples is not None or args.news_day:
-            raise ProbeError("arguments_invalid")
-        plan = corpus_pair(*args.baseline_pair[0])
+            return emit_preflight_error("arguments_invalid", output)
+        try:
+            plan = corpus_pair(*args.baseline_pair[0])
+        except ProbeError as error:
+            return emit_preflight_error(error.code, output)
+        except Exception:
+            return emit_preflight_error("input_or_storage_error", output)
     else:
         cases = tuple(CASES) if args.news_day else ("general", "news", "day")
         plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
@@ -704,6 +714,12 @@ def emit_report(report, output=None):
             return 2
     print(encoded, end="")
     return 0
+
+
+def emit_preflight_error(code, output=None):
+    """Persist a failure that occurs before any worker or sender is started."""
+    status = emit_report({"status": code, "partial": True}, output)
+    return status or 2
 
 
 if __name__ == "__main__":

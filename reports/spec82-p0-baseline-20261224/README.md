@@ -29,10 +29,12 @@ This is a partial live increment for #128, not a completed baseline or quality a
 | yandex | q006 | 15 results, 2.045 s | 15 results, 2.368 s | Both `ok` |
 | bing | q001 | No parsed results, 0.251 s | No parsed results, 0.210 s | Both `redirect_refused`, with no redirect follow-up |
 
-The 12 saved pairs contain 24 planned arms, 20 attempted and reserved arms, four skips and zero unknowns. The ten attempted pairs account for 30 reservations including proxy CONNECT and GET. The two rate refusals are included in ID coverage and excluded from attempted-arm rates.
+The original 12 saved pairs contain 24 planned arms, 20 attempted and reserved arms, four skips and zero unknowns. The ten attempted pairs account for 30 reservations including proxy CONNECT and GET. The two rate refusals are included in ID coverage and excluded from attempted-arm rates.
 
 ## Limits and next work
 
 Saved IDs out of 40 general/news queries per engine total six for Yandex, five for ChinaSo, one for Bing and zero for Quark. Quark remains on live hold. The ten historical strict-day queries require publisher-page evidence. These parser samples cannot establish production supply, relevance, date correctness or public readiness.
 
 A separate Yandex q007 run reported an unfinished proxy attempt. Its complete receipt is absent from this batch. The zero unknowns above apply only to the saved files. Keep q007 separate pending reconciliation through the shared protection ledger.
+
+A later authorized Yandex q008 pair invocation exited with input_or_storage_error before it could publish its report. A post-process native admission check succeeded, but that does not establish whether either arm sent. The pair remains unknown and excluded from the batch. No retry was made. See yandex-q008-operator-note.md.

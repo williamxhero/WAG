@@ -317,6 +317,26 @@ class DateBenchmarkTests(unittest.TestCase):
         now = bench["instant"]("2026-10-13T04:00:00Z")
         self.assertEqual(bench["verified_flags"](rows, "calendar_today", now), [True, True] + [False] * 6)
 
+    def test_strict_results_reject_conflicting_page_identity_and_contradictory_conflict_lists(self):
+        bench = runpy.run_path(str(SCRIPT))
+        row = publisher_result()
+        row.update(source={"url": row["url"]}, final_url=row["url"])
+        rows = [row, dict(row, final_url="https://other.example/"),
+                dict(row, source={"url": "https://other.example/"})]
+        for key in ("spec82_evidence", "news_evidence"):
+            for extra in ({"reason": "conflicting_evidence"}, {"conflicts": [{"source": "html.time[pubdate]"}]}):
+                rows.append({**row, key: {**row[key], **extra}})
+        now = bench["instant"]("2026-10-13T04:00:00Z")
+        self.assertEqual(bench["verified_flags"](rows, "calendar_today", now), [True] + [False] * 6)
+
+    def test_full_review_url_batch_is_split_at_the_bridge_limit_without_dropping_urls(self):
+        bench = runpy.run_path(str(SCRIPT))
+        urls = tuple(f"https://news.example/article/{i}?utm_source={'x' * 420}#top" for i in range(3000))
+        normalized = bench["local_urls"](urls)
+        self.assertEqual(normalized, {url: f"https://news.example/article/{i}" for i, url in enumerate(urls)})
+        with self.assertRaisesRegex(ValueError, "oversized publisher URL"):
+            bench["local_urls"](("https://news.example/" + "x" * 1_100_000,))
+
     def test_local_index_preserves_original_proof_on_canonical_result(self):
         bench = runpy.run_path(str(SCRIPT))
         def local(raw):

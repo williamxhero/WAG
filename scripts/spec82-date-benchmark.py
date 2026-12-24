@@ -304,6 +304,12 @@ def local_urls(urls):
     if not urls:
         return {}
     request = json.dumps({"operation": "local_urls", "urls": urls}).encode()
+    # A complete 150-query review may exceed the evidence bridge's input cap.
+    if len(request) > 1_100_000:
+        if len(urls) == 1:
+            raise ValueError("oversized publisher URL")
+        middle = len(urls) // 2
+        return {**local_urls(urls[:middle]), **local_urls(urls[middle:])}
     try:
         result = subprocess.run([NODE, str(BRIDGE)], input=request, capture_output=True, timeout=20, check=True)
     except subprocess.SubprocessError as error:
@@ -349,6 +355,9 @@ def verified_result(row, window, evaluated_at, normalized=None, levels=None):
     raw = evidence.get("evidence_url")
     if not publisher_url(url) or not publisher_url(raw) or raw != news.get("evidence_url"):
         return False
+    if ("final_url" in row and row["final_url"] != url) or (
+            "source" in row and (not isinstance(row["source"], dict) or row["source"].get("url") != url)):
+        return False
     if raw != url:
         origin = row.get("source")
         if (row.get("provider") != "local_index" or row.get("engine") != "local_index"
@@ -365,10 +374,12 @@ def verified_result(row, window, evaluated_at, normalized=None, levels=None):
         and evidence.get("evidence_level") in ("E1", "E2")
         and row.get("date_level") == evidence["evidence_level"]
         and type(evidence.get("conflict_count")) is int and evidence["conflict_count"] == 0
+        and evidence.get("conflicts", []) == [] and evidence.get("reason") is None
         and news.get("status") == "verified"
         and news.get("verified_eligible") is True
         and news.get("source_kind") == "page_publisher"
         and type(news.get("conflict_count")) is int and news["conflict_count"] == 0
+        and news.get("conflicts", []) == [] and news.get("reason") is None
         and isinstance(source, str) and news.get("source") == source
         and (levels if levels is not None else publication_levels((source,))).get(source) == evidence["evidence_level"]
         and all(row.get(key) == evidence.get(key) == news.get(key) for key in DATE_FIELDS)
@@ -469,13 +480,15 @@ def result_diagnostics(results):
             invalid.append("state_level_mismatch")
         if type(representative) is not bool:
             invalid.append("cluster_representative")
+        proof = row.get("spec82_evidence")
+        proof = proof if isinstance(proof, dict) else {}
         if provider == "local_index":
-            proof = row.get("spec82_evidence")
-            proof = proof if isinstance(proof, dict) else {}
             if not isinstance(proof.get("publisher"), str) or not proof["publisher"].strip():
                 invalid.append("publisher")
+        if provider == "local_index" or "source_tier" in proof:
             if proof.get("source_tier") not in ("T1", "T2", "T3", "T4", "T5"):
                 invalid.append("source_tier")
+        if provider == "local_index" or representative is True or "reprint_count" in proof:
             copies = proof.get("reprint_count")
             if type(copies) is not int or not 0 <= copies < 2**53:
                 invalid.append("reprint_count")

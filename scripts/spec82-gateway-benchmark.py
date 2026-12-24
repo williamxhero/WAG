@@ -225,6 +225,10 @@ def apply_review(report, attempts, rows, review):
     labels_by_id = {row["id"]: row for row in rows}
     decisions = {}
     publisher_by_url = {}
+    urls = tuple(dict.fromkeys(slot["url"] for item in template["items"] for slot in item["results"]))
+    canonical = DATES["local_urls"](urls)
+    if not all(canonical.values()):
+        raise ValueError("invalid review URL")
     for item, answer in zip(template["items"], supplied["items"], strict=True):
         if type(answer["first_relevant"]) is not bool or not isinstance(answer["results"], list):
             raise ValueError("missing judgement")
@@ -239,9 +243,10 @@ def apply_review(report, attempts, rows, review):
             publisher, cluster = decision["original_publisher"], decision["cluster"]
             if any(not isinstance(key, str) or not key or key.strip() != key for key in (publisher, cluster)):
                 raise ValueError("missing attribution")
+            identity = canonical[slot["url"]]
             if (origins.setdefault(cluster, publisher) != publisher
-                    or clusters.setdefault(slot["url"], cluster) != cluster
-                    or publisher_by_url.setdefault(slot["url"], publisher) != publisher):
+                    or clusters.setdefault(identity, cluster) != cluster
+                    or publisher_by_url.setdefault(identity, publisher) != publisher):
                 raise ValueError("inconsistent attribution")
             slot.update(original_publisher=publisher, cluster=cluster)
             if slot["rank"] <= 10:

@@ -37,6 +37,37 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_gateway_tier_and_reprint_diagnostics_are_checked_when_present(self):
+        row = dict(rows[0]["expected"][0], provider="searxng", date_level="E1", state="verified",
+                   cluster_representative=True, spec82_evidence={"source_tier": "T2", "reprint_count": 1})
+        results = [row, dict(row, spec82_evidence={"source_tier": "private-tier"}),
+                   dict(row, cluster_representative=False), dict(row, spec82_evidence={"reprint_count": True}),
+                   dict(row, cluster_representative=False, spec82_evidence={})]
+        report = bench["score"](capture([attempt(rows[0]["id"], results)]))
+        self.assertNotIn("private-tier", str(report))
+        self.assertEqual(report["overall"]["diagnostics"], {"results": 5, "invalid_results": 3,
+            "issues": {"source_tier": 1, "reprint_count": 2, "cluster_count_mismatch": 1}, "complete_rate": 2 / 5})
+
+    def test_review_tracks_normalized_url_aliases_across_queries_without_collapsing_slots(self):
+        variants = [{"url": "https://news.example/a?id=1&utm_source=feed"},
+                    {"url": "https://NEWS.example:443/a?id=1#section"},
+                    {"url": "https://news.example/a?fbclid=abc&id=1"}]
+        raw = capture([attempt("general-zh-01", variants),
+                       attempt("general-zh-02", [{"url": "https://news.example/a?id=1"},
+                                                 {"url": "https://news.example/a?id=2"}])])
+        reviewed = annotate(raw)
+        with self.assertRaisesRegex(ValueError, "inconsistent attribution"):
+            bench["score"](raw, review=bench["encode"](reviewed))
+        for slot in reviewed["items"][0]["results"]:
+            slot["cluster"] = "story"
+        reviewed["items"][1]["results"][1]["original_publisher"] = "publisher-b"
+        report = bench["score"](raw, review=bench["encode"](reviewed))
+        self.assertEqual(report["review"]["cluster_violations"], ["general-zh-01"])
+        self.assertEqual(report["review"]["two_publisher_rate"], 1 / 150)
+        reviewed["items"][1]["results"][0]["original_publisher"] = "publisher-c"
+        with self.assertRaisesRegex(ValueError, "inconsistent attribution"):
+            bench["score"](raw, review=bench["encode"](reviewed))
+
     def test_diagnostics_check_every_returned_rank_without_exposing_result_values(self):
         good = dict(rows[0]["expected"][0], provider="baidu", date_level="E4",
                     state="claimed", cluster_representative=False)

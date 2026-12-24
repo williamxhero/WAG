@@ -50,7 +50,9 @@ python3 -B scripts/spec82-gateway-benchmark.py --captures live/a.json live/b.jso
 
 网关各分组和历史回放的 `diagnostics` 检查成功返回的全部结果，包括部分返回和第十名之后的条目。逐题查看 `outcomes[].diagnostics.invalid_by_rank`，键从 1 开始。只记录名次和异常字段，不复制标题、网址或出版者标识。
 
-每条检查 `provider`、`date_level`、`state` 和布尔值 `cluster_representative`。已验证或窗外结果应有 E1 或 E2，声明日期应有 E4。本地索引还检查出版者、T1–T5 分级及转载数与代表标记的一致性。每条异常结果只计一次，`issues` 分项可重复计数。没有结果时 `complete_rate` 为 null。字段完整率与严格日期验收分开计算，仍需人工核对原发来源和聚类归属。
+每条检查 `provider`、`date_level`、`state` 和布尔值 `cluster_representative`。已验证或窗外结果应有 E1 或 E2，声明日期应有 E4。本地索引还须提供出版者、T1–T5 分级及转载数。网关结果如提供分级或转载数，也会检查取值。聚类代表须有正整数转载数，非代表若提供转载数则须为零。每条异常结果只计一次，`issues` 分项可重复计数。没有结果时 `complete_rate` 为 null。字段完整率与严格日期验收分开计算，仍需人工核对原发来源和聚类归属。
+
+严格日期评分核对返回的 `final_url`、`source.url` 与结果 URL。页面或新闻证据中仍有冲突记录或失败原因时，即使冲突计数写为零，也计入未验证结果。
 
 ### 同题对照 P0 与 P1
 
@@ -82,6 +84,8 @@ python scripts/spec82-gateway-benchmark.py --captures captures.json --review rev
 ```
 
 逐题按查询意图填写布尔值 `first_relevant`。逐条核对原文和转载声明，为 `original_publisher` 填写全批一致的原发出版者 ID，为 `cluster` 填写题内稿件 ID。相同稿件的转载沿用原发出版者及稿件 ID。独立报道同一事件可以分属不同稿件。无法核实时保留空值，评分会拒绝未完成的清单。判定依据需另行留存，程序只校验清单与回执的一致性。
+
+复核沿用网关 URL 去重规则。仅片段、跟踪参数或参数顺序不同的链接在同题内须归入同一稿件，全批须归属同一原发出版者。评分保留每条返回记录的原始名次，重复链接仍占用前十名额。
 
 `review.first_relevant_rate` 和 `review.two_publisher_rate` 均以 150 题为分母。后者统计所有返回结果中有至少两个不同原发出版者的查询。严格日期题只有通过日期证据校验的结果可计入这两个指标。按原始前十位统计同稿最多出现次数，`cluster_violations` 列出超过两条的题号。未测题不产生排名，不能凭空的违规列表判定整批达标。
 

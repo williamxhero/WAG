@@ -276,6 +276,20 @@ sys.exit(0 if report["status"] == "runtime_contaminated" and report["counts"]["a
 
 
 class BaselinePlanTests(unittest.TestCase):
+    def test_installed_cli_can_read_the_deployed_frozen_baseline_without_search(self):
+        script = ROOT / "scripts/searxng-route-probe.py"
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(script), "baseline-plan", "--query-id", "q008"],
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["corpus_sha256"], helper().BASELINE_CORPUS_SHA256)
+        self.assertEqual(plan["queries"], [
+            {"id": "q008", "type": "general", "native_case": "general",
+             "reference_date": None, "requires_publisher_proof": False},
+        ])
+
     def test_single_corpus_pair_has_stable_identity_on_refusal(self):
         script = ROOT / "scripts/searxng-route-probe.py"
         with tempfile.TemporaryDirectory() as folder:
@@ -296,7 +310,10 @@ class BaselinePlanTests(unittest.TestCase):
     def test_offline_plan_accounts_for_the_frozen_queries_and_keeps_publisher_dates(self):
         probe = helper()
         root = Path(__file__).resolve().parents[1]
-        raw = (root / probe.BASELINE_CORPUS).read_bytes()
+        installed_corpus = root / probe.BASELINE_CORPUS
+        report_corpus = root / "reports/spec82-p0-baseline-20261028/test-queries.json"
+        self.assertEqual(installed_corpus.read_bytes(), report_corpus.read_bytes())
+        raw = installed_corpus.read_bytes()
         result = probe.baseline_plan(raw, [])
         self.assertEqual(result["mode"], "offline")
         self.assertEqual(result["coverage"], {"selected": 50, "native_category_queries": 40,

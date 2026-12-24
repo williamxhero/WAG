@@ -39,7 +39,7 @@ ARM_SECONDS = 3
 PREFLIGHT_SECONDS = 15
 MAX_MESSAGE = 16384
 PAUSE_OUTCOMES = frozenset(("captcha", "access_denied", "rate_limited", "challenge_unknown"))
-BASELINE_CORPUS = Path("reports/spec82-p0-baseline-20261028/test-queries.json")
+BASELINE_CORPUS = Path("eval/spec82-p0-baseline-20261028/test-queries.json")
 BASELINE_CORPUS_SHA256 = "cb5465f450cdaf4d19db5a2ac6727a62fd280229d03eea6a6685e94659de77c2"
 
 

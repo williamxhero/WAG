@@ -127,6 +127,15 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
         self.assertIn("scripts/provider-release-gate.mjs", names)
         self.assertIn("scripts/provider-release-gate.sh", names)
 
+    def test_frozen_route_probe_baseline_is_required_in_release_inventory(self):
+        module = ast.parse(SOURCE.read_text())
+        required = next(node.value for node in module.body if isinstance(node, ast.Assign)
+                        and any(isinstance(target, ast.Name) and target.id == "REQUIRED"
+                                for target in node.targets))
+        names = {node.value for node in ast.walk(required)
+                 if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        self.assertIn("eval/spec82-p0-baseline-20261028/test-queries.json", names)
+
 
 if __name__ == "__main__":
     result = unittest.main(exit=False).result

@@ -30,7 +30,7 @@ The target gateway, SearXNG, healthcheck timer, egress proxy, Crawl4AI, Playwrig
 
 ### Yandex q008 probe attempt
 
-A single authorized fixed-corpus Yandex direct/proxy pair invocation used q008 after release commit. The CLI exited with `input_or_storage_error` and `partial=true` without creating its requested report. The post-process native read-only admission check returned `available` and no route-probe process remained, but this does not reveal whether either arm sent or its reservation count. The pair is excluded from scoring and was not retried. The bounded details are in [the report-side note](../reports/spec82-p0-baseline-20261224/yandex-q008-operator-note.md). Do not expand sampling on this path until an isolated no-send reproduction identifies the CLI failure and output receipt is guaranteed.
+A single authorized fixed-corpus Yandex direct/proxy pair invocation used q008 after release commit. The deployed route-probe CLI referenced its corpus under reports/, which the release coordinator intentionally excludes. corpus_pair failed before native worker creation, ledger access, reservation, or transport startup, so the invocation sent zero requests. The generic input_or_storage_error report was not saved to the requested file. The corpus is now duplicated under eval/ and included as a required release artifact with an installed-path offline test. The failed invocation remains excluded from scoring. It was not retried before exact-head CI and controlled deployment of the fix. Details are in [the report-side note](../reports/spec82-p0-baseline-20261224/yandex-q008-operator-note.md).
 
 ## Current authoritative state
 

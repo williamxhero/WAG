@@ -156,12 +156,17 @@ class ProbeTests(unittest.TestCase):
                 return reply(handler, f"<rss><channel><item><link>{base}/report</link></item></channel></rss>".encode())
             reply(handler, b"<article><h1>Transit</h1><p>New public bus service today.</p></article>")
         server, client = self.tls_fixture_contexts()
-        start = time.time()
+        # A datetime round trip rounds this fractional timestamp up at the expiry boundary.
+        start = int(time.time()) + 0.1234567
         def tick(offset):
             policy.write_bytes(probe.canonical(config))
             return poll.tick(catalog, policy, origin, self.directory, database, clock=lambda: start + offset)
         with fixture(respond, server) as (port, requests), patch.object(poll.probe, "SafeHTTP",
                 lambda journal, _: self.http(journal, port, context=client)):
+            for invalid in (0, True, 91, None):
+                with patch.dict(config, spool_retention_days=invalid), self.assertRaises(ValueError):
+                    tick(0)
+            config["spool_retention_days"] = 1
             entry = sources[base + "/map"]
             for key, invalid in (("robots_terms_approved", False), ("discovery_format", "feed"),
                                  ("discovery_url", base + "/other"), ("host", "elsewhere.example")):
@@ -176,12 +181,64 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(page["feed_dates"], [])
             self.assertEqual(tick(610)["processed"], 0)
             modified = "2026-12-25"
-            self.assertEqual(tick(1210)["processed"], 1)
+            updated = tick(1210)
+            self.assertEqual(updated["processed"], 1)
+            first_journal = self.directory / first["artifact"]
+            latest = self.directory / updated["artifact"]
+            snapshots = self.directory / (latest.stem + "-snapshots")
+            manifest = latest.with_suffix(".batch.json")
+            self.assertEqual(tick(86410)["expired_batches"], 0)
+            self.assertTrue(first_journal.with_suffix(".batch.json").exists())
+            self.assertEqual(tick(86510)["expired_batches"], 1)
+            self.assertFalse(first_journal.with_suffix(".batch.json").exists())
+            self.assertTrue(first_journal.exists())
+            self.assertTrue(manifest.exists())
+            current = self.directory / "current.json"
+            self.assertEqual(current.read_bytes(), manifest.read_bytes())
+            hold = snapshots / "manual-labels.json"
+            hold.write_bytes(b"independent review")
+            with self.assertRaises(ValueError):
+                tick(87611)
+            self.assertTrue(manifest.exists())
+            self.assertEqual(hold.read_bytes(), b"independent review")
+            hold.rename(self.directory / "manual-labels.json")
+            snapshot = next(snapshots.iterdir())
+            original = snapshot.read_bytes()
+            snapshot.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                tick(87611)
+            self.assertTrue(manifest.exists())
+            snapshot.write_bytes(original)
+            with latest.with_suffix(".lock").open("rb") as lock:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with self.assertRaises(BlockingIOError):
+                    tick(87611)
+            self.assertTrue(snapshot.exists())
+            unlink = Path.unlink
+            def interrupt(path, *args, **kwargs):
+                if path == snapshot:
+                    raise OSError("interrupted cleanup")
+                return unlink(path, *args, **kwargs)
+            with patch.object(Path, "unlink", interrupt), self.assertRaises(OSError):
+                tick(87611)
+            self.assertFalse(manifest.exists())
+            self.assertTrue(snapshot.exists())
+            self.assertEqual(tick(87611)["expired_batches"], 1)
+            self.assertFalse(snapshots.exists())
+            self.assertFalse(manifest.exists())
+            self.assertEqual(json.loads(current.read_bytes())["documents"], [])
+            with contextlib.closing(poll.OfflineIndex(database, "pretokenized", read_only=True)) as db:
+                self.assertTrue(db.acknowledged_inbox(str(current), probe.digest(current.read_bytes())))
+                self.assertEqual(db.db.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 2)
+            modified = "2026-12-26"
+            self.assertEqual(tick(88211)["processed"], 1)
             redirect = True
             with self.assertRaises(RuntimeError):
-                tick(1810)
+                tick(88811)
             self.assertEqual([r["path"] for r in requests], [
-                "/map", "/news", "/rss", "/report", "/map", "/rss", "/map", "/news", "/rss", "/map"])
+                "/map", "/news", "/rss", "/report", "/map", "/rss", "/map", "/news", "/rss",
+                "/map", "/rss", "/map", "/rss", "/map", "/news", "/rss", "/map"])
 
     @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
     def test_poll_queue_keeps_unsampled_and_failed_links_eligible_without_reusing_changed_policy(self):
@@ -261,6 +318,12 @@ class ProbeTests(unittest.TestCase):
             def tick(seconds):
                 return poll.tick(CATALOG, policy, origin, self.directory, database, clock=lambda: completed + seconds)
             self.assertEqual(tick(599)["status"], "not_due")
+            ledger = self.directory / "subscription-health.sqlite"
+            offline = ledger.rename(self.directory / "ledger-offline")
+            with self.assertRaisesRegex(ValueError, "missing subscription health ledger"):
+                tick(600)
+            self.assertFalse(ledger.exists())
+            offline.rename(ledger)
             def articles(date=""):
                 items = "".join(f"<item><link>https://synthetic.example/{path}</link>"
                                 f"{date if path == 'report' else ''}</item>"

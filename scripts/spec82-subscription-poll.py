@@ -5,12 +5,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import time
 import uuid
 
 from spec82_index import OfflineIndex, check_source, clock as parse_time, timestamp, validate_publishers
-from spec82_snapshot_batch import SnapshotBatch, publish, read_policy
+from spec82_snapshot_batch import SnapshotBatch, private_directory, publish, read_policy
 from spec82_subscription_health import SubscriptionHealth
 
 
@@ -145,6 +146,73 @@ def budget_routes(due, last, policy):
     return {route: due[route] for route in order[:limit]}
 
 
+def remember_batch(db, artifact, digest, completed, days, events):
+    hashes = sorted({event["sha256"] for event in events if event["type"] == "page"
+                     and event["status"] == "ok" and event["evidence"]["reason"] != "mismatched_evidence_url"})
+    with db:
+        db.execute("""CREATE TABLE IF NOT EXISTS spool_expiry (
+            batch TEXT PRIMARY KEY, digest TEXT NOT NULL, expires REAL NOT NULL, hashes TEXT NOT NULL
+        ) WITHOUT ROWID""")
+        db.execute("CREATE INDEX IF NOT EXISTS spool_deadlines ON spool_expiry(expires)")
+        db.execute("INSERT INTO spool_expiry VALUES(?,?,?,?)",
+                   (artifact.stem, digest, completed + days * 86400, json.dumps(hashes)))
+
+
+def expire_batches(ledger, current, database, started):
+    """Under the inbox lock, retire only explicitly tracked, acknowledged payloads."""
+    import fcntl
+    if not ledger.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='spool_expiry'").fetchone():
+        return 0
+    rows = ledger.execute("SELECT * FROM spool_expiry WHERE expires < ? ORDER BY expires LIMIT 256",
+                          (started,)).fetchall()
+    if not rows:
+        return 0
+    payload = index.read_inbox_manifest(current)
+    active = probe.digest(payload)
+    referenced = {(current.parent / row["snapshot"]).resolve().parent for row in json.loads(payload)["documents"]}
+    with closing(OfflineIndex(database, "pretokenized")) as db:
+        if not db.acknowledged_inbox(str(current), active):
+            raise ValueError("pending inbox")
+        for stem, digest, _, hashes in rows:
+            if not re.fullmatch(r"poll-[a-f0-9]{32}", stem) or not db.acknowledged_inbox(str(current), digest):
+                raise ValueError("unknown expired poll")
+            manifest = current.parent / (stem + ".batch.json")
+            directory = current.parent / (stem + "-snapshots")
+            if active != digest and directory in referenced:
+                raise ValueError("expired snapshot still referenced")
+            lock = current.parent / (stem + ".lock")
+            with os.fdopen(os.open(lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                files = []
+                # Missing entries are safe on restart after an interrupted unlink.
+                if manifest.exists() or manifest.is_symlink():
+                    if probe.digest(index.read_inbox_manifest(manifest)) != digest:
+                        raise ValueError("changed expired manifest")
+                    files.append(manifest)
+                if directory.exists() or directory.is_symlink():
+                    private_directory(directory)
+                    expected = {value + ".html": value for value in json.loads(hashes)}
+                    for path in directory.iterdir():
+                        if path.name not in expected or probe.digest(index.read_inbox_manifest(path)) != expected[path.name]:
+                            raise ValueError("unexpected expired snapshot")
+                        files.append(path)
+                if active == digest and referenced:
+                    # A repeated empty batch may have left an older nonempty handoff current.
+                    empty = json.dumps({"version": 1, "documents": []}, sort_keys=True).encode()
+                    active = probe.digest(empty)
+                    db.ingest([], timestamp(datetime.fromtimestamp(started, timezone.utc)),
+                              inbox_receipt=(str(current), active))
+                    publish(current, empty)
+                    referenced.clear()
+                for path in files:
+                    path.unlink()
+                if directory.exists():
+                    directory.rmdir()
+                with ledger:
+                    ledger.execute("DELETE FROM spool_expiry WHERE batch=?", (stem,))
+    return len(rows)
+
+
 def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
     if (inbox.resolve() != inbox or inbox.is_relative_to(probe.ROOT) or database.resolve() != database
             or database.name != "index.sqlite" or database.is_relative_to(probe.ROOT)):
@@ -168,6 +236,9 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
         routes, sources, approval = read_policy(policy, binding["catalog"])
         raw = policy.read_bytes()
         config = json.loads(raw, object_pairs_hook=unique_fields)
+        days = config.get("spool_retention_days")
+        if "spool_retention_days" in config and (type(days) is not int or not 1 <= days <= 90):
+            raise ValueError("invalid spool retention")
         if (config.get("scheduled_snapshots_approved") is not True or config.get("origin") != binding["origin"]
                 or config.get("catalog_sha256") != binding["catalog_sha256"]
                 or probe.digest(raw) != approval):
@@ -219,12 +290,18 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
             with closing(OfflineIndex(database, "pretokenized", read_only=True)) as db:
                 if not db.acknowledged_inbox(str(current), prior):
                     raise ValueError("pending inbox")
+        cleanup = {}
+        if previous is not None and not (inbox / "subscription-health.sqlite").is_file():
+            raise ValueError("missing subscription health ledger")
+        if days and previous is not None:
+            with closing(SubscriptionHealth(inbox, clock=clock)) as health:
+                cleanup["expired_batches"] = expire_batches(health.db, current, database, started)
         if not due:
             expired = 0
             if database.exists():
                 with closing(OfflineIndex(database, "pretokenized")) as db:
                     expired = len(db.retention(timestamp(now)))
-            return {"status": "not_due", "expired": expired}
+            return {"status": "not_due", "expired": expired, **cleanup}
         eligible = len(due)
         due = budget_routes(due, last, binding["policy"])
         artifact = inbox / ("poll-" + uuid.uuid4().hex + ".jsonl")
@@ -256,14 +333,16 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
                         and result["manifest_sha256"] != batch["manifest_sha256"])):
                 raise ValueError("poll receipt mismatch")
             queue.acknowledge(journal.events, manifest, batch["manifest_sha256"])
-        completed = clock()
-        if completed < started:
-            raise ValueError("clock rollback")
+            completed = clock()
+            if completed < started:
+                raise ValueError("clock rollback")
+            if days:
+                remember_batch(health.db, artifact, batch["manifest_sha256"], completed, days, journal.events)
         last.update(dict.fromkeys(due, completed))
         receipt.update(status="complete", completed_at=completed, due=len(due), handoff=handoff,
                        deferred_routes=eligible - len(due),
                        cached_pages=queue.cached, deferred_pages=queue.deferred,
-                       requests=report["raw_event_counts"]["request"], **result)
+                       requests=report["raw_event_counts"]["request"], **cleanup, **result)
         publish(state, probe.canonical(receipt))
         return {k: v for k, v in receipt.items() if k != "last"}
 

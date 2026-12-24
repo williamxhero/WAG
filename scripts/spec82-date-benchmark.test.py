@@ -174,7 +174,7 @@ class DateBenchmarkTests(unittest.TestCase):
         benchmark = runpy.run_path(str(SCRIPT))
         now = benchmark["instant"]("2026-10-13T01:00:00+08:00")
         for window in ("calendar_today", "rolling_24h"):
-            expected_by_day = {"2026-10-12": window == "rolling_24h", "2026-10-13": False}
+            expected_by_day = {"2026-10-12": True, "2026-10-13": False}
             for day, expected in expected_by_day.items():
                 with self.subTest(window=window, day=day):
                     row = publisher_result(published_on=day, published_at="2026-10-12T16:30:00.000Z",

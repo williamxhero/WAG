@@ -38,7 +38,7 @@
 
 固定到新 revision 的官方 `searx/settings.yml` 静态核对显示，百度网页/图片/开发分类、搜狗网页/图片/视频/微信、360 网页/视频和 Quark 网页/图片均为 `disabled: true`；ChinaSo news 同时为 `disabled: true` 和 `inactive: true`。因此新镜像不改变中文引擎准入结论。没有执行搜索请求、真实出口采样或付费 API 请求，也没有升级生产。
 
-本轮未重新检查镜像内 Python/ABI，不能据基础镜像 digest 相同便将旧 ABI 核验表述为本轮复验。待生产采样的 admission 只读检查返回 `provenance_error` 后，按保护要求停止，没有重试、读取生产账本或启动采样。升级和引擎准入仍需独立完成工件绑定、保护 provenance 诊断及受控真实验收。
+本轮未重新检查镜像内 Python/ABI，不能据基础镜像 digest 相同便将旧 ABI 核验表述为本轮复验。生产时间线需区分多笔交易：此前一次 post-commit `check-admission` 返回 `provenance_error` 且未重试；恢复编号 4 是有效回执，曾通过受保护流程完成较早的交易 `runtime-2ly9x62y`，但不能覆盖之后 `runtime-15etar2n` 的未完成发送尝试。最新交接记录中，无写入维护见证到达 `seal`，后续终止发送恢复返回 `evidence_unknown` 且没有签发新恢复编号；只读快照验证了描述符，但没有返回 `public_snapshot`，账本清洁状态仍未知。最近只读观察显示 11 个发现的发送服务/计时器均已停止或失败且没有 PID。此评估轮没有再次调用原生检查或恢复命令，没有发起搜索采样。生产准入与恢复仍未通过，升级和引擎验收继续保持未完成。
 
 ## 上游候选
 

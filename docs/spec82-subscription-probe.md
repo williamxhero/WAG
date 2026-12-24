@@ -256,7 +256,19 @@ The report counts every planned query, including refusals, empty results and mis
 
 Save the original result URL, publication fields, and both evidence records in each strict capture. The scorer requires those records to agree with the returned publisher URL and publication date. It checks that date against the response's recorded evaluation time and requested window. Result rows inside a tool error count as non-verified.
 
-For a frozen golden-set replay, add `--strict-golden eval/spec82-golden-v1.json` and include `golden_plan_sha256` in the frozen plan. Supply the same file bytes used to create the plan, including line endings. The scorer binds all strict-day query IDs, text, windows and evaluation times to that file. `queries_with_verified_expected` counts queries whose verified results match an annotated publisher URL and publication day. `queries_with_verified` still measures publisher date coverage for the original 80% gate.
+### Replay the 30 historical days offline
+
+Use an isolated archival copy of the pretokenized index (`index.sqlite` and `publishers.json`). Choose a new directory in a private workspace outside the checkout. The receipts contain article excerpts. Run from the repository root with Python 3.11+ and the gateway's Node dependencies installed.
+
+```sh
+python3 -B scripts/spec82-strict-replay.py --index "$ARCHIVE" --output "$PRIVATE/replay"
+python3 -B scripts/spec82-date-benchmark.py --strict-plan "$PRIVATE/replay/plan.json" \
+  --strict-captures "$PRIVATE/replay/captures.json" --strict-golden eval/spec82-golden-v2.json
+```
+
+The first command snapshots SQLite read-only and records digests of the snapshot and publisher registry. It invokes the local index module directly at each golden v2 reference clock. The separate local plan omits the provider language filter. No MCP traffic, external fallback, provider calls or publisher reads are involved. An index failure aborts the run. An empty search stays in the denominator. The second command independently recomputes the metrics saved in `score.json`.
+
+Keep `local_index_replay` separate from the 150-query gateway benchmark. The elapsed times cover only local lookup. Archived pages can have been collected after the reference day, so replay does not establish historical live availability. `queries_with_verified_expected` counts queries matching an annotated publisher URL and publication day. `queries_with_verified` measures publisher date coverage for the 80% gate. Inspect the archive's provenance before using either measure for acceptance.
 
 ## Monthly discovery from verified results
 

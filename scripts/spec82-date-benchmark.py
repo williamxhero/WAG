@@ -369,11 +369,27 @@ def golden_references(golden, plan, queries):
         if arguments["query"] != label["query"] or arguments["news_window"] != label["window"]:
             raise ValueError("strict plan query or window does not match the golden label")
         clock = instant(label["reference_clock"])
+        if plan.get("schema") == "wag.spec82.local-strict-plan.v1" and (
+                row.get("reference_clock") != label["reference_clock"] or
+                set(arguments) != {"query", "news_window", "news_mode", "time_range", "time_window_strict"}):
+            raise ValueError("local replay requires the exact golden reference clock and local arguments")
         targets = {(target["url"], date.fromisoformat(target["published_on"]).isoformat()) for target in label["expected"]}
         if clock is None or not targets or not all(publisher_url(url) for url, _ in targets):
             raise ValueError("golden label requires a reference clock and publisher URLs")
         references[row["id"]] = (clock, targets)
     return digest, references
+
+
+def validate_local_capture(attempt, reference):
+    payload = attempt["response"]["structuredContent"]
+    verification = payload["news_verification"]
+    counters = (payload["attempts"], verification["read_attempts"])
+    if (any(type(n) is not int or n != 0 for n in counters) or payload["provider_attempts"] != []
+            or verification["source"] != "local_index" or instant(verification["evaluated_at"]) != reference[0]
+            or any(row.get("provider") != "local_index" or row.get("engine") != "local_index"
+                   or row.get("providers") != ["local_index"] or row["source"]["search_engine"] != "local_index"
+                   or row["source"]["url"] != row["url"] for row in payload["results"])):
+        raise ValueError("not an isolated local replay")
 
 
 def score_strict_queries(plan, captures, golden=None):
@@ -383,6 +399,11 @@ def score_strict_queries(plan, captures, golden=None):
     queries = plan_data["queries"]
     capture_bytes = captures.read_bytes()
     capture = json.loads(capture_bytes, object_pairs_hook=unique_fields)
+    local = capture.get("mode") == "local_index_replay"
+    if local or plan_data.get("schema") == "wag.spec82.local-strict-plan.v1":
+        if (not local or plan_data.get("schema") != "wag.spec82.local-strict-plan.v1" or not golden
+                or not all(re.fullmatch("[0-9a-f]{64}", capture[key]) for key in ("index_sha256", "publishers_sha256"))):
+            raise ValueError("missing local replay provenance or golden labels")
     if capture["plan_sha256"] != plan_digest:
         raise ValueError("capture does not match the frozen query plan digest")
     attempts = {row["id"]: row for row in capture["attempts"]}
@@ -402,7 +423,11 @@ def score_strict_queries(plan, captures, golden=None):
                 or arguments.get("news_window") not in WINDOWS):
             raise ValueError("plan requires distinct strict day queries with explicit news windows")
         seen.add(query_key)
+        if local and row["id"] in attempts:
+            validate_local_capture(attempts[row["id"]], references[row["id"]])
         status, verified, nonverified, expected = score_attempt(arguments, attempts.get(row["id"]), references.get(row["id"]))
+        if local and status not in ("returned", "empty", "not_run"):
+            raise ValueError("failed local replay")
         outcome = {"id": row["id"], "status": status, "verified": verified, "nonverified": nonverified}
         if golden_digest:
             outcome["verified_expected"] = expected
@@ -426,6 +451,8 @@ def score_strict_queries(plan, captures, golden=None):
         expected_queries = sum(row["verified_expected"] > 0 for row in outcomes)
         result.update(golden_sha256=golden_digest, queries_with_verified_expected=expected_queries,
                       verified_expected_query_rate=expected_queries / count)
+    if local:
+        result.update({key: capture[key] for key in ("mode", "index_sha256", "publishers_sha256")})
     return result
 
 

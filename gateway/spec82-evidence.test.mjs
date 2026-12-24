@@ -10,6 +10,47 @@ const URL = 'https://synthetic.example/article';
 const CLOCK = '2026-10-13T04:00:00.000Z';
 const extract = html => extractPageEvidence(html, URL, {}, CLOCK, { chinesePublicationDates: true });
 
+test('WeChat publication byline is scoped to the article header and retains its actual precision', () => {
+  const url = 'https://mp.weixin.qq.com/s/Abc_def-12345678901234';
+  const html = stamp => `<div id="js_article"><div id="img-content">
+    <h1 id="activity-name">今日发布</h1>
+    <div id="meta_content"><em id="publish_time">${stamp}</em></div>
+    <div id="js_content">正文</div></div></div>`;
+  const read = (content, target = url) => extractPageEvidence(content, target, {}, CLOCK, { chinesePublicationDates: true });
+  const today = resolveNewsWindow({ now: CLOCK, window: 'calendar_today' });
+  const rolling = resolveNewsWindow({ now: CLOCK, window: 'rolling_24h' });
+  const page = read(html('2026年10月13日'));
+  const proof = evaluateSpec82Evidence(page, today);
+  assert.equal(proof.status, 'verified');
+  assert.equal(proof.evidence_level, 'E2');
+  assert.equal(proof.published_on, '2026-10-13');
+  assert.equal(proof.published_at, null);
+  assert.equal(evaluateSpec82Evidence(page, rolling).status, 'unknown');
+  const local = read(html('2026-10-13 10:00'));
+  assert.equal(local.precision, 'unknown-timezone');
+  assert.equal(evaluateSpec82Evidence(local, today).status, 'unknown');
+  const zoned = read(html('2026-10-13 10:00+08:00'));
+  assert.equal(evaluateSpec82Evidence(zoned, rolling).published_at, '2026-10-13T02:00:00.000Z');
+  const conflict = read('<meta name="pubdate" content="2026-10-12">' + html('2026-10-13'));
+  assert.equal(evaluateSpec82Evidence(conflict, today).reason, 'conflicting_evidence');
+  assert.equal(extractPageEvidence(html('2026-10-13'), url, {}, CLOCK).published_on, null);
+  for (const target of [url.replace('qq.com', 'qq.com.example'), url.replace('/s/', '/profile/'), url.replace('https:', 'http:')]) {
+    assert.equal(read(html('2026-10-13'), target).published_on, null);
+  }
+  for (const content of [html('昨天'), html('2026-02-30'), html('2026-10-13 修改于'),
+    html('').concat('<script>var ct = "1791856800";</script>'),
+    html('2026-10-13').replace('正文', ''),
+    html('2026-10-13').replace('今日发布', ''),
+    html('2026-10-13').replace('</em>', '</em><em id="publish_time">2026-10-12</em>'),
+    html('2026-10-13').replace('meta_content', 'comments'),
+    html('2026-10-13').replace('id="publish_time"', 'hidden id="publish_time"'),
+    html('2026-10-13').replace('id="meta_content"', 'style="display: none" id="meta_content"'),
+    html('2026-10-13').replace('activity-name', 'unrelated'),
+    html('2026-10-13').replace('js_article', 'js_content')]) {
+    assert.equal(read(content).published_on, null, content);
+  }
+});
+
 test('monthly verified hosts require the actual publication selector and its evidence level', () => {
   const dates = { precision: 'day', published_at: null, published_on: '2026-10-13' };
   const results = [

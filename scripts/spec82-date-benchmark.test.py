@@ -106,6 +106,20 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual((coverage["hosts"], coverage["dated_hosts"], coverage["wechat_dated_pages"]), (3, 2, 1))
         self.assertEqual(coverage["unique_snapshots"], 1)
 
+    def test_wechat_header_through_offline_snapshot_scoring(self):
+        html = ('<div id="js_article"><div id="img-content"><h1 id="activity-name">政策发布</h1>'
+                '<div id="meta_content"><em id="publish_time">2026-10-13</em></div>'
+                '<div id="js_content">公开正文</div></div></div>')
+        sample = self.sample("wechat", html, {"status": "verified", "publication": {
+            "published_on": "2026-10-13", "published_at": None, "precision": "day"}})
+        sample["url"] = "https://mp.weixin.qq.com/s/synthetic-article"
+        result = self.run_benchmark([sample])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["coverage"]["by_host"]["mp.weixin.qq.com"], {"pages": 1, "dated": 1, "correct": 1})
+        self.assertEqual(report["status_correct"], 1)
+        self.assertNotIn("公开正文", str(report))
+
     def test_batch_labels_require_review_and_preserve_the_input_population(self):
         sample = self.sample("article", '<meta name="pubdate" content="2026-10-13">', {})
         doc = {k: sample[k] for k in ("snapshot", "retrieved_at", "sha256")}

@@ -346,6 +346,12 @@ function hongKongDateline(raw) {
 
 // Publisher templates that place a labeled article byline outside main/article.
 const PUBLICATION_BYLINES = {
+  'https://mp.weixin.qq.com': {
+    path: /^\/s\/[A-Za-z0-9_-]+$/,
+    selector: '#js_article #img-content > h1#activity-name ~ #meta_content > em#publish_time',
+    pattern: EXACT_BYLINE_DATE,
+    select: visibleWechatByline,
+  },
   [CSRC_ORIGIN]: {
     path: CSRC_ARTICLE_PATH,
     selector: 'div.main > div.content > div.info > p.fl',
@@ -503,6 +509,23 @@ const PUBLICATION_BYLINES = {
   },
 };
 
+function visibleWechatByline(document, selector) {
+  const timestamps = document.querySelectorAll('#publish_time');
+  if (timestamps.length !== 1 || !timestamps[0].matches(selector)) return null;
+  const node = timestamps[0];
+  const article = node.parentElement.parentElement;
+  const bodies = article.querySelectorAll(':scope > #js_content');
+  const headings = article.querySelectorAll(':scope > h1#activity-name');
+  if (bodies.length !== 1 || headings.length !== 1 || !text(headings[0].textContent)
+      || !(node.compareDocumentPosition(bodies[0]) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING)
+      || !text(bodies[0].textContent) || node.childElementCount) return null;
+  for (let parent = node; parent; parent = parent.parentElement) {
+    if (parent.style.display.toLowerCase() === 'none'
+        || /^(hidden|collapse)$/i.test(parent.style.visibility)) return null;
+  }
+  return node;
+}
+
 function articlePublicationByline(document) {
   const url = new URL(document.URL);
   return [].concat(PUBLICATION_BYLINES[url.origin] ?? []).find(rule => rule.path.test(url.pathname));
@@ -522,6 +545,7 @@ function corroboratedPublicationDay(document, selector) {
 
 function chinesePublicationCandidates(document, byline) {
   const siteSelector = byline?.selector;
+  const selected = byline?.select?.(document, siteSelector);
   const blocks = siteSelector ? PUBLICATION_BLOCKS + ', ' + siteSelector : PUBLICATION_BLOCKS;
   const candidates = [];
   if (byline?.publicationDaySelector) {
@@ -529,7 +553,7 @@ function chinesePublicationCandidates(document, byline) {
     if (day) candidates.push(day);
   }
   for (const node of document.querySelectorAll(blocks)) {
-    const siteByline = siteSelector && node.matches(siteSelector)
+    const siteByline = siteSelector && (byline.select ? node === selected : node.matches(siteSelector))
       && (!byline.previousLabel || byline.previousLabel.test(text(node.previousElementSibling?.textContent)))
       && (!byline.nextLabel || byline.nextLabel.test(text(node.nextElementSibling?.textContent)));
     if (!siteByline && siteSelector && byline.beforeNestedBlocks && node.closest(siteSelector)) continue;

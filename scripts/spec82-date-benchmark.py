@@ -87,7 +87,8 @@ def validate_label(sample):
             raise ValueError("expected a canonical publication date")
         if publication["precision"] == "instant":
             stamp = instant(publication["published_at"])
-            if stamp is None or stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z") != publication["published_at"]:
+            if (stamp is None or stamp.date().isoformat() != day
+                    or stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z") != publication["published_at"]):
                 raise ValueError("expected a UTC timestamp with milliseconds")
     return expected
 
@@ -132,7 +133,7 @@ def host_coverage(path, hosts):
             "dated_target_hosts": 50 - len(missing), "missing_dated_target_hosts": missing}
 
 
-def score(manifest, node, batch=None, target_hosts=None):
+def reviewed_samples(manifest, batch):
     manifest_bytes = manifest.read_bytes()
     labels = json.loads(manifest_bytes, object_pairs_hook=unique_fields)
     samples = labels["samples"]
@@ -147,14 +148,59 @@ def score(manifest, node, batch=None, target_hosts=None):
     urls = [row["url"] for row in samples]
     if not samples or len(ids) != len(set(ids)) or len(urls) != len(set(urls)):
         raise ValueError("manifest needs unique sample IDs and page URLs")
+    for sample in samples:
+        validate_label(sample)
+    return samples, {
+        **({"batch_sha256": labels["batch_sha256"]} if batch else {}),
+        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+    }
 
+
+def score(manifest, node, batch=None, target_hosts=None):
+    samples, provenance = reviewed_samples(manifest, batch)
+    return score_pages([(manifest.parent, sample, None) for sample in samples], node, target_hosts, provenance)
+
+
+def score_batches(pairs, node, target_hosts=None):
+    # Subscription runs often overlap. Keep the earliest capture independently of
+    # input order and of the extractor's verdict. Every occurrence must be labelled.
+    pages = {}
+    receipts = {}
+    reviews = {}
+    for batch, manifest in pairs:
+        manifest = manifest.resolve()
+        samples, receipt = reviewed_samples(manifest, batch.resolve())
+        digest = receipt["batch_sha256"]
+        if digest in receipts:
+            raise ValueError("duplicate batch")
+        receipts[digest] = {**receipt, "reviewed": len(samples), "selected": 0}
+        for sample in samples:
+            key = sample["id"]
+            stamp = instant(sample["retrieved_at"])
+            review = (sample["sha256"], sample["expected"])
+            if reviews.setdefault((key, stamp), review) != review:
+                raise ValueError("conflicting reviews at the same capture time")
+            prior = pages.get(key)
+            if not prior or (stamp, digest) < (instant(prior[1]["retrieved_at"]), prior[2]):
+                pages[key] = (manifest.parent, sample, digest)
+    if not pages:
+        raise ValueError("no reviewed snapshots")
+    for _, _, digest in pages.values():
+        receipts[digest]["selected"] += 1
+    return score_pages([pages[key] for key in sorted(pages)], node, target_hosts, {
+        "batches": [receipts[key] for key in sorted(receipts)],
+        "repeat_captures": sum(item["reviewed"] for item in receipts.values()) - len(pages),
+    })
+
+
+def score_pages(pages, node, target_hosts, provenance):
     outcomes = []
     evidence_urls = set()
     hosts = {}
     bodies = set()
-    for sample in samples:
-        expected = validate_label(sample)
-        result = evaluate(node, sample, read_snapshot(manifest.parent, sample))
+    for directory, sample, digest in pages:
+        expected = sample["expected"]
+        result = evaluate(node, sample, read_snapshot(directory, sample))
         if result["evidence_url"] in evidence_urls:
             raise ValueError("duplicate normalized page URL")
         evidence_urls.add(result["evidence_url"])
@@ -173,6 +219,7 @@ def score(manifest, node, batch=None, target_hosts=None):
             stats["dated"] += 1
             stats["correct"] += int(date_match)
         outcomes.append({
+            **({"batch_sha256": digest} if digest else {}),
             "id": sample["id"], "date_match": date_match,
             "expected_status": expected["status"], "status": result["status"],
             "reason": reason, "publication": actual,
@@ -183,8 +230,7 @@ def score(manifest, node, batch=None, target_hosts=None):
     date_samples = [row for row in outcomes if row["date_match"] is not None]
     dates_correct = sum(row["date_match"] for row in date_samples)
     return {
-        **({"batch_sha256": labels["batch_sha256"]} if batch else {}),
-        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        **provenance,
         "page_count": len(outcomes),
         "coverage": {
             **(host_coverage(target_hosts, hosts) if target_hosts else {}),
@@ -469,24 +515,30 @@ def main():
     parser.add_argument("manifest", nargs="?", type=Path,
                         help="JSON with a samples array and relative HTML snapshot paths.")
     parser.add_argument("--batch", type=Path, help="Prepare blank labels or validate labels against the original snapshot batch.")
+    parser.add_argument("--reviewed-batch", nargs=2, metavar=("BATCH", "LABELS"), type=Path, action="append",
+                        help="Repeat to score the earliest reviewed capture of each page across batches.")
     parser.add_argument("--target-hosts", type=Path, help="Frozen JSON array of 50 common publisher hostnames.")
     parser.add_argument("--strict-plan", type=Path, help="Frozen JSON query plan for strict day scoring.")
     parser.add_argument("--strict-captures", type=Path, help="Saved MCP envelopes for the frozen strict plan.")
     parser.add_argument("--strict-golden", type=Path, help="Golden file for strict-day reference clocks and expected publisher matches.")
     args = parser.parse_args()
     prepare = args.batch and not args.manifest
-    if (bool(args.strict_plan) != bool(args.strict_captures) or not (args.manifest or args.strict_plan or prepare)
-            or (prepare and args.strict_plan) or (args.target_hosts and not args.manifest)
+    scoring = args.manifest or args.reviewed_batch
+    if (bool(args.strict_plan) != bool(args.strict_captures) or not (scoring or args.strict_plan or prepare)
+            or (args.reviewed_batch and (args.batch or args.manifest))
+            or (prepare and args.strict_plan) or (args.target_hosts and not scoring)
             or (args.strict_golden and not args.strict_plan)):
         parser.error("supply a page manifest, both strict query files, or both inputs")
-    node = shutil.which(NODE) if args.manifest else None
-    if args.manifest and not node:
+    node = shutil.which(NODE) if scoring else None
+    if scoring and not node:
         parser.exit(1, "Node is required to run the existing SPEC82 evidence bridge.\n")
     try:
         batch = args.batch.resolve() if args.batch else None
         result = label_template(batch) if prepare else {}
         if args.manifest:
             result = score(args.manifest.resolve(), node, batch, args.target_hosts)
+        if args.reviewed_batch:
+            result = score_batches(args.reviewed_batch, node, args.target_hosts)
         if args.strict_plan:
             result["strict_day"] = score_strict_queries(args.strict_plan, args.strict_captures, args.strict_golden)
     except (AttributeError, KeyError, OSError, ValueError, OverflowError, TypeError, subprocess.SubprocessError) as error:

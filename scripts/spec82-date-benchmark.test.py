@@ -137,10 +137,56 @@ class DateBenchmarkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench["label_template"](batch)
 
+    def test_multiple_runs_bind_every_label_and_select_earliest_capture_per_page(self):
+        bench = runpy.run_path(str(SCRIPT))
+
+        def run(name, hour, hosts, html):
+            directory = self.directory / name
+            directory.mkdir()
+            batch = directory / "run.batch.json"
+            labels = directory / "labels.json"
+            documents = []
+            for host in hosts:
+                url = f"https://{host}/article"
+                page = directory / (host + ".html")
+                page.write_bytes(html)
+                documents.append(dict(page_url=url, canonical_url=url, snapshot=page.name,
+                                      document_id=hashlib.sha256(url.encode()).hexdigest(),
+                                      sha256=hashlib.sha256(html).hexdigest(),
+                                      retrieved_at=f"2026-10-13T{hour}:00:00Z"))
+            batch.write_text(json.dumps(dict(version=1, documents=documents)))
+            template = bench["label_template"](batch)
+            for row in template["samples"]:
+                row["expected"] = {"status": "verified", "publication": {
+                    "published_on": "2026-10-13", "published_at": None, "precision": "day"}}
+            labels.write_text(json.dumps(template))
+            return batch, labels
+
+        early = run("first", "03", ["publisher.example"], b"<article>no date</article>")
+        late = run("second", "04", ["publisher.example", "mp.weixin.qq.com"],
+                   b'<meta name="pubdate" content="2026-10-13">')
+        command = [sys.executable, str(SCRIPT), "--reviewed-batch", *late, "--reviewed-batch", *early]
+        report = json.loads(subprocess.check_output(command, timeout=30))
+        self.assertEqual(report, bench["score_batches"]([early, late], "node"))
+        self.assertEqual((report["page_count"], report["repeat_captures"], report["date_accuracy"]), (2, 1, 0.5))
+        self.assertEqual(report["coverage"]["wechat_dated_pages"], 1)
+        self.assertEqual({row["batch_sha256"] for row in report["outcomes"]},
+                         {hashlib.sha256(path.read_bytes()).hexdigest() for path in (early[0], late[0])})
+        self.assertEqual([row["selected"] for row in report["batches"]], [1, 1])
+        conflicting = run("third", "04", ["publisher.example"], b"<article>different</article>")
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            bench["score_batches"]([early, late, conflicting], "node")
+        with self.assertRaisesRegex(ValueError, "duplicate batch"):
+            bench["score_batches"]([early, early], "node")
+        (late[0].parent / "publisher.example.html").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "digest"):
+            bench["score_batches"]([early, late], "node")
+
     def test_invalid_human_labels_are_rejected_before_extraction(self):
         validate = runpy.run_path(str(SCRIPT))["validate_label"]
         for day, stamp, precision in [("2026-02-29", None, "day"), ("2026-13", None, "month"),
-                                      ("20261013", None, "day"), ("2026-10-13", "invalid", "instant")]:
+                                      ("20261013", None, "day"), ("2026-10-13", "invalid", "instant"),
+                                      ("2026-10-13", "2026-10-12T17:00:00.000Z", "instant")]:
             with self.assertRaises(ValueError):
                 validate({"window": "calendar_today", "expected": {"status": "unknown", "publication": {
                     "published_on": day, "published_at": stamp, "precision": precision}}})

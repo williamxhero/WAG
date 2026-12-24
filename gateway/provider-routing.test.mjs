@@ -199,6 +199,20 @@ test('page-only verified news honors source selection and reports honest verific
   assert.equal(page.results[0].news_evidence.status, 'verified');
 });
 
+test('hybrid PAGE routing counts GDELT overlap once per source and reads each URL once', async () => {
+  const seen = [];
+  const extra = 'https://publisher.example/extra';
+  const shared = 'https://publisher.example/shared';
+  const result = await searchSearxng({ baseUrl: 'http://searxng.test', now: () => NOW,
+    input: { query: 'report', news_mode: 'verified', news_source: 'hybrid' }, evidencePolicy: 'spec82_page_only',
+    fetchImpl: async () => Response.json({ results: [...recall, { ...recall[0], url: shared }] }),
+    discoverGdelt: async () => ({ candidates: [{ url: extra }, { url: extra }, { url: shared }] }),
+    verifyPage: candidate => { seen.push(candidate.url); return publisherPage(candidate); } });
+  assert.deepEqual(seen, [recall[0].url, shared, extra]);
+  assert.deepEqual(result.results.find(item => item.url === shared).providers, ['searxng', 'gdelt']);
+  assert.deepEqual(result.results.find(item => item.url === extra).providers, ['gdelt']);
+});
+
 test('SPEC82 strict search rejects search/API dates without publisher PAGE proof', async () => {
   let reads = 0;
   const result = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'report', time_range: 'day' },
@@ -247,6 +261,52 @@ const publisherPage = (candidate, finalUrl = candidate.url, redirectValidated = 
   return { ...extractPageEvidence('<meta property="article:published_time" content="2026-10-13T10:00:00Z"><article>Publisher report</article>', finalUrl, {}, new Date(NOW).toISOString(), { chinesePublicationDates: true }),
     requested_url: candidate.url, final_url: finalUrl, redirect_validated: redirectValidated };
 };
+
+test('RRF interleaves specialty recall and gives one vote per source to a shared URL', async t => {
+  const { databasePath } = await ledgerFixture(t);
+  const shared = 'https://mp.weixin.qq.com/s/shared';
+  const specialty = 'https://mp.weixin.qq.com/s/specialty';
+  const free = Array.from({ length: 10 }, (_, i) => ({ ...recall[0],
+    url: i === 9 ? shared : `https://publisher.example/free/${i}` }));
+  const runtime = createSearchProviderRuntime({ databasePath, now: () => NOW,
+    env: { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1',
+      TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' },
+    request: (url, options, callback) => {
+      const req = new EventEmitter();
+      req.destroy = () => {};
+      req.end = () => {
+        const Pages = [specialty, specialty, shared].map(url => JSON.stringify({ title: 'Article', url }));
+        const res = Readable.from([JSON.stringify({ Response: { Version: 'lite', Pages } })]);
+        res.statusCode = 200;
+        res.headers = {};
+        queueMicrotask(() => callback(res));
+      };
+      return req;
+    } });
+  t.after(() => runtime.close());
+  const result = await runtime.search({ input: { query: 'report', wechat_intent: true }, results: free });
+  assert.deepEqual(result.results.slice(0, 4).map(item => item.url), [shared, free[0].url, specialty, free[1].url]);
+  assert.deepEqual(result.results[0].providers, ['searxng', 'tencent']);
+  assert.equal(result.results.length, 11);
+  assert.equal(result.provider_budget.providers.tencent.monthlyCents, 3);
+});
+
+test('redirect aliases do not multiply RRF votes or reorder results by read completion', async () => {
+  const results = ['first', 'alias-a', 'alias-b', 'last'].map(name => ({ ...recall[0],
+    url: 'https://publisher.example/' + name }));
+  const final = 'https://publisher.example/final';
+  let unblock;
+  const first = new Promise(resolve => { unblock = resolve; });
+  const router = createProviderRouting({ now: () => NOW });
+  const response = await router.search({ input: { query: 'report' }, results, strict: true,
+    verifyPage: async candidate => {
+      if (candidate.url === results[0].url) await first;
+      if (candidate.url === results[3].url) unblock();
+      return candidate.url.includes('alias') ? publisherPage(candidate, final, true) : publisherPage(candidate);
+    } });
+  assert.deepEqual(response.results.map(item => item.url), [results[0].url, final, results[3].url]);
+  assert.deepEqual(response.results[1].requested_urls, [results[1].url, results[2].url]);
+});
 
 test('strict page proof is bound to the requested URL unless the trusted reader records a validated redirect', async () => {
   const mismatched = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'report', time_range: 'day' },

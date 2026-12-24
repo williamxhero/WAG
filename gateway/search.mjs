@@ -618,8 +618,9 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       const window = resolveNewsWindow({ window: verifiedParams.news_window, now: now() });
       const discovered = await collectGdeltCandidates({ discoverGdelt, query: input.query, window, signal, retrievedAt: window.evaluated_at });
       if (discovered.source_failure) routeSourceFailures.push(discovered.source_failure);
-      routeCandidates = mergeGdeltCandidates(verifiedParams.news_source === 'gdelt' ? [] : routeCandidates,
-        discovered.candidates.map(item => ({ ...item, provider: 'gdelt' })));
+      // PAGE routing deduplicates before reading. Preserve both lists for RRF attribution.
+      routeCandidates = [...(verifiedParams.news_source === 'gdelt' ? [] : routeCandidates),
+        ...discovered.candidates.map(item => ({ ...item, provider: 'gdelt' }))];
     }
   }
   // A protected partial may verify pages from the original recall without dispatching providers.

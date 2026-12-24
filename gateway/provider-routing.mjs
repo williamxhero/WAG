@@ -1,4 +1,5 @@
 import { evaluateIndexedEvidence, evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { reciprocalRankScore } from './spec82-rrf.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
 import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
@@ -290,6 +291,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         window.start = new Date(evaluatedAt - days * 86400000).toISOString();
       }
       const candidates = new Map();
+      const ranks = new Map();
       const evaluated = new Map();
       const attempts = [];
       let reads = 0;
@@ -301,15 +303,20 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       const wechat = input.wechat_intent === true || /公众号|微信文章|\bwechat\b/i.test(input.query) ||
         /(?:^|[\s"'(（，。])(?:site:|https?:\/\/)?mp\.weixin\.qq\.com(?=$|[\s/"')），。])/i.test(input.query);
       function merge(items, provider, limit = 20) {
+        const positions = new Map();
         for (const item of items) {
+          const provenance = provider === 'searxng' && item.provider === 'gdelt' ? 'gdelt' : provider;
+          const position = (positions.get(provenance) ?? 0) + 1;
+          positions.set(provenance, position);
           const key = normalizeUrlForDedup(item.url);
           const existing = candidates.get(key);
           if (existing) {
-            if (!existing.providers.includes(provider)) existing.providers.push(provider);
+            if (!existing.providers.includes(provenance)) existing.providers.push(provenance);
           } else if (candidates.size < limit) {
-            const provenance = item.provider ?? provider;
             candidates.set(key, { ...item, provider: provenance, providers: [provenance] });
-          }
+            ranks.set(key, new Map());
+          } else continue;
+          if (!ranks.get(key).has(provenance)) ranks.get(key).set(provenance, position);
         }
       }
       async function evaluate() {
@@ -422,8 +429,17 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       }
       function fusedResults() {
         const unique = new Map();
-        for (const item of evaluated.values()) {
+        const finalRanks = new Map();
+        // Keep discovery order for equal scores regardless of publisher read timing.
+        for (const requested of candidates.keys()) {
+          const item = evaluated.get(requested);
+          if (!item) continue;
           const key = normalizeUrlForDedup(item.final_url ?? item.url);
+          if (!finalRanks.has(key)) finalRanks.set(key, new Map());
+          const best = finalRanks.get(key);
+          for (const [source, rank] of ranks.get(requested)) {
+            best.set(source, Math.min(rank, best.get(source) ?? Infinity));
+          }
           const previous = unique.get(key);
           if (!previous) {
             // URL coalescing alone does not establish a reprint cluster.
@@ -443,7 +459,12 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
             }
           }
         }
-        return [...unique.values()];
+        // A provider gets one vote per final article, even through multiple aliases.
+        const scored = [...unique].map(([key, result]) => ({
+          result, score: [...finalRanks.get(key).values()].sort((a, b) => a - b)
+            .reduce((sum, rank) => sum + reciprocalRankScore(rank), 0),
+        }));
+        return scored.sort((a, b) => b.score - a.score).map(entry => entry.result);
       }
       const verifiedCount = () => fusedResults().filter(item => item.state === 'verified').length;
       async function dispatch(name) {

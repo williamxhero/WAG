@@ -36,6 +36,19 @@ The operation binds a single in-process proof to the boot, complete recorded sys
 
 The command leaves every sender held and does not restart services. After success, verify the read-only native snapshot through the approved installed artifact and record the recovery receipt. A refusal or interrupted command leaves the hold in place. Do not edit the SQLite checkpoint or poison rows manually, and do not retry with a new authorization until the previous transaction outcome has been reconciled.
 
+
+## Recover an interrupted sender transaction
+
+Use this only when the canonical snapshot identifies an unfinished attempt whose sender was terminated. Keep the WAG gateway, SearXNG, the healthcheck timer and service, standalone probes, evaluators, release checks, and other writers stopped. Confirm the full systemd sender inventory is inactive before invocation. The installed WAG maintenance CLI and A artifact must be the exact owner-accepted versions bound to the manifest.
+
+```sh
+"$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-ledger-maintenance.py" \
+    --action terminated-sender \
+    --manifest "$APPROVED_MANIFEST" --manifest-digest "$APPROVED_MANIFEST_SHA256" \
+    --authorization "$MAINTENANCE_REF" --senders-stopped
+```
+
+A verifies the native production witness and stopped sender inventory, records the interrupted attempt as `unknown_terminated`, writes a recovery receipt and keeps the engine pause. The command does not restart senders. After success, use the same approved artifact to take a read-only snapshot and record the recovery id, audit rows, attempt outcome, pause and service states. On any refusal or uncertain result, keep all senders stopped and reconcile the transaction before doing anything else. Never retry the interrupted query or edit the ledger directly.
 ## Bind gateway reads to the approved manifest
 
 For protected operation, configure the gateway and release evaluator with the same absolute

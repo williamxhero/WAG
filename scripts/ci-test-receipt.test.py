@@ -65,6 +65,14 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(receipt["tested_commit"], head)
             self.assertEqual(receipt["candidate_commit"], "a" * 40)
             self.assertNotIn("private diagnostic", file.read_text())
+            provider = dict(schema="wag.provider-release-gate.v1", status="passed", network="disabled",
+                            tests=3, skipped=0)
+            warning = "ExperimentalWarning: SQLite is an experimental feature"
+            code = f"import sys; print({warning!r}, file=sys.stderr); print({json.dumps(provider)!r})"
+            result = subprocess.run([sys.executable, SCRIPT, "provider", sys.executable, "-c", code],
+                                    env=env, cwd=tmp, check=True, capture_output=True, text=True)
+            self.assertIn(warning, result.stderr)
+            self.assertEqual(json.loads(file.with_name("provider.json").read_bytes())["passed"], 3)
 
 
 if __name__ == "__main__":

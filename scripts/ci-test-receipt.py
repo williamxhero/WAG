@@ -48,7 +48,10 @@ def counts(suite, output):
 
 
 def main(suite, *command):
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    # Node 22 writes SQLite warnings to stderr. Keep the provider JSON and
+    # TAP streams separate from diagnostics. unittest reports on stderr.
+    diagnostics = None if suite in ("provider", "node") else subprocess.STDOUT
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=diagnostics, text=True,
                           errors="replace") as process:
         lines = []
         for line in process.stdout:

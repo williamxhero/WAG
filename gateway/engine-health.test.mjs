@@ -125,6 +125,9 @@ test('a locally-cooled engine is skipped until its cooldown expires, then allowe
   health.recordFailure('quark', '超时', 1000);
   assert.equal(health.shouldSkip('quark', 1000 + 59999), true, 'second failure doubles the cooldown');
   assert.equal(health.shouldSkip('quark', 1000 + 60000), false);
+  health.recordFailure('quark', '超时', 1000 + 60000);
+  assert.equal(health.shouldSkip('quark', 1000 + 60000 + 89999), true, 'third failure doubles the interval up to the TTL cap');
+  assert.equal(health.shouldSkip('quark', 1000 + 60000 + 90000), false, 'cooldown stays bounded by state TTL');
 
   // A success on the half-open attempt clears the state entirely.
   health.recordSuccess('quark');

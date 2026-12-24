@@ -152,7 +152,8 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
     if (!LOCALLY_COOLED_CLASSES.has(failureClass)) return { engine, failureClass, cooled: false };
     const prior = entries.get(engine);
     const failures = prior ? prior.failures + 1 : 1;
-    const duration = Math.min(cooldownMs * failures, stateTtlMs);
+    // Exponential backoff across failed half-open attempts, capped by the state TTL.
+    const duration = Math.min(cooldownMs * (2 ** (failures - 1)), stateTtlMs);
     const until = t + duration;
     entries.set(engine, { until, failures, reason: String(rawReason ?? ''), failure_class: failureClass, updatedAt: t });
     return { engine, failureClass, cooled: true, failures, until_ms: until };

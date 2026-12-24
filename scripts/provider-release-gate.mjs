@@ -82,6 +82,11 @@ try {
   assert.equal(rollover.month, '2027-01');
   assert.equal(rollover.globalMonthlyCents, 0);
   assert.equal(Object.keys(rollover.providers).length, 0);
+  const december = budget.closedMonth('2026-12');
+  assert.equal(december.reserved_cents, 1000);
+  assert.equal(december.providers.aliyun.reserved_cents, 500);
+  assert.equal(december.providers.tencent.reserved_cents, 500);
+  assert.equal(december.providers.baidu.reservations, 1);
   assert.equal(budget.reserve('tencent', 2).allowed, true);
   assert.deepEqual(budget.reserve('tencent', 2), denied);
   assert.equal(budget.reserve('aliyun', 1).allowed, true);

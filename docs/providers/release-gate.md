@@ -29,3 +29,38 @@ cross-provider refusal while both providers have remaining allowance.
 The gate performs no network request and reads no credentials. Its output is
 offline engineering evidence. It does not prove live provider supply, account
 billing, page-level publication evidence, or production acceptance.
+
+## Reconcile a closed UTC month
+
+Use the installed Node runtime and the same service account as the gateway.
+The command opens the existing ledger read-only. It never initializes a
+ledger, dispatches a search, changes a reservation or refunds an allowance.
+
+```sh
+cd /data/web-access-gateway
+runtime/node/bin/node runtime/gateway/provider-month.mjs 2026-11 /private/wag-billing/2026-11
+```
+
+Keep the three original statements in a private directory outside the
+repository as `baidu.statement`, `aliyun.statement` and `tencent.statement`
+(up to 32 MiB each). Include evidence for free usage too. Review the full
+month, filter to WAG activity and align billing times with UTC. If the
+invoice period cannot be aligned or settlement is pending, leave acceptance
+open. Save the reviewed totals in UTF-8 `settled.csv` with this header.
+
+```csv
+utc_month,provider,settled_cny_cents,statement_sha256
+```
+
+Add exactly one row for each of `baidu`, `aliyun` and `tencent`. Use the
+requested YYYY-MM, integer CNY cents and the lowercase SHA-256 of that
+provider's original statement. The command checks these file bindings.
+It relies on the reviewer for authenticity, completeness and the amounts.
+
+Exit 0 means each extracted charge fits both the provider and global limits
+and its own reservations. Exit 2 returns a report with a discrepancy. Check
+`within_limit` separately from `covered_by_reservations`. A positive
+`difference_cents` means settlement exceeded reservations for that provider.
+Negative differences can occur after failed calls or conservative rounding.
+Exit 1 means the evidence or ledger could not be evaluated. Missing evidence
+must never be replaced with a zero charge.

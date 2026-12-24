@@ -59,6 +59,7 @@ LOCAL_INDEX_RUNTIME = ("runtime/gateway/local-index.mjs", "runtime/gateway/spec8
                        "scripts/spec82_index.py", "scripts/spec82_query_expansion.py")
 REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/gateway/provider-routing.mjs", "runtime/gateway/provider-budget.mjs",
+            "runtime/gateway/provider-month.mjs",
             "runtime/gateway/provider-adapters.mjs", "runtime/gateway/provider-http-transport.mjs",
             "runtime/gateway/provider-contract.mjs", "runtime/gateway/spec82-evidence.mjs", "scripts/provider-canary.mjs",
             "runtime/gateway/eval-runner.mjs", "runtime/gateway/eval-case.mjs", "runtime/gateway/eval-core.mjs",

@@ -208,6 +208,7 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
                  if isinstance(node, ast.Constant) and isinstance(node.value, str)}
         self.assertIn("scripts/provider-release-gate.mjs", names)
         self.assertIn("scripts/provider-release-gate.sh", names)
+        self.assertIn("runtime/gateway/provider-month.mjs", names)
 
     def test_frozen_route_probe_baseline_is_required_in_release_inventory(self):
         module = ast.parse(SOURCE.read_text())

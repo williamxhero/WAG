@@ -88,7 +88,9 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
     for (const row of db.prepare('SELECT * FROM daily_usage WHERE substr(day,1,7)=?').all(month)) {
       if (!Object.hasOwn(COST_CENTS, row.provider)) throw budgetError();
       const calls = integer(row.calls);
-      if (calls === 0 || calls > retainedDailyLimit(row.provider)) throw budgetError();
+      if (calls === 0 || calls > retainedDailyLimit(row.provider)
+          || !/^\d{4}-\d\d-\d\d$/.test(row.day) || new Date(row.day).toISOString().slice(0, 10) !== row.day
+          || row.day > day) throw budgetError();
       dailyTotals.set(row.provider, integer((dailyTotals.get(row.provider) ?? 0) + calls));
     }
     for (const row of db.prepare('SELECT * FROM monthly_usage WHERE month=?').all(month)) {
@@ -144,6 +146,20 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
     },
     snapshot() {
       return transact('BEGIN', usage).result;
+    },
+    closedMonth(month) {
+      if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new TypeError('invalid month');
+      return transact('BEGIN', current => {
+        if (month >= current.month) throw budgetError();
+        const day = new Date(month + '-01T00:00:00Z');
+        day.setUTCMonth(day.getUTCMonth() + 1, 0);
+        const totals = usage({ month, day: day.toISOString().slice(0, 10) });
+        const providers = Object.fromEntries(Object.keys(COST_CENTS).map(name => {
+          const row = totals.providers[name];
+          return [name, { reservations: row?.monthlyCalls ?? 0, reserved_cents: row?.monthlyCents ?? 0 }];
+        }));
+        return { month, providers, reserved_cents: totals.globalMonthlyCents };
+      }).result;
     },
     close() { if (!closed) { db.close(); closed = true; } },
   });

@@ -6,6 +6,7 @@ import { isTencentResponseVersion, projectProviderDiagnostic } from './provider-
 import { createProviderHttpTransport } from './provider-http-transport.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
 import { lstatSync, realpathSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 
 export const PROVIDER_BUDGET_PATH = '/data/web-access-gateway/data/provider-budget/budget.sqlite';
@@ -33,6 +34,13 @@ export function initializeSearchProviderBudget({ databasePath = PROVIDER_BUDGET_
   privateDirectory(path.dirname(databasePath));
   const budget = createPersistentBudgetLedger({ databasePath, initialize: true, now });
   try { return budget.snapshot(); } finally { budget.close(); }
+}
+
+export function readClosedProviderMonth(month, { databasePath = PROVIDER_BUDGET_PATH, now = Date.now } = {}) {
+  privateDirectory(path.dirname(databasePath));
+  const ledger = createPersistentBudgetLedger({ databasePath, now,
+    openDatabase: filename => new DatabaseSync(filename, { readOnly: true }) });
+  try { return ledger.closedMonth(month); } finally { ledger.close(); }
 }
 
 const CREDENTIAL_KEYS = ['APPBUILDER_API_KEY', 'IQS_API_KEY', 'TENCENTCLOUD_SECRET_ID', 'TENCENTCLOUD_SECRET_KEY'];

@@ -210,6 +210,11 @@ The first bounded #128 route-probe attempt against the active production manifes
 
 Focused Linux tests passed for the protection-state adapter (13 tests) and route probe (22 tests, one existing skip). Using the candidate code against the target's existing manifest in an isolated `/usr/bin/python3.12 -I -S -B` process successfully imported PyYAML and the approved Quark, ChinaSo, Bing and Yandex parser modules. This was an import/provenance check only. Full SPEC103 native acceptance subsequently passed in exact-head CI run `51508917200`, including its loopback-only network namespace. A bounded live increment using the fixed code is recorded below. Full #128 baseline and quality acceptance remain incomplete.
 
+
+## Offline strict-date scorer correction (2026-12-24)
+
+The strict-day benchmark now requires an instant result's declared `published_on` to equal the UTC civil date derived from `published_at`, while retaining the configured Asia/Kuala_Lumpur window boundary for calendar-day membership. This rejects contradictory serialized date fields without changing the existing timezone-window policy. The regression suite passes 7/7, the page-evidence Node suite passes 68/68, and the scorer suite passes 12/12. This is an offline correctness fix and does not provide the required real strict-day ≥80% verified evidence.
+
 ## Bounded route-probe live increment (2026-12-24)
 
 WAG PR #383 merged as `8734ea0be258a815a60d88ce790eee0f167fb05a`. Its exact-head CI run `51508917200` and merged-main run `51510075471` passed both reliability and SPEC103 installed-native jobs. Using the fixed adapter with the unchanged approved target manifest, ChinaSo news pairs `q026`–`q028` and `q030` returned `ok` on direct and proxy arms, with 10, 10, 3 and 10 parsed results. The intervening q029 pair received `engine_rate` before reservation, so both arms were skipped. After the protected rolling 60-second engine window elapsed and the ledger admitted a new pair, q030 returned normally. Yandex general `q001` returned 10 results on each arm, with the proxy arm at 2.970 seconds and no deadline breach. Bing general `q001` returned `redirect_refused` on both arms, so no redirect was followed. Quark remains excluded because its registry entry is held.

@@ -1,6 +1,6 @@
 import { evaluateIndexedEvidence, evaluateSpec82Evidence } from './spec82-evidence.mjs';
 import { reciprocalRankScore } from './spec82-rrf.mjs';
-import { publisherReprints } from './spec82-reprint-fusion.mjs';
+import { publisherReprints, TIER_WEIGHT } from './spec82-reprint-fusion.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
 import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
@@ -89,6 +89,28 @@ export function loadProviderCredentials(filename) {
   return Object.freeze(values);
 }
 
+// Match the release projection. Operators register exact HTTPS hosts, never
+// search-engine labels, URL substrings, or a tier supplied by a caller.
+function sourceTierLookup(raw, policy) {
+  if (raw === undefined) return () => undefined;
+  const hosts = new Map();
+  const invalid = () => { throw new TypeError('invalid search source tiers'); };
+  if (policy !== 'spec82_page_only' || typeof raw !== 'string' || raw.length > 16384) invalid();
+  for (const entry of raw.split(',')) {
+    const match = /^([a-z0-9.-]{1,253}):(T[1-5])$/.exec(entry);
+    if (!match || hosts.has(match[1])) invalid();
+    const labels = match[1].split('.');
+    if (labels.length < 2 || !/^[a-z]{2,63}$/.test(labels.at(-1)) ||
+        labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) invalid();
+    hosts.set(match[1], match[2]);
+  }
+  return value => {
+    let url;
+    try { url = new URL(value); } catch { return undefined; }
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port) return hosts.get(url.hostname);
+  };
+}
+
 // Paths and request are trusted test dependencies, never environment/CLI controls.
 export function createSearchProviderRuntime({ env = process.env, databasePath = PROVIDER_BUDGET_PATH, secretPath = PROVIDER_SECRET_PATH, now = Date.now, request } = {}) {
   const credentialsEnv = { ...env };
@@ -109,6 +131,7 @@ export function createSearchProviderRuntime({ env = process.env, databasePath = 
     catch { fileFailed = true; }
   }
   const evidencePolicy = env.WAG_SEARCH_EVIDENCE_POLICY === 'spec82_page_only' ? 'spec82_page_only' : 'spec78_legacy';
+  const sourceTier = sourceTierLookup(env.WAG_SEARCH_SOURCE_TIERS, evidencePolicy);
   const unavailable = {};
   const configured = [];
   const costs = {};
@@ -139,7 +162,7 @@ export function createSearchProviderRuntime({ env = process.env, databasePath = 
     try { privateDirectory(path.dirname(databasePath)); budget = createPersistentBudgetLedger({ databasePath, now }); }
     catch { for (const provider of configured) unavailable[provider.name] = 'budget_storage_error'; }
   }
-  const router = createProviderRouting({ providers: budget ? configured : [], budget, now,
+  const router = createProviderRouting({ providers: budget ? configured : [], budget, now, sourceTier,
     unavailable, estimateCostCents: name => costs[name], maxCandidates: limitsValid ? maxCandidates : 20,
     pageTimeoutMs: limitsValid ? pageTimeoutMs : 10000 });
   return Object.freeze({ evidencePolicy, active: NAMES.some(name => env[`WAG_SEARCH_${name.toUpperCase()}_ENABLED`] === '1'),
@@ -147,7 +170,7 @@ export function createSearchProviderRuntime({ env = process.env, databasePath = 
     snapshot: () => { try { return budget?.snapshot() ?? null; } catch { return null; } }, close: () => budget?.close() });
 }
 
-export function createProviderRouting({ now = Date.now, providers = [], budget, estimateCostCents, unavailable = {},
+export function createProviderRouting({ now = Date.now, providers = [], budget, estimateCostCents, unavailable = {}, sourceTier,
   maxCandidates = 20, pageTimeoutMs = 10000 } = {}, dependencies = {}) {
   // Construction-only PAGE dependencies; caller/provider deadlines keep their native clock.
   const pageWork = Object.hasOwn(dependencies, 'pageWork') ? dependencies.pageWork : {
@@ -485,10 +508,13 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
           for (const copy of copies) unique.delete(copy);
         }
         // A provider gets one vote per final article, even through multiple aliases.
-        const scored = [...unique].map(([key, result]) => ({
-          result, score: [...finalRanks.get(key).values()].sort((a, b) => a - b)
-            .reduce((sum, rank) => sum + reciprocalRankScore(rank), 0),
-        }));
+        const scored = [...unique].map(([key, result]) => {
+          const tier = evidencePolicy === 'spec82_page_only' && sourceTier?.(result.url);
+          const score = [...finalRanks.get(key).values()].sort((a, b) => a - b)
+            .reduce((sum, rank) => sum + reciprocalRankScore(rank), 0);
+          if (tier) result.spec82_evidence = { ...result.spec82_evidence, source_tier: tier };
+          return { result, score: tier ? score * TIER_WEIGHT[tier] : score };
+        });
         return scored.sort((a, b) => b.score - a.score).map(entry => entry.result);
       }
       const verifiedCount = () => fusedResults().filter(item => item.state === 'verified').length;

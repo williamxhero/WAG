@@ -344,6 +344,41 @@ test('strict searches use the earliest bound publisher date across reprints, inc
   }
 });
 
+test('reviewed HTTPS tiers weight PAGE results without filtering or creating date proof', async t => {
+  const env = { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+    WAG_SEARCH_SOURCE_TIERS: 'official.example:T1,press.example:T2,market.example:T3,platform.example:T4,portal.example:T5' };
+  const runtime = createSearchProviderRuntime({ env, now: () => NOW });
+  t.after(() => runtime.close());
+  const results = ['portal', 'platform', 'market', 'press', 'official'].map(name =>
+    ({ ...recall[0], url: 'https://' + name + '.example/report' }));
+  const input = { query: 'report' };
+  const response = await runtime.search({ input, results });
+  assert.deepEqual(response.results.map(item => item.spec82_evidence.source_tier), ['T1', 'T2', 'T3', 'T4', 'T5']);
+  assert.ok(response.results.every(item => item.state !== 'verified'));
+  assert.equal(response.page_verification.read_attempts, 0);
+  const redirected = await runtime.search({ input, results: [results[4]], strict: true,
+    verifyPage: candidate => publisherPage(candidate, results[0].url, true) });
+  assert.equal(redirected.results[0].spec82_evidence.source_tier, 'T5');
+  assert.equal(redirected.results[0].state, 'verified');
+  const unknown = ['http://official.example/', 'https://official.example:8443/', 'https://sub.official.example/',
+    'https://official.example.other/', 'https://official.example@other.example/', 'https://official.example./'];
+  const neutral = await runtime.search({ input, results: unknown.map(url => ({ ...recall[0], url })) });
+  assert.deepEqual(neutral.results.map(item => item.url), unknown);
+  assert.ok(neutral.results.every(item => !Object.hasOwn(item.spec82_evidence, 'source_tier')));
+  const legacy = await runtime.search({ input, results, evidencePolicy: 'spec78_legacy' });
+  assert.deepEqual(legacy.results.map(item => item.url), results.map(item => item.url));
+});
+
+test('tier controls reject ambiguous or malformed host mappings before startup', () => {
+  for (const value of ['', 'press.example:T1,press.example:T2', '*.example:T5', 'press.example:T6',
+    '127.0.0.1:T1', 'press..example:T3', 'press.example:443:T1', '-host.example:T1']) {
+    assert.throws(() => createSearchProviderRuntime({ env: { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+      WAG_SEARCH_SOURCE_TIERS: value } }), /invalid search source tiers/);
+  }
+  assert.throws(() => createSearchProviderRuntime({ env: { WAG_SEARCH_SOURCE_TIERS: 'press.example:T1' } }),
+    /invalid search source tiers/);
+});
+
 test('strict page proof is bound to the requested URL unless the trusted reader records a validated redirect', async () => {
   const mismatched = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'report', time_range: 'day' },
     fetchImpl: fetchRecall, now: () => NOW, timeWindowStrict: true, evidencePolicy: 'spec82_page_only',

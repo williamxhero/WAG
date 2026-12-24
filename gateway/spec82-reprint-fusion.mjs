@@ -5,7 +5,7 @@ import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
 import { rankFusionCandidates, reciprocalRankScore } from './spec82-rrf.mjs';
 
 // Initial offline weights. Production selection still requires a labeled corpus.
-const TIER_WEIGHT = Object.freeze({ T1: 1.10, T2: 1.05, T3: 1, T4: 0.95, T5: 0.85 });
+export const TIER_WEIGHT = Object.freeze({ T1: 1.10, T2: 1.05, T3: 1, T4: 0.95, T5: 0.85 });
 
 function compareText(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;

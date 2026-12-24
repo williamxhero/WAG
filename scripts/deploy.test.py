@@ -1730,6 +1730,40 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         self.assertIn("WAG_SEARCH_BAIDU_ENABLED=1", file.read_text())
         self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "restored")
 
+    def test_source_tier_change_after_activation_prevents_commit(self):
+        file = self.root / "secrets/gateway.env"
+        file.write_text(file.read_text() + "WAG_SEARCH_EVIDENCE_POLICY=spec82_page_only\nWAG_SEARCH_SOURCE_TIERS=press.example:T2\n")
+        tx = self.prepare()
+        self.assertEqual(self.command("activate", tx).returncode, 0)
+        file.write_text(file.read_text().replace("press.example:T2", "press.example:T5"))
+        result = self.command("commit", tx)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("safe configuration changed", result.stderr)
+        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "restored")
+
+    def test_source_tier_configuration_is_bound_without_exposing_the_host_list(self):
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        configure = release["safe_configuration"]
+        file = self.root / "secrets/gateway.env"
+        original = file.read_text()
+
+        def project(tiers, policy="spec82_page_only"):
+            file.write_text(original + f"WAG_SEARCH_EVIDENCE_POLICY={policy}\nWAG_SEARCH_SOURCE_TIERS={tiers}\n")
+            return configure(self.root, self.source, {})
+
+        with patch.dict(configure.__globals__, {"run": Mock(return_value=("fixture bind", 0))}):
+            self.assertNotIn("search_source_tiers_sha256", configure(self.root, self.source, {}))
+            first = project("press.example:T2,portal.example:T5")
+            self.assertNotIn("press.example", json.dumps(first))
+            self.assertEqual(first, project("portal.example:T5,press.example:T2"))
+            self.assertNotEqual(first, project("press.example:T3,portal.example:T5"))
+            with self.assertRaisesRegex(release["ReleaseError"], "invalid search source tiers"):
+                project("press.example:T1", "spec78_legacy")
+            for value in ("press.example:T1,press.example:T2", "*.example:T5", "press.example:T6",
+                          "127.0.0.1:T1", "press..example:T3", "press.example:443:T1", "-host.example:T1"):
+                with self.assertRaisesRegex(release["ReleaseError"], "invalid search source tiers"):
+                    project(value)
+
     def test_local_index_configuration_requires_page_policy_and_regular_inputs(self):
         release = runpy.run_path(str(SOURCE / "scripts/release.py"))
         configure = release["safe_configuration"]

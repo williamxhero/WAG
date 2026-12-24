@@ -400,7 +400,9 @@ def safe_configuration(root, candidate, env):
     local_index = None
     expansion_keys = {"WAG_SEARCH_LOCAL_EXPANSION_SHA256", "WAG_SEARCH_LOCAL_OPENCC"}
     expansion = {}
-    config_keys = endpoints.keys() | provider_controls.keys() | {local_index_setting} | expansion_keys
+    tiers_setting = "WAG_SEARCH_SOURCE_TIERS"
+    source_tiers = None
+    config_keys = endpoints.keys() | provider_controls.keys() | {local_index_setting, tiers_setting} | expansion_keys
     for line in (root / "secrets/gateway.env").read_text().splitlines():
         line = line.strip()
         if line.startswith("export "):
@@ -415,7 +417,9 @@ def safe_configuration(root, candidate, env):
             raise ReleaseError("invalid gateway configuration") from None
         if len(values) != 1:
             raise ReleaseError("invalid gateway configuration")
-        if key == local_index_setting:
+        if key == tiers_setting:
+            source_tiers = values[0]
+        elif key == local_index_setting:
             local_index = values[0]
         elif key in expansion_keys:
             expansion[key] = values[0]
@@ -434,6 +438,19 @@ def safe_configuration(root, candidate, env):
         if not valid:
             raise ReleaseError("invalid provider configuration")
     result["search_provider_controls"] = provider_controls
+    if source_tiers is not None:
+        if provider_controls["WAG_SEARCH_EVIDENCE_POLICY"] != "spec82_page_only" or len(source_tiers) > 16384:
+            raise ReleaseError("invalid search source tiers")
+        hosts = {}
+        for entry in source_tiers.split(","):
+            host, _, tier = entry.partition(":")
+            labels = host.split(".")
+            if (host in hosts or len(host) > 253 or len(labels) < 2 or not re.fullmatch(r"T[1-5]", tier)
+                    or not re.fullmatch(r"[a-z]{2,63}", labels[-1])
+                    or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)):
+                raise ReleaseError("invalid search source tiers")
+            hosts[host] = tier
+        result["search_source_tiers_sha256"] = digest(canonical(hosts))
     result["search_provider_paths"] = {"ledger": "/data/web-access-gateway/data/provider-budget/budget.sqlite",
                                        "credentials": "/data/web-access-gateway/secrets/search-providers.env"}
     if local_index is not None:

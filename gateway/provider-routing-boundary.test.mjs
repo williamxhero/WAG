@@ -52,7 +52,7 @@ async function fixture(t, env = {}, injection = null, options = {}) {
   t.after(() => client.close());
   if (injection) t.after(injection.cleanup);
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
-  return { client, queries, search: args => client.callTool({ name: 'web_search', arguments: args }) };
+  return { client, queries, recalled, search: args => client.callTool({ name: 'web_search', arguments: args }) };
 }
 
 async function diagnosticInjection(t, { poison = false, respond = false } = {}) {
@@ -128,6 +128,19 @@ export function createProviderAdapter(options) {
       ...(respond ? { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1',
         TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' } : {}) } };
 }
+
+test('MCP displays reviewed source tiers without exposing the registry or promoting claims', { timeout: 20000 }, async t => {
+  const { search, recalled, queries } = await fixture(t, { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+    WAG_SEARCH_SOURCE_TIERS: 'press.example:T2,unreturned.example:T4' });
+  recalled[0].url = 'https://press.example/articles/report';
+  const result = await search({ query: 'report' });
+  const payload = result.structuredContent;
+  assert.equal(payload.results[0].spec82_evidence.source_tier, 'T2');
+  assert.equal(payload.results[0].state, 'claimed');
+  assert.equal(payload.page_verification.read_attempts, 0);
+  assert.deepEqual(JSON.parse(result.content[0].text), payload);
+  assert.doesNotMatch(JSON.stringify(result) + queries.join(''), /unreturned\.example/);
+});
 
 test('MCP explicit WeChat intent stays internal and uses the budgeted Tencent route', { timeout: 20000 }, async t => {
   const injection = await diagnosticInjection(t, { respond: true });

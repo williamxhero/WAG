@@ -1,5 +1,7 @@
 """Exercise the JS audit projection and offline monthly ranking together."""
 import io
+import hashlib
+import sys
 import json
 from pathlib import Path
 import runpy
@@ -73,6 +75,36 @@ console.log(JSON.stringify([audit(search), audit({ ...search, release_id: 'relea
         self.registry(301)
         with self.assertRaises(ValueError):
             self.report(raw)
+
+    def test_date_targets_include_subscriptions_and_bind_closed_month_audit(self):
+        audit = self.policy.with_name("audit.jsonl")
+        command = [sys.executable, str(HERE / "spec82-subscription-candidates.py"),
+                   "--date-targets", "--audit", str(audit), "--month", MONTH]
+        first = event(1, ["www.sub0.com", "sub0.com"])
+        raw = first * 2 + event(2, ["sub0.com"]) + event(3, ["excluded.com"], "2024-01")
+        raw += b"".join(event(i + 4, [f"h{i:02}.com"]) for i in range(50))
+        audit.write_bytes(raw)
+        report = subprocess.check_output(command)
+        data = json.loads(report)
+        self.assertEqual(data["hosts"], ["sub0.com"] + [f"h{i:02}.com" for i in range(49)])
+        self.assertEqual(data["searches"], [2] + [1] * 49)
+        self.assertEqual(data["observed_searches"], 52)
+        self.assertEqual(data["audit_sha256"], hashlib.sha256(raw).hexdigest())
+        targets = self.policy.with_name("targets.json")
+        targets.write_bytes(report)
+        coverage = runpy.run_path(str(HERE / "spec82-date-benchmark.py"))["host_coverage"]
+        result = coverage(targets, {"sub0.com": {"dated": 1}})
+        self.assertEqual(result["dated_target_hosts"], 1)
+        self.assertEqual(result["target_host_audit"]["audit_sha256"], data["audit_sha256"])
+        data["hosts"].reverse()
+        targets.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            coverage(targets, {})
+        for bad in (first, raw + event(1, ["other.com"])):
+            audit.write_bytes(bad)
+            rejected = subprocess.run(command, capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertEqual(rejected.stdout, b"")
 
     def test_empty_legacy_and_conflicting_evidence_do_not_count(self):
         for data in (b"", b'{"tool":"web_search","outcome":"ok"}', event(1, ["127.0.0.1"]),

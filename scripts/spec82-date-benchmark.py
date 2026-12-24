@@ -122,15 +122,34 @@ def label_template(batch):
 
 def host_coverage(path, hosts):
     raw = path.read_bytes()
-    names = json.loads(raw)
+    names = json.loads(raw, object_pairs_hook=unique_fields)
+    source = {}
+    if isinstance(names, dict):
+        counts = names["searches"]
+        total = names["observed_searches"]
+        if (names["schema"] != "wag.spec82.date-targets.v1"
+                or not re.fullmatch(r"[0-9a-f]{64}", names["audit_sha256"])
+                or not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", names["utc_month"])
+                or names["utc_month"] >= datetime.now(timezone.utc).strftime("%Y-%m")
+                or type(total) is not int or type(names["distinct_hosts"]) is not int
+                or names["distinct_hosts"] < 50 or not isinstance(counts, list) or len(counts) != 50
+                or any(type(n) is not int or not 0 < n <= total for n in counts)):
+            raise ValueError("invalid publisher audit")
+        source = {key: names[key] for key in ("audit_sha256", "utc_month", "observed_searches", "distinct_hosts")}
+        names = names["hosts"]
     if not isinstance(names, list) or len(names) != 50:
         raise ValueError("expected 50 target hosts")
+    if source:
+        order = [(-count, host) for count, host in zip(counts, names)]
+        if order != sorted(order):
+            raise ValueError("invalid publisher order")
     targets = {name.lower().removesuffix(".").removeprefix("www.") for name in names}
     if len(targets) != 50 or any(len(name) > 253 or not re.fullmatch(
             r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}", name) for name in targets):
         raise ValueError("invalid or duplicate target hosts")
     missing = sorted(name for name in targets if not hosts.get(name, {}).get("dated"))
     return {"target_hosts_sha256": hashlib.sha256(raw).hexdigest(),
+            **({"target_host_audit": source} if source else {}),
             "dated_target_hosts": 50 - len(missing), "missing_dated_target_hosts": missing}
 
 
@@ -610,7 +629,7 @@ def main():
     parser.add_argument("--batch", type=Path, help="Prepare blank labels or validate labels against the original snapshot batch.")
     parser.add_argument("--reviewed-batch", nargs=2, metavar=("BATCH", "LABELS"), type=Path, action="append",
                         help="Repeat to score the earliest reviewed capture of each page across batches.")
-    parser.add_argument("--target-hosts", type=Path, help="Frozen JSON array of 50 common publisher hostnames.")
+    parser.add_argument("--target-hosts", type=Path, help="Frozen array of 50 hostnames or monthly date-targets report.")
     parser.add_argument("--strict-plan", type=Path, help="Frozen JSON query plan for strict day scoring.")
     parser.add_argument("--strict-captures", type=Path, help="Saved MCP envelopes for the frozen strict plan.")
     parser.add_argument("--strict-golden", type=Path, help="Golden file for strict-day reference clocks and expected publisher matches.")

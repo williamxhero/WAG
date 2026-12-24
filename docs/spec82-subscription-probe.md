@@ -299,6 +299,27 @@ python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" --batch run.batch.json r
 
 Scoring rechecks the batch digest, page identities, order, timestamps and HTML digests. Keep the original batch beside its labels. Freeze the optional host list independently as a JSON array of 50 distinct common hostnames. The report identifies targets without dated labels and records the list digest. The 200-page shortfall is a planning aid. The 95% indicator applies only to dated labels and cannot establish coverage or independent review.
 
+For a reproducible candidate list, use a closed UTC month that predates the
+evaluation. Keep the report private and review the host selection before
+collecting labels.
+
+```sh
+python3 -B "$WAG_ROOT/scripts/spec82-subscription-candidates.py" \
+  --date-targets --month "$CLOSED_MONTH" --audit "$PRIVATE/gateway.jsonl" \
+  > "$PRIVATE/common-hosts.json"
+```
+
+Pass the frozen report directly to `--target-hosts`. The ranking counts a
+verified publisher once per distinct successful SPEC82 search trace, including
+subscribed hosts. Ties use hostname order. Fewer than 50 distinct hosts or
+conflicting trace records stop generation. The scorer records the source
+month, audit digest, search count and frozen report digest.
+
+Verified results favour hosts the extractor already handles. Compare the
+ranking with independent usage data before freezing it. Keep an independently
+selected array when the audit underrepresents common sites. Sample WeChat
+articles separately if they fall outside the top 50.
+
 To evaluate several independently reviewed runs together, keep each batch beside its labels and snapshots. Supply one pair per run.
 
 ```sh

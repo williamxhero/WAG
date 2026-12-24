@@ -253,14 +253,16 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
 
     def test_active_sender_prevents_session(self):
         package, calls = self.package(self.Session(), None)
-        with self.assertRaisesRegex(Failure, "senders_not_stopped"):
+        with self.assertRaisesRegex(Failure, "senders_not_stopped") as raised:
             self.invoke(package, Mock(side_effect=Failure("senders_not_stopped")))
+        self.assertEqual(raised.exception.stage, "sender_precheck")
         self.assertEqual(calls, [])
 
     def test_begin_refusal_never_reaches_recover(self):
         package, calls = self.package(self.Refusal("lock_busy"), None)
-        with self.assertRaisesRegex(Failure, "lock_busy"):
+        with self.assertRaisesRegex(Failure, "lock_busy") as raised:
             self.invoke(package, Mock())
+        self.assertEqual(raised.exception.stage, "session_begin")
         self.assertEqual([call[0] for call in calls], ["begin"])
 
     def test_missing_close_refused_before_sealing(self):
@@ -275,8 +277,9 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
         session = self.Session()
         session.seal = Mock(side_effect=self.NativeFailure("evidence_unknown"))
         package, calls = self.package(session, None)
-        with self.assertRaisesRegex(Failure, "evidence_unknown"):
+        with self.assertRaisesRegex(Failure, "evidence_unknown") as raised:
             self.invoke(package, Mock())
+        self.assertEqual(raised.exception.stage, "proof_seal")
         self.assertTrue(session.closed)
         self.assertEqual([call[0] for call in calls], ["begin"])
 
@@ -312,11 +315,12 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
         session = self.Session()
         package, calls = self.package(session, self.Refusal("evidence_unknown"))
 
-        with self.assertRaisesRegex(Failure, "evidence_unknown"):
+        with self.assertRaisesRegex(Failure, "evidence_unknown") as raised:
             maintenance["terminated_sender"](
                 package, {}, Path("/fixture"), "window-refused", Mock()
             )
 
+        self.assertEqual(raised.exception.stage, "recovery_call")
         self.assertTrue(session.closed)
         self.assertEqual([call[0] for call in calls], ["begin", "recover"])
 

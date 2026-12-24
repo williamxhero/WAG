@@ -390,7 +390,8 @@ def safe_cause(error):
     return str(error) if type(error) is ValueError and str(error) in SAFE_CAUSES else "probe_error"
 
 
-def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_routes=None, health=None):
+def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_routes=None, health=None,
+              select_pages=None):
     if snapshots is not None and coverage_routes is not None:
         raise ValueError("conflicting_retention_modes")
     routes = snapshots.routes if snapshots is not None else coverage_routes
@@ -432,9 +433,10 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
                     if url not in links:
                         links.add(url)
                         items.append({**item, "page_url": url})
+                selected = select_pages(row["route"], items) if select_pages else items[:3]
                 feed = {"type": "feed", "source": row, "source_url": source_url, "status": "ok", "cause": None,
                         "final_url": response["final_url"], "sha256": response["sha256"], "retrieved_at": response["retrieved_at"],
-                        "format": parsed["format"], "item_count": parsed["item_count"], "rejected_urls": rejected, "items": items[:3]}
+                        "format": parsed["format"], "item_count": parsed["item_count"], "rejected_urls": rejected, "items": selected}
             except ValueError as error:
                 cause = safe_cause(error)
                 feed = {"type": "feed", "source": row, "source_url": source_url, "status": "blocked" if cause in {"http_403", "http_429", "captcha", "html_not_feed", "host_stopped", "request_cap", "interrupted_attempt"} else "failed",

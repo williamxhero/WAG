@@ -90,12 +90,42 @@ class ProbeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
 
-    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
-    def test_scheduled_snapshots_use_intervals_and_stop_across_processes(self):
-        import fcntl
+    def poll_module(self):
         spec = importlib.util.spec_from_file_location("poll", ROOT / "scripts/spec82-subscription-poll.py")
         poll = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(poll)
+        return poll
+
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_poll_queue_keeps_unsampled_and_failed_links_eligible_without_reusing_changed_policy(self):
+        poll = self.poll_module()
+        items = [{"page_url": f"https://synthetic.example/{i}", "feed_dates": []} for i in range(5)]
+        manifest = self.directory / "run.batch.json"
+        route = "/feed"
+        raw = probe.canonical({"documents": [{"page_url": items[0]["page_url"], "route": route}]})
+        poll.publish(manifest, raw)
+        events = []
+        for i, item in enumerate(items[:3]):
+            events.extend([dict(type="page", id=str(i), final_url=item["page_url"]),
+                           dict(type="sample", route=route, page_id=str(i), **item)])
+        with contextlib.closing(probe.SubscriptionHealth(self.directory)) as health:
+            def queue(t, policy="p1"):
+                return poll.PageQueue(health.db, t, policy)
+            first = queue(0)
+            with self.assertRaises(RuntimeError):
+                first.acknowledge(events, manifest, "changed")
+            self.assertEqual(first.select(route, items), items[:3])
+            first.acknowledge(events, manifest, probe.digest(raw))
+            self.assertEqual(queue(600).select(route, items), [items[3], items[4], items[1]])
+            self.assertEqual(queue(600, "p2").select(route, items), items[:3])
+            self.assertEqual(queue(600).select("/other", items), items[:3])
+            self.assertEqual(queue(604799).select(route, items[:1]), [])
+            self.assertEqual(queue(604800).select(route, items), items[:3])
+
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_scheduled_snapshots_use_intervals_and_stop_across_processes(self):
+        import fcntl
+        poll = self.poll_module()
         rows = probe.load_catalog(CATALOG)[:2]
         policy = self.directory / "policy.json"
         database = self.directory / "index.sqlite"
@@ -133,26 +163,37 @@ class ProbeTests(unittest.TestCase):
             def tick(seconds):
                 return poll.tick(CATALOG, policy, origin, self.directory, database, clock=lambda: completed + seconds)
             self.assertEqual(tick(599)["status"], "not_due")
-            feed = b"<rss><channel><item><link>https://synthetic.example/report</link></item></channel></rss>"
+            def articles(date=""):
+                items = "".join(f"<item><link>https://synthetic.example/{path}</link>"
+                                f"{date if path == 'report' else ''}</item>"
+                                for path in ("report", "two", "three", "four"))
+                return f"<rss><channel>{items}</channel></rss>".encode()
+            feed = articles()
             def transport(journal, origin):
                 return probe.SafeHTTP(journal, origin, resolve=lambda *_: ["8.8.8.8"], context=client,
                     connect=lambda address, target, timeout: socket.create_connection(
                         ("127.0.0.1", publisher_port if target == 443 else port), timeout))
             with patch.object(poll.probe, "SafeHTTP", transport):
                 indexed = tick(600)
-            self.assertEqual((indexed["due"], indexed["processed"]), (1, 1))
-            self.assertEqual([r["path"] for r in pages], ["/report"])
+            self.assertEqual((indexed["due"], indexed["processed"], indexed["deferred_pages"]), (1, 3, 1))
+            self.assertEqual([r["path"] for r in pages], ["/report", "/two", "/three"])
             with contextlib.closing(poll.OfflineIndex(database, "pretokenized", read_only=True)) as db:
                 self.assertTrue(db.acknowledged_inbox(str(self.directory / "current.json"), indexed["manifest_sha256"]))
             self.assertEqual([r["path"] for r in requests], [rows[0]["route"], rows[1]["route"], rows[0]["route"]])
-            feed = b"<rss><channel><item><title>x</title></item></channel></rss>"
-            self.assertEqual(tick(1200)["processed"], 0)
+            with patch.object(poll.probe, "SafeHTTP", transport):
+                next_run = tick(1200)
+                self.assertEqual((next_run["cached_pages"], next_run["processed"]), (3, 1))
+                self.assertEqual(tick(1800)["processed"], 0)
+                feed = articles("<pubDate>2026-12-23</pubDate>")
+                refreshed = tick(2400)
+                self.assertEqual((refreshed["cached_pages"], refreshed["processed"]), (3, 1))
+            self.assertEqual([r["path"] for r in pages], ["/report", "/two", "/three", "/four", "/report"])
             status = 429
             with self.assertRaises(RuntimeError):
                 tick(7200)
             self.assertEqual(json.loads(state.read_bytes())["status"], "pending")
             self.assertEqual(invoke().returncode, 1)
-            self.assertEqual(len(requests), 5)
+            self.assertEqual(len(requests), 7)
 
     @unittest.skipUnless(os.name == "posix", "private subscription ledger")
     def test_thirty_complete_days_disable_before_fetch_and_survive_restart_and_monthly_report(self):

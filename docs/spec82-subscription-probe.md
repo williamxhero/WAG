@@ -147,7 +147,7 @@ Failures emit fixed stderr tokens, never raw exceptions, response headers, crede
 
 - Serial, concurrency 1. One logical feed attempt per route; no retry or alternate-address retry.
 - Feed must have actual RSS channel/items or namespaced Atom entries. HTML 200 is not a feed.
-- Select the first **three unique admissible publisher URLs in feed order**, deduplicating
+- The one-off probe selects the first **three unique admissible publisher URLs in feed order**, deduplicating
   repeated items. Invalid URLs are counted, not durably retained. Fewer admissible links remain short.
 - Global page cache avoids another fetch of a known page/final URL. Redirecting to an already
   requested URL fails closed rather than sending it again; it can leave a conservative short sample.
@@ -248,6 +248,10 @@ bash "$WAG_ROOT/scripts/spec82-index-maintenance.sh" --gateway --poll-approved \
 Each route becomes eligible on the first tick at least its interval after the previous batch completed. Ticks less than 60 seconds after completion do no network work. Every run retains the probe's three-link limit per feed, serial request budgets, publisher checks and durable subscription health. A successful tick saves the journal, private snapshots and batch, publishes to the managed inbox and records index acknowledgement. The report distinguishes the offered `handoff` from the current manifest when an earlier empty batch was already acknowledged. Review the journal for individual feed failures. Schedule retention for the private spool separately from the index's 90-day retention.
 
 Lock contention exits 75. A host stop, interrupted tick or failed handoff leaves `subscription-poll.json` pending. Later ticks refuse to send. Suspend the task and reconcile the private journal, upstream restriction and index acknowledgement before any operator-approved recovery. Preserve the original files. Changing the job directory or removing state to retry can duplicate requests.
+
+Scheduled collection uses up to three page slots per feed. It prioritizes unseen links in feed order, then changed feed dates, then unsuccessful attempts starting with the oldest. Only links still present in the feed are eligible. The health ledger tracks all admitted links for the 30-day inactivity check, including links that did not fit this tick. Discovery alone never marks a page as indexed.
+
+After the index acknowledges the batch, the job skips successfully exported pages with unchanged feed dates for seven days from the start of that poll. A changed policy or route cannot reuse that record. The ledger stores hashes of the route and URL binding and the feed dates. A feed date change can prompt a fresh page read but never establishes a verified date. The receipt counts skipped pages in `cached_pages` and eligible links beyond this tick's limit in `deferred_pages`. If a page changes without a feed date change, it becomes eligible again after expiry. Actual refresh depends on continued feed inclusion and available page slots.
 
 ## Score page dates and strict day queries
 

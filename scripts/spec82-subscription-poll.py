@@ -41,6 +41,60 @@ class ScheduledJournal(probe.Journal):
             raise RuntimeError("subscription polling suspended")
 
 
+class PageQueue:
+    """Keep feed discovery separate from page attempts and acknowledged index writes."""
+
+    MAX_AGE = 7 * 86400
+
+    def __init__(self, db, started, policy_digest):
+        self.db = db
+        self.started = started
+        self.policy = policy_digest
+        self.deferred = 0
+        self.cached = 0
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS page_attempts (
+                page TEXT PRIMARY KEY, dates TEXT NOT NULL, attempted REAL NOT NULL, indexed INTEGER NOT NULL
+            ) WITHOUT ROWID""")
+            if db.execute("SELECT 1 FROM page_attempts WHERE attempted > ? LIMIT 1", (started,)).fetchone():
+                raise RuntimeError("page clock rollback")
+            db.execute("DELETE FROM page_attempts WHERE attempted <= ?", (started - self.MAX_AGE,))
+
+    def key(self, route, item):
+        return probe.digest(probe.canonical([self.policy, route, item["page_url"]]))
+
+    def select(self, route, items):
+        fresh, changed, retries = [], [], []
+        for item in items:
+            row = self.db.execute("SELECT dates, attempted, indexed FROM page_attempts WHERE page=?",
+                                  (self.key(route, item),)).fetchone()
+            if not row:
+                fresh.append(item)
+            elif row[0] != probe.digest(probe.canonical(item["feed_dates"])):
+                changed.append(item)
+            elif not row[2]:
+                retries.append((row[1], item))
+            else:
+                self.cached += 1
+        self.deferred += max(0, len(fresh) + len(changed) + len(retries) - 3)
+        return (fresh + changed + [item for _, item in sorted(retries, key=lambda pair: pair[0])])[:3]
+
+    def acknowledge(self, events, manifest, digest):
+        raw = index.read_inbox_manifest(manifest)
+        if probe.digest(raw) != digest:
+            raise RuntimeError("changed poll batch")
+        indexed = {(doc["route"], doc["page_url"]) for doc in json.loads(raw)["documents"]}
+        pages = {e["id"]: e.get("final_url") for e in events if e["type"] == "page"}
+        with self.db:
+            for item in events:
+                if item["type"] != "sample":
+                    continue
+                route = item["route"]
+                self.db.execute("INSERT OR REPLACE INTO page_attempts VALUES(?,?,?,?)", (
+                    self.key(route, item), probe.digest(probe.canonical(item["feed_dates"])), self.started,
+                    int((route, pages[item["page_id"]]) in indexed)))
+
+
 def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
     if (inbox.resolve() != inbox or inbox.is_relative_to(probe.ROOT) or database.resolve() != database
             or database.name != "index.sqlite" or database.is_relative_to(probe.ROOT)):
@@ -113,25 +167,31 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
                    "started_at": started, "policy_sha256": approval}
         publish(state, probe.canonical(receipt))
         snapshots = SnapshotBatch(artifact, due, sources)
-        with ScheduledJournal(artifact, binding) as journal, closing(SubscriptionHealth(inbox, clock=clock)) as health:
-            report = probe.run_probe(binding["catalog"], journal, probe.SafeHTTP(journal, binding["origin"]),
-                                     snapshots=snapshots, health=health)
+        with closing(SubscriptionHealth(inbox, clock=clock)) as health:
+            queue = PageQueue(health.db, started, approval)
+            with ScheduledJournal(artifact, binding) as journal:
+                report = probe.run_probe(binding["catalog"], journal, probe.SafeHTTP(journal, binding["origin"]),
+                                         snapshots=snapshots, health=health, select_pages=queue.select)
             batch = snapshots.export(journal.events, lambda html, url, source: probe.evidence_bridge({
                 "operation": "snapshot_article", "now": binding["now"], "window": "rolling_24h",
                 "html": html, "url": url, "selector": source.get("body_selector", "article, main"),
                 "title_selector": source.get("title_selector"),
                 "cluster_title_selector": source.get("cluster_title_selector")}))
-        observed = datetime.fromtimestamp(clock(), timezone.utc)
-        handoff = index.publish_inbox(current, inbox / batch["manifest"], database, observed, publishers)
-        result = index.ingest_manifest(current, database, observed, managed=True, publishers=publishers)
+            observed = datetime.fromtimestamp(clock(), timezone.utc)
+            manifest = inbox / batch["manifest"]
+            handoff = index.publish_inbox(current, manifest, database, observed, publishers)
+            result = index.ingest_manifest(current, database, observed, managed=True, publishers=publishers)
+            if (handoff["manifest_sha256"] != batch["manifest_sha256"]
+                    or (handoff["publication"] != "already_acknowledged"
+                        and result["manifest_sha256"] != batch["manifest_sha256"])):
+                raise ValueError("poll receipt mismatch")
+            queue.acknowledge(journal.events, manifest, batch["manifest_sha256"])
         completed = clock()
-        # A repeated empty batch may already be acknowledged while another batch is current.
-        if (completed < started or handoff["manifest_sha256"] != batch["manifest_sha256"]
-                or (handoff["publication"] != "already_acknowledged"
-                    and result["manifest_sha256"] != batch["manifest_sha256"])):
-            raise ValueError("poll receipt mismatch")
+        if completed < started:
+            raise ValueError("clock rollback")
         last.update(dict.fromkeys(due, completed))
         receipt.update(status="complete", completed_at=completed, due=len(due), handoff=handoff,
+                       cached_pages=queue.cached, deferred_pages=queue.deferred,
                        requests=report["raw_event_counts"]["request"], **result)
         publish(state, probe.canonical(receipt))
         return {k: v for k, v in receipt.items() if k != "last"}

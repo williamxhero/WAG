@@ -2,6 +2,9 @@
 """Bounded machine interface to the approved SearXNG protection package."""
 
 import argparse
+import base64
+import binascii
+import csv
 import hashlib
 import importlib.machinery
 import json
@@ -73,6 +76,44 @@ class ManifestImports:
         self.root = root
         self.files = files
 
+    def _record_digest(self, relative):
+        """Resolve an omitted dependency through a pinned installed RECORD."""
+        matches = []
+        for distribution in self.root.glob('*.dist-info'):
+            record = distribution / 'RECORD'
+            if not record.is_file():
+                continue
+            record = canonical(str(record))
+            record_name = record.relative_to(self.root).as_posix()
+            record_expected = self.files.get(record_name)
+            if not isinstance(record_expected, str) or SHA256.fullmatch(record_expected) is None:
+                continue
+            if file_digest(record) != record_expected:
+                raise AdapterError('provenance_error')
+            try:
+                with record.open(newline='', encoding='utf-8') as stream:
+                    for row in csv.reader(stream):
+                        if len(row) != 3 or row[0] != relative:
+                            continue
+                        value = row[1]
+                        if not value.startswith('sha256='):
+                            raise AdapterError('provenance_error')
+                        encoded = value[7:]
+                        if re.fullmatch(r'[A-Za-z0-9_-]{43}', encoded) is None:
+                            raise AdapterError('provenance_error')
+                        try:
+                            digest = base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4))
+                        except (ValueError, binascii.Error):
+                            raise AdapterError('provenance_error')
+                        if len(digest) != hashlib.sha256().digest_size:
+                            raise AdapterError('provenance_error')
+                        matches.append(digest.hex())
+            except (OSError, UnicodeError, csv.Error):
+                raise AdapterError('provenance_error')
+        if len(matches) != 1:
+            raise AdapterError('provenance_error')
+        return matches[0]
+
     def find_spec(self, fullname, path=None, target=None):
         spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
         if spec is None or spec.origin is None:
@@ -83,7 +124,7 @@ class ManifestImports:
         origin = canonical(spec.origin)
         expected = self.files.get(origin.relative_to(self.root).as_posix())
         if not isinstance(expected, str) or SHA256.fullmatch(expected) is None:
-            raise AdapterError('provenance_error')
+            expected = self._record_digest(origin.relative_to(self.root).as_posix())
         if isinstance(spec.loader, importlib.machinery.SourceFileLoader):
             source = origin.read_bytes()
             if hashlib.sha256(source).hexdigest() != expected:

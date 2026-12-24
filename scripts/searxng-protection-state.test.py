@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the machine CLI without provisioning an artifact in default CI."""
 
+import base64
 import hashlib
 import json
 import os
@@ -133,6 +134,60 @@ def open_store(*args, **kwargs): return Store()
         (self.root / 'wag_protection.py').write_text("raise RuntimeError('shadow package executed')", encoding='utf-8')
         result = self.invoke('snapshot', env={**os.environ, 'PYTHONPATH': str(self.root)})
         self.expect(result, 0, {'enabled': False})
+
+    def _record_backed_fixture(self, *, tamper_record=False):
+        package = self.root / 'wag_protection'
+        package.mkdir()
+        dependency = self.root / 'approved_dependency.py'
+        dependency.write_text('VALUE = 42\n', encoding='utf-8')
+        source = package / '__init__.py'
+        source.write_text("""from approved_dependency import VALUE
+CONTRACT = 'wag.outbound.v2'
+VERSION = 2
+class Refusal: pass
+class Store:
+    def public_snapshot(self, artifact, config): return [VALUE, artifact, config]
+    def consume_release_ingress(self, release, artifact, config): return True
+def open_store(*args, **kwargs): return Store()
+""", encoding='utf-8')
+        dist_info = self.root / 'approved-1.0.dist-info'
+        dist_info.mkdir()
+        digest = base64.urlsafe_b64encode(hashlib.sha256(dependency.read_bytes()).digest()).decode().rstrip('=')
+        record = dist_info / 'RECORD'
+        record.write_text(f'approved_dependency.py,sha256={digest},{dependency.stat().st_size}\n', encoding='utf-8')
+        self.manifest.write_text(json.dumps({
+            'schema': 'wag.protection-artifact.v2', 'contract': 'wag.outbound.v2', 'mode': 'synthetic',
+            'root': str(self.root), 'artifact_digest': 'a' * 64, 'config_digest': 'b' * 64,
+            'registry_digest': 'c' * 64, 'python_executable': str(Path(sys.executable).resolve()),
+            'python_digest': hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+            'module_root': str(self.root), 'files': {
+                'wag_protection/__init__.py': hashlib.sha256(source.read_bytes()).hexdigest(),
+                'approved-1.0.dist-info/RECORD': hashlib.sha256(record.read_bytes()).hexdigest(),
+            },
+        }), encoding='utf-8')
+        if tamper_record:
+            record.write_text('approved_dependency.py,sha256=' + 'A' * 43 + ',10\n', encoding='utf-8')
+
+    def test_dependency_import_can_use_a_manifest_pinned_record(self):
+        self._record_backed_fixture()
+        self.expect(self.invoke('snapshot', manifest=self.manifest, synthetic=True), 0, {
+            'enabled': True,
+            'descriptor': {'contract': 'wag.outbound.v2', 'version': 2,
+                           'artifact_digest': 'a' * 64, 'config_digest': 'b' * 64,
+                           'registry_digest': 'c' * 64},
+            'public_snapshot': [42, 'a' * 64, 'b' * 64],
+        })
+
+    def test_dependency_import_refuses_a_tampered_record(self):
+        self._record_backed_fixture(tamper_record=True)
+        self.expect(self.invoke('snapshot', manifest=self.manifest, synthetic=True), 1,
+                    {'error': True, 'reason': 'provenance_error'})
+
+    def test_dependency_import_refuses_a_missing_record(self):
+        self._record_backed_fixture()
+        (self.root / 'approved-1.0.dist-info' / 'RECORD').unlink()
+        self.expect(self.invoke('snapshot', manifest=self.manifest, synthetic=True), 1,
+                    {'error': True, 'reason': 'provenance_error'})
 
 
 if __name__ == '__main__':

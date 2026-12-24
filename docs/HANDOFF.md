@@ -249,3 +249,7 @@ This is current-HEAD offline regression evidence. It does not establish a GitHub
 ## Python cross-platform script regression (2026-12-24)
 
 Across the 19 `scripts/*.test.py` files at code HEAD `51915aa03`, the 18 Linux-compatible suites passed in the isolated Linux environment, including deploy (71), route-probe (22, one existing skip), release (6, one existing skip), protection/overlay/release-check, and SPEC82 date/index/subscription tests. `descendant_preflight.test.py` is Windows-native and its Linux run correctly failed native backend construction. The same suite passed on Windows Python 3.13 with **47/47**. This platform split closes the apparent Linux batch failure without changing test assertions or product code.
+
+## Current-HEAD crawler and Python syntax verification (2026-12-24)
+
+On the Linux-native checkout at code HEAD `51915aa03`, the deterministic crawler lifecycle/readiness command from `.github/workflows/ci.yml` passed: `python3.12 -m unittest discover --start-directory crawl4ai --pattern '*_test.py' -v` ran **15 tests, 15 passed**. The workflow's tracked-Python syntax check was also repeated against this checkout and compiled **63 tracked Python files** successfully. These checks add offline engineering evidence only and do not change the previously recorded production/live quality gates.

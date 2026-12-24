@@ -144,7 +144,7 @@ def gateway_results(report, request):
                                                             "published_on", "precision", "evidence_url", "conflict_count")}}
 
 
-def evaluate_candidates(index, args, registry, now, candidates, recall_mode, preferred=None):
+def evaluate_candidates(index, args, registry, now, candidates, recall_mode, preferred=None, stages=None):
     witnesses = []
     if args.strict and candidates:
         matched = {row["document_id"] for row in candidates}
@@ -156,7 +156,11 @@ def evaluate_candidates(index, args, registry, now, candidates, recall_mode, pre
                "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
     if args.gateway:
         request["gateway"] = True
-    if args.corpus_rank or recall_mode == "field_fallback":
+    if stages:
+        request["stages"] = stages
+        request["candidateOrder"] = [row["document_id"] for row in candidates]
+        request["corpusRank"] = args.corpus_rank
+    elif args.corpus_rank or recall_mode == "field_fallback":
         request["corpusOrder"] = [row["canonical_url"] for row in candidates]
     if preferred:
         request["preferredUrl"] = preferred
@@ -166,6 +170,8 @@ def evaluate_candidates(index, args, registry, now, candidates, recall_mode, pre
         timeout=60, check=True,
     )
     report = json.loads(result.stdout)
+    if stages:
+        recall_mode = stages[report.pop("stage")]["mode"]
     if args.gateway:
         report["results"] = list(gateway_results(report, request))
     if args.ascii_fallback or args.han_fallback or args.release_lookup or args.portal_ranking or args.field_fallback:
@@ -178,17 +184,19 @@ def strict_search(index, args, registry, now, queries, projects, conversions):
     # in its cluster. Keep earlier candidates and all witnesses in the same
     # SQLite snapshot, stopping at the first stage with a verified result.
     candidates = {}
-    report = None
+    stages = []
     for rows, mode in recall_stages(index, args, queries, now, projects, conversions):
         previous = len(candidates)
         for row in rows:
             candidates.setdefault(row["document_id"], row)
-        if report is not None and len(candidates) == previous:
+        if stages and len(candidates) == previous:
             continue
-        report = evaluate_candidates(index, args, registry, now, list(candidates.values()), mode)
-        if report["results"]:
-            return report
-    return report if report is not None else evaluate_candidates(index, args, registry, now, [], "empty")
+        stages.append({"mode": mode, "count": len(candidates)})
+    # Pass the archive once. A later candidate is still a date witness in
+    # earlier stages, but earns no ranking credit until its own stage.
+    return evaluate_candidates(index, args, registry, now, list(candidates.values()),
+                               stages[0]["mode"] if stages else "empty",
+                               stages=stages if len(stages) > 1 else None)
 
 
 def main():

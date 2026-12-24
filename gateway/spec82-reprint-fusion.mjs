@@ -67,7 +67,9 @@ function matchingGroup(groups, member) {
     && similar(member.bodyHash(), item.bodyHash(), 8)));
 }
 
-function articleMember(url, article, contributions, witness = null) {
+function articleMember(url, article, contributions, fingerprints, witness = null) {
+  const cached = fingerprints?.get(article);
+  if (cached) return { url, ...cached, contributions, witness };
   const titles = [simhash(article?.title, 6), simhash(article?.cluster_title, 6)].filter(hash => hash !== null);
   // Strict queries consider the entire retained archive. Most witnesses never
   // match a title. Cache even a null fingerprint for short or missing bodies.
@@ -76,6 +78,7 @@ function articleMember(url, article, contributions, witness = null) {
     if (hash === undefined) hash = simhash(article?.body, 32);
     return hash;
   }
+  if (article) fingerprints?.set(article, { titles, bodyHash });
   return { url, titles, bodyHash, contributions, witness };
 }
 
@@ -97,7 +100,7 @@ function publicationFor(contribution, url, window, calendar) {
 // Sources are ranked lists with a registered publisher ID and tier. Results
 // carry canonicalizable URLs, article text and optional trusted page evidence.
 export function reprintRankFusion(sources, window, {
-  limit = 20, strict = false, witnesses = [], corpusOrder = [], preferredUrl, onEvaluated,
+  limit = 20, strict = false, witnesses = [], corpusOrder = [], preferredUrl, onEvaluated, fingerprints,
 } = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 20 || typeof strict !== 'boolean') {
     throw new TypeError('expected an integer limit from 0 through 20 and a boolean strict flag');
@@ -112,7 +115,7 @@ export function reprintRankFusion(sources, window, {
   for (const candidate of candidates.sort((left, right) => compareText(left.url, right.url))) {
     const contributions = candidate.contributions.map(item => ({ ...item, ...metadata.get(item.source) }));
     const article = contributions.find(({ result }) => result.title && result.body)?.result;
-    const member = articleMember(candidate.url, article, contributions);
+    const member = articleMember(candidate.url, article, contributions, fingerprints);
     // Require agreement with every existing member so two weakly related endpoint
     // articles cannot be joined by a chain of pairwise matches.
     const group = matchingGroup(groups, member);
@@ -135,7 +138,7 @@ export function reprintRankFusion(sources, window, {
     const contribution = { ...witness, ...metadata.get(witness.source) };
     // A retained witness can constrain the publication date, but cannot start
     // a result cluster or earn reciprocal-rank credit.
-    const member = articleMember(url, witness.result, [], contribution);
+    const member = articleMember(url, witness.result, [], fingerprints, contribution);
     // Avoid evaluating dates for unrelated archive pages. A group can only
     // grow, so a witness rejected by every ranked group cannot qualify later.
     if (!matchingGroup(groups, member)) continue;

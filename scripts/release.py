@@ -461,6 +461,24 @@ def safe_configuration(root, candidate, env):
     return result
 
 
+def provider_gate(node, candidate):
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ReleaseError("duplicate provider contract gate field")
+        return fields
+
+    output, _ = run([node, candidate / "scripts/provider-release-gate.mjs"], "provider contract gate",
+                    env={"WAG_ROOT": str(candidate)}, timeout=20)
+    expected = {"schema": "wag.provider-release-gate.v1", "status": "passed", "network": "disabled",
+                "tests": 3, "skipped": 0, "monthly_cents": 4,
+                "budget_checks": {"exhausted_cents": 1000, "reopened_exhausted": True,
+                                  "rollover_month": "2027-01", "aggregate_limit_cents": 3}}
+    if canonical(json.loads(output, object_pairs_hook=unique)) != canonical(expected):
+        raise ReleaseError("provider contract gate evidence mismatch")
+    return expected
+
+
 def prerequisites(root, candidate, entries):
     node = root / "runtime/node/bin/node"
     npm = os.environ.get("WAG_RELEASE_NPM", str(root / "runtime/node/bin/npm"))
@@ -491,6 +509,7 @@ def prerequisites(root, candidate, entries):
         run([npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", folder],
             "locked Node install", env=env, timeout=600)
         node_versions[name] = node_packages(folder)
+    provider_receipt = provider_gate(node, candidate)
     locked_python(candidate / "config/crawl4ai-requirements.lock")
     venv = candidate / "runtime/crawl4ai-venv"
     run([python, "-m", "venv", venv], "staged Python environment", env=env)
@@ -516,7 +535,7 @@ def prerequisites(root, candidate, entries):
         if not re.fullmatch(r"[A-Za-z ]+ [0-9.]+", browser_version):
             raise ReleaseError("unexpected browser version")
         browser_versions[str(file.relative_to(root))] = browser_version
-    return {"node": version, "npm": npm_version, "python": py_version,
+    return {"node": version, "npm": npm_version, "python": py_version, "provider_gate": provider_receipt,
             "node_packages": node_versions, "python_packages": dict(sorted(installed.items())),
             "browsers": dict(sorted(browser_versions.items()))}, safe_configuration(root, candidate, env)
 
@@ -1110,6 +1129,8 @@ def validate_candidate(tx, state, root):
     node_version, _ = run([root / "runtime/node/bin/node", "--version"], "Node prerequisite")
     if node_version != provenance["versions"]["node"]:
         raise ReleaseError("Node runtime changed after prepare")
+    if canonical(provider_gate(root / "runtime/node/bin/node", candidate)) != canonical(provenance["versions"].get("provider_gate")):
+        raise ReleaseError("provider contract gate changed after prepare")
     for path, version in provenance["versions"]["browsers"].items():
         observed, _ = run([root / path, "--version"], "browser prerequisite", env=env, timeout=15)
         if observed != version:

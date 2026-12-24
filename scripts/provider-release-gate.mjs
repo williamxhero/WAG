@@ -3,6 +3,7 @@
 // Every transport below is an in-memory function. This command must never call a
 // network client or read provider credentials.
 import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +13,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = process.env.WAG_ROOT ?? path.dirname(here);
 const gateway = path.join(root, 'runtime', 'gateway');
 const sourceGateway = path.join(root, 'gateway');
-const load = name => import(pathToFileURL(path.join(gateway, name)).href).catch(() => import(pathToFileURL(path.join(sourceGateway, name)).href));
+// Never mask an installed module failure with a checkout copy.
+const moduleRoot = existsSync(gateway) ? gateway : sourceGateway;
+const load = name => import(pathToFileURL(path.join(moduleRoot, name)).href);
 const gatewayDir = await load('provider-adapters.mjs');
 const budgetDir = await load('provider-budget.mjs');
 const { createProviderAdapter } = gatewayDir;
@@ -28,8 +31,10 @@ const fixture = {
 const temp = await mkdtemp(path.join(os.tmpdir(), 'wag-provider-release-'));
 const databasePath = path.join(temp, 'budget.sqlite');
 let budget;
+let clock = NOW;
+const open = options => createPersistentBudgetLedger({ databasePath, now: () => clock, ...options });
 try {
-  budget = createPersistentBudgetLedger({ databasePath, initialize: true, now: () => NOW });
+  budget = open({ initialize: true });
   const providers = ['baidu', 'aliyun', 'tencent'].map(name => createProviderAdapter({
     name,
     enabled: true,
@@ -53,7 +58,39 @@ try {
   for (const [name, cents] of Object.entries(expected)) {
     if (snapshot.providers[name]?.monthlyCents !== cents) throw new Error(`${name} budget accounting failed`);
   }
-  process.stdout.write(JSON.stringify({ schema: 'wag.provider-release-gate.v1', status: 'passed', network: 'disabled', tests: 3, skipped: 0, monthly_cents: total }) + '\n');
+  const denied = { allowed: false, reason: 'budget_exhausted' };
+  assert.throws(() => budget.reserve('baidu', 1), TypeError);
+  assert.equal(budget.reserve('aliyun', 499).allowed, true);
+  assert.deepEqual(budget.reserve('aliyun', 1), denied);
+  assert.equal(budget.reserve('tencent', 497).allowed, true);
+  const exhausted = budget.snapshot();
+  assert.equal(exhausted.globalMonthlyCents, 1000);
+  assert.deepEqual(budget.reserve('tencent', 2), denied);
+  budget.close();
+  clock = Date.parse('2026-12-31T23:59:59.999Z');
+  budget = open();
+  assert.deepEqual(budget.reserve('aliyun', 1), denied);
+  assert.deepEqual(budget.reserve('tencent', 2), denied);
+  assert.equal(budget.snapshot().globalMonthlyCents, 1000);
+  budget.close();
+
+  // The provider ceilings sum to the global ceiling. A lower global limit
+  // exercises aggregate refusal while both providers still have headroom.
+  clock += 1;
+  budget = open({ globalMonthlyCents: 3 });
+  const rollover = budget.snapshot();
+  assert.equal(rollover.month, '2027-01');
+  assert.equal(rollover.globalMonthlyCents, 0);
+  assert.equal(Object.keys(rollover.providers).length, 0);
+  assert.equal(budget.reserve('tencent', 2).allowed, true);
+  assert.deepEqual(budget.reserve('tencent', 2), denied);
+  assert.equal(budget.reserve('aliyun', 1).allowed, true);
+  assert.deepEqual(budget.reserve('aliyun', 1), denied);
+  assert.equal(budget.reserve('baidu', 0).allowed, true);
+  assert.equal(budget.snapshot().globalMonthlyCents, 3);
+  process.stdout.write(JSON.stringify({ schema: 'wag.provider-release-gate.v1', status: 'passed', network: 'disabled',
+    tests: 3, skipped: 0, monthly_cents: total, budget_checks: { exhausted_cents: exhausted.globalMonthlyCents,
+      reopened_exhausted: true, rollover_month: rollover.month, aggregate_limit_cents: 3 } }) + '\n');
 } catch (error) {
   process.stderr.write(`provider release gate failed: ${error.message}\n`);
   process.exitCode = 1;

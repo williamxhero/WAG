@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -136,7 +137,10 @@ if [[ "$*" == --core-only ]]; then
 else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         node = self.root / "runtime/node/bin/node"
         node.parent.mkdir(parents=True)
-        node.write_text('#!/usr/bin/env bash\nif [[ "$*" == --version ]]; then printf "v22.23.2\\n"; fi\n')
+        actual_node = os.environ.get("WAG_TEST_NODE") or shutil.which("node")
+        node.write_text('#!/usr/bin/env bash\nif [[ "$*" == --version ]]; then printf "v22.23.2\\n"; fi\n'
+                        'if [[ "$1" == */provider-release-gate.mjs ]]; then exec '
+                        + shlex.quote(str(Path(actual_node).resolve())) + ' "$@"; fi\n')
         node.chmod(0o755)
         browser = self.root / "runtime/playwright-browsers/chromium-1237/chrome-linux64/chrome"
         browser.parent.mkdir(parents=True)
@@ -1247,8 +1251,22 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertIn("service stop searxng.service", self.effects.read_text())
         self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "restored")
 
+    def test_prepare_refuses_incomplete_provider_contract_receipt(self):
+        gate = self.source / "scripts/provider-release-gate.mjs"
+        gate.write_text('console.log(JSON.stringify({status: "passed", tests: 3, skipped: 0}));\n')
+        subprocess.run(["git", "-C", str(self.source), "add", str(gate)], check=True)
+        subprocess.run(["git", "-C", str(self.source), "-c", "user.name=Fixture", "-c",
+                        "user.email=fixture@example.invalid", "commit", "-qm", "Incomplete provider gate"], check=True)
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("provider contract gate evidence mismatch", result.stderr)
+        self.assertFalse((self.root / ".release-pending").exists())
+        self.assertNotIn("service restart", self.effects.read_text())
+
     def test_prepare_stages_reviewed_production_inventory_without_activation(self):
         tx = self.prepare()
+        receipt = json.loads((tx / "provenance.json").read_text())["versions"]["provider_gate"]
+        self.assertEqual(receipt["budget_checks"]["exhausted_cents"], 1000)
         candidate = tx / "candidate"
         for name in ("runtime/gateway/search.mjs", "runtime/gateway/public/evals.html",
                      "runtime/gateway/eval-runner.mjs", "runtime/crawl4ai-service/app.py",
@@ -1781,6 +1799,21 @@ EGRESS_PROXY=http://dummy-user:dummy-password@127.0.0.1:7895
         self.assertNotEqual(self.command("prepare", self.source, "--target", self.root, "--units", self.units).returncode, 0)
         self.assertEqual(self.command("abort", tx).returncode, 0)
         self.assertEqual(before, self.snapshot())
+
+    def test_commit_rejects_provider_gate_drift_and_restores_previous_runtime(self):
+        self.previous_runtime()
+        before = self.snapshot()
+        tx = self.prepare()
+        self.assertEqual(self.command("activate", tx).returncode, 0)
+        file = tx / "provenance.json"
+        provenance = json.loads(file.read_text())
+        provenance["versions"]["provider_gate"]["budget_checks"]["reopened_exhausted"] = 1
+        file.write_text(json.dumps(provenance))
+        result = self.command("commit", tx)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("provider contract gate changed after prepare", result.stderr)
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "restored")
 
     def test_commit_rejects_dependency_drift_and_restores_previous_runtime(self):
         self.previous_runtime()

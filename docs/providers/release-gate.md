@@ -65,6 +65,16 @@ Negative differences can occur after failed calls or conservative rounding.
 Exit 1 means the evidence or ledger could not be evaluated. Missing evidence
 must never be replaced with a zero charge.
 
+The read-only `next_allocation` section identifies the following UTC month.
+If any statement exceeds its limit or its reservations, the proposal is null.
+Otherwise the default split stays in place unless exactly one paid provider
+lacks room for another request. The review proposes at most one day of extra
+capacity for that provider, in whole requests at the current reservation cost.
+It preserves the other provider's previous reservation total, keeps Baidu free,
+and keeps the combined monthly ceiling at CNY 10. Review the preceding month's
+quality and failures before accepting a proposal. Retained reservations include
+failed requests. The report never applies a change to the ledger or runtime.
+
 ## Fixed provider observations
 
 The optional observation mode uses the existing single-provider canary, credentials,

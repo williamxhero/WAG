@@ -49,6 +49,8 @@ test('closed leap month excludes March and preserves ledger bytes and private st
   assert.equal(result.providers.baidu.reservations, 1);
   assert.equal(result.covered_by_reservations, true);
   assert.equal(result.within_limit, true);
+  assert.deepEqual(result.next_allocation, { month: '2024-03', applied: false, reason: 'retain_split',
+    limits_cents: { baidu: 0, aliyun: 500, tencent: 500 } });
   assert.equal(JSON.stringify(result).includes('private statement'), false);
   assert.deepEqual(readFileSync(f.databasePath), before);
   for (const month of ['2024-03', '2024-04', '2024-13', '2024-2']) {
@@ -64,6 +66,33 @@ test('no cross-provider offsets, no tolerance for paid Baidu or exceeding indivi
     const result = f.run();
     assert.equal(result.within_limit, within);
     assert.equal(result.covered_by_reservations, false);
+    assert.equal(result.next_allocation.limits_cents, null);
+    assert.equal(result.next_allocation.reason, 'review_discrepancy');
+  }
+});
+
+test('allocation review respects reservations, daily ceilings and whole requests without changing the ledger', t => {
+  for (const [ali, ten, expected] of [[500, 3, 520], [1, 498, 466], [500, 498, 500], [499, 498, 499]]) {
+    const f = fixture(t);
+    const filename = path.join(f.directory, 'capacity.sqlite');
+    let clock = Date.parse('2024-02-01T12:00:00Z');
+    const options = { databasePath: filename, now: () => clock };
+    const ledger = createPersistentBudgetLedger({ ...options, initialize: true });
+    try {
+      for (let day = 0; day < 29; day++) {
+        for (const [provider, total, price, cap] of [['aliyun', ali, 1, 20], ['tencent', ten, 3, 12]]) {
+          for (let n = 0; n < cap && (day * cap + n) * price < total; n++) {
+            assert.equal(ledger.reserve(provider, price).allowed, true);
+          }
+        }
+        clock += 86400000;
+      }
+    } finally { ledger.close(); }
+    const before = readFileSync(filename);
+    const plan = reconcile(f.directory, '2024-02', options).next_allocation;
+    assert.equal(plan.applied, false);
+    assert.deepEqual(plan.limits_cents, { baidu: 0, aliyun: expected, tencent: 1000 - expected });
+    assert.deepEqual(readFileSync(filename), before);
   }
 });
 

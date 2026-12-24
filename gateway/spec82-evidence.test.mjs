@@ -68,6 +68,29 @@ test('monthly verified hosts require the actual publication selector and its evi
     { verified_sources: { month: '2026-10', hosts: ['article.example.org', 'label.example.org'] } });
 });
 
+test('publisher audit excludes contradictory diagnostics and limits URL normalization to indexed hits', () => {
+  const url = 'https://news.example.org/story';
+  const dates = { published_on: '2026-10-13', published_at: null, precision: 'day' };
+  const proof = { ...dates, status: 'verified', source: 'html.meta[name="pubdate"]',
+    evidence_level: 'E1', evidence_url: url, conflict_count: 0, conflicts: [] };
+  const news = { ...proof, source_kind: 'page_publisher', verified_eligible: true };
+  const row = { ...dates, url, state: 'verified', policy: 'spec82_page_only', date_level: 'E1',
+    source: { url }, spec82_evidence: proof, news_evidence: news };
+  const audit = overrides => verifiedHostAudit({ evidence_policy: row.policy,
+    results: [{ ...row, ...overrides }] }, Date.parse(CLOCK)).verified_sources.hosts;
+  assert.deepEqual(audit({}), ['news.example.org']);
+  for (const bad of [{ final_url: url + '/other' }, { source: { url: url + '/other' } },
+    { time_range_status: 'outside' }, { spec82_evidence: { ...proof, reason: 'conflicting_evidence' } },
+    { spec82_evidence: { ...proof, conflicts: [{}] } }, { news_evidence: { ...news, conflicts: null } },
+    { news_evidence: { ...news, published_on: '2026-10-12' } }, { news_evidence: { ...news, verified_eligible: false } },
+    { news_evidence: { ...news, evidence_url: url + '/other' } }]) assert.deepEqual(audit(bad), []);
+  const original = url + '?utm_source=feed';
+  const tracked = { spec82_evidence: { ...proof, evidence_url: original }, news_evidence: { ...news, evidence_url: original } };
+  assert.deepEqual(audit(tracked), []);
+  assert.deepEqual(audit({ ...tracked, engine: 'local_index', provider: 'local_index',
+    source: { url, search_engine: 'local_index' } }), ['news.example.org']);
+});
+
 test('a published day can coexist with one same-day unzoned time without proving an instant', () => {
   const day = '<meta name="publishdate" content="2026-10-13">';
   const wallTime = '<meta name="pubdate" content="2026-10-13 10:48">';

@@ -3,18 +3,31 @@
 import { matchingPublisherDay, normalizePagePublicationDate, normalizeUrlForDedup, pagePublicationDateText, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
 import { classifyVerifiedWindow, resolveNewsWindow } from './news-verified.mjs';
 
+function consistentProof(proof, row) {
+  return proof?.status === 'verified' && proof.conflict_count === 0 && proof.reason == null
+    && (!Object.hasOwn(proof, 'conflicts') || (Array.isArray(proof.conflicts) && proof.conflicts.length === 0))
+    && ['published_on', 'published_at', 'precision'].every(key => proof[key] === row[key]);
+}
+
 export function verifiedPublisherPage(row) {
   const proof = row?.spec82_evidence;
-  if (row?.state !== 'verified' || row.policy !== 'spec82_page_only' || proof?.status !== 'verified'
-      || proof.conflict_count !== 0 || !['E1', 'E2'].includes(proof.evidence_level)
+  if (row?.state !== 'verified' || row.policy !== 'spec82_page_only' || !consistentProof(proof, row)
+      || !['E1', 'E2'].includes(proof.evidence_level)
       || proof.evidence_level !== row.date_level || typeof proof.source !== 'string'
       || pagePublicationEvidenceLevel(proof.source) !== proof.evidence_level
       || !proof.published_on || !['day', 'instant'].includes(proof.precision)
-      || ['published_on', 'published_at', 'precision'].some(key => proof[key] !== row[key])) return null;
+      || (Object.hasOwn(row, 'time_range_status') && row.time_range_status !== 'within')
+      || (Object.hasOwn(row, 'final_url') && row.final_url !== row.url)
+      || (Object.hasOwn(row, 'source') && row.source?.url !== row.url)) return null;
+  const news = row.news_evidence;
+  if (Object.hasOwn(row, 'news_evidence') && (!consistentProof(news, row)
+      || news.verified_eligible !== true || news.source_kind !== 'page_publisher'
+      || news.source !== proof.source || news.evidence_url !== proof.evidence_url)) return null;
   try {
     const url = new URL(proof.evidence_url);
-    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
-        && normalizeUrlForDedup(url.href) === normalizeUrlForDedup(row.final_url ?? row.url)) return url;
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    if (row.url === proof.evidence_url || (row.provider === 'local_index' && row.engine === 'local_index'
+        && row.source?.search_engine === 'local_index' && normalizeUrlForDedup(url.href) === row.url)) return url;
   } catch { /* Invalid publisher evidence does not interrupt a search. */ }
   return null;
 }

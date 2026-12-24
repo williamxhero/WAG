@@ -21,17 +21,21 @@ The temporary Compose project and its volumes were removed after the check.
 
 After the browser test, `python3 -I -B runtime/rsshub/catalog.py` ran in a
 separate read-only container using the same image with networking disabled.
-The check registers each bundled route pattern separately with a local Hono
-handler returning an empty response. It makes no publisher request. The
+The check uses the bundled RSSHub registry helper and Hono router with all
+publisher modules removed. The first middleware returns the ordered matches
+without invoking any feed callbacks. The
 subscription tests separately compare the JSON catalog with `sources/feeds.yaml`.
 
 All 91 candidate paths matched a pattern. Eleven matched multiple patterns,
-including all three `/gov/zhengce` candidates. The report keeps every match
-for review without predicting which handler RSSHub would select.
+including all three `/gov/zhengce` candidates. The report records the first
+pattern as `selected` and retains the complete ordered list in `matches`.
+For example, `/gov/zhengce/zuixin` precedes the generic category route.
+For the New York Times daily briefing, only the lower-priority language
+pattern declares a browser requirement.
 
-| Registry flag on at least one matching pattern | Candidate paths |
+| Registry flag on the first matching pattern | Candidate paths |
 | --- | --- |
-| Browser required | `/nytimes/daily_briefing_chinese`, `/bilibili/hot-search` |
+| Browser required | `/bilibili/hot-search` |
 | Anti-crawler warning | `/gov/ccdi/yaowenn`, `/huxiu/article`, `/zhihu/hot`, `/toutiao/channel/news_hot` |
 
 Route parameters can match a pattern even when a publisher does not support

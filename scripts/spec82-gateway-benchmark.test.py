@@ -27,7 +27,61 @@ def attempt(key, results, elapsed=100):
             "response": {"structuredContent": {"query": args["query"], "results": results}}}
 
 
+def annotate(raw):
+    template = bench["score"](raw, template=True)
+    for item in template["items"]:
+        item["first_relevant"] = True
+        for i, result in enumerate(item["results"]):
+            result.update(original_publisher="publisher-a", cluster="article-" + str(i))
+    return template
+
+
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_review_cli_counts_original_publishers_and_top_ten_only(self):
+        results = [{"url": f"https://host{i}.example/a", "title": "样本"} for i in range(11)]
+        raw = capture([attempt("general-zh-01", results), attempt("general-zh-02", [results[0], {"url": "https://b.example"}]),
+                       attempt("general-zh-03", [])])
+        with tempfile.TemporaryDirectory() as folder:
+            source, labels = Path(folder) / "raw.json", Path(folder) / "labels.json"
+            source.write_bytes(raw)
+            base = [sys.executable, SCRIPT, "--captures", source]
+            blank = json.loads(subprocess.check_output([*base, "--review-template"]))
+            self.assertIsNone(blank["items"][0]["first_relevant"])
+            self.assertEqual(len(blank["items"]), 2)
+            reviewed = annotate(raw)
+            for i in (1, 2, 10):
+                reviewed["items"][0]["results"][i]["cluster"] = "article-0"
+            reviewed["items"][1]["results"][1]["original_publisher"] = "publisher-b"
+            labels.write_bytes(bench["encode"](reviewed))
+            output = subprocess.check_output([*base, "--review", labels])
+            self.assertNotIn(b"host0.example", output)
+            report = json.loads(output)
+            self.assertEqual(report["review"]["max_cluster_at_10"], 3)
+            self.assertEqual(report["review"]["cluster_violations"], ["general-zh-01"])
+            self.assertEqual(report["review"]["two_publisher_rate"], 1 / 150)
+            self.assertEqual(report["review"]["first_relevant_rate"], 2 / 150)
+            self.assertFalse(report["capture_complete"])
+
+    def test_review_rejects_stale_partial_or_contradictory_attribution(self):
+        raw = capture([attempt("general-zh-01", [{"url": "https://one.example"}, {"url": "https://two.example"}])])
+        for change in (lambda r: r["items"].clear(), lambda r: r["items"][0].update(first_relevant=1),
+                       lambda r: r["items"][0]["results"].reverse(),
+                       lambda r: r["items"][0]["results"][0].update(cluster=" "),
+                       lambda r: r["items"][0]["results"][1].update(cluster="article-0", original_publisher="b"),
+                       lambda r: r.update(captures_sha256="0"*64)):
+            review = annotate(raw)
+            change(review)
+            with self.assertRaises(ValueError):
+                bench["score"](raw, review=bench["encode"](review))
+        with self.assertRaises(ValueError):
+            bench["score"](raw + b" ", review=bench["encode"](annotate(raw)))
+        shared = [{"url": "https://one.example"}]
+        raw = capture([attempt("general-zh-01", shared), attempt("general-zh-02", shared)])
+        review = annotate(raw)
+        review["items"][1]["results"][0]["original_publisher"] = "other"
+        with self.assertRaises(ValueError):
+            bench["score"](raw, review=bench["encode"](review))
+
     def test_plan_cli_and_full_denominators(self):
         raw = subprocess.check_output([sys.executable, SCRIPT, "--plan"])
         self.assertEqual(hashlib.sha256(raw).hexdigest(), pin)
@@ -84,7 +138,13 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(result["strict_day"], {"verified_query_rate": 1 / 30, "nonverified_results": 1})
         self.assertEqual(result["categories"]["strict_day"]["first_expected_rate"], 0)
         payload["results"] = [target] * 10 + [verified]
-        result = bench["score"](capture([item]))
+        raw = capture([item])
+        review = annotate(raw)
+        for slot in review["items"][0]["results"]:
+            slot["cluster"] = "same-url"
+        result = bench["score"](raw, review=bench["encode"](review))
+        self.assertEqual(result["review"]["first_relevant_rate"], 0)
+        self.assertEqual(result["review"]["max_cluster_at_10"], 10)
         self.assertEqual(result["categories"]["strict_day"]["mean_recall_at_10"], 0)
         payload["news_verification"]["evaluated_at"] = "2000-01-01T00:00:00Z"
         result = bench["score"](capture([item]))

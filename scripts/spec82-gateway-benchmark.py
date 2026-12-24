@@ -132,7 +132,71 @@ def unique_fields(pairs):
     return fields
 
 
-def score(raw, *more):
+def review_template(report, attempts):
+    items = []
+    for outcome in report["outcomes"]:
+        if outcome["status"] != "returned":
+            continue
+        attempt = attempts[outcome["id"]]
+        results = attempt["response"]["structuredContent"]["results"]
+        items.append({"id": outcome["id"], "query": attempt["arguments"]["query"], "first_relevant": None,
+                      "results": [{"rank": i, "url": result["url"], "title": result.get("title"),
+                                   "original_publisher": None, "cluster": None}
+                                  for i, result in enumerate(results, 1)]})
+    return {"schema": "wag.spec82.gateway-review.v1", "captures_sha256": report["captures_sha256"],
+            "mode": report["mode"], "items": items}
+
+
+def apply_review(report, attempts, rows, review):
+    template = review_template(report, attempts)
+    supplied = json.loads(review, object_pairs_hook=unique_fields)
+    if not template["items"] or not isinstance(supplied["items"], list):
+        raise ValueError("no reviewable results")
+    labels_by_id = {row["id"]: row for row in rows}
+    decisions = {}
+    publisher_by_url = {}
+    for item, answer in zip(template["items"], supplied["items"], strict=True):
+        if type(answer["first_relevant"]) is not bool or not isinstance(answer["results"], list):
+            raise ValueError("missing judgement")
+        item["first_relevant"] = answer["first_relevant"]
+        label = labels_by_id[item["id"]]
+        results = attempts[item["id"]]["response"]["structuredContent"]["results"]
+        origins, clusters, publishers, top = {}, {}, set(), Counter()
+        first = False
+        for slot, decision, result in zip(item["results"], answer["results"], results, strict=True):
+            publisher, cluster = decision["original_publisher"], decision["cluster"]
+            if any(not isinstance(key, str) or not key or key.strip() != key for key in (publisher, cluster)):
+                raise ValueError("missing attribution")
+            if (origins.setdefault(cluster, publisher) != publisher
+                    or clusters.setdefault(slot["url"], cluster) != cluster
+                    or publisher_by_url.setdefault(slot["url"], publisher) != publisher):
+                raise ValueError("inconsistent attribution")
+            slot.update(original_publisher=publisher, cluster=cluster)
+            if slot["rank"] <= 10:
+                top[cluster] += 1
+            if label["category"] == "strict_day" and not DATES["verified_result"](
+                    result, label["window"], DATES["instant"](label["reference_clock"])):
+                continue
+            publishers.add(publisher)
+            if slot["rank"] == 1:
+                first = item["first_relevant"]
+        decisions[item["id"]] = {"first_relevant": first, "independent_publishers": len(publishers),
+                                 "max_cluster_at_10": max(top.values())}
+    if encode(template) != encode(supplied):
+        raise ValueError("review does not match captures")
+    total = len(rows)
+    report["review"] = {
+        "sha256": digest(review), "reviewed_queries": len(decisions),
+        "first_relevant_rate": sum(d["first_relevant"] for d in decisions.values()) / total,
+        "two_publisher_rate": sum(d["independent_publishers"] >= 2 for d in decisions.values()) / total,
+        "max_cluster_at_10": max(d["max_cluster_at_10"] for d in decisions.values()),
+        "cluster_violations": [key for key, d in decisions.items() if d["max_cluster_at_10"] > 2],
+        "by_query": decisions,
+    }
+    report["unmeasured"] = ["date_extraction_accuracy", "monthly_cost"]
+
+
+def score(raw, *more, template=False, review=None):
     rows = labels()
     plan = make_plan(rows)
     capture = json.loads(raw, object_pairs_hook=unique_fields)
@@ -156,7 +220,7 @@ def score(raw, *more):
     strict = [r for r in outcomes if r["category"] == "strict_day"]
     wechat = [r for r, label in zip(outcomes, rows) if any(
         urlsplit(e["url"]).hostname == "mp.weixin.qq.com" for e in label["expected"])]
-    return {"schema": "wag.spec82.gateway-score.v1", "mode": capture["mode"],
+    report = {"schema": "wag.spec82.gateway-score.v1", "mode": capture["mode"],
             "plan_sha256": plan_hash, "captures_sha256": digest(encode(capture) if more else raw),
             "input_sha256": [digest(data) for data in (raw, *more)], "golden_sha256": PIN,
             "capture_complete": len(attempts) == len(rows), "overall": summarize(outcomes),
@@ -169,6 +233,11 @@ def score(raw, *more):
                            "nonverified_results": sum(r["nonverified"] for r in strict)},
             "unmeasured": ["independent_publishers", "reprint_clusters", "date_extraction_accuracy",
                            "monthly_cost", "human_first_result_relevance"], "outcomes": outcomes}
+    if template:
+        return review_template(report, attempts)
+    if review is not None:
+        apply_review(report, attempts, rows, review)
+    return report
 
 
 if __name__ == "__main__":
@@ -176,8 +245,16 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--captures", type=Path, nargs="+")
+    judgement = parser.add_mutually_exclusive_group()
+    judgement.add_argument("--review-template", action="store_true")
+    judgement.add_argument("--review", type=Path)
     args = parser.parse_args()
+    if args.plan and (args.review_template or args.review):
+        parser.error("review requires captures")
     try:
-        sys.stdout.buffer.write(encode(make_plan(labels()) if args.plan else score(*(p.read_bytes() for p in args.captures))))
+        result = make_plan(labels()) if args.plan else score(
+            *(p.read_bytes() for p in args.captures), template=args.review_template,
+            review=args.review.read_bytes() if args.review else None)
+        sys.stdout.buffer.write(encode(result))
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         parser.exit(1, "Gateway benchmark rejected the input.\n")

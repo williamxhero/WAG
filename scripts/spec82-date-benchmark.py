@@ -378,6 +378,10 @@ def score_attempt(arguments, attempt, reference=None):
             return status, 0, len(rows), 0
         if status not in ("complete", "partial"):
             return "invalid_response", 0, len(rows), 0
+        if status == "partial" and not rows and response.get("isError") is not True:
+            return "invalid_response", 0, 0, 0
+    if response.get("isError") is True and (payload.get("error") or {}).get("kind") == "outbound_protection_refused":
+        return "refused", 0, len(rows), 0
     if response.get("isError") is True or "error" in payload or "error" in response:
         return "tool_error", 0, len(rows), 0
     if response.get("isError", False) is not False:
@@ -430,7 +434,8 @@ def validate_local_capture(attempt, reference):
     payload = attempt["response"]["structuredContent"]
     verification = payload["news_verification"]
     counters = (payload["attempts"], verification["read_attempts"])
-    if (any(type(n) is not int or n != 0 for n in counters) or payload["provider_attempts"] != []
+    if ("outbound_protection" in payload or any(type(n) is not int or n != 0 for n in counters)
+            or payload["provider_attempts"] != []
             or verification["source"] != "local_index" or instant(verification["evaluated_at"]) != reference[0]
             or any(row.get("provider") != "local_index" or row.get("engine") != "local_index"
                    or row.get("providers") != ["local_index"] or row["source"]["search_engine"] != "local_index"

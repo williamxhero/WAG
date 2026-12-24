@@ -308,11 +308,15 @@ class DateBenchmarkTests(unittest.TestCase):
         for status, extra, envelope in [
             ("refused", {"outbound_protection": {"status": "refused"}}, {}),
             ("unfinished", {"outbound_protection": {"status": "unfinished"}}, {}),
+            ("refused", {"error": {"kind": "outbound_protection_refused"}}, {"isError": True}),
             ("invalid_response", {"outbound_protection": None}, {}),
             ("invalid_response", {}, {"isError": 0}), ("tool_error", {"error": {}}, {}),
         ]:
             attempt = {"arguments": args, "response": {"structuredContent": {**payload, **extra}, **envelope}}
             self.assertEqual(score(args, attempt), (status, 0, 1, 0))
+        partial = dict(payload, outbound_protection={"status": "partial"}, results=[])
+        self.assertEqual(score(args, {"arguments": args, "response": {"structuredContent": partial}}),
+                         ("invalid_response", 0, 0, 0))
         with self.assertRaises(ValueError):
             score(args, dict(attempt, arguments=dict(args, time_window_strict=1)))
 

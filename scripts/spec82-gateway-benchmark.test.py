@@ -197,6 +197,27 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(overall["mean_recall_at_10"], 0)
         self.assertIsNone(overall["zero_rate_among_successes"])
 
+    def test_nonhistorical_coverage_distinguishes_degraded_results_from_normal_empty_and_refusal(self):
+        items = [attempt(key, []) for key, q in queries.items() if "reference_clock" not in q]
+        items[0] = attempt(items[0]["id"], rows[0]["expected"])
+        items[0]["response"]["structuredContent"]["outbound_protection"] = {"status": "partial"}
+        items[1]["response"]["structuredContent"]["outbound_protection"] = {"status": "refused"}
+        report = bench["score"](capture(items).replace(b"synthetic", b"live"))
+        self.assertFalse(report["capture_complete"])
+        live = report["nonhistorical"]
+        self.assertTrue(live["capture_complete"])
+        self.assertEqual((live["planned"], live["captured"], live["partial_responses"]), (120, 120, 1))
+        self.assertEqual(live["success_rate"], 119 / 120)
+        self.assertEqual(live["nonpartial_success_rate"], 118 / 120)
+        self.assertEqual(live["nonpartial_zero_rate"], 1)
+        self.assertEqual(live["zero_rate_among_successes"], 118 / 119)
+        self.assertFalse(bench["score"](capture(items[:-1]))["nonhistorical"]["capture_complete"])
+        items[0]["response"]["structuredContent"]["results"] = []
+        invalid = bench["score"](capture(items[:1]))["nonhistorical"]
+        self.assertEqual(invalid["statuses"]["invalid_response"], 1)
+        self.assertEqual(invalid["successful"], 0)
+        self.assertIsNone(invalid["zero_rate_among_successes"])
+
     def test_strict_leaks_cannot_promote_or_match_a_result(self):
         label = next(row for row in rows if row["category"] == "strict_day")
         target = label["expected"][0]

@@ -18,13 +18,7 @@ encode = BENCH["encode"]
 digest = BENCH["digest"]
 
 
-def strict_plan():
-    plan = BENCH["make_plan"](BENCH["labels"]())
-    queries = [item for item in plan["queries"] if "reference_clock" in item]
-    for item in queries:
-        # The local route does not implement provider-side language filtering.
-        del item["arguments"]["language"]
-    return {"schema": "wag.spec82.local-strict-plan.v1", "golden_plan_sha256": BENCH["PIN"], "queries": queries}
+strict_plan = BENCH["local_strict_plan"]
 
 
 def replay(index, output, *, expansion_sha256=None, convert_chinese=False):

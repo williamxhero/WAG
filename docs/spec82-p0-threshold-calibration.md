@@ -20,6 +20,19 @@
 
 30 道历史题可用[本地索引回放命令](spec82-subscription-probe.md#replay-the-30-historical-days-offline)单独复算。该计划保留原查询、参考时钟和日期窗口，省略本地索引不支持的外部引擎语言参数。回放耗时只包含本地检索，不能计入线上网关 P95，也不能用回放回执补齐线上分母。
 
+### 分开核算线上题和历史题
+
+用以下命令同时查看两组进度。评分器核对本地回放的固定计划、原始回执、日期证据和零外发计数，重新计算历史指标，不读取已有的 `score.json`。
+
+```sh
+python3 -B scripts/spec82-gateway-benchmark.py --captures live/a.json live/b.json --local-replay private/replay
+```
+
+- `nonhistorical` 以 120 道非历史题为分母，保留未测题。只有 `mode=live` 才表示线上采集。原有 `overall` 和顶层 `capture_complete` 仍按 150 题计算。
+- `historical_replay` 单列 30 道本地回放题、日期验证率、标注命中、非验证条目数和本地耗时 `local_p95_ms`。这组耗时不会进入网关 P95。
+- `coverage.both_slices_captured` 只表示两组回执齐全。超时和拒绝都算有回执，不能据此判定验收通过。
+- 各组 `partial_responses` 统计带出站保护 `partial` 的有效非空响应。这些响应计入网关成功率。`nonpartial_success_rate` 以全部计划题为分母，仅计无部分拒绝的成功响应。`nonpartial_zero_rate` 只在这些成功响应内计算空集占比。带部分拒绝的空集按异常响应处理。新闻验证中的来源不足与出站保护分开判断。
+
 ### 同题对照 P0 与 P1
 
 将两个阶段各自留存的网关原始回执交给同一版本的评分器。两边都可以给多个文件，顺序不影响按题号配对。以下命令仅做离线复算。

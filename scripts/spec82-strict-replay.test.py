@@ -60,23 +60,50 @@ class StrictReplayTests(unittest.TestCase):
             scorer = replay["BENCH"]["DATES"]["score_strict_queries"]
             plan, records = output / "plan.json", output / "captures.json"
             self.assertEqual(saved, scorer(plan, records, replay["BENCH"]["GOLDEN"]))
+            benchmark = replay["BENCH"]
+            gateway = benchmark["make_plan"](benchmark["labels"]())
+            attempts = [dict(q, elapsed_ms=600, failure="timeout") for q in gateway["queries"]
+                        if "reference_clock" not in q]
+            live = folder / "live.json"
+            live.write_bytes(replay["encode"]({"mode": "live", "attempts": attempts,
+                                               "plan_sha256": replay["digest"](replay["encode"](gateway))}))
+            combine = [sys.executable, "-B", SCRIPT.with_name("spec82-gateway-benchmark.py"),
+                       "--captures", live, "--local-replay", output]
+            combined = json.loads(subprocess.check_output(combine, timeout=30))
+            self.assertEqual(combined["coverage"], {"planned": 150, "live_queries": 120, "historical_queries": 30,
+                                                    "both_slices_captured": True})
+            self.assertFalse(combined["capture_complete"])
+            self.assertEqual(combined["nonhistorical"]["success_rate"], 0)
+            self.assertEqual(combined["overall"]["p95_ms"], 600)
+            historical = combined["historical_replay"]
+            self.assertGreater(historical.pop("local_p95_ms"), 0)
+            self.assertEqual(historical, saved)
+            self.assertNotIn("private article", str(combined))
+            with self.assertRaises(ValueError):
+                benchmark["attach_local_replay"]({"mode": "synthetic"}, output)
             with self.assertRaises(ValueError):
                 scorer(plan, records)
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
             self.assertEqual(json.loads((output / "score.json").read_bytes()), saved)
             raw = records.read_bytes()
+            bad = json.loads(raw)
+            bad["attempts"][0]["elapsed_ms"] = True
+            records.write_bytes(replay["encode"](bad))
+            self.assertNotEqual(subprocess.run(combine, capture_output=True).returncode, 0)
             golden = replay["BENCH"]["GOLDEN"]
             for key, value in (("expansion_sha256", "invalid"), ("convert_chinese", "false")):
                 records.write_bytes(replay["encode"]({**json.loads(raw), key: value}))
                 with self.assertRaises(ValueError):
                     scorer(plan, records, golden)
-            for field in ("provider", "time", "reads"):
+            for field in ("provider", "time", "reads", "protection"):
                 data = json.loads(raw)
                 payload = data["attempts"][0]["response"]["structuredContent"]
                 if field == "provider":
                     payload["results"][0]["provider"] = "external"
                 elif field == "time":
                     payload["news_verification"]["evaluated_at"] = "2025-01-01T00:00:00Z"
+                elif field == "protection":
+                    payload["outbound_protection"] = {"status": "partial"}
                 else:
                     payload["news_verification"]["read_attempts"] = 1
                 records.write_bytes(replay["encode"](data))
@@ -86,6 +113,10 @@ class StrictReplayTests(unittest.TestCase):
             data["attempts"].pop()
             records.write_bytes(replay["encode"](data))
             incomplete = scorer(plan, records, golden)
+            combined = json.loads(subprocess.check_output(combine, timeout=30))
+            self.assertFalse(combined["coverage"]["both_slices_captured"])
+            self.assertEqual(combined["coverage"]["historical_queries"], 29)
+            self.assertFalse(combined["historical_replay"]["thresholds_met"])
             self.assertFalse(incomplete["capture_complete"])
             self.assertFalse(incomplete["thresholds_met"])
             self.assertEqual(incomplete["queries"], 30)

@@ -134,6 +134,8 @@ def evaluate(row, planned, attempt):
             return dict(outcome, status=status)
     if response.get("isError") is True and payload.get("error", {}).get("kind") == "outbound_protection_refused":
         return dict(outcome, status="refused")
+    if outcome["protection"] == "partial" and not results:
+        return outcome
     if (response.get("isError", False) is not False or "error" in payload or "error" in response
             or payload.get("query") != row["query"]
             or "results" not in payload or any(not DATES["publisher_url"](r.get("url")) for r in results)):
@@ -166,6 +168,7 @@ def evaluate(row, planned, attempt):
 
 def summarize(rows):
     successful = [r for r in rows if r["status"] in ("returned", "empty")]
+    complete = [r for r in successful if r["protection"] != "partial"]
     times = sorted(r["elapsed_ms"] for r in rows if r["elapsed_ms"] is not None)
     nonempty = sorted(r["elapsed_ms"] for r in successful if r["status"] == "returned")
     total = len(rows)
@@ -173,6 +176,10 @@ def summarize(rows):
             "statuses": dict(Counter(r["status"] for r in rows)),
             "protection": dict(Counter(r["protection"] for r in rows if r["protection"])),
             "success_rate": len(successful) / total,
+            "partial_responses": len(successful) - len(complete),
+            "nonpartial_success_rate": len(complete) / total,
+            "nonpartial_zero_rate": (sum(r["status"] == "empty" for r in complete) / len(complete)
+                                     if complete else None),
             "p95_ms": times[math.ceil(.95 * len(times)) - 1] if times else None,
             "nonempty_p95_ms": nonempty[math.ceil(.95 * len(nonempty)) - 1] if nonempty else None,
             "zero_rate_among_successes": (sum(r["status"] == "empty" for r in successful) / len(successful)
@@ -276,12 +283,15 @@ def score(raw, *more, template=False, review=None):
         raise ValueError("historical query requires replay")
     outcomes = [evaluate(row, item, attempts.get(row["id"])) for row, item in zip(rows, plan["queries"])]
     strict = [r for r in outcomes if r["category"] == "strict_day"]
+    current = [r for r in outcomes if r["category"] != "strict_day"]
     wechat = [r for r, label in zip(outcomes, rows) if any(
         urlsplit(e["url"]).hostname == "mp.weixin.qq.com" for e in label["expected"])]
     report = {"schema": "wag.spec82.gateway-score.v1", "mode": capture["mode"],
             "plan_sha256": plan_hash, "captures_sha256": digest(encode(capture) if more else raw),
             "input_sha256": [digest(data) for data in (raw, *more)], "golden_sha256": PIN,
             "capture_complete": len(attempts) == len(rows), "overall": summarize(outcomes),
+            "nonhistorical": {"capture_complete": all(r["status"] != "not_run" for r in current),
+                              **summarize(current)},
             "official_api": provider_summary(outcomes),
             "categories": {category: summarize([r for r in outcomes if r["category"] == category])
                            for category in sorted({r["category"] for r in outcomes})},
@@ -297,6 +307,39 @@ def score(raw, *more, template=False, review=None):
     if review is not None:
         apply_review(report, attempts, rows, review)
     return report
+
+
+def local_strict_plan():
+    queries = [item for item in make_plan(labels())["queries"] if "reference_clock" in item]
+    for item in queries:
+        del item["arguments"]["language"]
+    return {"schema": "wag.spec82.local-strict-plan.v1", "golden_plan_sha256": PIN, "queries": queries}
+
+
+def attach_local_replay(report, directory):
+    """Recompute the historical slice without mixing clocks or latency."""
+    if report["mode"] != "live":
+        raise ValueError("local replay accompanies only a live gateway capture")
+    plan = directory / "plan.json"
+    captures = directory / "captures.json"
+    expected = encode(local_strict_plan())
+    if plan.read_bytes() != expected:
+        raise ValueError("unexpected local replay plan")
+    replay = DATES["score_strict_queries"](plan, captures, GOLDEN)
+    if replay.get("mode") != "local_index_replay" or replay["plan_sha256"] != digest(expected):
+        raise ValueError("missing local replay evidence")
+    raw = captures.read_bytes()
+    if digest(raw) != replay["captures_sha256"]:
+        raise ValueError("changed replay captures")
+    elapsed = sorted(item["elapsed_ms"] for item in json.loads(raw)["attempts"])
+    if any(type(value) not in (int, float) or not 0 <= value < math.inf for value in elapsed):
+        raise ValueError("invalid replay timing")
+    report["historical_replay"] = {**replay, "local_p95_ms": elapsed[math.ceil(.95 * len(elapsed)) - 1] if elapsed else None}
+    report["coverage"] = {
+        "live_queries": report["nonhistorical"]["captured"], "historical_queries": len(elapsed),
+        "planned": report["overall"]["planned"],
+        "both_slices_captured": report["nonhistorical"]["capture_complete"] and replay["capture_complete"],
+    }
 
 
 def rank_change(a, b):
@@ -338,7 +381,7 @@ def compare(baseline, candidate):
         "schema": "wag.spec82.gateway-comparison.v1", "mode": candidate["mode"],
         "plan_sha256": candidate["plan_sha256"], "golden_sha256": PIN,
         **{name: {k: report[k] for k in ("captures_sha256", "input_sha256", "capture_complete",
-                                         "overall", "categories", "chinese", "strict_day", "wechat", "official_api")}
+                                         "overall", "nonhistorical", "categories", "chinese", "strict_day", "wechat", "official_api")}
            for name, report in (("baseline", baseline), ("candidate", candidate))},
         "overall": paired_summary(pairs),
         "categories": {key: paired_summary([(a, b) for a, b in pairs if a["category"] == key])
@@ -356,12 +399,15 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--captures", type=Path, nargs="+")
+    parser.add_argument("--local-replay", type=Path, help="Rescore a separate historical archive beside live captures.")
     judgement = parser.add_mutually_exclusive_group()
     judgement.add_argument("--review-template", action="store_true")
     judgement.add_argument("--review", type=Path)
     judgement.add_argument("--baseline-captures", type=Path, nargs="+",
                            help="Compare candidate captures with the same golden plan in a separate run.")
     args = parser.parse_args()
+    if args.local_replay and (args.plan or args.review_template or args.baseline_captures):
+        parser.error("local replay requires a live score report")
     if args.plan and (args.review_template or args.review or args.baseline_captures):
         parser.error("review and comparison require captures")
     try:
@@ -370,6 +416,8 @@ if __name__ == "__main__":
             review=args.review.read_bytes() if args.review else None)
         if args.baseline_captures:
             result = compare(score(*(p.read_bytes() for p in args.baseline_captures)), result)
+        if args.local_replay:
+            attach_local_replay(result, args.local_replay)
         sys.stdout.buffer.write(encode(result))
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         parser.exit(1, "Gateway benchmark rejected the input.\n")

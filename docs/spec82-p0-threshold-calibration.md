@@ -33,6 +33,19 @@ python3 -B scripts/spec82-gateway-benchmark.py --captures live/a.json live/b.jso
 - `coverage.both_slices_captured` 只表示两组回执齐全。超时和拒绝都算有回执，不能据此判定验收通过。
 - 各组 `partial_responses` 统计带出站保护 `partial` 的有效非空响应。这些响应计入网关成功率。`nonpartial_success_rate` 以全部计划题为分母，仅计无部分拒绝的成功响应。`nonpartial_zero_rate` 只在这些成功响应内计算空集占比。带部分拒绝的空集按异常响应处理。新闻验证中的来源不足与出站保护分开判断。
 
+### 复核两组结果的相关性与原发来源
+
+加上 `--local-replay` 后，`combined_quality` 按固定的 150 题计算前十召回率和首位标注命中率。未测、失败和空集均保留在分母中。历史题只有发布日期与网址同时命中标注且通过严格验证才计入召回，未验证条目仍占原排名。逐题的 `mode` 区分线上和本地结果。这组质量分不代表线上可用性或延迟。
+
+在私有目录保存模板。逐题填写首条是否相关、各条原发出版者和转载簇，再用相同的输入文件和顺序复算。历史题附有参考时钟和日期窗口，按当时的查询语境判定。
+
+```sh
+python3 -B scripts/spec82-gateway-benchmark.py --captures live/a.json live/b.json --local-replay private/replay --review-template > private/review.json
+python3 -B scripts/spec82-gateway-benchmark.py --captures live/a.json live/b.json --local-replay private/replay --review private/review.json
+```
+
+`combined_quality.review` 报告首条相关率、至少两家独立出版者的查询占比及前十转载簇超限题号。前两项分母均为 150。复核表绑定线上各文件、历史回执和固定标注集的摘要。仅复核线上结果的旧模板不能用于两组联合复核。模板含查询、网址和标题，请勿提交。
+
 ### 逐条核对结果诊断
 
 网关各分组和历史回放的 `diagnostics` 检查成功返回的全部结果，包括部分返回和第十名之后的条目。逐题查看 `outcomes[].diagnostics.invalid_by_rank`，键从 1 开始。只记录名次和异常字段，不复制标题、网址或出版者标识。

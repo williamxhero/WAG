@@ -206,7 +206,10 @@ def review_template(report, attempts):
             continue
         attempt = attempts[outcome["id"]]
         results = attempt["response"]["structuredContent"]["results"]
-        items.append({"id": outcome["id"], "query": attempt["arguments"]["query"], "first_relevant": None,
+        items.append({"id": outcome["id"], "query": attempt["arguments"]["query"],
+                      **({"reference_clock": outcome["reference_clock"],
+                          "news_window": attempt["arguments"]["news_window"]} if "reference_clock" in outcome else {}),
+                      "first_relevant": None,
                       "results": [{"rank": i, "url": result["url"], "title": result.get("title"),
                                    "original_publisher": None, "cluster": None}
                                   for i, result in enumerate(results, 1)]})
@@ -264,7 +267,7 @@ def apply_review(report, attempts, rows, review):
     report["unmeasured"] = ["date_extraction_accuracy", "monthly_cost"]
 
 
-def score(raw, *more, template=False, review=None):
+def score(raw, *more, template=False, review=None, local_replay=None):
     rows = labels()
     plan = make_plan(rows)
     capture = json.loads(raw, object_pairs_hook=unique_fields)
@@ -305,10 +308,16 @@ def score(raw, *more, template=False, review=None):
                            "nonverified_results": sum(r["nonverified"] for r in strict)},
             "unmeasured": ["independent_publishers", "reprint_clusters", "date_extraction_accuracy",
                            "monthly_cost", "human_first_result_relevance"], "outcomes": outcomes}
+    review_scope = report
+    if local_replay is not None:
+        local = attach_local_replay(report, local_replay)
+        attempts.update(local)
+        review_scope = combined_quality(report, rows, local)
+        report["combined_quality"] = review_scope
     if template:
-        return review_template(report, attempts)
+        return review_template(review_scope, attempts)
     if review is not None:
-        apply_review(report, attempts, rows, review)
+        apply_review(review_scope, attempts, rows, review)
     return report
 
 
@@ -334,7 +343,8 @@ def attach_local_replay(report, directory):
     raw = captures.read_bytes()
     if digest(raw) != replay["captures_sha256"]:
         raise ValueError("changed replay captures")
-    elapsed = sorted(item["elapsed_ms"] for item in json.loads(raw)["attempts"])
+    local = {item["id"]: item for item in json.loads(raw)["attempts"]}
+    elapsed = sorted(item["elapsed_ms"] for item in local.values())
     if any(type(value) not in (int, float) or not 0 <= value < math.inf for value in elapsed):
         raise ValueError("invalid replay timing")
     report["historical_replay"] = {**replay, "local_p95_ms": elapsed[math.ceil(.95 * len(elapsed)) - 1] if elapsed else None}
@@ -343,6 +353,30 @@ def attach_local_replay(report, directory):
         "planned": report["overall"]["planned"],
         "both_slices_captured": report["nonhistorical"]["capture_complete"] and replay["capture_complete"],
     }
+    return local
+
+
+def combined_quality(report, rows, local):
+    """Score ranks across both slices without attributing local runs to the live service."""
+    replay = report["historical_replay"]
+    plans = {q["id"]: q for q in local_strict_plan()["queries"]}
+    outcomes = []
+    for row, live in zip(rows, report["outcomes"], strict=True):
+        key = row["id"]
+        historical = key in plans
+        value = evaluate(row, plans[key], local.get(key)) if historical else live
+        outcomes.append({**{field: value[field] for field in (
+            "id", "status", "recall_at_10", "first_expected", "first_expected_rank_at_10")},
+            **({"reference_clock": row["reference_clock"]} if historical else {}),
+            "mode": "local_index_replay" if historical else "live"})
+    inputs = {"live": report["captures_sha256"], "live_files": report["input_sha256"],
+              "local_index_replay": replay["captures_sha256"],
+              "golden": report["golden_sha256"]}
+    return {"mode": "live_with_local_replay", "captures_sha256": digest(encode(inputs)),
+            "inputs": inputs, "planned": len(rows),
+            "mean_recall_at_10": sum(r["recall_at_10"] for r in outcomes) / len(rows),
+            "first_expected_rate": sum(r["first_expected"] for r in outcomes) / len(rows),
+            "unmeasured": list(report["unmeasured"]), "outcomes": outcomes}
 
 
 def rank_change(a, b):
@@ -409,18 +443,16 @@ if __name__ == "__main__":
     judgement.add_argument("--baseline-captures", type=Path, nargs="+",
                            help="Compare candidate captures with the same golden plan in a separate run.")
     args = parser.parse_args()
-    if args.local_replay and (args.plan or args.review_template or args.baseline_captures):
+    if args.local_replay and (args.plan or args.baseline_captures):
         parser.error("local replay requires a live score report")
     if args.plan and (args.review_template or args.review or args.baseline_captures):
         parser.error("review and comparison require captures")
     try:
         result = make_plan(labels()) if args.plan else score(
             *(p.read_bytes() for p in args.captures), template=args.review_template,
-            review=args.review.read_bytes() if args.review else None)
+            review=args.review.read_bytes() if args.review else None, local_replay=args.local_replay)
         if args.baseline_captures:
             result = compare(score(*(p.read_bytes() for p in args.baseline_captures)), result)
-        if args.local_replay:
-            attach_local_replay(result, args.local_replay)
         sys.stdout.buffer.write(encode(result))
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         parser.exit(1, "Gateway benchmark rejected the input.\n")

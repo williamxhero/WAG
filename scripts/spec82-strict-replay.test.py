@@ -81,6 +81,55 @@ class StrictReplayTests(unittest.TestCase):
             self.assertGreater(historical.pop("local_p95_ms"), 0)
             self.assertEqual(historical, saved)
             self.assertNotIn("private article", str(combined))
+            self.assertEqual(combined["combined_quality"]["mean_recall_at_10"], 0)
+            self.assertNotIn("p95_ms", combined["combined_quality"])
+            self.assertNotIn("success_rate", combined["combined_quality"])
+            # One successful live query plus the historical hit. The latter is
+            # verified but unrelated to the golden URL, and must earn no recall.
+            item = attempts[0]
+            del item["failure"]
+            target = benchmark["labels"]()[0]["expected"][0]["url"]
+            item["response"] = {"structuredContent": {"query": item["arguments"]["query"],
+                                                      "results": [{"url": target}]}}
+            original_live = live.read_bytes()
+            live.write_bytes(replay["encode"]({**json.loads(original_live), "attempts": attempts}))
+            template = json.loads(subprocess.check_output([*combine, "--review-template"], timeout=30))
+            self.assertEqual(template["mode"], "live_with_local_replay")
+            historical_item = next(r for r in template["items"] if r["id"] == first["id"])
+            self.assertEqual(historical_item["reference_clock"], first["reference_clock"])
+            self.assertEqual(historical_item["news_window"], first["arguments"]["news_window"])
+            self.assertIn(item["id"], {r["id"] for r in template["items"]})
+            for answer in template["items"]:
+                answer["first_relevant"] = answer["id"] in (first["id"], item["id"])
+                for result_row in answer["results"]:
+                    result_row.update(original_publisher="fixture", cluster="one")
+            review = folder / "review.json"
+            review.write_bytes(replay["encode"](template))
+            reviewed = json.loads(subprocess.check_output([*combine, "--review", review], timeout=30))
+            quality = reviewed["combined_quality"]
+            self.assertEqual(quality["planned"], 150)
+            self.assertEqual(quality["mean_recall_at_10"], 1 / len(benchmark["labels"]()[0]["expected"]) / 150)
+            self.assertEqual(quality["review"]["first_relevant_rate"], 2 / 150)
+            self.assertEqual(quality["review"]["two_publisher_rate"], 0)
+            self.assertNotIn("review", reviewed)
+            self.assertNotIn(target, str(reviewed))
+            previous = records.read_bytes()
+            records.write_bytes(previous + b" ")
+            self.assertNotEqual(subprocess.run([*combine, "--review", review], capture_output=True).returncode, 0)
+            matched = json.loads(previous)
+            hit = matched["attempts"][0]["response"]["structuredContent"]["results"][0]
+            label = next(r for r in benchmark["labels"]() if r["id"] == first["id"])
+            expected_url = label["expected"][0]["url"]
+            hit["source"]["url"] = hit["url"] = expected_url
+            hit["spec82_evidence"]["evidence_url"] = hit["news_evidence"]["evidence_url"] = expected_url
+            records.write_bytes(replay["encode"](matched))
+            matched_score = benchmark["score"](live.read_bytes(), local_replay=output)
+            self.assertEqual(matched_score["combined_quality"]["first_expected_rate"], 2 / 150)
+            self.assertEqual(matched_score["overall"]["first_expected_rate"], 1 / 150)
+            self.assertEqual(matched_score["historical_replay"]["queries_with_verified_expected"], 1)
+            records.write_bytes(previous)
+            live.write_bytes(original_live)
+            self.assertNotEqual(subprocess.run([*combine, "--review", review], capture_output=True).returncode, 0)
             with self.assertRaises(ValueError):
                 benchmark["attach_local_replay"]({"mode": "synthetic"}, output)
             with self.assertRaises(ValueError):
@@ -118,6 +167,8 @@ class StrictReplayTests(unittest.TestCase):
             combined = json.loads(subprocess.check_output(combine, timeout=30))
             self.assertFalse(combined["coverage"]["both_slices_captured"])
             self.assertEqual(combined["coverage"]["historical_queries"], 29)
+            self.assertEqual(combined["combined_quality"]["planned"], 150)
+            self.assertEqual(sum(r["status"] == "not_run" for r in combined["combined_quality"]["outcomes"]), 1)
             self.assertFalse(combined["historical_replay"]["thresholds_met"])
             self.assertFalse(incomplete["capture_complete"])
             self.assertFalse(incomplete["thresholds_met"])

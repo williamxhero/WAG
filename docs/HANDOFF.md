@@ -195,3 +195,11 @@ A read-only canonical snapshot with the current manifest returns `unfinished_att
 ### Correction to historical draft status above
 
 The fork policy passage above records the earlier blocking condition. After the owner authorized a fork-only policy amendment and owner-account completion, SearXNG PR #26 and WAG PR #378 were merged. Their exact merged-head CI passed. The target deployment and ledger recovery remain pending.
+
+## Controlled target recovery after held-overlay fix (2026-12-24)
+
+WAG PR #381 merged to `main` as `f56d652072be9b3f417b7a0997a741c063e77814`; merged reliability run `51495873363` passed both required jobs. The follow-up fixes held overlay apply and pre-start verification so stopped SearXNG is checked by static settings/provenance only, while normal and post-resume checks retain live `/config` readiness.
+
+On `yosef-server`, the approved candidate artifact `138dd978a84776f460cdf83961393082bf2be141b5fa3a19f0e494349544ade8` and manifest SHA-256 `c00ac3eec1d522f281a8cccc49a7d887735119771019290560701166205209b8` were bound to WAG release transaction `runtime-l44ptirv`. Native terminated-sender maintenance produced recovery ID `2`. The transaction completed `activated_held`, `activated`, and `committed` with release id `cd32f050661b4e748e8bf14ea18266a1`.
+
+The target now has active `searxng.service`, `web-access-gateway.service`, and `web-access-healthcheck.timer`; rollback hold drop-ins were removed through the coordinator. Native `/config` reports `admission=available` and the matching artifact, registry and config digests. Core readiness passed. Public readiness remains `degraded` because public connectivity is unavailable or unknown, and the healthcheck oneshot therefore remains failed by policy. Live provider supply, multi-engine quality, strict-date quality and final public-readiness gates remain open. Earlier failed activation attempts were automatically restored and are retained as historical evidence. No manual SQL was used.

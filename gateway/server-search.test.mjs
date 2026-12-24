@@ -145,7 +145,7 @@ async function buildLocalIndex(directory) {
   const manifest = path.join(directory, 'manifest.json');
   const database = path.join(directory, 'index.sqlite');
   await writeFile(path.join(directory, 'publishers.json'), JSON.stringify({
-    dispatch: { publisher: 'city', tier: 'T1' }, council: { publisher: 'council', tier: 'T1' },
+    dispatch: { publisher: 'city', tier: 'T1' }, council: { publisher: 'council', tier: 'T5' },
   }));
   await writeFile(path.join(directory, 'article.html'), html);
   const article = {
@@ -162,10 +162,10 @@ async function buildLocalIndex(directory) {
   await writeFile(manifest, JSON.stringify({ version: 1, documents: [
     { ...report, document_id: 'copy', canonical_url: 'https://city.example/copy' },
     { ...report, document_id: 'original', canonical_url: 'https://council.example/original',
-      source_id: 'council', snapshot: 'original.html', sha256: crypto.createHash('sha256').update(original).digest('hex') },
+      source_id: 'council', source_tier: 'T5', snapshot: 'original.html', sha256: crypto.createHash('sha256').update(original).digest('hex') },
     { ...article, page_url: article.canonical_url + '?utm_source=archive' },
     { ...article, document_id: 'council', canonical_url: 'https://city.example/council',
-      source_id: 'council', title: 'Transit update', body: 'New bus lines' },
+      source_id: 'council', source_tier: 'T5', title: 'Transit update', body: 'New bus lines' },
     { ...article, document_id: 'old', canonical_url: 'https://city.example/old', snapshot: 'old.html',
       sha256: crypto.createHash('sha256').update(old).digest('hex'), title: 'Transit update', body: 'Old timetable',
     },
@@ -274,6 +274,7 @@ test('strict local MCP search preserves archive evidence and never falls through
   assert.equal(results[0].retrieved_at, retrieved_at);
   assert.equal(results[0].published_at, published);
   assert.equal(results[0].spec82_evidence.publisher, 'city');
+  assert.equal(results[0].spec82_evidence.source_tier, 'T1');
   assert.equal(results[0].cluster_representative, false);
   assert.equal(counts.source, 'local_index');
   assert.equal(counts.status, 'partial');
@@ -290,6 +291,8 @@ test('strict local MCP search preserves archive evidence and never falls through
   assert.equal(representatives.length, 1);
   assert.equal(representatives[0].url, 'https://council.example/original');
   assert.equal(representatives[0].spec82_evidence.reprint_count, 1);
+  assert.equal(representatives[0].spec82_evidence.publisher, 'council');
+  assert.equal(representatives[0].spec82_evidence.source_tier, 'T5');
   assert.equal(representatives[0].cluster_representative, true);
   assert.equal(cluster.structuredContent.news_verification.distinct_publishers, 1);
   const empty = await fixture.search({ ...strictDay, query: 'notpresentword' });

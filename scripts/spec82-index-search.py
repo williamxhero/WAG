@@ -127,7 +127,7 @@ def gateway_results(report, request):
             raise ValueError("unverified local result")
         yield {"url": cluster["url"], "title": row["title"][:500], "content": row["body"][:1500],
                "retrieved_at": row["pageEvidence"]["retrieved_at"], "publisher": cluster["representative_publisher"],
-               "reprint_count": cluster["reprint_count"],
+               "source_tier": cluster["representative_tier"], "reprint_count": cluster["reprint_count"],
                "publication": {key: proof[key] for key in ("status", "source", "evidence_level", "published_at",
                                                             "published_on", "precision", "evidence_url", "conflict_count")}}
 

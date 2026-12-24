@@ -53,11 +53,12 @@ function queryIndex(directory, query, window, signal, options) {
   });
 }
 
-function localResult({ url, title, content, retrieved_at, publisher, reprint_count, publication }, window, verified, observedBy) {
+function localResult({ url, title, content, retrieved_at, publisher, source_tier, reprint_count, publication }, window, verified, observedBy) {
   const { evidence_url, source, published_at, published_on, precision, evidence_level } = publication;
   const page = new URL(evidence_url);
   const record = { source_kind: 'page_publisher', precision, value: published_at, on: published_on };
   if (!Number.isSafeInteger(reprint_count) || reprint_count < 0 ||
+      !['T1', 'T2', 'T3', 'T4', 'T5'].includes(source_tier) ||
       !['https:', 'http:'].includes(page.protocol) || page.username || page.password ||
       normalizeUrlForDedup(evidence_url) !== url || !publisher || !source ||
       !(Date.parse(retrieved_at) <= observedBy) ||
@@ -74,7 +75,7 @@ function localResult({ url, title, content, retrieved_at, publisher, reprint_cou
     policy: 'spec82_page_only', state: 'verified', date_level: evidence_level,
     cluster_representative: reprint_count > 0,
     published_at, published_on, precision, time_range_status: 'within',
-    spec82_evidence: { ...evidence, publisher, reprint_count },
+    spec82_evidence: { ...evidence, publisher, source_tier, reprint_count },
     ...(verified ? { news_evidence: { ...evidence, source_kind: 'page_publisher', verified_eligible: true } } : {}),
   };
 }

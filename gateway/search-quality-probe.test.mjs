@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runSearchBatch, mergeSupplyReports } from './search-quality-probe.mjs';
 import { buildCandidateReadFromToolResult, buildCandidateReadRecord, buildSearchEvidenceRecord, checkUtf8Echo, planSearchReadUrls, PROBE_READ_HARD_CAP, runCandidateReads, selectCandidateReads, summarizeProbe, withTimeout } from './search-quality-probe.mjs';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -34,6 +35,8 @@ test('buildSearchEvidenceRecord preserves full temporal evidence, not only publi
       results: [
         {
           title: 'News', url: 'https://example.org/a', engine: 'quark', category: 'news',
+          provider: 'searxng', providers: ['searxng'], date_level: 'E4', state: 'claimed',
+          cluster_representative: false, spec82_evidence: { status: 'claimed' },
           published_at: '2026-10-08T05:58:00.000Z', published_on: '2026-10-08', precision: 'instant',
           retrieved_at: '2026-10-09T00:00:01.000Z', time_range_status: 'within',
           source: { url: 'https://example.org/a', host: 'example.org', search_engine: 'quark' },
@@ -48,6 +51,12 @@ test('buildSearchEvidenceRecord preserves full temporal evidence, not only publi
   assert.equal(record.query_echo_ok, true);
   assert.equal(record.time_window_strict, true);
   assert.equal(record.results[0].engine, 'quark');
+  assert.equal(record.results[0].provider, 'searxng');
+  assert.equal(record.results[0].cluster_representative, false);
+  assert.equal(record.results[0].date_level, 'E4');
+  assert.equal(record.results[0].state, 'claimed');
+  assert.equal(record.results[0].spec82_evidence.status, 'claimed');
+  assert.equal(record.results[1].cluster_representative, null);
   assert.equal(record.results[0].published_on, '2026-10-08');
   assert.equal(record.results[0].time_range_status, 'within');
   assert.equal(record.results[0].temporal_evidence[0].source, 'searxng.result.publishedDate');
@@ -269,4 +278,72 @@ test('the probe still refuses to run without a token even in candidate mode', as
   const code = await new Promise(resolve => child.once('exit', resolve));
   assert.notEqual(code, 0);
   assert.match(stderr, /GATEWAY_TOKEN is required/);
+});
+
+test('a limited read stops all following candidates and leaves them unread', async () => {
+  for (const raw of [{ http_status: 429 }, { error: { kind: 'lock_busy' } }, { blocked_reason: 'captcha' }]) {
+    let stopped = false;
+    const records = await runCandidateReads({
+      toRead: [{ url: 'https://a/' }, { url: 'https://b/' }],
+      read: async candidate => ({ record: buildCandidateReadRecord({ candidate, response: raw }) }),
+      onStop: () => { stopped = true; },
+    });
+    assert.equal(stopped, true);
+    assert.deepEqual(Object.keys(records), ['https://a/']);
+    assert.equal(records['https://a/'].ok, false);
+  }
+});
+
+test('stop the batch on a refusal, partial result, rate limit, challenge or transport error', async () => {
+  for (const extra of [
+    { error: { kind: 'outbound_protection_refused' } },
+    { outbound_protection: { status: 'partial' } },
+    { unresponsive_engines: [['bing', '暂停服务: 验证码']] },
+    { provider_attempts: [{ provider: 'baidu', status: 'rate_limited', secret: 'private' }] },
+    { http_status: 429 }, { retryable: false }, null,
+  ]) {
+    let calls = 0;
+    const batch = await runSearchBatch([{ query: 'a' }, { query: 'b' }], async () => {
+      calls++;
+      if (!extra) throw new Error('private');
+      return { content: [{ type: 'text', text: JSON.stringify({ query: 'a', results: [], ...extra }) }] };
+    });
+    assert.equal(calls, 1);
+    assert.equal(batch.stopped, true);
+    assert.equal(batch.untested, 1);
+    assert.equal(batch.searches.length, 1);
+    assert.ok(batch.searches[0].elapsed_ms >= 0);
+    assert.ok(!JSON.stringify(batch).includes('private'));
+  }
+});
+
+test('offline supply keeps refused hours, separates configurations and rejects duplicate traces', () => {
+  const report = { probe: 'wag-search-quality-probe', gateway_host: 'fixture' };
+  function row(trace_id, hour, status, outcome, elapsed_s, config_digest = 'a') {
+    return { trace_id, params: { query: 'q' }, started_at: '2026-12-20T' + hour + ':04:00Z',
+      query_echo_ok: status === 'admitted', elapsed_ms: 900,
+      results: [{ engine: 'bing' }, { engine: 'bing' }, { provider: 'gdelt', engine: 'other' }],
+      outbound_protection: { config_digest, engines: [{ engine: 'bing', category: 'general',
+        status, outcome, elapsed_s, result_count: outcome === 'ok' ? 1 : 0 }] } };
+  }
+  const first = { ...report, searches: [row('1', '09', 'admitted', 'ok', .1),
+    row('2', '09', 'admitted', 'captcha', .5), row('3', '09', 'skipped', null, null)] };
+  first.searches[0].results.push({ engine: 'yahoo' });
+  const second = { ...report, searches: [row('4', '10', 'refused', null, null),
+    row('5', '10', 'admitted', 'not_sent', 1, 'b')] };
+  const { queries, hourly } = mergeSupplyReports([second, first]);
+  assert.equal(queries[0].multi_engine_rate, .2);
+  assert.equal(queries[0].failures, 2);
+  assert.equal(hourly.length, 3);
+  assert.equal(hourly[0].skipped, 1);
+  assert.equal(hourly[0].success_rate, .5);
+  assert.equal(hourly[0].captcha_rate, .5);
+  assert.equal(hourly[0].p95_ms, 500);
+  assert.equal(hourly[0].p50_ms, 100);
+  assert.equal(hourly[1].refused, 1);
+  assert.equal(hourly[1].success_rate, null);
+  assert.equal(hourly[2].not_sent, 1);
+  assert.equal(hourly[2].p95_ms, null);
+  assert.throws(() => mergeSupplyReports([first, first]), /Duplicate/);
+  assert.throws(() => mergeSupplyReports([first, { ...second, gateway_host: 'other' }]), /Incompatible/);
 });

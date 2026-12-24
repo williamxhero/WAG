@@ -153,7 +153,14 @@ async function buildLocalIndex(directory) {
   };
   const old = html.replace(published, new Date(Date.now() - 48 * 3600000).toISOString());
   await writeFile(path.join(directory, 'old.html'), old);
+  const original = html.replace(published, new Date(Date.now() - 7200000).toISOString());
+  await writeFile(path.join(directory, 'original.html'), original);
+  const report = { ...article, title: 'Wetlands restoration report',
+    body: 'The wetlands restoration project will reopen the riverside trail this weekend.' };
   await writeFile(manifest, JSON.stringify({ version: 1, documents: [
+    { ...report, document_id: 'copy', canonical_url: 'https://city.example/copy' },
+    { ...report, document_id: 'original', canonical_url: 'https://council.example/original',
+      source_id: 'council', snapshot: 'original.html', sha256: crypto.createHash('sha256').update(original).digest('hex') },
     { ...article, page_url: article.canonical_url + '?utm_source=archive' },
     { ...article, document_id: 'council', canonical_url: 'https://city.example/council',
       source_id: 'council', title: 'Transit update', body: 'New bus lines' },
@@ -220,6 +227,7 @@ test('strict local MCP search preserves archive evidence and never falls through
   assert.equal(results[0].retrieved_at, retrieved_at);
   assert.equal(results[0].published_at, published);
   assert.equal(results[0].spec82_evidence.publisher, 'city');
+  assert.equal(results[0].cluster_representative, false);
   assert.equal(counts.source, 'local_index');
   assert.equal(counts.status, 'partial');
   assert.equal(counts.read_attempts, 0);
@@ -230,6 +238,13 @@ test('strict local MCP search preserves archive evidence and never falls through
   assert.equal(summary.stale_count, 1);
   assert.equal(summary.distinct_publishers, 2);
   assert.equal(summary.status, 'verified');
+  const cluster = await fixture.search({ ...strictDay, query: 'Wetlands', news_mode: 'verified' });
+  const representatives = cluster.structuredContent.results;
+  assert.equal(representatives.length, 1);
+  assert.equal(representatives[0].url, 'https://council.example/original');
+  assert.equal(representatives[0].spec82_evidence.reprint_count, 1);
+  assert.equal(representatives[0].cluster_representative, true);
+  assert.equal(cluster.structuredContent.news_verification.distinct_publishers, 1);
   const empty = await fixture.search({ ...strictDay, query: 'notpresentword' });
   assert.deepEqual(empty.structuredContent.results, []);
   assert.deepEqual(empty.structuredContent.provider_attempts, []);

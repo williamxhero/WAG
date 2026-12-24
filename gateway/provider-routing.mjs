@@ -425,7 +425,8 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
           const key = normalizeUrlForDedup(item.final_url ?? item.url);
           const previous = unique.get(key);
           if (!previous) {
-            unique.set(key, { ...item, url: item.final_url ?? item.url,
+            // URL coalescing alone does not establish a reprint cluster.
+            unique.set(key, { ...item, url: item.final_url ?? item.url, cluster_representative: false,
               requested_urls: [item.url], providers: [...item.providers] });
           } else {
             if (!previous.requested_urls.includes(item.url)) previous.requested_urls.push(item.url);

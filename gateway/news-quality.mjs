@@ -1,4 +1,60 @@
 import { publisherPublicationInstant } from './evidence-metadata.mjs';
+import { createHash } from 'node:crypto';
+
+function latency(values) {
+  const sorted = values.filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);
+  const percentile = p => sorted[Math.ceil(sorted.length * p) - 1] ?? null;
+  return { latency_samples: sorted.length, p50_ms: percentile(.5), p95_ms: percentile(.95) };
+}
+
+// Use only returned native engines for diversity. A responsive empty engine is not a contributor.
+export function summarizeSupply(searches) {
+  const groups = new Map();
+  const hourly = new Map();
+  for (const row of searches) {
+    const params = row.params ?? {};
+    const key = createHash('sha256').update(JSON.stringify(Object.entries(params).sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+    if (!Number.isFinite(Date.parse(row.started_at))) continue;
+    const hour = new Date(row.started_at).toISOString().slice(0, 13) + ':00:00.000Z';
+    const protection = row.outbound_protection;
+    for (const entry of protection?.engines ?? []) {
+      const identity = { hour, params_sha256: key, config_digest: protection.config_digest ?? null,
+        engine: entry.engine, category: entry.category };
+      const id = JSON.stringify(identity);
+      if (!hourly.has(id)) hourly.set(id, { ...identity, attempted: 0, nonempty: 0, empty: 0,
+        captcha: 0, refused: 0, skipped: 0, unfinished: 0, not_sent: 0, times: [] });
+      const bucket = hourly.get(id);
+      if (entry.status !== 'admitted') {
+        if (['skipped', 'refused', 'unfinished'].includes(entry.status)) bucket[entry.status]++;
+        continue;
+      }
+      if (entry.outcome === 'not_sent') { bucket.not_sent++; continue; }
+      bucket.attempted++;
+      if (entry.outcome === 'ok' && entry.result_count > 0) bucket.nonempty++;
+      if (entry.outcome === 'empty') bucket.empty++;
+      if (entry.outcome === 'captcha') bucket.captcha++;
+      if (Number.isFinite(entry.elapsed_s)) bucket.times.push(Math.round(entry.elapsed_s * 1000));
+    }
+  }
+  return {
+    queries: Array.from(groups, ([params_sha256, rows]) => {
+      const successful = rows.filter(row => !row.error_kind && row.query_echo_ok === true);
+      const multi = successful.filter(row => new Set((row.results ?? [])
+        .filter(item => !item.provider || item.provider === 'searxng')
+        .map(item => item.engine).filter(Boolean)).size >= 2).length;
+      return { params_sha256, calls: rows.length, failures: rows.length - successful.length,
+        failure_rate: 1 - successful.length / rows.length,
+        zero_results: successful.filter(row => !row.results?.length).length,
+        multi_engine_rate: multi / rows.length, ...latency(rows.map(row => row.elapsed_ms)) };
+    }),
+    hourly: [...hourly.values()].sort((a, b) => a.hour.localeCompare(b.hour)).map(({ times, ...bucket }) => ({
+      ...bucket, success_rate: bucket.attempted ? bucket.nonempty / bucket.attempted : null,
+      captcha_rate: bucket.attempted ? bucket.captcha / bucket.attempted : null, ...latency(times),
+    })),
+  };
+}
 
 // Independent news-quality acceptance for WAG search.
 //

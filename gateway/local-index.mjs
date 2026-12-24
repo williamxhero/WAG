@@ -57,7 +57,8 @@ function localResult({ url, title, content, retrieved_at, publisher, reprint_cou
   const { evidence_url, source, published_at, published_on, precision, evidence_level } = publication;
   const page = new URL(evidence_url);
   const record = { source_kind: 'page_publisher', precision, value: published_at, on: published_on };
-  if (!['https:', 'http:'].includes(page.protocol) || page.username || page.password ||
+  if (!Number.isSafeInteger(reprint_count) || reprint_count < 0 ||
+      !['https:', 'http:'].includes(page.protocol) || page.username || page.password ||
       normalizeUrlForDedup(evidence_url) !== url || !publisher || !source ||
       !(Date.parse(retrieved_at) <= observedBy) ||
       !['E1', 'E2'].includes(evidence_level) || publication.conflict_count !== 0 ||
@@ -71,6 +72,7 @@ function localResult({ url, title, content, retrieved_at, publisher, reprint_cou
     temporal_evidence: [{ kind: 'published_at', source, precision, value: published_at, on: published_on },
       { kind: 'retrieved_at', value: retrieved_at, source: 'gateway.clock' }],
     policy: 'spec82_page_only', state: 'verified', date_level: evidence_level,
+    cluster_representative: reprint_count > 0,
     published_at, published_on, precision, time_range_status: 'within',
     spec82_evidence: { ...evidence, publisher, reprint_count },
     ...(verified ? { news_evidence: { ...evidence, source_kind: 'page_publisher', verified_eligible: true } } : {}),

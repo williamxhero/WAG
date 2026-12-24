@@ -640,6 +640,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       const evidence = evaluateSpec82Evidence({}, window, { auxiliary: item.temporal_evidence, checked_at: checkedAt });
       return { ...item, content: item.content.replace(/^\[WAG publisher [^\n]*\]\n/, ''),
         published_at: null, published_on: null, precision: null, ...(timeRange ? { time_range_status: 'unverified' } : {}),
+        provider: 'searxng', providers: ['searxng'], cluster_representative: false,
         policy: evidencePolicy, date_level: evidence.evidence_level, state: evidence.status, spec82_evidence: evidence };
     });
     if (timeRange) {

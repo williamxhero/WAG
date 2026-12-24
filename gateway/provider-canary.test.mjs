@@ -94,6 +94,18 @@ test('offline summary CLI reads disabled provider observations without a gateway
   const summary = spawnSync(process.execPath, [probe, '--provider-supply', file], options);
   assert.equal(summary.status, 0, summary.stderr);
   assert.equal(JSON.parse(summary.stdout)[0].other_not_attempted, 1);
+  const plan = path.join(root, 'plan.json');
+  const start = JSON.parse(summary.stdout)[0].hour;
+  const end = new Date(Date.parse(start) + 7200000).toISOString();
+  await writeFile(plan, JSON.stringify({ start, end, series: ['q008', 'q026'].map(query_id => ({ provider: 'baidu', query_id })) }));
+  const audit = spawnSync(process.execPath, [probe, '--provider-supply', '--coverage', plan, file], options);
+  assert.equal(audit.status, 0, audit.stderr);
+  const [disabledQuery, absent] = JSON.parse(audit.stdout).series;
+  assert.equal(disabledQuery.no_confirmed_attempt_hours, 1);
+  assert.equal(disabledQuery.missing_hours, 1);
+  assert.equal(disabledQuery.attempted_hours, 0);
+  assert.deepEqual(absent.missing, [{ start, end }]);
+  assert.deepEqual(absent.hourly, []);
 });
 
 test('cached pages and a retained reservation cannot inflate HTTP success or latency', async () => {

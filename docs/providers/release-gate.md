@@ -97,3 +97,33 @@ nonempty parsed response. A cache hit, budget refusal or disabled provider never
 contributes to either latency or success. The API contracts expose throttling,
 so the report counts it separately and leaves CAPTCHA rate unknown. A positive
 reservation alone cannot establish an attempt or a settlement.
+
+### Audit planned hours offline
+
+Save the expected series and UTC window in a private plan before evaluating
+coverage. For example, this plan expects two hours for each fixed query.
+
+```json
+{
+  "start": "2026-12-20T23:00:00.000Z",
+  "end": "2026-12-21T01:00:00.000Z",
+  "series": [
+    {"provider": "baidu", "query_id": "q008"},
+    {"provider": "baidu", "query_id": "q026"}
+  ]
+}
+```
+
+Run `node gateway/search-quality-probe.mjs --provider-supply --coverage plan.json first.json second.json`.
+For native engines use `--supply --coverage plan.json probe.json`. Include
+`gateway_host` at the top level of the native plan and identify each series
+with `engine`, `category`, `params_sha256`, `config_digest`, `registry_digest`
+and `artifact_digest` from the intended release and fixed query. The ordinary
+`--supply` report shows these fields in each hourly bucket.
+
+Both commands work without credentials or saved reports. The window includes
+the start and excludes the end. Each series partitions the expected hours into
+hours with at least one confirmed attempt, recorded hours without one, and
+missing hours. Missing intervals use the same end convention. Review
+`excluded_buckets` for other series, versions or hours. Missing intervals
+carry no inferred rates and do not authorize retries.

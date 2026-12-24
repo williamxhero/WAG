@@ -66,6 +66,48 @@ function instant(value) {
     && new Date(value).toISOString() === value;
 }
 
+// Only an explicit plan establishes the denominator, including completely absent sources.
+export function hourlyCoverage(hourly, plan, providerMode) {
+  const aligned = value => instant(value) && /^\d{4}-.*T\d\d:00:00\.000Z$/.test(value);
+  if (!aligned(plan?.start) || !aligned(plan.end) || plan.end <= plan.start ||
+      !Array.isArray(plan.series) || !plan.series.length) throw new Error('Invalid hourly coverage window');
+  const fields = providerMode ? ['provider', 'query_id'] :
+    ['engine', 'category', 'params_sha256', 'config_digest', 'registry_digest', 'artifact_digest'];
+  const key = row => JSON.stringify(fields.map(field => row[field]));
+  const groups = new Map();
+  for (const series of plan.series) {
+    if (!series || Object.keys(series).length !== fields.length ||
+        !fields.every(field => typeof series[field] === 'string' && series[field].trim()) ||
+        (providerMode ? !['baidu', 'aliyun', 'tencent'].includes(series.provider) ||
+          !['q008', 'q026'].includes(series.query_id) :
+          !fields.slice(2).every(field => /^[a-f0-9]{64}$/.test(series[field]))) ||
+        groups.has(key(series))) throw new Error('Invalid or duplicate hourly series');
+    groups.set(key(series), []);
+  }
+  let excluded = 0;
+  for (const bucket of hourly) {
+    const group = groups.get(key(bucket));
+    if (!group || bucket.hour < plan.start || bucket.hour >= plan.end) { excluded++; continue; }
+    group.push(bucket);
+  }
+  const hours = (Date.parse(plan.end) - Date.parse(plan.start)) / 3600000;
+  return { start: plan.start, end: plan.end, expected_hours_per_series: hours, excluded_buckets: excluded,
+    series: plan.series.map(series => {
+      const buckets = groups.get(key(series)).sort((a, b) => a.hour.localeCompare(b.hour));
+      const missing = [];
+      let next = plan.start;
+      let attempted = 0;
+      for (const bucket of buckets) {
+        if (next < bucket.hour) missing.push({ start: next, end: bucket.hour });
+        next = new Date(Date.parse(bucket.hour) + 3600000).toISOString();
+        if (bucket.attempted > 0) attempted++;
+      }
+      if (next < plan.end) missing.push({ start: next, end: plan.end });
+      return { ...series, attempted_hours: attempted, no_confirmed_attempt_hours: buckets.length - attempted,
+        missing_hours: hours - buckets.length, missing, hourly: buckets };
+    }) };
+}
+
 export function hasPublisherInstant(result) {
   const proof = result.spec82_evidence;
   if (result.policy === 'spec82_page_only' || proof) {
@@ -170,6 +212,7 @@ export function summarizeSupply(searches) {
     const protection = row.outbound_protection;
     for (const entry of protection?.engines ?? []) {
       const identity = { hour, params_sha256: key, config_digest: protection.config_digest ?? null,
+        registry_digest: protection.registry_digest ?? null, artifact_digest: protection.artifact_digest ?? null,
         engine: entry.engine, category: entry.category };
       const id = JSON.stringify(identity);
       if (!hourly.has(id)) hourly.set(id, { ...identity, attempted: 0, nonempty: 0, empty: 0,

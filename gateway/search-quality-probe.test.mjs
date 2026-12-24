@@ -4,10 +4,42 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { runSearchBatch, mergeSupplyReports } from './search-quality-probe.mjs';
+import { auditSupply, runSearchBatch, mergeSupplyReports } from './search-quality-probe.mjs';
 import { buildCandidateReadFromToolResult, buildCandidateReadRecord, buildSearchEvidenceRecord, checkUtf8Echo, planSearchReadUrls, PROBE_READ_HARD_CAP, runCandidateReads, selectCandidateReads, summarizeProbe, withTimeout } from './search-quality-probe.mjs';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+
+test('coverage separates releases, excluded hours, refusals and missing intervals', () => {
+  const hour = h => '2026-12-20T' + h + ':00:00.000Z';
+  const identity = { artifact_digest: 'a'.repeat(64), registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
+  const source = { engine: 'bing', category: 'general' };
+  const row = (trace_id, h, patch = {}, status = 'admitted') => ({
+    trace_id, started_at: hour(h), params: { query: 'private' },
+    outbound_protection: { ...identity, ...patch, engines: [{ ...source, status, outcome: 'captcha', connection_attempts: 1 }] },
+  });
+  const report = { gateway_host: 'fixture', probe: 'wag-search-quality-probe', searches: [
+    row('1', '12', {}, 'refused'), row('2', '10'), row('3', '10', { artifact_digest: 'd'.repeat(64) }),
+    row('4', '10', { registry_digest: 'e'.repeat(64) }), row('5', '14')] };
+  const { params_sha256 } = mergeSupplyReports([report]).queries[0];
+  const series = { ...source, ...identity, params_sha256 };
+  const plan = { gateway_host: 'fixture', start: hour('09'), end: hour('14'), series: [series] };
+  const result = auditSupply(plan, [report], false);
+  assert.equal(result.excluded_buckets, 3);
+  assert.equal(result.expected_hours_per_series, 5);
+  const [entry] = result.series;
+  assert.equal(entry.attempted_hours, 1);
+  assert.equal(entry.no_confirmed_attempt_hours, 1);
+  assert.equal(entry.hourly[0].captcha_rate, 1);
+  assert.equal(entry.hourly[1].success_rate, null);
+  assert.equal(entry.missing_hours, 3);
+  assert.deepEqual(entry.missing, ['09', '11', '13'].map((h, i) => ({ start: hour(h), end: hour(10 + i * 2) })));
+  assert.equal(JSON.stringify(result).includes('private'), false);
+  assert.equal(auditSupply(plan, [], false).series[0].missing_hours, 5);
+  for (const patch of [{ gateway_host: 'elsewhere' }, { end: plan.start }, { series: [series, series] },
+    { series: [{ ...series, registry_digest: null }] }, { start: '2026-12-20T09:01:00.000Z' }]) {
+    assert.throws(() => auditSupply({ ...plan, ...patch }, [report], false), /Invalid|Incompatible/);
+  }
+});
 
 test('checkUtf8Echo detects mangled CJK query echoes', () => {
   assert.equal(checkUtf8Echo('全球 市场 最新 新闻', '全球 市场 最新 新闻'), true);

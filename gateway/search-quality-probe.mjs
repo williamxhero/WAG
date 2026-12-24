@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { evaluateNewsQuality, hasPublisherInstant, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
+import { evaluateNewsQuality, hasPublisherInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
 import { failureClasses } from './engine-health.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
@@ -353,12 +353,26 @@ export function mergeSupplyReports(reports) {
   return { gateway_host: host, ...summarizeSupply(searches) };
 }
 
+export function auditSupply(plan, reports, providerMode) {
+  if (providerMode) return hourlyCoverage(summarizeProviderObservations(reports), plan, true);
+  const host = plan?.gateway_host;
+  if (typeof host !== 'string' || !host.trim() || reports.some(report => report.gateway_host !== host)) {
+    throw new Error('Incompatible coverage gateway host');
+  }
+  const hourly = reports.length ? mergeSupplyReports(reports).hourly : [];
+  return { gateway_host: host, ...hourlyCoverage(hourly, plan, false) };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length) {
     if (!['--supply', '--provider-supply'].includes(args[0]) || args.length < 2) throw new Error('Expected --supply or --provider-supply REPORT.json [...]');
-    const reports = args.slice(1).map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
-    const summary = args[0] === '--provider-supply' ? summarizeProviderObservations(reports) : mergeSupplyReports(reports);
+    const coverage = args[1] === '--coverage';
+    const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const reports = args.slice(coverage ? 3 : 1).map(read);
+    const providerMode = args[0] === '--provider-supply';
+    const summary = coverage ? auditSupply(read(args[2]), reports, providerMode) :
+      providerMode ? summarizeProviderObservations(reports) : mergeSupplyReports(reports);
     console.log(JSON.stringify(summary, null, 2));
     return;
   }

@@ -23,6 +23,32 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_strict_gateway_uses_oldest_compatible_witness_before_truncation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            db, registry = root / "index.sqlite", root / "publishers.json"
+            main, alternate = "城市轨道交通建设计划正式发布", "市政年度规划审议通过并进入执行阶段"
+            documents = []
+            for name, title, stamp in (("copy", main, "13T03"), ("a", alternate, "13T01"), ("z", main, "10T01")):
+                documents.append({"document_id": name, "canonical_url": f"https://{name}.example/news",
+                                  "source_id": name, "source_tier": "T1", "title": title, "body": CIRCULATED,
+                                  "html": f'<meta name="pubdate" content="2026-10-{stamp}:00:00Z">',
+                                  "retrieved_at": NOW})
+            documents[0].update(cluster_title=alternate, body=CIRCULATED + "快讯")
+            registry.write_text(json.dumps({key: {"publisher": key, "tier": "T1"} for key in ("copy", "a", "z")}))
+            command = [sys.executable, "-B", SCRIPTS / "spec82-index-search.py", "--database", db,
+                       "--publishers", registry, "--gateway", "--strict", "--limit", "1", "--now", NOW]
+            def search():
+                return json.loads(subprocess.check_output(command, input=json.dumps("快讯").encode(), timeout=30))
+
+            with closing(OfflineIndex(db, "pretokenized")) as index:
+                index.ingest(documents[:2], NOW)
+                self.assertEqual(search()["results"][0]["publisher"], "a")
+                index.ingest(documents[2:], NOW)
+                result = search()
+                self.assertEqual(result["results"], [])
+                self.assertEqual(result["counts"], {"stale_count": 1, "unknown_count": 0, "candidate_count": 1})
+
     def test_information_home_and_original_document_directory_require_bound_hints(self):
         home = "https://ocb.example/"
         catalog = "https://council.example/library/"

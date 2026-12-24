@@ -128,6 +128,7 @@ export function reprintRankFusion(sources, window, {
     }
     return { url: normalizeUrlForDedup(parsed.href), witness };
   }).sort((left, right) => compareText(left.url, right.url) || compareText(left.witness.source, right.witness.source));
+  const matches = [];
   for (const { url, witness } of retained) {
     if (seen.has(url)) continue;
     seen.add(url);
@@ -135,6 +136,18 @@ export function reprintRankFusion(sources, window, {
     // A retained witness can constrain the publication date, but cannot start
     // a result cluster or earn reciprocal-rank credit.
     const member = articleMember(url, witness.result, [], contribution);
+    // Avoid evaluating dates for unrelated archive pages. A group can only
+    // grow, so a witness rejected by every ranked group cannot qualify later.
+    if (!matchingGroup(groups, member)) continue;
+    member.publication = publicationFor(contribution, url, window, calendar);
+    matches.push(member);
+  }
+  // Two witnesses can match different headlines of the same ranked article
+  // without matching each other. Admit the oldest supported date first, then
+  // recheck all members to avoid joining articles through a weak chain.
+  matches.sort((a, b) => (a.publication?.orderedAt ?? Infinity) - (b.publication?.orderedAt ?? Infinity)
+    || b.witness.weight - a.witness.weight || compareText(a.url, b.url));
+  for (const member of matches) {
     matchingGroup(groups, member)?.push(member);
   }
 
@@ -151,10 +164,7 @@ export function reprintRankFusion(sources, window, {
         const publication = publicationFor(contribution, member.url, window, calendar);
         if (publication) publications.push({ ...publication, url: member.url });
       }
-      if (member.witness) {
-        const publication = publicationFor(member.witness, member.url, window, calendar);
-        if (publication) publications.push({ ...publication, url: member.url });
-      }
+      if (member.publication) publications.push({ ...member.publication, url: member.url });
     }
     const publishers = [...credits.values()].sort((left, right) => compareText(left.publisher, right.publisher));
     const byDate = (left, right) => left.orderedAt - right.orderedAt ||

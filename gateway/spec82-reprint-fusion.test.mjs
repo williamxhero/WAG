@@ -176,6 +176,26 @@ test('strict replay reads witness bodies only for plausible titles and only once
   assert.deepEqual(reads, ['original']);
 });
 
+test('an earlier matching archive page still constrains strict dates when a later witness sorts first', () => {
+  const alternate = '市政年度规划审议通过并进入执行阶段';
+  const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z', { cluster_title: alternate });
+  const ranked = [source('news', 'media', 'T2', copy)];
+  const witnesses = [
+    { source: 'new', publisher: 'city', tier: 'T1',
+      result: article('https://a.test/new', '2026-10-13T01:00:00Z', { title: alternate }) },
+    { source: 'old', publisher: 'archive', tier: 'T5',
+      result: article('https://z.test/old', '2026-10-10T01:00:00Z') },
+  ];
+  for (const order of [witnesses, [...witnesses].reverse()]) {
+    const [group] = reprintRankFusion(ranked, window, { witnesses: order });
+    assert.equal(group.url, witnesses[1].result.url);
+    assert.equal(group.status, 'out_of_window');
+    assert.equal(group.reprint_count, 1);
+    assert.deepEqual(group.contributors.map(item => item.publisher), ['media']);
+    assert.deepEqual(reprintRankFusion(ranked, window, { strict: true, witnesses: order }), []);
+  }
+});
+
 test('a matching witness can identify the original without adding rank credit or independent results', () => {
   const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z');
   const original = article('https://official.test/original', '2026-10-13T01:00:00Z');

@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import runpy
 import sys
 import sysconfig
 import zipfile
@@ -19,14 +20,85 @@ def runtime_identity():
             "module_root": str(Path(sysconfig.get_path("purelib")).resolve(strict=True))}
 
 
+def require_fields(receipt, **expected):
+    for key, value in expected.items():
+        if not isinstance(receipt, dict) or type(receipt.get(key)) is not type(value) or receipt[key] != value:
+            raise RuntimeError(f"unexpected native fixture evidence: {key}")
+
+
+def verify_outcomes(native, migration, pin, wheel_files):
+    if type(wheel_files) is not int or wheel_files <= 0:
+        raise RuntimeError("empty native wheel")
+    require_fields(native, schema="wag.spec103.native-ci.v1", scope="offline-only", fork_tree=pin["fork_tree"],
+                   verified_wheel_files=wheel_files, parser_tests=1, parser_skips=0, positive_arms=2,
+                   connection_attempts=2, http_headers=3, ledger_rows=3, release_egress="passed",
+                   release_egress_connects=1, release_egress_heads=1)
+    require_fields(native.get("release_mcp"), status="passed", backend_searches=1, sealed_results=2,
+                   ledger_rows=2, concurrent_transactions=0, duplicate_mcp_transactions=0,
+                   same_id_repeat_transactions=0, replay_transactions=0)
+    lifecycle = native.get("release_lifecycle")
+    require_fields(lifecycle, backend_searches=1, connection_attempts=2, ledger_rows=2,
+                   egress_connects=1, egress_heads=1, replay_transactions=0, repeat_reason="release_consumed",
+                   expired_replay="release_evidence_unavailable")
+    if sorted(lifecycle.get("quality_checks", [])) != [
+            "expected-domain", "has-results", "recorded-release-supply", "search-provenance"]:
+        raise RuntimeError("incomplete release replay quality checks")
+    for phase in ("fresh", "restarted", "expired"):
+        expired = phase == "expired"
+        status = "not_checked" if expired else "passed"
+        require_fields(lifecycle.get(phase), backend_searches=0, upstream_connections=0, upstream_headers=0,
+                       proxy_connections=0, core_only_exit=0, full_exit=int(expired),
+                       http_status=503 if expired else 200, search_status=status, egress_status=status)
+    require_fields(migration, scope="offline-synthetic", schema_version=2, verified_wheel_files=wheel_files,
+                   legacy_rows=3, pause_preserved=True, identity_preserved=True, denied_ledger_unchanged=True,
+                   mismatched_anchor_refused=True, authorized_reservations=2, http_attempts=1,
+                   denied_status="provenance_error", wrong_group_status="storage_error")
+    loopback = migration.get("loopback")
+    require_fields(loopback, connections=1, http_attempts=1, outcome="ok", pre_response_charge=True,
+                   reader_confirmed_dispatch=True)
+    for case, reason in (("permissive_mode", "identity_error"), ("readonly_mount", "storage_error"),
+                         ("replaced_identity", "identity_error"), ("symlink", "schema_error"),
+                         ("wrong_group", "storage_error"), ("wrong_member", "provenance_error")):
+        require_fields(loopback.get("refusals", {}).get(case), connections=0, status=reason)
+    remaining = {(boundary, entry) for boundary in (1, 2) for entry in ("identity", "anchor", "lock", "ledger.sqlite")}
+    for row in migration.get("same_byte_replacements", []):
+        pair = (row.get("boundary"), row.get("entry"))
+        if type(pair[0]) is not int or pair not in remaining:
+            raise RuntimeError("unexpected or duplicate migration replacement")
+        remaining.remove(pair)
+        require_fields(row, migration="identity_error")
+        require_fields(row.get("writer"), connections=0, status="identity_error" if pair[0] == 1 else "storage_error")
+    if remaining:
+        raise RuntimeError("missing migration replacement")
+
+
+def verify_baseline(native):
+    score = runpy.run_path(str(Path(__file__).with_name("spec82-p0-baseline-score.py")))["score"]
+    baseline = score(native["route_probe_report"].encode("utf-8"))
+    require_fields(baseline, query_id="q002", mode="synthetic", partial=False)
+    require_fields(baseline["pairs"], both_nonempty=1)
+    if json.dumps(baseline, sort_keys=True, allow_nan=False) != json.dumps(
+            native.get("route_probe_baseline"), sort_keys=True, allow_nan=False):
+        raise RuntimeError("native route baseline differs from saved observations")
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise RuntimeError("duplicate native receipt field")
+    return result
+
+
 def verify_receipts(stage, wag_commit, migration_base):
     pin = json.loads((Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json").read_text(encoding="utf-8"))
     expected = {**runtime_identity(), "wag_commit": wag_commit,
                 "fork_commit": pin["fork_commit"], "wheel_sha256": pin["wheel_sha256"],
                 "dependency_lock_sha256": pin["dependency_lock_sha256"]}
     migration_base = Path(migration_base).resolve(strict=True)
+    receipts = []
     for name in ("native-evidence.json", "native-ledger-migration.json"):
-        receipt = json.loads((stage / name).read_text(encoding="utf-8"))
+        receipt = json.loads((stage / name).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+        receipts.append(receipt)
         fields = expected if name == "native-evidence.json" else {
             key: value for key, value in expected.items() if key != "module_root"}
         for field, value in fields.items():
@@ -50,6 +122,7 @@ def verify_receipts(stage, wag_commit, migration_base):
                     module_root.parts[-3:-1] != ("lib", f"python{version}") or not under_cross_uid_venv):
                 raise RuntimeError(
                     f"{name} install path is outside the pinned cross-UID Python {version} venv: module_root={module_root}")
+    return receipts
 
 
 def verify_wheel(wheel, expected_sha256):
@@ -78,4 +151,9 @@ def verify_wheel(wheel, expected_sha256):
 
 
 if __name__ == "__main__":
-    verify_receipts(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
+    stage = Path(sys.argv[1])
+    native, migration = verify_receipts(stage, sys.argv[2], Path(sys.argv[3]))
+    pin = json.loads((Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json").read_text())
+    wheel, = (stage / "wheels").glob("*.whl")
+    verify_outcomes(native, migration, pin, verify_wheel(wheel, pin["wheel_sha256"]))
+    verify_baseline(native)

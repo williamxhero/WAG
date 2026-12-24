@@ -17,6 +17,64 @@ verify = checks["verify_wheel"]
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_outcomes_require_actual_execution_and_no_repeat_dispatch(self):
+        ready = dict(backend_searches=0, upstream_connections=0, upstream_headers=0, proxy_connections=0,
+                     core_only_exit=0, full_exit=0, http_status=200, search_status="passed", egress_status="passed")
+        expired = dict(ready, full_exit=1, http_status=503, search_status="not_checked", egress_status="not_checked")
+        native = dict(schema="wag.spec103.native-ci.v1", scope="offline-only", fork_tree="tree",
+                      verified_wheel_files=10, parser_tests=1, parser_skips=0, positive_arms=2,
+                      connection_attempts=2, http_headers=3, ledger_rows=3, release_egress="passed",
+                      release_egress_connects=1, release_egress_heads=1,
+                      release_mcp=dict(status="passed", backend_searches=1, sealed_results=2, ledger_rows=2,
+                                       concurrent_transactions=0, duplicate_mcp_transactions=0,
+                                       same_id_repeat_transactions=0, replay_transactions=0),
+                      release_lifecycle=dict(backend_searches=1, connection_attempts=2, ledger_rows=2,
+                                             egress_connects=1, egress_heads=1, replay_transactions=0,
+                                             repeat_reason="release_consumed", expired_replay="release_evidence_unavailable",
+                                             quality_checks=["expected-domain", "has-results", "recorded-release-supply",
+                                                             "search-provenance"],
+                                             fresh=ready, restarted=ready, expired=expired))
+        reasons = dict(permissive_mode="identity_error", readonly_mount="storage_error", replaced_identity="identity_error",
+                       symlink="schema_error", wrong_group="storage_error", wrong_member="provenance_error")
+        replacements = [dict(boundary=i, entry=name, migration="identity_error",
+                             writer=dict(connections=0, status="identity_error" if i == 1 else "storage_error"))
+                        for i in (1, 2) for name in ("identity", "anchor", "lock", "ledger.sqlite")]
+        migration = dict(scope="offline-synthetic", schema_version=2, verified_wheel_files=10, legacy_rows=3,
+                         pause_preserved=True, identity_preserved=True, denied_ledger_unchanged=True,
+                         mismatched_anchor_refused=True, authorized_reservations=2, http_attempts=1,
+                         denied_status="provenance_error", wrong_group_status="storage_error",
+                         same_byte_replacements=replacements,
+                         loopback=dict(connections=1, http_attempts=1, outcome="ok", pre_response_charge=True,
+                                       reader_confirmed_dispatch=True, refusals={
+                                           key: dict(connections=0, status=value) for key, value in reasons.items()}))
+
+        def verify_pair():
+            checks["verify_outcomes"](native, migration, {"fork_tree": "tree"}, 10)
+
+        verify_pair()
+        for target, key, value in (
+                (native, "parser_tests", True), (native, "parser_skips", 1), (native, "positive_arms", 0),
+                (native, "release_mcp", None), (native["release_mcp"], "replay_transactions", 1),
+                (native["release_lifecycle"], "quality_checks", ["has-results"]),
+                (expired, "http_status", 200), (ready, "backend_searches", 1),
+                (migration, "pause_preserved", 1), (migration, "verified_wheel_files", 9),
+                (migration["loopback"]["refusals"]["wrong_member"], "connections", 1),
+                (migration, "same_byte_replacements", replacements[:-1]),
+                (migration, "same_byte_replacements", replacements[:-1] + [replacements[0]])):
+            with self.subTest(key=key), patch.dict(target, {key: value}), self.assertRaises(RuntimeError):
+                verify_pair()
+
+    def test_baseline_must_reproduce_from_saved_report(self):
+        baseline = dict(mode="synthetic", query_id="q002", partial=False, pairs={"both_nonempty": 1})
+        with patch("runpy.run_path", return_value={"score": lambda raw: baseline}):
+            receipt = dict(route_probe_report="fixture", route_probe_baseline=baseline)
+            checks["verify_baseline"](receipt)
+            receipt["route_probe_baseline"] = dict(baseline, partial=0)
+            with self.assertRaisesRegex(RuntimeError, "baseline"):
+                checks["verify_baseline"](receipt)
+        with self.assertRaisesRegex(RuntimeError, "duplicate"):
+            json.loads('{"a":{"count":0,"count":1}}', object_pairs_hook=checks["unique_fields"])
+
     def test_missing_abi(self):
         with patch("sysconfig.get_config_var", return_value=None), self.assertRaisesRegex(RuntimeError, "SOABI"):
             checks["runtime_identity"]()

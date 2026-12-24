@@ -125,6 +125,35 @@ test('search parameters preserve filters and map page to SearXNG pageno', () => 
   assert.equal(relaxed.has('time_range'), false);
 });
 
+test('configured pools fail closed when every engine is cooling instead of falling back to the default pool', async () => {
+  let sends = 0;
+  await assert.rejects(searchSearxng({
+    baseUrl: 'http://searxng.test',
+    input: { query: 'cooldown' },
+    enginePools: { general: ['quark'] },
+    engineHealth: { shouldSkip: () => true },
+    fetchImpl: async () => { sends++; return Response.json({ results: [] }); },
+  }), error => error.kind === 'search_engine_pool_empty'
+    && error.retryable === false
+    && error.engine_pool.layer === 'general'
+    && error.engine_pool.cooling.join(',') === 'quark');
+  assert.equal(sends, 0);
+});
+
+test('strict pools fail closed when all configured engines reject the requested time range', async () => {
+  let sends = 0;
+  await assert.rejects(searchSearxng({
+    baseUrl: 'http://searxng.test',
+    input: { query: 'strict', time_range: 'day' },
+    enginePools: { strict: ['yandex'] },
+    fetchImpl: async () => { sends++; return Response.json({ results: [] }); },
+  }), error => error.kind === 'search_engine_pool_empty'
+    && error.retryable === false
+    && error.engine_pool.layer === 'strict'
+    && error.engine_pool.rejected.join(',') === 'yandex');
+  assert.equal(sends, 0);
+});
+
 test('empty search retries once without time range and exposes unresponsive engines', async () => {
   const requests = [];
   const bodies = [

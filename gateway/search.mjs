@@ -400,7 +400,13 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const poolSelection = input.engines
     ? null
     : applyEnginePool({ layer: selectEngineLayer(input), pools, health: engineHealth, now });
-  const effectiveInput = poolSelection && poolSelection.engines.length
+  if (poolSelection && poolSelection.engines.length === 0) {
+    throw searchError('configured engine pool has no available engines', 'search_engine_pool_empty', {
+      retryable: false,
+      engine_pool: poolSelection,
+    });
+  }
+  const effectiveInput = poolSelection
     ? { ...input, engines: poolSelection.engines.join(',') }
     : input;
   if (release) {

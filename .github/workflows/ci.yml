@@ -203,11 +203,12 @@ jobs:
           case = tests.SystemdWitnessContractTest
           suite = unittest.TestSuite(case(name) for name in (
               "test_production_terminated_sender_accepts_stopped_service_proof",
+              "test_production_terminated_sender_accepts_stopped_probe_dispatch_proof",
+              "test_production_probe_recovery_refuses_live_dispatch_lock_without_mutation",
               "test_production_terminated_sender_rejects_empty_ledger",
-              "test_production_terminated_sender_rejects_standalone_probe",
           ))
           result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if not result.wasSuccessful() or result.skipped or result.testsRun != 3:
+          if not result.wasSuccessful() or result.skipped or result.testsRun != 4:
               raise SystemExit("installed recovery checks incomplete")
           PY
       - name: Exercise installed native parser, loopback proxy, ledger and MCP release

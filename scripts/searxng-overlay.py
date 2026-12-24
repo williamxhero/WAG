@@ -421,6 +421,10 @@ def verify(backup, state, service=True):
         raise ReleaseError("effective overlay configuration drift")
     if service:
         healthy()
+    else:
+        if state.get("native_held") is not True:
+            raise ReleaseError("held verification requires a held native service")
+        run(["systemctl", "is-active", UNIT], "held native status", allowed=(3, 4))
     return state["provenance"]
 
 
@@ -489,13 +493,13 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
             run(["systemctl", "stop", UNIT], "overlay held stop", allowed=(0, 5))
         else:
             run(["systemctl", "restart", UNIT], "overlay restart")
-        verify(backup, state)
+        verify(backup, state, service=not hold_native)
         state["status"] = "applied"
         save(backup / "state.json", state)
     elif command == "verify":
         if state["status"] != "applied":
             raise ReleaseError("overlay is not applied")
-        verify(backup, state)
+        verify(backup, state, service=not hold_native)
     return state["provenance"]
 
 
@@ -510,7 +514,7 @@ def main():
     for name in ("apply", "verify", "restore"):
         command = sub.add_parser(name)
         command.add_argument("backup")
-        if name == "apply":
+        if name in ("apply", "verify"):
             command.add_argument("--hold-native", action="store_true")
         if name == "restore":
             command.add_argument("--hold-native", action="store_true")

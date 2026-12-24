@@ -353,6 +353,7 @@ if [[ "${FAIL_SERVICE:-}" == 1 && "$1" == restart && "$2" != searxng.service ]];
 if [[ "${FAIL_OVERLAY:-}" == 1 && "$1" == restart && "$2" == searxng.service && ! -f "$TEST_EFFECTS.overlay-failed" ]]; then touch "$TEST_EFFECTS.overlay-failed"; printf 'dummy-sensitive-output' >&2; exit 9; fi
 if [[ "${INTERRUPT_OVERLAY:-}" == 1 && "$1" == restart && "$2" == searxng.service && ! -f "$TEST_EFFECTS.overlay-interrupted" ]]; then touch "$TEST_EFFECTS.overlay-interrupted"; kill -TERM "$PPID"; exit 9; fi
 if [[ "${FAIL_OVERLAY_RESTORE:-}" == 1 && "$1" == restart && "$2" == searxng.service ]]; then printf 'dummy-sensitive-output' >&2; exit 9; fi
+if [[ "$1" == start && "$2" == searxng.service ]]; then touch "$TEST_EFFECTS.native-started"; fi
 if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
 
     def prepare_overlay(self):
@@ -410,6 +411,12 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path(json.loads(result.stdout)["transaction"])
 
+    def activate_held(self, tx):
+        self.env["OVERLAY_INACTIVE"] = "1"
+        result = self.command("activate-held", tx)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr + self.effects.read_text())
+        return result
+
     def recovery_snapshot(self):
         return json.dumps({"enabled": True, "descriptor": {
             "version": 2, "contract": "wag.outbound.v2", "artifact_digest": "a" * 64,
@@ -424,8 +431,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         tx = self.prepare_protected(manifest)
         self.effects.write_text("")
 
-        result = self.command("activate-held", tx)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.activate_held(tx)
         self.assertEqual(json.loads(result.stdout)["status"], "activated_held")
         held_state = json.loads((tx / "state.json").read_text())
         self.assertEqual(held_state["status"], "activated_held")
@@ -454,6 +460,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "activated")
         effects = self.effects.read_text()
+        self.assertIn("service start searxng.service", effects)
         self.assertTrue(any(line.startswith("service restart ") and "web-access-gateway.service" in line
                             for line in effects.splitlines()))
         self.assertIn("service start web-access-healthcheck.timer", effects)
@@ -469,7 +476,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         manifest = self.protected_overlay_fixture()
         original = self.settings.read_bytes()
         tx = self.prepare_protected(manifest)
-        self.assertEqual(self.command("activate-held", tx).returncode, 0)
+        self.activate_held(tx)
         self.effects.write_text("")
 
         result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
@@ -489,7 +496,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         manifest = self.protected_overlay_fixture()
         original = self.settings.read_bytes()
         tx = self.prepare_protected(manifest)
-        self.assertEqual(self.command("activate-held", tx).returncode, 0)
+        self.activate_held(tx)
         result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
                               TEST_RECOVERY_RESULT=self.recovery_snapshot(), INTERRUPT="1")
         self.assertNotEqual(result.returncode, 0)
@@ -506,7 +513,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         manifest = self.protected_overlay_fixture()
         previous = self.activate_protected(manifest)
         tx = self.prepare_protected(manifest)
-        self.assertEqual(self.command("activate-held", tx).returncode, 0)
+        self.activate_held(tx)
         result = self.command("resume", tx, "--recovery-id", "42", TEST_RECOVERY_READY="1",
                               TEST_RECOVERY_RESULT=self.recovery_snapshot())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

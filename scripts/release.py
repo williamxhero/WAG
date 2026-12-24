@@ -1328,7 +1328,7 @@ def resume_held(tx, state, root, unit_dir, recovery_id):
         raise ReleaseError("a native recovery receipt is required")
     verify_transaction_binding(tx, state, root)
     validate_candidate(tx, state, root)
-    observed = overlay_command(tx, "verify")
+    observed = overlay_command(tx, "verify", "--hold-native")
     if observed != state["searxng"]:
         raise ReleaseError("held native overlay changed")
     verify_recovery_ready(binding)
@@ -1341,6 +1341,8 @@ def resume_held(tx, state, root, unit_dir, recovery_id):
         run(["systemctl", "daemon-reload"], "held resume reload")
         stage = "service_enable"
         run(["systemctl", "enable", *RUNTIME, TIMERS[0]], "held resume enable")
+        stage = "native_start"
+        run(["systemctl", "start", "searxng.service"], "held native start")
         stage = "service_restart"
         run(["systemctl", "restart", *RUNTIME], "held resume restart")
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))

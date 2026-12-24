@@ -257,3 +257,7 @@ On the Linux-native checkout at code HEAD `51915aa03`, the deterministic crawler
 ## Quarantined untracked protection placeholder (2026-12-24)
 
 A local untracked root package named `wag_protection` was found to return success unconditionally when marked enabled. It was not part of the approved native artifact and was not referenced by tracked product code. To prevent accidental import or packaging while preserving the files for inspection, it was moved to `tmp/quarantined-wag-protection-placeholder/` with a warning README. The active repository root no longer resolves a `wag_protection` module. Windows Python 3.13 `scripts/searxng-protection-state.test.py` passed 11 tests with 2 existing skips. This quarantine does not alter the installed/production A artifact or prove native production acceptance.
+
+## Residual #60 source-path audit (2026-12-24)
+
+A current-source review found the historical `published_at=0` symptom is no longer represented as a zero timestamp: missing publisher time remains `null`, and URL-only dates are retained separately as `published_on`. The formerly noted response-level diagnostic fields are declared in the MCP output schema and forwarded by `web_search`. On Linux-native code HEAD `51915aa03`, `node --test --test-concurrency=1 gateway/evidence-metadata.test.mjs gateway/search-boundary.test.mjs gateway/search.test.mjs` passed **80/80**. This closes the identified source-wiring questions only. #60's multi-engine availability, latency, and verified publication coverage remain real-supply gates.

@@ -13,6 +13,8 @@ Snapshots and candidate venvs must be retained: venv scripts are not relocatable
 For terminated-sender recovery, activate-held installs a coordinated release while
 protected senders stay held. Resume requires an owner-supplied recovery ID and a
 clean native ledger snapshot before the release can pass core readiness and commit.
+Status shows the operator-supplied ID alongside the transaction outcome. This
+historical reference does not authenticate a native maintenance receipt.
 This offline contract does not authorize deployment or assert #9 acceptance.
 """
 import argparse
@@ -1575,7 +1577,13 @@ def main():
                 if args.command == "abort" and state["status"] == "committed":
                     raise ReleaseError("use restore for a committed release")
                 restore(tx, state, root, unit_dir)
-    print(json.dumps({"transaction": str(tx), "status": state["status"],
+    history = {}
+    if args.command == "status":
+        supplied = state.get("recovery_id")
+        history["recovery_reference"] = (
+            supplied if state.get("recovery_verified") is True and type(supplied) is int
+            and 0 < supplied < 10**18 else None)
+    print(json.dumps({"transaction": str(tx), "status": state["status"], **history,
                       "release_id": state.get("release_id"),
                       "public_readiness": state.get("public_readiness"),
                       "rollback_readiness": state.get("rollback_readiness"),

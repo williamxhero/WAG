@@ -1,4 +1,5 @@
 import { publisherPublicationInstant } from './evidence-metadata.mjs';
+import { verifiedPublisherPage } from './spec82-evidence.mjs';
 import { createHash } from 'node:crypto';
 
 function latency(values) {
@@ -60,15 +61,110 @@ export function summarizeProviderObservations(rows) {
   });
 }
 
+function instant(value) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString() === value;
+}
+
+export function hasPublisherInstant(result) {
+  const proof = result.spec82_evidence;
+  if (result.policy === 'spec82_page_only' || proof) {
+    return result.precision === 'instant' && instant(result.published_at)
+      && result.published_on === result.published_at.slice(0, 10) && verifiedPublisherPage(result) !== null;
+  }
+  return (result.temporal_evidence ?? []).some(item => item.kind === 'published_at'
+    && /^(?:html\.|searxng\.result\.)/.test(item.source) && instant(item.value));
+}
+
+function nativeEngines(row) {
+  if (row.params?.time_range === 'day' && (row.time_range !== 'day' || row.time_range_applied !== true)) return new Set();
+  return new Set((row.results ?? []).filter(item => !item.provider || item.provider === 'searxng')
+    .map(item => item.engine).filter(name => typeof name === 'string' && name.trim()).map(name => name.trim()));
+}
+
+function successfulSearch(row) {
+  return !row.error_kind && row.query_echo_ok === true && Array.isArray(row.results)
+    && !['refused', 'unfinished'].includes(row.outbound_protection?.status);
+}
+
+// Classify a lack of returned native results independently from any API fallback.
+function nativeOutcome(row) {
+  const protection = row.outbound_protection;
+  if (protection?.status === 'unfinished') return 'unfinished';
+  if (protection?.status === 'refused' || row.error_kind === 'outbound_protection_refused' && !protection) return 'refused';
+  if (successfulSearch(row) && row.params?.time_range === 'day') {
+    if (row.time_range_applied === false) return 'relaxed_window';
+    if (row.time_range !== 'day' || row.time_range_applied !== true) return 'unknown';
+  }
+  if (successfulSearch(row) && nativeEngines(row).size) return 'returned';
+  const admitted = (protection?.engines ?? []).filter(e => e.status === 'admitted');
+  if (!admitted.length) return 'unknown';
+  const sent = admitted.filter(e => Number.isSafeInteger(e.connection_attempts) && e.connection_attempts > 0);
+  if (sent.some(e => e.outcome === 'ok' && e.result_count > 0)) return 'not_returned';
+  if (admitted.every(e => e.connection_attempts === 0)) return 'not_sent';
+  if (sent.length !== admitted.length) return 'unknown';
+  if (sent.every(e => e.outcome === 'empty' && e.result_count === 0) && protection.status === 'complete') return 'empty';
+  if (sent.every(e => ['timeout', 'error', 'access_denied', 'captcha', 'rate_limited', 'parser_error',
+    'challenge_unknown', 'response_limit', 'redirect_refused', 'runtime_error'].includes(e.outcome))) return 'failed';
+  return 'unknown';
+}
+
+// Numerical comparisons only. Order, sampling policy and cooldown evidence need independent review.
+function supplyTargets(params, calls, missing, multi, timed) {
+  const language = { 'zh-CN': 'zh', zh: 'zh', en: 'en', 'en-US': 'en' }[params.language];
+  const category = params.categories ?? 'general';
+  const day = params.time_range === 'day';
+  if (!['zh', 'en'].includes(language) || !['general', 'news'].includes(category)
+      || (category === 'news' && (!day || language !== 'zh'))
+      || (!day && params.time_range !== undefined) || typeof params.query !== 'string' || !params.query.trim()) return null;
+  const zeroPercent = day ? 20 : language === 'zh' ? 5 : 10;
+  const multiPercent = day ? 50 : 80;
+  return { query_class: [language, category, ...(day ? ['day'] : [])].join('_'),
+    minimum_calls: 20, remaining_calls: Math.max(0, 20 - calls),
+    without_native_below_percent: zeroPercent, multi_engine_min_percent: multiPercent, p95_limit_ms: 4000,
+    without_native_below_target: calls >= 20 ? missing * 100 < calls * zeroPercent : null,
+    multi_engine_at_target: calls >= 20 ? multi * 100 >= calls * multiPercent : null,
+    latency_at_target: calls >= 20 && timed.latency_samples === calls ? timed.p95_ms <= 4000 : null };
+}
+
+function supplyWindow(rows, identity) {
+  const outcomes = {};
+  const successful = rows.filter(successfulSearch);
+  const results = successful.flatMap(row => row.results);
+  const timed = latency(rows.map(row => row.elapsed_ms));
+  const multi = successful.filter(row => nativeEngines(row).size >= 2).length;
+  for (const row of rows) {
+    const outcome = nativeOutcome(row);
+    outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+  }
+  const calls = rows.length;
+  const missing = calls - (outcomes.returned ?? 0);
+  const published = results.filter(r => instant(r.published_at)).length;
+  const publisher = results.filter(hasPublisherInstant).length;
+  return { ...identity, calls, successful: successful.length, native_outcomes: outcomes,
+    spec74_comparison: supplyTargets(rows[0].params ?? {}, calls, missing, multi, timed),
+    without_native_results: missing, without_native_rate: missing / calls, multi_engine_rate: multi / calls,
+    ...timed, results: results.length, published_at: published, publisher_instants: publisher,
+    published_at_rate: results.length ? published / results.length : null,
+    publisher_instant_rate: results.length ? publisher / results.length : null };
+}
+
 // Use only returned native engines for diversity. A responsive empty engine is not a contributor.
 export function summarizeSupply(searches) {
   const groups = new Map();
   const hourly = new Map();
+  const windows = new Map();
   for (const row of searches) {
     const params = row.params ?? {};
     const key = createHash('sha256').update(JSON.stringify(Object.entries(params).sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
+    const identity = { params_sha256: key, config_digest: row.outbound_protection?.config_digest ?? null,
+      registry_digest: row.outbound_protection?.registry_digest ?? null,
+      artifact_digest: row.outbound_protection?.artifact_digest ?? null };
+    const windowKey = JSON.stringify(identity);
+    if (!windows.has(windowKey)) windows.set(windowKey, { identity, rows: [] });
+    windows.get(windowKey).rows.push(row);
     if (!Number.isFinite(Date.parse(row.started_at))) continue;
     const hour = new Date(row.started_at).toISOString().slice(0, 13) + ':00:00.000Z';
     const protection = row.outbound_protection;
@@ -95,15 +191,14 @@ export function summarizeSupply(searches) {
   }
   return {
     queries: Array.from(groups, ([params_sha256, rows]) => {
-      const successful = rows.filter(row => !row.error_kind && row.query_echo_ok === true);
-      const multi = successful.filter(row => new Set((row.results ?? [])
-        .filter(item => !item.provider || item.provider === 'searxng')
-        .map(item => item.engine).filter(Boolean)).size >= 2).length;
+      const successful = rows.filter(successfulSearch);
+      const multi = successful.filter(row => nativeEngines(row).size >= 2).length;
       return { params_sha256, calls: rows.length, failures: rows.length - successful.length,
         failure_rate: 1 - successful.length / rows.length,
         zero_results: successful.filter(row => !row.results?.length).length,
         multi_engine_rate: multi / rows.length, ...latency(rows.map(row => row.elapsed_ms)) };
     }),
+    native_supply: Array.from(windows.values(), ({ rows, identity }) => supplyWindow(rows, identity)),
     hourly: [...hourly.values()].sort((a, b) => a.hour.localeCompare(b.hour)).map(({ times, ...bucket }) => ({
       ...bucket, success_rate: bucket.attempted ? bucket.nonempty / bucket.attempted : null,
       captcha_rate: bucket.attempted ? bucket.captcha / bucket.attempted : null, ...latency(times),

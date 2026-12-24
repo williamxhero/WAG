@@ -67,7 +67,7 @@ test('buildSearchEvidenceRecord preserves full temporal evidence, not only publi
 test('summarizeProbe counts complete denominators and echo mismatches', () => {
   const searches = [
     { query_echo_ok: true, results: [
-      { temporal_evidence: [{ kind: 'published_at', value: '2026-10-08T00:00:00.000Z' }], published_on: '2026-10-08', time_range_status: 'within' },
+      { temporal_evidence: [{ kind: 'published_at', source: 'searxng.result.publishedDate', value: '2026-10-08T00:00:00.000Z' }], published_on: '2026-10-08', time_range_status: 'within' },
       { temporal_evidence: [{ kind: 'retrieved_at', value: '2026-10-09T00:00:00.000Z' }], published_on: null, time_range_status: 'unverified' },
     ] },
     { query_echo_ok: false, results: [{ temporal_evidence: [], published_on: '2020-01-01', time_range_status: 'outside' }] },
@@ -315,6 +315,83 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
     assert.ok(batch.searches[0].elapsed_ms >= 0);
     assert.ok(!JSON.stringify(batch).includes('private'));
   }
+});
+
+test('native supply distinguishes empty, failed, unobserved and filtered recall behind API fallback', () => {
+  const report = { probe: 'wag-search-quality-probe', gateway_host: 'fixture', searches: [] };
+  const api = { provider: 'baidu', engine: 'not-native' };
+  function add(status, outcome, attempts, results = [api], config_digest = 'config') {
+    const engines = [{ status: 'admitted', outcome, connection_attempts: attempts, result_count: outcome === 'ok' ? 1 : 0 }];
+    report.searches.push({ trace_id: String(report.searches.length), params: { query: 'private' },
+      query_echo_ok: true, results, elapsed_ms: 100, outbound_protection: { status, engines, config_digest } });
+  }
+  add('complete', 'empty', 1);
+  add('partial', 'timeout', 1);
+  add('partial', 'not_sent', 0);
+  add('partial', 'timeout', null);
+  add('complete', 'ok', 1, []);
+  add('refused', null, null, [{ engine: 'x' }, { engine: 'y' }]);
+  add('unfinished', null, null);
+  add('complete', 'ok', 1, [{ engine: 'x' }, { engine: 'y' }]);
+  add('complete', 'empty', 1, [], 'other');
+  const summary = mergeSupplyReports([report]);
+  assert.equal(summary.queries[0].failures, 2);
+  assert.equal(summary.native_supply.length, 2);
+  const [group, other] = summary.native_supply;
+  assert.deepEqual(group.native_outcomes, { empty: 1, failed: 1, not_sent: 1, unknown: 1,
+    not_returned: 1, refused: 1, unfinished: 1, returned: 1 });
+  assert.equal(group.multi_engine_rate, 1 / 8);
+  assert.equal(group.without_native_rate, 7 / 8);
+  assert.equal(group.results, 6);
+  assert.equal(other.publisher_instant_rate, null);
+  assert.ok(!JSON.stringify(summary).includes('private'));
+});
+
+test('SPEC74 comparisons respect strict boundaries, full latency denominator and configuration separation', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    trace_id: String(i), params: { query: 'private', language: 'zh-CN' }, elapsed_ms: i === 19 ? 8000 : 4000,
+    results: i === 0 ? [] : i < 4 ? [{ engine: 'a' }] : [{ engine: 'a' }, { engine: 'b' }],
+    query_echo_ok: true, outbound_protection: { config_digest: 'a', status: 'complete' },
+  }));
+  const compare = () => summarizeProbe(rows).supply.native_supply[0].spec74_comparison;
+  assert.equal(compare().query_class, 'zh_general');
+  assert.equal(compare().without_native_below_target, false);
+  assert.equal(compare().multi_engine_at_target, true);
+  assert.equal(compare().latency_at_target, true);
+  for (const row of rows) row.params.language = 'en';
+  assert.equal(compare().without_native_below_target, true);
+  rows[18].elapsed_ms = 4001;
+  assert.equal(compare().latency_at_target, false);
+  delete rows[18].elapsed_ms;
+  assert.equal(compare().latency_at_target, null);
+  for (const row of rows) Object.assign(row.params, { language: 'zh-CN', categories: 'news', time_range: 'day' });
+  assert.equal(compare().query_class, 'zh_news_day');
+  assert.equal(compare().multi_engine_min_percent, 50);
+  assert.equal(compare().multi_engine_at_target, false);
+  for (const [i, row] of rows.entries()) Object.assign(row, { time_range: 'day', time_range_applied: i < 14 });
+  assert.equal(compare().multi_engine_at_target, true);
+  assert.equal(summarizeProbe(rows).supply.native_supply[0].native_outcomes.relaxed_window, 6);
+  rows[19].outbound_protection.config_digest = 'b';
+  assert.equal(compare().remaining_calls, 1);
+  assert.equal(compare().multi_engine_at_target, null);
+});
+
+test('published_at coverage separates verified page instants from API claims and mismatched pages', () => {
+  const published_at = '2026-12-20T01:02:03.000Z';
+  const dates = { published_at, published_on: '2026-12-20', precision: 'instant' };
+  const url = 'https://paper.example/news';
+  const page = { ...dates, url, policy: 'spec82_page_only', state: 'verified', date_level: 'E1',
+    spec82_evidence: { ...dates, status: 'verified', evidence_level: 'E1', source: 'html.meta',
+      evidence_url: url, conflict_count: 0 } };
+  const row = buildSearchEvidenceRecord({ params: { query: 'private' }, response: { query: 'private', results: [
+    page, { ...page, url: url + '/other' }, { ...page, spec82_evidence: { ...page.spec82_evidence, conflict_count: 1 } },
+    { ...dates, temporal_evidence: [{ kind: 'published_at', source: 'provider.aliyun.claimed_date', value: published_at }] },
+    { published_at: '2026-12-20', temporal_evidence: [{ kind: 'published_at', source: 'html.meta', value: '2026-12-20' }] },
+  ] } });
+  const report = summarizeProbe([row]);
+  assert.equal(report.results_with_publisher_instant, 1);
+  assert.equal(report.supply.native_supply[0].published_at_rate, 4 / 5);
+  assert.equal(report.supply.native_supply[0].publisher_instant_rate, 1 / 5);
 });
 
 test('offline supply keeps refused hours, separates configurations and rejects duplicate traces', () => {

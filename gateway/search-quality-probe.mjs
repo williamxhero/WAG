@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { evaluateNewsQuality, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
+import { evaluateNewsQuality, hasPublisherInstant, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
 import { failureClasses } from './engine-health.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
@@ -236,7 +236,7 @@ export function summarizeProbe(searches, reads = []) {
     searches: searches.length,
     supply: summarizeSupply(searches),
     results_total: results.length,
-    results_with_publisher_instant: results.filter(result => result.temporal_evidence.some(item => item.kind === 'published_at' && item.value)).length,
+    results_with_publisher_instant: results.filter(hasPublisherInstant).length,
     results_with_published_on: results.filter(result => result.published_on).length,
     results_time_range_within: results.filter(result => result.time_range_status === 'within').length,
     results_time_range_outside: results.filter(result => result.time_range_status === 'outside').length,

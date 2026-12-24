@@ -118,6 +118,62 @@ class BrowserProbeTests(unittest.TestCase):
 
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+    def test_current_admission_only_uses_verified_committed_pin_once(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tx = root / "releases/current"
+            tx.mkdir(parents=True)
+            marker = root / ".release-current"
+            marker.write_text(str(tx))
+            helper = "scripts/searxng-protection-state.py"
+            (root / "scripts").mkdir()
+            (root / helper).write_bytes(b"installed")
+            inventory = {helper: {"sha256": release.digest(b"installed")}}
+            fields = {"artifact_digest": "a"*64, "registry_digest": "b"*64, "config_digest": "c"*64}
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps(dict(fields, schema="wag.protection-artifact.v2",
+                contract="wag.outbound.v2", mode="production", python_executable="/usr/bin/python3.12",
+                module_root="/opt/wag-searxng/artifacts/" + "a"*64 + "/runtime")))
+            binding = release.protection_binding(manifest)
+            pin = binding["manifest_sha256"]
+            (root / "secrets").mkdir()
+            env = root / "secrets/gateway.env"
+            env.write_text(f"WAG_PROTECTION_MANIFEST={manifest}\nWAG_PROTECTION_MANIFEST_SHA256={pin}\n")
+            state = dict(inventory=inventory, protection=binding, status="committed", searxng=True)
+            release.save(tx / "provenance.json", dict(inventory=inventory, protection=binding,
+                                                     verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
+            def check():
+                release.check_current_admission(tx, state, root, root / "units")
+            with patch.object(release, "run") as run:
+                for file, value in [(marker, "other"), (root / ".release-pending", "pending"),
+                                    (env, "wrong"), (manifest, manifest.read_text()+" "),
+                                    (root / helper, "drift")]:
+                    old = file.read_bytes() if file.exists() else None
+                    file.write_text(value)
+                    with self.assertRaises(release.ReleaseError):
+                        check()
+                    if old is None:
+                        file.unlink()
+                    else:
+                        file.write_bytes(old)
+                run.assert_not_called()
+                run.return_value = (json.dumps({"descriptor": dict(fields, version=2, contract="wag.outbound.v2"),
+                                               "enabled": True, "admission": "available"}), 0)
+                check()
+                run.assert_called_once()
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[4:6], [root / helper, "check-admission"])
+                self.assertEqual(argv[-2:], ["--manifest-digest", pin])
+                run.reset_mock()
+                run.side_effect = release.ReleaseError("refused")
+                with self.assertRaises(release.ReleaseError):
+                    check()
+                run.assert_called_once()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
     def test_staged_probe_loads_corpus_and_routing_template_offline(self):
         spec = importlib.util.spec_from_file_location("release", SOURCE)
         release = importlib.util.module_from_spec(spec)

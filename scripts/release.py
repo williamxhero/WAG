@@ -1300,13 +1300,30 @@ def held_activation(tx, state, root, unit_dir):
         raise
 
 
-def verify_recovery_ready(binding):
+def check_current_admission(tx, state, root, unit_dir):
+    """Under the coordinator lock, use only the committed release's verified pin."""
+    marker = root / ".release-current"
+    if (state.get("status") != "committed" or exists(root / ".release-pending")
+            or marker.is_symlink() or not marker.is_file() or marker.read_text().strip() != str(tx)):
+        raise ReleaseError("admission requires the current committed release with no pending transaction")
+    if not state.get("protection") or not state.get("searxng"):
+        raise ReleaseError("admission requires a coordinated protected release")
+    reject_sender_holds(unit_dir)
+    verify_transaction_binding(tx, state, root)
+    helper = "scripts/searxng-protection-state.py"
+    if helper not in state["inventory"]:
+        raise ReleaseError("missing installed protection helper")
+    verify(root, state["inventory"])
+    verify_recovery_ready(state["protection"], installed_cli=root / helper)
+
+
+def verify_recovery_ready(binding, *, installed_cli=None):
     manifest_path = Path(binding["manifest"])
     manifest = load(manifest_path)
     interpreter = manifest.get("python_executable")
     if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
         raise ReleaseError("recovery manifest has no approved interpreter")
-    cli = Path(__file__).with_name("searxng-protection-state.py")
+    cli = installed_cli or Path(__file__).with_name("searxng-protection-state.py")
     output, _ = run([interpreter, "-I", "-S", "-B", cli, "check-admission", "--root",
                      "/var/lib/wag-route-probe", "--manifest", manifest_path,
                      "--manifest-digest", binding["manifest_sha256"]],
@@ -1409,7 +1426,7 @@ def main():
     stage.add_argument("--units", required=True)
     stage.add_argument("--searxng-settings", help="opt in to coordinated reviewed overlay and runtime release")
     stage.add_argument("--protection-manifest", help="bind an externally approved A artifact to this release")
-    for name in ("activate", "bootstrap", "commit", "abort", "restore", "status"):
+    for name in ("activate", "bootstrap", "commit", "abort", "restore", "status", "check-admission"):
         sub.add_parser(name).add_argument("transaction")
     held = sub.add_parser("activate-held", help="install coordinated files while protected senders remain held")
     held.add_argument("transaction")
@@ -1452,6 +1469,11 @@ def main():
             tx, state, locked_root, unit_dir = transaction(args.transaction)
             if root != locked_root:
                 raise ReleaseError("release transaction moved between roots")
+            if args.command == "check-admission":
+                check_current_admission(tx, state, root, unit_dir)
+                print(json.dumps({"release_id": state["release_id"], "admission": "available",
+                                  "public_readiness": state.get("public_readiness")}))
+                return
             if args.command == "activate":
                 activation(tx, state, root, unit_dir)
             elif args.command == "activate-held":

@@ -398,10 +398,13 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // engine that is inside its local cooldown. With no pool configured for the layer this is a no-op
   // and the outgoing query stays byte-for-byte the caller's own request.
   const pools = enginePools ?? enginePoolConfig().pools;
+  // News replay also accepts a fixed ISO reference time. Keep it separate from
+  // the process cooldown clock unless the caller supplied a clock function.
+  const healthNow = typeof now === 'function' ? now : Date.now;
   // An explicit caller `engines` list is authoritative; a configured pool never overrides it.
   let poolSelection = input.engines
     ? null
-    : applyEnginePool({ layer: selectEngineLayer(input), pools, health: engineHealth, now });
+    : applyEnginePool({ layer: selectEngineLayer(input), pools, health: engineHealth, now: healthNow });
   if (poolSelection && poolSelection.engines.length === 0) {
     const error = searchError('configured engine pool has no available engines', 'search_engine_pool_empty', {
       retryable: false,
@@ -414,17 +417,29 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const effectiveInput = poolSelection
     ? { ...input, engines: poolSelection.engines.join(',') }
     : input;
-  if (release) {
+  async function runAttempt(requestInput, relaxed, expected) {
+    const attempt = engineHealth.beginAttempt(poolSelection?.engines);
     try {
-      await protectionState.consumeReleaseIngress(releaseId, { signal: deadlineSignal });
-    } catch (error) {
-      throw refuseBeforeSearch(error?.reason === 'timeout' ? 'deadline_exceeded' : error?.reason);
+      if (release) {
+        try {
+          await protectionState.consumeReleaseIngress(releaseId, { signal: deadlineSignal });
+        } catch (error) {
+          throw refuseBeforeSearch(error?.reason === 'timeout' ? 'deadline_exceeded' : error?.reason);
+        }
+      }
+      const started = Date.now();
+      const response = await requestSearch({
+        baseUrl, input: requestInput, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall,
+        relaxed, expectedProtection: expected, release,
+      });
+      stages_ms[relaxed ? 'search_retry_ms' : 'search_ms'] = Date.now() - started;
+      attempt.observe(response.body, healthNow());
+      return response;
+    } finally {
+      attempt.release();
     }
   }
-  const firstStarted = Date.now();
-  const initial = await requestSearch({ baseUrl, input: effectiveInput, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall,
-    relaxed: false, expectedProtection, release });
-  stages_ms.search_ms = Date.now() - firstStarted;
+  const initial = await runAttempt(effectiveInput, false, expectedProtection);
 
   const strictWindow = Boolean(timeWindowStrict);
   const requestedTimeRange = input.time_range ?? null;
@@ -434,39 +449,18 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // Strict opt-in: when a caller pins a time window and asks for strict handling, an empty first
   // response is a real answer about that window — the filter is never silently dropped to retry.
   const mayRelax = !release && !(strictWindow && requestedTimeRange);
-  function observeEngines(response) {
-    for (const item of Array.isArray(response.unresponsive_engines) ? response.unresponsive_engines : []) {
-      if (Array.isArray(item) && item[0]) engineHealth.recordFailure(item[0], item[1], now());
-    }
-    for (const result of Array.isArray(response.results) ? response.results : []) {
-      if (result?.engine) engineHealth.recordSuccess(result.engine);
-    }
-  }
-  observeEngines(body);
   const retryEmpty = emptyFirst && mayRelax && protection?.status !== 'partial';
   // Recheck only the original engines. Relaxing time must never broaden the pool.
   const retryEngines = retryEmpty && poolSelection
-    ? poolSelection.engines.filter(engine => !engineHealth.shouldSkip(engine, now()))
+    ? poolSelection.engines.filter(engine => !engineHealth.shouldSkip(engine, healthNow()))
     : null;
   if (retryEmpty && retryEngines?.length !== 0) {
     if (retryEngines) {
       const skipped = poolSelection.engines.filter(engine => !retryEngines.includes(engine));
       poolSelection = { ...poolSelection, engines: retryEngines, cooling: [...poolSelection.cooling, ...skipped] };
     }
-    const retryStarted = Date.now();
-    ({ body, protection } = await requestSearch({
-      baseUrl,
-      input: { ...effectiveInput, ...(retryEngines ? { engines: retryEngines.join(',') } : {}), time_range: undefined },
-      fetchImpl,
-      signal,
-      deadlineSignal,
-      deadlineAt,
-      cancelRecall,
-      expectedProtection: expectedProtection ?? protection ?? undefined,
-      relaxed: true,
-    }));
-    stages_ms.search_retry_ms = Date.now() - retryStarted;
-    observeEngines(body);
+    const retryInput = { ...effectiveInput, ...(retryEngines ? { engines: retryEngines.join(',') } : {}), time_range: undefined };
+    ({ body, protection } = await runAttempt(retryInput, true, expectedProtection ?? protection ?? undefined));
     attempts = 2;
   }
 
@@ -610,7 +604,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
         ...(poolSelection.cooling.length ? { cooling: poolSelection.cooling } : {}),
       }
     : null;
-  const cooldownSnapshot = enginePoolField ? engineHealth.snapshot(now()) : null;
+  const cooldownSnapshot = enginePoolField ? engineHealth.snapshot(healthNow()) : null;
 
   let routeCandidates = ranked ?? filteredResults;
   let routeReader = verifyPage;

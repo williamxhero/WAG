@@ -25,6 +25,45 @@ async function searchFixture(bodies, { input = { query: 'example' }, engineHealt
 const ONE_RESULT = { results: [{ title: 'One', url: 'https://example.org/one', content: 'Text', engine: 'yandex' }] };
 const EMPTY_POOLS = { general: [], news: [], strict: [] };
 
+test('only one configured request probes a recovering engine, even at the backoff ceiling', async () => {
+  let t = 0;
+  const health = createEngineHealth({ cooldownMs: 10, stateTtlMs: 20 });
+  const options = { engineHealth: health, enginePools: { general: ['yandex'] }, now: () => t };
+  health.recordFailure('yandex', 'timeout', t);
+  for (t of [10, 30, 50]) {
+    const pending = Promise.withResolvers();
+    const probe = searchFixture([], { ...options, fetchImpl: () => pending.promise });
+    await assert.rejects(searchFixture([], options), { kind: 'search_engine_pool_empty' });
+    pending.resolve(Response.json({ ...ONE_RESULT, unresponsive_engines: [['yandex', 'timeout'], ['yandex', 'crash']] }));
+    const { result } = await probe;
+    assert.equal(result.cooldown_engines[0].until_ms, t + 20);
+  }
+  t = 70;
+  await searchFixture([ONE_RESULT], options);
+  assert.equal(health.recordFailure('yandex', 'timeout', t).failures, 1);
+});
+
+test('a late result cannot clear a newer failure, and unsuccessful probes release their slot', async () => {
+  let t = 0;
+  const health = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });
+  const options = { engineHealth: health, enginePools: { general: ['yandex'] }, now: () => t };
+  const pending = Promise.withResolvers();
+  const late = searchFixture([], { ...options, fetchImpl: () => pending.promise });
+  await searchFixture([{ results: [], unresponsive_engines: [['yandex', 'timeout'], ['yandex', 'crash']] }], options);
+  pending.resolve(Response.json(ONE_RESULT));
+  await late;
+  assert.equal(health.shouldSkip('yandex', 9), true);
+  t = 10;
+  await assert.rejects(searchFixture([], { ...options, fetchImpl: async () => { throw Error('offline'); } }), /offline/);
+  const controller = new AbortController();
+  const cancelled = searchFixture([], { ...options, signal: controller.signal, fetchImpl: () => new Promise(() => {}) });
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  await searchFixture([{ results: [] }, { results: [] }], options);
+  await searchFixture([ONE_RESULT], options);
+  assert.equal(health.recordFailure('yandex', 'timeout', t).failures, 1);
+});
+
 test('selectEngineLayer prefers strict for a time window, then news, then general', () => {
   assert.equal(selectEngineLayer({ query: 'x', time_range: 'day' }), 'strict');
   assert.equal(selectEngineLayer({ query: 'x', time_range: 'day', categories: 'news' }), 'strict');

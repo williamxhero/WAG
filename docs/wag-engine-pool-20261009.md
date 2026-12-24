@@ -19,8 +19,11 @@ judgement, `time_window_strict` semantics and news-quality modules; it changes n
     locally cooled (the classes SearXNG reports *without* a `suspended_time`); `captcha`,
     `rate_limited` and `forbidden` keep SearXNG's own suspension and are never doubled. The first
     failure cools for `cooldown_ms`, each repeat doubles it, capped at `state_ttl_ms`. After the
-    cooldown the engine is half-open; a success clears its state, another failure extends the
-    cooldown. State is in-memory only — a restart forgets it.
+    cooldown only one configured request per process can probe the engine at a time. A result
+    clears the failure only if it belongs to that probe and no newer failure has replaced it.
+    Cancellation, errors and missing feedback release the probe slot. Repeated failure extends
+    the cooldown. At the ceiling the failure history survives one more TTL after reopening,
+    so the next unsuccessful probe keeps the capped delay. Restarting clears all state.
 - `gateway/search.mjs` — selects the layer (strict when `time_range` is set, else news when the
   category is `news`, else general), applies the configured pool to the outgoing `engines=`
   parameter, never asks an engine inside its cooldown, feeds the selected response back into the

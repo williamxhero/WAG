@@ -135,7 +135,7 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
 
   function prune(t) {
     for (const [engine, entry] of entries) {
-      if (entry.until <= t && t - entry.updatedAt >= stateTtlMs) entries.delete(engine);
+      if (!entry.probing && t >= entry.expiresAt) entries.delete(engine);
     }
   }
 
@@ -143,7 +143,7 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
   function shouldSkip(engine, t = now()) {
     prune(t);
     const entry = entries.get(engine);
-    return Boolean(entry && entry.until > t);
+    return Boolean(entry && (entry.until > t || entry.probing));
   }
 
   function recordFailure(engine, rawReason, t = now()) {
@@ -156,7 +156,9 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
     // Exponential backoff across failed half-open attempts, capped by the state TTL.
     const duration = Math.min(cooldownMs * (2 ** (failures - 1)), stateTtlMs);
     const until = t + duration;
-    entries.set(engine, { until, failures, reason: String(rawReason ?? ''), failure_class: failureClass, updatedAt: t });
+    // At the cap, expiry would otherwise erase the failure history just as the probe opens.
+    const expiresAt = duration === stateTtlMs ? until + stateTtlMs : t + stateTtlMs;
+    entries.set(engine, { until, failures, reason: String(rawReason ?? ''), failure_class: failureClass, expiresAt });
     return { engine, failureClass, cooled: true, failures, until_ms: until };
   }
 
@@ -174,7 +176,36 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
     return { cooldown_engines };
   }
 
-  return { shouldSkip, recordFailure, recordSuccess, snapshot };
+  // Called synchronously after pool selection, before any await. The request owns only
+  // entries it found half-open. A later failure replaces the object and invalidates the claim.
+  function beginAttempt(engines) {
+    const probes = new Map();
+    for (const engine of engines ?? []) {
+      const entry = entries.get(engine);
+      if (entry) {
+        entry.probing = true;
+        probes.set(engine, entry);
+      }
+    }
+    return {
+      observe(response, t) {
+        const failed = new Set();
+        for (const item of Array.isArray(response.unresponsive_engines) ? response.unresponsive_engines : []) {
+          if (!Array.isArray(item) || !item[0] || failed.has(item[0])) continue;
+          if (recordFailure(item[0], item[1], t).cooled) failed.add(item[0]);
+        }
+        for (const result of Array.isArray(response.results) ? response.results : []) {
+          const engine = result?.engine;
+          if (probes.has(engine) && probes.get(engine) === entries.get(engine)) recordSuccess(engine);
+        }
+      },
+      release() {
+        for (const entry of probes.values()) entry.probing = false;
+      },
+    };
+  }
+
+  return { shouldSkip, recordFailure, recordSuccess, snapshot, beginAttempt };
 }
 
 // Apply a configured pool for one layer: validate a strict pool against `time_range_support`, drop

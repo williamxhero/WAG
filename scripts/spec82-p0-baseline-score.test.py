@@ -36,6 +36,22 @@ def batch(*items):
 
 
 class BatchTests(unittest.TestCase):
+    def test_redirect_refusal_is_distinct_from_unrecognized_outcomes(self):
+        item = fixed(1, "bing")
+        for row, status in zip(item["samples"], ("redirect_refused", "private-detail")):
+            row.update(status=status, result_count=None)
+        result = batch(item)
+        self.assertEqual(result["sources"][0]["outcomes"], {"direct": "redirect_refused", "proxy": "other"})
+        direct = result["engines"]["bing"]["arms"]["direct"]
+        self.assertEqual(direct["outcomes"], {"redirect_refused": 1})
+        self.assertEqual(direct["parsed"], 0)
+        self.assertNotIn("private-detail", json.dumps(result))
+
+    def test_saved_baseline_reproduces_batch_and_source_digests(self):
+        folder = Path(__file__).resolve().parents[1] / "reports" / "spec82-p0-baseline-20261224"
+        actual = score_batch(p.read_bytes() for p in sorted(folder.glob("*-q*.json")))
+        self.assertEqual(actual, json.loads((folder / "batch-summary.json").read_bytes()))
+
     def test_pools_observed_latencies_and_keeps_distinct_engine_and_case_denominators(self):
         items = [fixed(i) for i in range(1, 21)] + [fixed(26), fixed(1, "bing")]
         items[0]["samples"][0].update(status="captcha", result_count=0)

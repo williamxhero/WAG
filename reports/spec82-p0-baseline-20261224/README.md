@@ -1,6 +1,6 @@
 # Bounded protected route-probe increment
 
-This is a partial live increment for #128, not a completed baseline or quality acceptance. Each `*.json` probe file is a compact UTF-8 transcription of the sanitized machine report fields returned by one `--authorized-live --baseline-pair` execution. The runner output was observed in the owner session and contains no raw result URLs or bodies. The saved reports preserve its values but not the original stdout whitespace bytes. `batch-summary.json` is the output of `scripts/spec82-p0-baseline-score.py --batch` over those six saved reports.
+This is a partial live increment for #128, not a completed baseline or quality acceptance. Each `*.json` probe file is a compact UTF-8 transcription of the sanitized machine report fields returned by one `--authorized-live --baseline-pair` execution. The runner output was observed in the owner session and contains no raw result URLs or bodies. The saved reports preserve its values but not the original stdout whitespace bytes. `batch-summary.json` is the output of `scripts/spec82-p0-baseline-score.py --batch` over the 12 saved pairs (only `*-q*.json`, with LF line endings).
 
 ## Bound identities
 
@@ -22,10 +22,17 @@ This is a partial live increment for #128, not a completed baseline or quality a
 | chinaso news | q029 | 0 requests | 0 requests | Both arms refused as `engine_rate` before reservation. Expansion for this engine stopped. |
 | chinaso news | q030 | 10 results, 0.382 s | 10 results, 0.363 s | Both `ok` after the preceding reservations had aged beyond the documented 60-second engine window |
 | yandex | q001 | 10 results, 1.862 s | 10 results, 2.970 s | Both `ok`, no deadline breach |
+| yandex | q002 | 10 results, 2.239 s | 10 results, 1.938 s | Both `ok` |
+| yandex | q003 | 10 results, 1.987 s | 10 results, 2.131 s | Both `ok` |
+| yandex | q004 | 10 results, 2.524 s | 10 results, 1.993 s | Both `ok` |
+| yandex | q005 | 0 requests | 0 requests | Both refused as `engine_rate` before reservation |
+| yandex | q006 | 15 results, 2.045 s | 15 results, 2.368 s | Both `ok` |
 | bing | q001 | No parsed results, 0.251 s | No parsed results, 0.210 s | Both `redirect_refused`, with no redirect follow-up |
 
-The batch summary counts 14 planned arms, 12 attempted arms, 2 skipped arms, and 0 unknown arms. Proxy arms reserve two requests for CONNECT and GET. The observed totals are 18 underlying reservations across the six attempted pairs. The `engine_rate` refusal on q029 was respected, with no retry during the protected window. q030 was attempted only after those earlier reservations had aged beyond the documented rolling 60-second window and the ledger admitted the new pair. No CAPTCHA, unfinished attempt, lock error, or unknown send was reported. Quark was not sampled because its approved registry entry remains `live_hold=true`.
+The 12 saved pairs contain 24 planned arms, 20 attempted and reserved arms, four skips and zero unknowns. The ten attempted pairs account for 30 reservations including proxy CONNECT and GET. The two rate refusals are included in ID coverage and excluded from attempted-arm rates.
 
 ## Limits and next work
 
-The batch is partial. It covers only 1 of 40 general/news corpus IDs for Yandex and Bing, 4 of 40 IDs for ChinaSo including the refused pair, and none for Quark. Ten `strict_day` historical-date IDs remain unevaluated because they need publisher-page evidence. These one-sample parser observations do not establish the normal production processor, relevance, date correctness, provider supply, or final public readiness. The next ChinaSo probe must respect the protection ledger's engine-rate refusal window and may only resume after the existing store admits it. No override or route change is authorized by these records.
+Saved IDs out of 40 general/news queries per engine total six for Yandex, five for ChinaSo, one for Bing and zero for Quark. Quark remains on live hold. The ten historical strict-day queries require publisher-page evidence. These parser samples cannot establish production supply, relevance, date correctness or public readiness.
+
+A separate Yandex q007 run reported an unfinished proxy attempt. Its complete receipt is absent from this batch. The zero unknowns above apply only to the saved files. Keep q007 separate pending reconciliation through the shared protection ledger.

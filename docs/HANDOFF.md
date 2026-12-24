@@ -177,3 +177,9 @@ SearXNG recovery branch `codex/terminated-sender-recovery` is published at `b931
 The SearXNG fork's checked-in `AI_POLICY.rst` says AI must not be the main PR author and PR descriptions must be human-written. The current PR contains AI-authored implementation and description, so it must remain draft and must not be merged or presented as policy-compliant. A human must take over with a materially human-authored change and description. The existing WAG PR #376 remains closed as its owner requested on the record, to avoid unrelated commits and conflicts.
 
 The target ledger was not modified, no provider request was made, and no production deployment or recovery has occurred. Existing untracked `target-protection-artifact.json` and `wag-7d19c44f3.tar` remain preserved.
+
+## Owner-authorized merge and rebuilt native pin (2026-12-24)
+
+The owner authorized completing the recovery work through the owner account without an independent reviewer. SearXNG fork PR [#26](https://github.com/williamxhero/searxng-ex/pull/26) was marked ready after its exact-head checks passed and merged into `wag-production` as `f8ce4874219ee07d1028ca676e14183971291507`. Its merged tree is `d988173c1ab98b5b3d3aabadf6543af63a61dd43`.
+
+The wheel was rebuilt from that merge commit in Linux/Python 3.12 with the checked-in build and runtime locks. SHA-256 is `346cab90a8958feb11acc1a91291dc174fa854fe58398317f5bbbd4ddc252f80`. WAG's native CI pin now references this merge SHA and wheel digest. This update does not claim production deployment or live-provider acceptance. No production ledger was edited and no live search was issued.

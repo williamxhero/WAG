@@ -42,7 +42,7 @@ DISABLED = {
     "naver", "privacywall",
 }
 BUDGET = 3.0
-CURRENT_A_ARTIFACT = "3ab059fa1e6541e7b87b01575ce6fc69208fa42baa4644d89989216bd30b43dd"
+CURRENT_A_ARTIFACT = "138dd978a84776f460cdf83961393082bf2be141b5fa3a19f0e494349544ade8"
 
 # A fixture shaped like the live file: unrelated sections, a secret_key, an
 # operator backend engine with an api key and an operator proxy map that the

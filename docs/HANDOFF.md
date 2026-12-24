@@ -183,3 +183,15 @@ The target ledger was not modified, no provider request was made, and no product
 The owner authorized completing the recovery work through the owner account without an independent reviewer. SearXNG fork PR [#26](https://github.com/williamxhero/searxng-ex/pull/26) was marked ready after its exact-head checks passed and merged into `wag-production` as `f8ce4874219ee07d1028ca676e14183971291507`. Its merged tree is `d988173c1ab98b5b3d3aabadf6543af63a61dd43`.
 
 The wheel was rebuilt from that merge commit in Linux/Python 3.12 with the checked-in build and runtime locks. The first non-shallow local build used a 10-character Git abbreviation and did not match CI. Rebuilding from a single-commit shallow clone, matching the workflow, produced SHA-256 `c5c3fc5da1e3b49b5b0c2ee3639673b44959fe85d4a5e145b3886a7c93d2f2e1` with the expected 7-character version suffix. WAG's native CI pin now references this merge SHA and wheel digest. This update does not claim production deployment or live-provider acceptance. No production ledger was edited and no live search was issued.
+
+## Merged recovery deployment candidate (2026-12-24)
+
+WAG PR #378 merged to `main` as `a8a6c74b32448ba5a6409d24a238991dc059c85c`; merged-main CI run [51475052220](https://github.com/williamxhero/WAG/actions/runs/51475052220) passed both required jobs. SearXNG PR #26 merged to `wag-production` as `f8ce4874219ee07d1028ca676e14183971291507`, tree `d988173c1ab98b5b3d3aabadf6543af63a61dd43`. The Linux/Python 3.12 shallow-build wheel digest is `c5c3fc5da1e3b49b5b0c2ee3639673b44959fe85d4a5e145b3886a7c93d2f2e1`.
+
+A production candidate was assembled from the current owner-approved registry/config and the merged recovery wheel. It retains the four-engine identity, keeps Quark held, and validates against the target Python digest and shared GID. Candidate A artifact is `138dd978a84776f460cdf83961393082bf2be141b5fa3a19f0e494349544ade8`; manifest SHA-256 is `c00ac3eec1d522f281a8cccc49a7d887735119771019290560701166205209b8`. It was copied to its immutable artifact path on yosef-server and passed the exact target interpreter's production `validate_manifest`. The current live manifest and services have not been changed.
+
+A read-only canonical snapshot with the current manifest returns `unfinished_attempt`, confirming recovery is still required. Gateway and SearXNG are active, the healthcheck timer is active, and the last healthcheck service invocation failed. No public search or provider request was made. The next step is a coordinated WAG release bound to this candidate manifest, then stopped-sender recovery and post-recovery readback.
+
+### Correction to historical draft status above
+
+The fork policy passage above records the earlier blocking condition. After the owner authorized a fork-only policy amendment and owner-account completion, SearXNG PR #26 and WAG PR #378 were merged. Their exact merged-head CI passed. The target deployment and ledger recovery remain pending.

@@ -160,6 +160,27 @@ class AdapterTests(unittest.TestCase):
         self.assertIsNone(direct["http_attempts"])
         self.assertEqual(proxy["status"], "aborted")
 
+    def test_native_refusal_stops_both_routes_and_remaining_engines(self):
+        class Refusal:
+            def __init__(self, reason):
+                self.reason = reason
+
+        for reason in ("lock_busy", "engine_rate", "domestic_rate", "operator_hold",
+                       "provenance_error", "future_refusal"):
+            with self.subTest(reason=reason):
+                invoked, reports = [], []
+                def refuse(name, **kwargs):
+                    invoked.append(name)
+                    return Refusal(reason)
+                runtimes = {name: SimpleNamespace(build=lambda case: {}, entry={"name": name},
+                            package=SimpleNamespace(Refusal=Refusal)) for name in ("bing", "yandex")}
+                self.probe.run_probe(plan("bing", "yandex"), runtimes, SimpleNamespace(run_engine=refuse),
+                                     None, lambda *record: reports.append(record))
+                self.assertEqual(invoked, ["bing"])
+                samples = [item[1] for item in reports if item[0] == "result"]
+                self.assertEqual([s["status"] for s in samples], [reason] + ["aborted"] * 3)
+                self.assertTrue(all(s["attempted"] is False for s in samples))
+
     def test_challenge_skips_second_arm_and_unknown_does_not_become_known_zero(self):
         probe = self.probe
         for status in ("access_denied", "rate_limited", "captcha", "challenge_unknown", "unfinished_attempt"):
@@ -170,7 +191,7 @@ class AdapterTests(unittest.TestCase):
                 with patch.object(probe, "attempt_arm", return_value={
                     "status": status, "attempted": True if known else None, "reserved": True if known else None,
                 }) as attempt:
-                    probe.run_probe(plan("bing", "quark"), {"bing": runtime}, None, None,
+                    probe.run_probe(plan("bing", "quark"), {"bing": runtime, "quark": runtime}, None, None,
                                     lambda *entry: reports.append(entry))
                     self.assertEqual(attempt.call_count, 1)
                 samples = [entry[1] for entry in reports if entry[0] == "result"]

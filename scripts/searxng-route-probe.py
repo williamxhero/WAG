@@ -345,7 +345,7 @@ def attempt_arm(store, runtime, transport, request, arm, deadline):
     )
     if isinstance(value, runtime.package.Refusal):
         unknown = value.reason in ("unfinished_attempt", "storage_error", "clock_error")
-        return {"status": value.reason, "reserved": None if unknown else False,
+        return {"status": value.reason, "refused": True, "reserved": None if unknown else False,
                 "attempted": None if unknown else False}
     attempted = None if value.connection_attempts is None else bool(value.connection_attempts)
     return {"status": value.outcome, "reserved": bool(value.reservations), "attempted": attempted,
@@ -376,7 +376,7 @@ def run_probe(plan, runtimes, store, transport, report):
                 status = "runtime_error"
             build_elapsed = time.monotonic() - started
         for arm in ("direct", "proxy"):
-            result = {"status": "aborted" if abort else "cooldown" if name in stopped else status}
+            result = {"status": "cooldown" if name in stopped else "aborted" if abort else status}
             if result["status"] is None:
                 deadline = time.monotonic() + ARM_SECONDS - build_elapsed
                 report("arm", index, arm, deadline)
@@ -385,7 +385,10 @@ def run_probe(plan, runtimes, store, transport, report):
                     result["elapsed"] += build_elapsed
                 if result["status"] in PAUSE_OUTCOMES:
                     stopped.add(name)
-                if result["status"] in ("interrupted", "runtime_error", "unfinished_attempt", "storage_error", "clock_error"):
+                    abort = True
+                if result.pop("refused", False) or result["status"] in (
+                        "interrupted", "runtime_error", "unfinished_attempt", "storage_error", "clock_error",
+                        "helper_refused", "request_refused", "protocol_retry_refused", "redirect_refused"):
                     abort = True
                 abort = abort or result.get("deadline_exceeded", False) or result["attempted"] is None
             report("result", sample_record(item, arm, result.pop("status"), **result))

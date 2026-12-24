@@ -211,6 +211,11 @@ The first bounded #128 route-probe attempt against the active production manifes
 Focused Linux tests passed for the protection-state adapter (13 tests) and route probe (22 tests, one existing skip). Using the candidate code against the target's existing manifest in an isolated `/usr/bin/python3.12 -I -S -B` process successfully imported PyYAML and the approved Quark, ChinaSo, Bing and Yandex parser modules. This was an import/provenance check only. Full SPEC103 native acceptance subsequently passed in exact-head CI run `51508917200`, including its loopback-only network namespace. A bounded live increment using the fixed code is recorded below. Full #128 baseline and quality acceptance remain incomplete.
 
 
+
+## Engine-pool fail-closed correction (2026-12-24)
+
+`searchSearxng` now refuses before any backend request when an explicitly configured general/news/strict pool has no eligible engines because all entries are cooling or strict time-range validation rejected them. It returns the typed non-retryable `search_engine_pool_empty` diagnostic instead of falling back to SearXNG's default engine pool. The MCP error projection preserves `retryable=false` and the bounded pool diagnosis. Search/server regression coverage passed 74 tests with one existing skip.
+
 ## Offline strict-date scorer correction (2026-12-24)
 
 The strict-day benchmark now requires an instant result's declared `published_on` to equal the UTC civil date derived from `published_at`, while retaining the configured Asia/Kuala_Lumpur window boundary for calendar-day membership. This rejects contradictory serialized date fields without changing the existing timezone-window policy. The regression suite passes 7/7, the page-evidence Node suite passes 68/68, and the scorer suite passes 12/12. This is an offline correctness fix and does not provide the required real strict-day ≥80% verified evidence.

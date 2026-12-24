@@ -1008,6 +1008,21 @@ console.log(JSON.stringify(reconcile(dir, '2024-02', {databasePath, now: () => D
         receipt = json.loads(subprocess.check_output(
             [node, "--input-type=module", "-e", script, folder], cwd=self.root / "runtime/gateway", env={}, timeout=10))
         self.assertEqual((receipt["settled_cents"], receipt["reserved_cents"]), (1, 1))
+        self.assertFalse(receipt["next_allocation"]["applied"])
+        self.assertEqual(sum(receipt["next_allocation"]["limits_cents"].values()), 1000)
+        subprocess.run(["python3", "-B", "-c", """
+from contextlib import closing
+from spec82_subscription_health import SubscriptionHealth
+import sys
+source = {"source_id": "fixture", "publisher": "fixture", "host": "news.example.org"}
+with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
+    clock = 1704153600  # Jan 2, 2024 UTC
+    for _ in range(30):
+        assert health.check("/fixture", source, [])
+        clock += 86400
+    clock += 86400
+    assert not health.check("/fixture", source)
+""", folder], cwd=self.root / "scripts", check=True, timeout=10)
         registry = folder / "active.json"
         registry.write_text('{"version":1,"routes":{}}')
         audit = folder / "gateway.jsonl"
@@ -1016,7 +1031,10 @@ console.log(JSON.stringify(reconcile(dir, '2024-02', {databasePath, now: () => D
             for i in range(2)))
         candidates = json.loads(subprocess.check_output([
             "python3", "-B", self.root / "scripts/spec82-subscription-candidates.py", "--month", "2024-02",
-            "--audit", audit, "--subscriptions", registry, "--minimum-searches", "2"], cwd=folder, timeout=10))
+            "--audit", audit, "--subscriptions", registry, "--minimum-searches", "2",
+            "--health-directory", folder], cwd=folder, timeout=10))
+        self.assertEqual(candidates["auto_disabled"], [
+            {"source_id": "fixture", "disabled_on": "2024-02-02", "reason": "fetch_failed"}])
         self.assertEqual(candidates["candidates"], [{"host": "news.example.org", "searches": 2}])
 
     def test_staged_release_wrapper_exercises_complete_offline_evaluation_before_commit(self):

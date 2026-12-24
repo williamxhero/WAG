@@ -90,6 +90,51 @@ class ProbeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
 
+    @unittest.skipUnless(os.name == "posix", "private subscription ledger")
+    def test_thirty_complete_days_disable_before_fetch_and_survive_restart_and_monthly_report(self):
+        row = probe.load_catalog(CATALOG)[0]
+        route = row["route"]
+        publisher = {"source_id": "official", "publisher": "gov", "host": "synthetic.example", "tier": "T1"}
+        clock = 1704067200  # 2024-01-01 UTC
+        with contextlib.closing(probe.SubscriptionHealth(self.directory, clock=lambda: clock)) as health:
+            for _ in range(30):
+                self.assertTrue(health.check(route, publisher, []))
+                clock += 86400
+            self.assertEqual(health.monthly("2024-01"), [])
+        with contextlib.closing(probe.SubscriptionHealth(self.directory, clock=lambda: clock)) as health:
+            journal = self.journal()
+            http = self.http(journal, 18081)
+            with patch.object(http, "fetch", side_effect=AssertionError("disabled source contacted")):
+                report = probe.run_probe([row], journal, http, coverage_routes={route: publisher}, health=health)
+            self.assertEqual(report["sources"][0]["cause"], "subscription_disabled")
+            self.assertEqual(report["raw_event_counts"]["request"], 0)
+            clock += 90 * 86400
+            self.assertFalse(health.check(route, publisher))
+            with self.assertRaises(ValueError):
+                health.check(route, {**publisher, "host": "changed.example"})
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/spec82-subscription-candidates.py"),
+            "--month", "2024-01", "--health-directory", str(self.directory)], capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout)["auto_disabled"], [
+            {"source_id": "official", "disabled_on": "2024-01-31", "reason": "fetch_failed"}])
+
+    @unittest.skipUnless(os.name == "posix", "private subscription ledger")
+    def test_missing_days_and_late_new_items_break_streak_and_reordered_links_do_not(self):
+        entry = {"source_id": "feed", "host": "synthetic.example", "publisher": "publisher"}
+        clock = 1704067200
+        urls = ["https://synthetic.example/" + str(i) for i in range(4)]
+        with contextlib.closing(probe.SubscriptionHealth(self.directory, clock=lambda: clock)) as health:
+            for day in range(62):
+                if day != 10:
+                    self.assertTrue(health.check("/feed", entry, urls[::-1]))
+                if day == 31:
+                    urls.append("https://synthetic.example/fifth")
+                    self.assertTrue(health.check("/feed", entry, urls))
+                    self.assertTrue(health.check("/feed", entry, []))
+                clock += 86400
+            self.assertFalse(health.check("/feed", entry))
+            self.assertEqual(health.monthly("2024-03")[0]["reason"], "no_new_content")
+        self.assertNotIn(b"synthetic.example", (self.directory / "subscription-health.sqlite").read_bytes())
+
     def test_catalog_exact_91_identity_and_duplicate_fail_closed(self):
         rows = probe.load_catalog(CATALOG)
         self.assertEqual(len(rows), 91)

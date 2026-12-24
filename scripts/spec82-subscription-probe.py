@@ -1,5 +1,6 @@
 """SPEC82 isolated subscription validation; never a production subscription list."""
 import argparse
+from contextlib import ExitStack, closing
 import datetime
 import hashlib
 import http.client
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from spec82_index import GATEWAY, NODE
 from spec82_snapshot_batch import SnapshotBatch, permitted, private_directory, read_policy
+from spec82_subscription_health import SubscriptionHealth
 
 
 def canonical(value):
@@ -380,14 +382,15 @@ SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "r
                "timeout", "dns_failed", "non_public_address", "unsafe_publisher_url", "unsafe_feed_redirect",
                "header_cap", "byte_cap", "unsupported_encoding", "transport_error", "tls_failed", "http_403", "http_429",
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
-               "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted"}
+               "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted",
+               "subscription_disabled"}
 
 
 def safe_cause(error):
     return str(error) if type(error) is ValueError and str(error) in SAFE_CAUSES else "probe_error"
 
 
-def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_routes=None):
+def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_routes=None, health=None):
     if snapshots is not None and coverage_routes is not None:
         raise ValueError("conflicting_retention_modes")
     routes = snapshots.routes if snapshots is not None else coverage_routes
@@ -405,6 +408,11 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
         source_url = http.origin + quote(row["route"], safe="/")
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
+        if health and not health.check(row["route"], publisher):
+            if feed is None:
+                journal.append({"type": "feed", "source": row, "source_url": source_url,
+                                "status": "blocked", "cause": "subscription_disabled", "no_request": True, "items": []})
+            continue
         if feed is None:
             attempted = any(event.get("id") == feed_id and event["type"] == "attempt" for event in journal.events)
             try:
@@ -412,7 +420,7 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
                     raise ValueError("interrupted_attempt")
                 response = http.fetch(source_url, "feed", feed_id, publisher=publisher)
                 parsed = parse_feed(response["body"])
-                items, rejected = [], 0
+                items, rejected, links = [], 0, set()
                 for item in parsed["items"]:
                     try:
                         url = publisher_url(item["page_url"])
@@ -421,7 +429,8 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
                     except ValueError:
                         rejected += 1
                         continue
-                    if url not in {entry["page_url"] for entry in items}:
+                    if url not in links:
+                        links.add(url)
                         items.append({**item, "page_url": url})
                 feed = {"type": "feed", "source": row, "source_url": source_url, "status": "ok", "cause": None,
                         "final_url": response["final_url"], "sha256": response["sha256"], "retrieved_at": response["retrieved_at"],
@@ -430,6 +439,9 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
                 cause = safe_cause(error)
                 feed = {"type": "feed", "source": row, "source_url": source_url, "status": "blocked" if cause in {"http_403", "http_429", "captcha", "html_not_feed", "host_stopped", "request_cap", "interrupted_attempt"} else "failed",
                         "cause": cause, "no_request": not any(event.get("attempt_id") == feed_id for event in journal.events), "items": []}
+            if health and not feed.get("no_request") and feed["cause"] != "interrupted_attempt":
+                if not health.check(row["route"], publisher, links if feed["status"] == "ok" else []):
+                    raise ValueError("subscription_disabled")
             journal.append(feed)
             feeds[row["route"]] = feed
         for item in feed["items"]:
@@ -661,6 +673,7 @@ def make_binding(catalog_path, origin, now, window):
     rows = load_catalog(catalog_path)
     resolved = evidence_bridge({"operation": "window", "now": now, "window": window})
     implementation = ["scripts/spec82-subscription-probe.py", "scripts/spec82_snapshot_batch.py", "scripts/spec82_index.py",
+                      "scripts/spec82_subscription_health.py",
                       "gateway/spec82-subscription-evidence.mjs",
                       "gateway/spec82-page-identity.mjs",
                       "gateway/evidence-metadata.mjs", "gateway/spec82-evidence.mjs", "gateway/news-verified.mjs"]
@@ -703,12 +716,13 @@ def main(argv=None):
             routes, sources, approval_sha = read_policy(policy_path, binding["catalog"])
             binding["snapshot_policy_sha256" if args.snapshot_policy else "coverage_policy_sha256"] = approval_sha
             binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
-        with Journal(path, binding) as journal:
+        with Journal(path, binding) as journal, ExitStack() as stack:
             if args.operation == "run":
+                health = stack.enter_context(closing(SubscriptionHealth(path.parent))) if policy_path else None
                 if args.snapshot_policy:
                     snapshots = SnapshotBatch(path, routes, sources)
                 report = run_probe(binding["catalog"], journal, SafeHTTP(journal, binding["origin"]), snapshots=snapshots,
-                                   coverage_routes=routes if args.coverage_policy else None)
+                                   coverage_routes=routes if args.coverage_policy else None, health=health)
                 if snapshots is not None:
                     report["snapshot_batch"] = snapshots.export(journal.events, lambda html, url, source: evidence_bridge({
                         "operation": "snapshot_article", "now": binding["now"], "window": args.window,

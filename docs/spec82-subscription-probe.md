@@ -274,6 +274,40 @@ Obtain user confirmation and complete normal admission before adding a feed.
 Missing monthly audit events prevent scoring. Partial logs only describe
 observed activity and cannot establish complete monthly coverage.
 
+## Automatic suspension of admitted feeds
+
+Keep all journals for the same subscriptions in one persistent private POSIX
+directory. Policy-bound coverage and snapshot runs share the mode-0600
+`subscription-health.sqlite` there. Moving to a fresh directory loses the
+history. Preserve this file across deployments and journal rotation. The
+isolated catalog experiment without a policy does not manage subscriptions.
+
+Each admitted route is checked before any feed or page request. The ledger
+binds the source ID to its route, publisher and approved host. An identity
+change under the same ID fails closed. A new item means a previously unseen
+permitted publisher URL anywhere in the parsed feed, including entries beyond
+the three-page validation sample. Only hashes of those links are retained in
+the ledger. Reordering and date changes alone do not indicate new items.
+This measure describes feed discovery, independently of page verification.
+
+Thirty consecutive completed UTC days with actual fetches and no new item
+disable a subscription on its next check. A day without an observation breaks
+an incomplete streak. A later failure cannot cancel a new item seen earlier
+the same day. Suspensions survive restarts. The journal records
+`subscription_disabled` with zero requests. No timer re-enables the source.
+The catalog and publisher registry stay unchanged.
+
+For a closed UTC month, include `--health-directory /private/spool` with
+the monthly candidate command, or list suspensions independently of search logs:
+
+```sh
+python3 -B scripts/spec82-subscription-candidates.py --month 2024-02 --health-directory /private/spool
+```
+
+The read-only report lists the source ID, effective suspension date and
+`fetch_failed` or `no_new_content` in `auto_disabled`. A missing ledger fails
+the report. Neither monthly reporting nor journal aggregation makes a request.
+
 ## Offline acceptance / handoff
 
 ```sh

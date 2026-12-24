@@ -1,5 +1,7 @@
 """Rank verified publisher hosts for operator review. Never edits a subscription."""
 import argparse
+from contextlib import closing
+import sqlite3
 from collections import Counter
 from datetime import datetime, timezone
 import hashlib
@@ -8,6 +10,7 @@ from pathlib import Path
 import re
 
 from spec82_snapshot_batch import validate_source_identities
+from spec82_subscription_health import SubscriptionHealth
 
 
 def normalize(host):
@@ -79,13 +82,26 @@ def candidates(stream, month, policy, minimum):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--audit", type=Path, required=True)
-    parser.add_argument("--subscriptions", type=Path, required=True)
+    parser.add_argument("--audit", type=Path)
+    parser.add_argument("--subscriptions", type=Path)
+    parser.add_argument("--health-directory", type=Path)
     parser.add_argument("--month", required=True)
-    parser.add_argument("--minimum-searches", type=int, required=True)
+    parser.add_argument("--minimum-searches", type=int)
     args = parser.parse_args()
     try:
-        with args.audit.open("rb") as stream:
-            print(json.dumps(candidates(stream, args.month, args.subscriptions, args.minimum_searches)))
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        report = {"schema": "wag.spec82.subscription-health.v1", "utc_month": args.month}
+        if args.audit or args.subscriptions or args.minimum_searches is not None:
+            if not (args.audit and args.subscriptions and args.minimum_searches):
+                raise ValueError("incomplete audit arguments")
+            with args.audit.open("rb") as stream:
+                report = candidates(stream, args.month, args.subscriptions, args.minimum_searches)
+        elif not args.health_directory:
+            raise ValueError("missing evidence")
+        if args.health_directory:
+            if not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", args.month) or args.month >= datetime.now(timezone.utc).strftime("%Y-%m"):
+                raise ValueError("invalid or open month")
+            with closing(SubscriptionHealth(args.health_directory, readonly=True)) as health:
+                report["auto_disabled"] = health.monthly(args.month)
+        print(json.dumps(report))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, sqlite3.Error):
         parser.exit(1, "Cannot verify monthly audit or subscription registry.\n")

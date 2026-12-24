@@ -191,6 +191,16 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         self.assertEqual(provenance["protection"], state["protection"])
         self.assertEqual(provenance["verified_cli_pin"], ["snapshot", "consume-release-ingress"])
 
+    def test_prepare_rejects_source_overlay_as_live_settings_before_staging(self):
+        overlay = self.source / "config/searxng/settings-overlay.yml"
+        original = overlay.read_bytes()
+        result = self.command("prepare", self.source, "--target", self.root, "--units", self.units,
+                              "--searxng-settings", overlay)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("live SearXNG settings must be external", result.stderr)
+        self.assertEqual(overlay.read_bytes(), original)
+        self.assertFalse((self.root / ".release-pending").exists())
+
     def test_protected_activation_requires_coordinated_native_settings(self):
         import hashlib
         manifest = self.base / "approved-protection.json"

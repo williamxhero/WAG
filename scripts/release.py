@@ -563,6 +563,10 @@ def retained_pin(tx, inventory):
 
 def prepare(args):
     root, unit_dir, source = safe_root(args.target), safe_root(args.units), safe_root(args.source)
+    if args.searxng_settings:
+        settings = Path(args.searxng_settings).resolve()
+        if any(settings.is_relative_to(directory) for directory in (source, root, unit_dir)):
+            raise ReleaseError("live SearXNG settings must be external to the release trees")
     if (root == unit_dir or root.is_relative_to(unit_dir) or unit_dir.is_relative_to(root)
             or root.is_relative_to(source) or source.is_relative_to(root)
             or source.is_relative_to(unit_dir) or unit_dir.is_relative_to(source)):

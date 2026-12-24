@@ -50,9 +50,10 @@ def discover_units():
 
 
 class MaintenanceError(Exception):
-    def __init__(self, reason, *, stage=None):
+    def __init__(self, reason, *, stage=None, recovery_reference=None):
         super().__init__(reason)
         self.stage = stage
+        self.recovery_reference = recovery_reference
 
 
 def adapter_module():
@@ -248,6 +249,7 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
         raise MaintenanceError(session.reason, stage="session_begin")
     if not callable(getattr(session, "close", None)):
         raise MaintenanceError("maintenance_refused", stage="session_capability")
+    reference = None
     try:
         if not callable(getattr(session, "seal", None)):
             raise MaintenanceError("maintenance_refused", stage="proof_seal")
@@ -269,13 +271,27 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
                                    stage="recovery_call") from None
         if isinstance(result, package.Refusal):
             raise MaintenanceError(result.reason, stage="recovery_call")
+        identifier = getattr(result, "recovery_id", None)
+        count = getattr(result, "terminated_count", None)
+        if (type(identifier) is not int or not 0 < identifier < 10**18
+                or type(count) is not int or not 0 < count < 2**63
+                or getattr(result, "decision", None) != "terminated_sender"
+                or type(getattr(result, "reanchored_count", None)) is not int
+                or result.reanchored_count != 0):
+            raise MaintenanceError("maintenance_refused", stage="recovery_receipt")
+        reference = identifier
         try:
             check_stopped()
-        except MaintenanceError as error:
-            raise MaintenanceError(str(error), stage="sender_postcheck") from None
+        except (MaintenanceError, subprocess.TimeoutExpired, OSError, ValueError):
+            raise MaintenanceError("senders_not_stopped", stage="sender_postcheck",
+                                   recovery_reference=reference) from None
         return result
     finally:
-        session.close()
+        try:
+            session.close()
+        except Exception:
+            raise MaintenanceError("maintenance_refused", stage="session_close",
+                                   recovery_reference=reference) from None
 
 
 def main():
@@ -289,6 +305,7 @@ def main():
                         help="attest that standalone and automatic senders have stopped")
     args = parser.parse_args()
     adapter = adapter_module()
+    reference = None
     stage = "package_load" if args.action == "terminated-sender" else None
     try:
         if os.getuid() != 0 or os.geteuid() != 0:
@@ -318,6 +335,8 @@ def main():
     except (MaintenanceError, adapter.AdapterError) as error:
         status = error.reason if isinstance(error, adapter.AdapterError) else str(error)
         stage = error.stage if isinstance(error, MaintenanceError) else None
+        if isinstance(error, MaintenanceError):
+            reference = error.recovery_reference
     except subprocess.TimeoutExpired:
         status = "senders_not_stopped"
         if args.action == "terminated-sender":
@@ -332,6 +351,8 @@ def main():
     output = {"status": status, "schema_version": None, "senders": "hold"}
     if args.action == "terminated-sender":
         output["stage"] = stage
+        if reference is not None:
+            output["recovery_reference"] = reference
     print(json.dumps(output))
     return 2
 

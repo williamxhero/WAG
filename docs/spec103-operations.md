@@ -59,6 +59,18 @@ Use this only when the canonical snapshot identifies an unfinished attempt whose
 ```
 
 A verifies the native production witness and stopped sender inventory, records the interrupted attempt as `unknown_terminated`, writes a recovery receipt and keeps the engine pause. The command does not restart senders. After success, use the same approved artifact to take a read-only snapshot and record the recovery id, audit rows, attempt outcome, pause and service states. On any refusal or uncertain result, keep all senders stopped and reconcile the transaction before doing anything else. Never retry the interrupted query or edit the ledger directly.
+
+If the final sender check or session close fails after native recovery returned
+a valid result, the command exits 2 with `senders: hold`. The optional
+`recovery_reference` identifies the record to reconcile with the maintenance
+owner. It does not authorize resume. A `recovery_receipt` failure means the
+returned result could not be validated. Keep the hold and investigate even if
+the next read-only admission check succeeds.
+
+Use `python3 scripts/release.py status "$TRANSACTION"` to compare a previous
+operator-supplied reference with that release's status and rollback readiness.
+A restored release can retain a reference. It cannot establish a fresh receipt.
+
 ## Bind gateway reads to the approved manifest
 
 For protected operation, configure the gateway and release evaluator with the same absolute

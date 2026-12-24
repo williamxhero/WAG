@@ -1,5 +1,7 @@
 """Exercise the maintenance coordinator without touching the canonical host ledger."""
 import fcntl
+import json
+import subprocess
 import os
 from pathlib import Path
 import runpy
@@ -213,6 +215,10 @@ class ClockReanchorTests(RecoveryFixtures, unittest.TestCase):
 
 
 class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
+    def receipt(self, **changes):
+        fields = dict(recovery_id=19, terminated_count=1, decision="terminated_sender", reanchored_count=0)
+        return SimpleNamespace(**(fields | changes))
+
     def package(self, session, result):
         package, calls = super().package(session, result)
         package.open_store = Mock(return_value=SimpleNamespace(
@@ -285,17 +291,58 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
 
     def test_failed_final_stop_check_closes_session_without_retry(self):
         session = self.Session()
-        package, calls = self.package(session, SimpleNamespace(recovery_id=2, terminated_count=1))
+        package, calls = self.package(session, self.receipt())
         stopped = Mock(side_effect=[None, Failure("senders_not_stopped")])
-        with self.assertRaisesRegex(Failure, "senders_not_stopped"):
+        with self.assertRaisesRegex(Failure, "senders_not_stopped") as raised:
             self.invoke(package, stopped)
+        self.assertEqual(raised.exception.stage, "sender_postcheck")
+        self.assertEqual(raised.exception.recovery_reference, 19)
         self.assertTrue(session.closed)
         self.assertEqual([call[0] for call in calls], ["begin", "recover"])
 
 
+    def test_malformed_or_unrelated_receipts_never_produce_a_reference(self):
+        for result in (None, self.receipt(recovery_id=True), self.receipt(recovery_id=10**18),
+                       self.receipt(terminated_count=0), self.receipt(terminated_count=True),
+                       self.receipt(decision="clock_reanchor"), self.receipt(reanchored_count=1)):
+            session = self.Session()
+            package, calls = self.package(session, result)
+            with self.assertRaises(Failure) as raised:
+                self.invoke(package, Mock())
+            self.assertEqual(raised.exception.stage, "recovery_receipt")
+            self.assertIsNone(raised.exception.recovery_reference)
+            self.assertTrue(session.closed)
+            self.assertEqual([call[0] for call in calls], ["begin", "recover"])
+
+    def test_cli_retains_only_a_historical_reference_after_late_failure(self):
+        for stage in ("sender_postcheck", "session_close"):
+            session = self.Session()
+            stopped = Mock()
+            if stage == "sender_postcheck":
+                stopped.side_effect = [None, subprocess.TimeoutExpired("private", 5)]
+            else:
+                session.close = Mock(side_effect=OSError("private"))
+            package, calls = self.package(session, self.receipt())
+            adapter = SimpleNamespace(PRODUCTION_ROOT=Path("/fixture"), AdapterError=ValueError,
+                load_package=Mock(return_value=(package, {}, Path("/fixture"), "production")))
+            contract = SimpleNamespace(validate_manifest=lambda *args: {})
+            main = maintenance["main"]
+            args = ["maintenance", "--action", "terminated-sender", "--manifest", "/fixture",
+                    "--manifest-digest", "a" * 64, "--authorization", "private", "--senders-stopped"]
+            with patch.dict(main.__globals__, adapter_module=lambda: adapter, verify_stopped=stopped), \
+                    patch.dict("sys.modules", {"wag_protection.contract": contract}), \
+                    patch("sys.argv", args), patch("os.getuid", return_value=0), \
+                    patch("os.geteuid", return_value=0), patch("os.umask"), patch("builtins.print") as output:
+                self.assertEqual(main(), 2)
+            output.assert_called_once()
+            self.assertEqual(json.loads(output.call_args.args[0]), {
+                "status": "senders_not_stopped" if stage == "sender_postcheck" else "maintenance_refused",
+                "schema_version": None, "senders": "hold", "stage": stage, "recovery_reference": 19})
+            self.assertEqual([call[0] for call in calls], ["begin", "recover"])
+
     def test_terminated_sender_checks_hold_and_consumes_one_proof(self):
         session = self.Session()
-        result = SimpleNamespace(recovery_id=19, terminated_count=1)
+        result = self.receipt()
         package, calls = self.package(session, result)
         stopped = Mock()
 

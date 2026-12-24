@@ -98,6 +98,22 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(result["overall"]["success_rate"], 0)
         self.assertEqual(result["overall"]["p95_ms"], 143)
 
+    def test_admission_refusal_without_engine_summary(self):
+        item = attempt("general-zh-01", [])
+        item["response"] = {"isError": True, "structuredContent": {
+            "error": {"kind": "outbound_protection_refused"}, "retryable": False}}
+        self.assertEqual(bench["score"](capture([item]))["overall"]["statuses"], {"refused": 1, "not_run": 149})
+
+    def test_multi_file_rejects_mixed_duplicate_and_historical_live(self):
+        first = capture([attempt("general-zh-01", [])])
+        second = capture([attempt("general-zh-02", [])])
+        historical = capture([attempt(next(q["id"] for q in queries.values() if "reference_clock" in q), [])])
+        for inputs in ((first, first), (first, second.replace(b"synthetic", b"replay")),
+                       (first, second.replace(pin.encode(), b"0"*64)),
+                       (historical.replace(b"synthetic", b"live"),)):
+            with self.assertRaises(ValueError):
+                bench["score"](*inputs)
+
     def test_invalid_inputs_produce_no_report_or_raw_data(self):
         item = attempt("general-zh-01", [])
         for raw in (capture([]).replace(b'"attempts":', b'"attempts":[],"attempts":'),

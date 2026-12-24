@@ -81,6 +81,8 @@ def evaluate(row, planned, attempt):
         outcome["protection"] = status
         if status in ("refused", "unfinished"):
             return dict(outcome, status=status)
+    if response.get("isError") is True and payload.get("error", {}).get("kind") == "outbound_protection_refused":
+        return dict(outcome, status="refused")
     if (response.get("isError", False) is not False or payload.get("query") != row["query"]
             or "results" not in payload or any(not DATES["publisher_url"](r.get("url")) for r in results)):
         return outcome
@@ -130,24 +132,33 @@ def unique_fields(pairs):
     return fields
 
 
-def score(raw):
+def score(raw, *more):
     rows = labels()
     plan = make_plan(rows)
     capture = json.loads(raw, object_pairs_hook=unique_fields)
     if not isinstance(capture["attempts"], list):
         raise ValueError("invalid attempts")
+    for data in more:
+        batch = json.loads(data, object_pairs_hook=unique_fields)
+        if (batch["mode"] != capture["mode"] or batch["plan_sha256"] != capture["plan_sha256"]
+                or not isinstance(batch["attempts"], list)):
+            raise ValueError("incompatible captures")
+        capture["attempts"].extend(batch["attempts"])
     attempts = {item["id"]: item for item in capture["attempts"]}
     plan_hash = digest(encode(plan))
     if (capture["plan_sha256"] != plan_hash or len(attempts) != len(capture["attempts"])
             or attempts.keys() - {row["id"] for row in rows}
             or capture["mode"] not in ("live", "replay", "synthetic")):
         raise ValueError("invalid batch")
+    if capture["mode"] == "live" and any("reference_clock" in q and q["id"] in attempts for q in plan["queries"]):
+        raise ValueError("historical query requires replay")
     outcomes = [evaluate(row, item, attempts.get(row["id"])) for row, item in zip(rows, plan["queries"])]
     strict = [r for r in outcomes if r["category"] == "strict_day"]
     wechat = [r for r, label in zip(outcomes, rows) if any(
         urlsplit(e["url"]).hostname == "mp.weixin.qq.com" for e in label["expected"])]
     return {"schema": "wag.spec82.gateway-score.v1", "mode": capture["mode"],
-            "plan_sha256": plan_hash, "captures_sha256": digest(raw), "golden_sha256": PIN,
+            "plan_sha256": plan_hash, "captures_sha256": digest(encode(capture) if more else raw),
+            "input_sha256": [digest(data) for data in (raw, *more)], "golden_sha256": PIN,
             "capture_complete": len(attempts) == len(rows), "overall": summarize(outcomes),
             "categories": {category: summarize([r for r in outcomes if r["category"] == category])
                            for category in sorted({r["category"] for r in outcomes})},
@@ -164,9 +175,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
-    mode.add_argument("--captures", type=Path)
+    mode.add_argument("--captures", type=Path, nargs="+")
     args = parser.parse_args()
     try:
-        sys.stdout.buffer.write(encode(make_plan(labels()) if args.plan else score(args.captures.read_bytes())))
+        sys.stdout.buffer.write(encode(make_plan(labels()) if args.plan else score(*(p.read_bytes() for p in args.captures))))
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         parser.exit(1, "Gateway benchmark rejected the input.\n")

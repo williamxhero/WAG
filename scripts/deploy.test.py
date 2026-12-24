@@ -1809,7 +1809,11 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
                      "runtime/gateway/spec82-index-evidence.mjs", "runtime/gateway/spec82-page-identity.mjs",
                      "runtime/gateway/spec82-reprint-fusion.mjs", "runtime/gateway/spec82-rrf.mjs",
                      "runtime/gateway/news-verified.mjs", "scripts/spec82-index-search.py",
-                     "scripts/spec82_index.py", "scripts/spec82_query_expansion.py"):
+                     "scripts/spec82_index.py", "scripts/spec82_query_expansion.py",
+                     "scripts/spec82-index-maintenance.sh", "scripts/spec82-index-ingest.py",
+                     "scripts/spec82-subscription-poll.py", "scripts/spec82-subscription-probe.py",
+                     "scripts/spec82_snapshot_batch.py", "scripts/spec82_subscription_health.py",
+                     "runtime/gateway/spec82-subscription-evidence.mjs"):
             self.assertIn(name, loaded["inventory"])
         self.assertNotIn(str(directories[0]).encode(), provenance)
         active = self.command("activate", tx)

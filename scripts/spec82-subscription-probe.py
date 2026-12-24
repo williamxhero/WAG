@@ -74,13 +74,27 @@ def raw_date(value):
     return value
 
 
-def parse_feed(body):
+def parse_feed(body, *, sitemap=False):
     if len(body) > 1048576 or b'\x00' in body or re.search(br"<!DOCTYPE|<!ENTITY", body, re.I):
         raise ValueError("invalid_feed")
     try:
         root = ET.fromstring(body)
-    except ET.ParseError:
+    except (ET.ParseError, LookupError, ValueError):
         raise ValueError("invalid_feed") from None
+    if sitemap:
+        ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+        if root.tag != ns + "urlset":
+            raise ValueError("not_feed")
+        items = []
+        for entry in root.findall(ns + "url"):
+            locations = entry.findall(ns + "loc")
+            url = (locations[0].text or "").strip() if len(locations) == 1 and not len(locations[0]) else ""
+            modified = raw_date(entry.findtext(ns + "lastmod", ""))
+            dates = [{"source": "sitemap.lastmod", "raw": modified}] if modified else []
+            items.append({"page_url": url, "feed_dates": dates})
+        if not items:
+            raise ValueError("empty_feed")
+        return {"format": "sitemap", "item_count": len(items), "items": items}
     atom = "{http://www.w3.org/2005/Atom}"
     if root.tag == "rss" and root.find("channel") is not None:
         entries = root.findall("./channel/item")
@@ -252,7 +266,7 @@ class SafeHTTP:
             self.sleep(max(waits) + 0.001)
 
     def fetch(self, value, kind, attempt_id, *, publisher=None):
-        if kind not in {"feed", "page"} or any(event.get("id") == attempt_id and event["type"] == "attempt" for event in self.journal.events):
+        if kind not in {"feed", "publisher_feed", "page"} or any(event.get("id") == attempt_id and event["type"] == "attempt" for event in self.journal.events):
             raise ValueError("already_attempted")
         if kind == "feed":
             parsed = urlsplit(value)
@@ -261,17 +275,21 @@ class SafeHTTP:
             url = value
         else:
             url = publisher_url(value)
+            if kind == "publisher_feed" and (publisher is None or url != publisher.get("discovery_url")):
+                raise ValueError("publisher_not_admitted")
             if publisher is not None and not permitted(url, publisher):
                 raise ValueError("publisher_not_admitted")
         self.journal.append({"type": "attempt", "id": attempt_id, "kind": kind, "url": url})
-        visited = {event["url"] for event in self.journal.events if event["type"] == "request" and event["kind"] == "page"}
+        visited = {event["url"] for event in self.journal.events if event["type"] == "request" and event["kind"] != "feed"}
         hops = 0
         while True:
             parsed = urlsplit(url)
             host = parsed.hostname
+            if kind == "page" and digest(url.encode()) in self.journal.events[0]["binding"].get("discovery_url_hashes", ()):
+                raise ValueError("publisher_not_admitted")
             if host in self.stopped():
                 raise ValueError("host_stopped")
-            if kind == "page" and url in visited:
+            if kind != "feed" and url in visited:
                 raise ValueError("page_already_requested")
             # Rate waits occur before the per-fetch network deadline begins.
             self.reserve(host)
@@ -312,7 +330,7 @@ class SafeHTTP:
                 connection.sock = sock
                 connection.response_class = BoundedResponse
                 connection.request("GET", parsed.path or "/", headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
-                    "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, text/html", "Connection": "close"})
+                    "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html", "Connection": "close"})
                 response = connection.getresponse()
                 headers = response.getheaders()
                 if sum(len(key) + len(item) for key, item in headers) > 16384:
@@ -336,7 +354,7 @@ class SafeHTTP:
                     cause = None
                     if re.search(r"captcha|verify.{0,20}(?:human|browser)|cf-chl-|cloudflare|验证码|人机验证", body[:65536].decode("utf-8", errors="replace"), re.I):
                         cause = "captcha"
-                    elif kind == "feed" and re.search(br"<!doctype\s+html|<html\b", body[:8192], re.I):
+                    elif kind != "page" and re.search(br"<!doctype\s+html|<html\b", body[:8192], re.I):
                         cause = "html_not_feed"
                 if self.monotonic() >= deadline:
                     raise TimeoutError()
@@ -404,9 +422,11 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
             pages.setdefault(page["final_url"], page)
     samples = {(event["route"], event["page_url"]) for event in journal.events if event["type"] == "sample"}
     binding = journal.events[0]["binding"]
+    discovery_urls = set(binding.get("discovery_url_hashes", ()))
     for row in catalog:
         publisher = routes[row["route"]] if routes is not None else None
-        source_url = http.origin + quote(row["route"], safe="/")
+        direct = binding.get("catalog_kind") == "publisher_xml"
+        source_url = row["route"] if direct else http.origin + quote(row["route"], safe="/")
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
         if health and not health.check(row["route"], publisher):
@@ -419,13 +439,14 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
             try:
                 if attempted:
                     raise ValueError("interrupted_attempt")
-                response = http.fetch(source_url, "feed", feed_id, publisher=publisher)
-                parsed = parse_feed(response["body"])
+                response = http.fetch(source_url, "publisher_feed" if direct else "feed", feed_id, publisher=publisher)
+                parsed = parse_feed(response["body"], sitemap=direct and row["group"] == "sitemap")
                 items, rejected, links = [], 0, set()
                 for item in parsed["items"]:
                     try:
                         url = publisher_url(item["page_url"])
-                        if publisher is not None and not permitted(url, publisher):
+                        if (publisher is not None and not permitted(url, publisher)) or (
+                                direct and digest(url.encode()) in discovery_urls):
                             raise ValueError("publisher_not_admitted")
                     except ValueError:
                         rejected += 1
@@ -464,7 +485,8 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
                         raise ValueError("invalid_html_encoding") from None
                     evidence = evidence_bridge({"operation": "evaluate", "now": binding["now"], "window": binding["window"]["window"],
                         "html": html, "page_url": response["final_url"], "validated_url": response["final_url"],
-                        "retrieved_at": response["retrieved_at"], "feed_dates": item["feed_dates"]}, node)
+                        "retrieved_at": response["retrieved_at"],
+                        "feed_dates": [] if feed["format"] == "sitemap" else item["feed_dates"]}, node)
                     page = {"type": "page", "id": page_id, "page_url": url, "status": "ok", "cause": None,
                             **{key: response[key] for key in ("final_url", "sha256", "retrieved_at")}, **evidence}
                 except ValueError as error:
@@ -543,10 +565,15 @@ def validate_event(event, events):
     if kind in {"attempt", "request", "page"} and any(old["type"] == kind and old["id"] == event["id"] for old in events):
         raise ValueError("journal_state")
     if kind in {"attempt", "request"}:
-        if event["kind"] not in {"feed", "page"}:
+        if event["kind"] not in {"feed", "publisher_feed", "page"}:
             raise ValueError("journal_schema")
-        if event["kind"] == "page" and publisher_url(event["url"]) != event["url"]:
+        if event["kind"] != "feed" and publisher_url(event["url"]) != event["url"]:
             raise ValueError("journal_schema")
+        if event["kind"] == "publisher_feed":
+            binding = events[0]["binding"]
+            if (binding.get("catalog_kind") != "publisher_xml" or not event["url"].startswith("https://")
+                    or event["url"] not in {row["route"] for row in binding["catalog"]}):
+                raise ValueError("journal_schema")
         if event["kind"] == "feed":
             url = urlsplit(event["url"])
             isolated_origin(f"{url.scheme}://{url.netloc}")
@@ -558,7 +585,7 @@ def validate_event(event, events):
             raise ValueError("journal_state")
         if type(event["at"]) not in {int, float} or not 0 <= event["at"] < 1e12:
             raise ValueError("journal_schema")
-        if event["kind"] == "page" and not public_address(event["address"]):
+        if event["kind"] != "feed" and not public_address(event["address"]):
             raise ValueError("journal_schema")
         if event["kind"] == "feed" and event["address"] != "127.0.0.1":
             raise ValueError("journal_schema")
@@ -671,8 +698,8 @@ class Journal:
         self.close()
 
 
-def make_binding(catalog_path, origin, now, window):
-    rows = load_catalog(catalog_path)
+def make_binding(catalog_path, origin, now, window, *, publisher_rows=None):
+    rows = load_catalog(catalog_path) if publisher_rows is None else publisher_rows
     resolved = evidence_bridge({"operation": "window", "now": now, "window": window})
     implementation = ["scripts/spec82-subscription-probe.py", "scripts/spec82_snapshot_batch.py", "scripts/spec82_index.py",
                       "scripts/spec82_subscription_health.py",
@@ -680,6 +707,7 @@ def make_binding(catalog_path, origin, now, window):
                       "gateway/spec82-page-identity.mjs",
                       "gateway/evidence-metadata.mjs", "gateway/spec82-evidence.mjs", "gateway/news-verified.mjs"]
     return {"version": 1, "synthetic": False, "catalog_sha256": digest(Path(catalog_path).read_bytes()),
+            **({"catalog_kind": "publisher_xml"} if publisher_rows is not None else {}),
             "catalog": rows, "origin": isolated_origin(origin), "now": resolved["evaluated_at"], "window": resolved,
             "policy": POLICY, "implementation": {
                 path: digest((GATEWAY / Path(path).name if path.startswith("gateway/") else ROOT / path).read_bytes())

@@ -96,6 +96,93 @@ class ProbeTests(unittest.TestCase):
         spec.loader.exec_module(poll)
         return poll
 
+    def test_schedule_reserves_redirect_budget_and_rotates_all_three_hundred_routes(self):
+        poll = self.poll_module()
+        routes = {str(i): {} for i in range(300)}
+        last = {}
+        for tick in range(9):
+            batch = poll.budget_routes(routes, last, probe.POLICY)
+            self.assertLessEqual(len(batch) * (1 + 3 * (1 + probe.POLICY["max_redirects"])),
+                                 probe.POLICY["max_requests"])
+            last.update(dict.fromkeys(batch, tick))
+        self.assertEqual(last.keys(), routes.keys())
+        self.assertEqual(list(poll.budget_routes(routes, last, probe.POLICY))[0], "24")
+
+    def test_sitemap_is_explicit_bounded_and_never_recurses(self):
+        ns = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
+        body = f'<urlset {ns}><url><loc>https://synthetic.example/article</loc></url></urlset>'.encode()
+        self.assertEqual(probe.parse_feed(body, sitemap=True)["items"][0]["feed_dates"], [])
+        with self.assertRaises(ValueError):
+            probe.parse_feed(body)
+        for invalid in (f'<sitemapindex {ns}><sitemap><loc>https://synthetic.example/map</loc></sitemap></sitemapindex>'.encode(),
+                        b"<!DOCTYPE urlset>" + body, b"x" * 1048577, b"<urlset/>",
+                        b'<rss><channel><item><title>x</title></item></channel></rss>'):
+            with self.assertRaises(ValueError):
+                probe.parse_feed(invalid, sitemap=True)
+
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_publisher_xml_schedules_only_approved_sources_and_lastmod_is_not_publication(self):
+        poll = self.poll_module()
+        origin = "http://127.0.0.1:18081"
+        base = "https://synthetic.example"
+        catalog = self.directory / "sources.json"
+        policy = self.directory / "policy.json"
+        database = self.directory / "index.sqlite"
+        rows = [dict(name=name, tier="T1", group=kind, source_line=i, route=base + "/" + name, note="")
+                for i, (name, kind) in enumerate([("map", "sitemap"), ("rss", "feed"), ("hold", "feed")])]
+        catalog.write_bytes(probe.canonical(dict(kind="publisher_xml", count=3, rows=rows)))
+        with self.assertRaises(ValueError):
+            probe.load_catalog(catalog)
+        sources = {row["route"]: dict(source_id=row["name"], publisher="city", tier="T1", host="synthetic.example",
+                   enabled=True, proxy=False, interval_minutes=10, discovery_url=row["route"],
+                   discovery_format=row["group"], robots_terms_approved=True) for row in rows[:2]}
+        registry = {s["source_id"]: dict(publisher="city", tier="T1") for s in sources.values()}
+        (self.directory / "publishers.json").write_bytes(probe.canonical(registry))
+        config = dict(version=1, scheduled_snapshots_approved=True, catalog_sha256=probe.digest(catalog.read_bytes()),
+                      origin=origin, routes=sources)
+        modified = "2026-12-24"
+        redirect = False
+        def respond(handler):
+            if redirect:
+                return reply(handler, status=302, headers={"Location": "/elsewhere"})
+            if handler.path == "/map":
+                return reply(handler, f"""<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+                    <url><loc>{base}/news</loc><lastmod>{modified}</lastmod></url>
+                    <url><loc>https://elsewhere.example/article</loc></url>
+                    <url><loc>{base}/hold</loc></url>
+                    <url><loc>{base}/news</loc></url><url><loc>{base}/map</loc></url>
+                    </urlset>""".encode())
+            if handler.path == "/rss":
+                return reply(handler, f"<rss><channel><item><link>{base}/report</link></item></channel></rss>".encode())
+            reply(handler, b"<article><h1>Transit</h1><p>New public bus service today.</p></article>")
+        server, client = self.tls_fixture_contexts()
+        start = time.time()
+        def tick(offset):
+            policy.write_bytes(probe.canonical(config))
+            return poll.tick(catalog, policy, origin, self.directory, database, clock=lambda: start + offset)
+        with fixture(respond, server) as (port, requests), patch.object(poll.probe, "SafeHTTP",
+                lambda journal, _: self.http(journal, port, context=client)):
+            entry = sources[base + "/map"]
+            for key, invalid in (("robots_terms_approved", False), ("discovery_format", "feed"),
+                                 ("discovery_url", base + "/other"), ("host", "elsewhere.example")):
+                with patch.dict(entry, {key: invalid}), self.assertRaises(ValueError):
+                    tick(0)
+            self.assertEqual(requests, [])
+            first = tick(10)
+            self.assertEqual((first["due"], first["processed"], first["requests"]), (2, 2, 4))
+            events = [json.loads(line)["event"] for line in (self.directory / first["artifact"]).read_bytes().splitlines()]
+            page = next(event for event in events if event["type"] == "page")
+            self.assertEqual(page["classification"], "unknown")
+            self.assertEqual(page["feed_dates"], [])
+            self.assertEqual(tick(610)["processed"], 0)
+            modified = "2026-12-25"
+            self.assertEqual(tick(1210)["processed"], 1)
+            redirect = True
+            with self.assertRaises(RuntimeError):
+                tick(1810)
+            self.assertEqual([r["path"] for r in requests], [
+                "/map", "/news", "/rss", "/report", "/map", "/rss", "/map", "/news", "/rss", "/map"])
+
     @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
     def test_poll_queue_keeps_unsampled_and_failed_links_eligible_without_reusing_changed_policy(self):
         poll = self.poll_module()

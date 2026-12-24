@@ -245,7 +245,30 @@ bash "$WAG_ROOT/scripts/spec82-index-maintenance.sh" --gateway --poll-approved \
   "$PRIVATE/inbox" "$PRIVATE/index/index.sqlite"
 ```
 
-Each route becomes eligible on the first tick at least its interval after the previous batch completed. Ticks less than 60 seconds after completion do no network work. Every run retains the probe's three-link limit per feed, serial request budgets, publisher checks and durable subscription health. A successful tick saves the journal, private snapshots and batch, publishes to the managed inbox and records index acknowledgement. The report distinguishes the offered `handoff` from the current manifest when an earlier empty batch was already acknowledged. Review the journal for individual feed failures. Schedule retention for the private spool separately from the index's 90-day retention.
+### Direct publisher RSS, Atom and sitemap discovery
+
+For approved publisher XML, use a separate private catalog and inbox with the same scheduled command. This mode does not contact RSSHub. Keep the loopback origin argument and policy value identical for the scheduler's configuration check. The one-shot 91-route probe still requires its original catalog. The following synthetic example illustrates the separate scheduled format.
+
+```json
+{
+  "kind": "publisher_xml",
+  "count": 2,
+  "rows": [
+    {"name":"City news","tier":"T1","group":"feed","route":"https://city.example/rss.xml","source_line":1,"note":""},
+    {"name":"City map","tier":"T1","group":"sitemap","route":"https://city.example/news.xml","source_line":2,"note":""}
+  ]
+}
+```
+
+Use 1–300 unique canonical HTTPS addresses with no query, fragment or credentials. Bind `catalog_sha256` to these exact bytes. Each admitted policy route uses the full address as its key. In addition to the scheduled settings above, repeat the address in `discovery_url` and the group in `discovery_format`. Match the registered host and tier. Set `robots_terms_approved` to true only after checking the discovery endpoint and article paths, applicable terms, storage permission and request rates. Give each route a distinct registered source ID. Exclude unapproved routes from the policy. A catalog entry alone never enables collection.
+
+The `feed` group accepts RSS or Atom. The `sitemap` group accepts an uncompressed standard sitemap 0.9 `urlset` within the 1 MiB response limit. Register individual maps explicitly. The collector does not traverse sitemap indexes or follow discovery redirects. It filters duplicate, cross-host and catalog discovery links before page sampling. A change to `lastmod` can trigger another observation. The date is excluded from publication evidence.
+
+### Scheduling and retention
+
+Each route becomes eligible on the first tick at least its interval after the previous batch completed. Ticks less than 60 seconds after completion do no network work. Every run retains the probe's three-link limit per feed, serial request budgets, publisher checks and durable subscription health. The scheduler reserves up to ten requests per route including article redirects. At the current 364-request limit it handles up to 36 routes per tick, prioritizing unpolled routes and then the oldest completion times. The receipt reports selected routes in `due` and the remainder in `deferred_routes`. Monitor deferrals when assessing actual refresh intervals.
+
+A successful tick saves the journal, private snapshots and batch, publishes to the managed inbox and records index acknowledgement. The report distinguishes the offered `handoff` from the current manifest when an earlier empty batch was already acknowledged. Review the journal for individual feed failures. Schedule retention for the private spool separately from the index's 90-day retention.
 
 Lock contention exits 75. A host stop, interrupted tick or failed handoff leaves `subscription-poll.json` pending. Later ticks refuse to send. Suspend the task and reconcile the private journal, upstream restriction and index acknowledgement before any operator-approved recovery. Preserve the original files. Changing the job directory or removing state to retry can duplicate requests.
 

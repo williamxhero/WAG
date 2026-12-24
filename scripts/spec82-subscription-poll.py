@@ -1,4 +1,4 @@
-"""One Task Center tick for explicitly approved private RSSHub snapshots."""
+"""One Task Center tick for approved private RSSHub and publisher XML snapshots."""
 from contextlib import closing
 from datetime import datetime, timezone
 import importlib.util
@@ -116,6 +116,35 @@ class PageQueue:
                     int(accepted), self.future_release(page) if accepted else None))
 
 
+def publisher_catalog(data):
+    if "kind" not in data:
+        return None
+    rows = data["rows"]
+    if (data["kind"] != "publisher_xml" or type(data["count"]) is not int
+            or not isinstance(rows, list) or not 1 <= len(rows) <= 300
+            or data["count"] != len(rows) or len({row["route"] for row in rows}) != len(rows)):
+        raise ValueError("invalid publisher catalog")
+    for row in rows:
+        if (set(row) != set(probe.SOURCE_FIELDS) or type(row["source_line"]) is not int
+                or any(not isinstance(row[key], str) for key in probe.SOURCE_FIELDS if key != "source_line")
+                or row["group"] not in {"feed", "sitemap"} or row["note"] != ""
+                or not row["route"].startswith("https://") or probe.publisher_url(row["route"]) != row["route"]):
+            raise ValueError("invalid publisher discovery route")
+    return rows
+
+
+def budget_routes(due, last, policy):
+    # One discovery request (no redirects), then up to three page redirect chains.
+    cost = 1 + 3 * (1 + policy["max_redirects"])
+    limit = policy["max_requests"] // cost
+    if not limit:
+        raise ValueError("insufficient discovery budget")
+    if len(due) <= limit:
+        return due
+    order = sorted(due, key=lambda route: last.get(route, float("-inf")))
+    return {route: due[route] for route in order[:limit]}
+
+
 def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
     if (inbox.resolve() != inbox or inbox.is_relative_to(probe.ROOT) or database.resolve() != database
             or database.name != "index.sqlite" or database.is_relative_to(probe.ROOT)):
@@ -129,8 +158,10 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
         started = clock()
         now = datetime.fromtimestamp(started, timezone.utc)
         catalog_bytes = catalog.read_bytes()
-        rows = json.loads(catalog_bytes, object_pairs_hook=unique_fields)["rows"]
-        binding = probe.make_binding(catalog, origin, now.isoformat(), "rolling_24h")
+        catalog_data = json.loads(catalog_bytes, object_pairs_hook=unique_fields)
+        rows = catalog_data["rows"]
+        direct = publisher_catalog(catalog_data)
+        binding = probe.make_binding(catalog, origin, now.isoformat(), "rolling_24h", publisher_rows=direct)
         if (probe.digest(catalog_bytes) != binding["catalog_sha256"]
                 or binding["catalog"] != [{k: row[k] for k in probe.SOURCE_FIELDS} for row in rows]):
             raise ValueError("catalog changed")
@@ -141,6 +172,16 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
                 or config.get("catalog_sha256") != binding["catalog_sha256"]
                 or probe.digest(raw) != approval):
             raise ValueError("scheduled snapshot approval required")
+        if direct is not None:
+            for row in direct:
+                route = row["route"]
+                if route not in routes:
+                    continue
+                source = routes[route]
+                if (source.get("robots_terms_approved") is not True or source.get("discovery_url") != route
+                        or source.get("discovery_format") != row["group"] or source["tier"] != row["tier"]
+                        or not probe.permitted(route, source)):
+                    raise ValueError("publisher discovery approval required")
         registry = database.with_name("publishers.json")
         if registry.is_symlink():
             raise ValueError("invalid registry")
@@ -184,8 +225,12 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
                 with closing(OfflineIndex(database, "pretokenized")) as db:
                     expired = len(db.retention(timestamp(now)))
             return {"status": "not_due", "expired": expired}
+        eligible = len(due)
+        due = budget_routes(due, last, binding["policy"])
         artifact = inbox / ("poll-" + uuid.uuid4().hex + ".jsonl")
         binding["catalog"] = [row for row in binding["catalog"] if row["route"] in due]
+        if direct is not None:
+            binding["discovery_url_hashes"] = [probe.digest(row["route"].encode()) for row in direct]
         binding["snapshot_policy_sha256"] = approval
         binding["implementation"]["scripts/spec82-subscription-poll.py"] = probe.digest(Path(__file__).read_bytes())
         receipt = {"status": "pending", "artifact": artifact.name, "last": last,
@@ -216,6 +261,7 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
             raise ValueError("clock rollback")
         last.update(dict.fromkeys(due, completed))
         receipt.update(status="complete", completed_at=completed, due=len(due), handoff=handoff,
+                       deferred_routes=eligible - len(due),
                        cached_pages=queue.cached, deferred_pages=queue.deferred,
                        requests=report["raw_event_counts"]["request"], **result)
         publish(state, probe.canonical(receipt))

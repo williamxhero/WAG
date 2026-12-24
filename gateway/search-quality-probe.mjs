@@ -52,14 +52,14 @@ function projectResult(result) {
     cluster_representative: result?.cluster_representative ?? null,
     policy: result?.policy ?? null,
     spec82_evidence: result?.spec82_evidence ?? null,
-    news_evidence: result?.news_evidence ?? null,
+    // Preserve absence separately from an explicitly invalid publisher claim.
+    ...Object.fromEntries(['news_evidence', 'time_range_status', 'source', 'final_url']
+      .filter(key => Object.hasOwn(result ?? {}, key)).map(key => [key, result[key]])),
     category: result?.category ?? null,
     published_at: result?.published_at ?? null,
     published_on: result?.published_on ?? null,
     precision: result?.precision ?? null,
     retrieved_at: result?.retrieved_at ?? null,
-    time_range_status: result?.time_range_status ?? null,
-    source: result?.source ?? null,
     temporal_evidence: Array.isArray(result?.temporal_evidence) ? result.temporal_evidence : [],
   };
 }

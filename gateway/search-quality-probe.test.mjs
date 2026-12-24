@@ -425,6 +425,12 @@ test('published_at coverage separates verified page instants from API claims and
   assert.equal(report.results_with_publisher_instant, 1);
   assert.equal(report.supply.native_supply[0].published_at_rate, 5 / 6);
   assert.equal(report.supply.native_supply[0].publisher_instant_rate, 1 / 6);
+  for (const claim of [{ final_url: url + '/other' }, { source: null }, { news_evidence: null },
+    { time_range_status: null }]) {
+    const invalid = buildSearchEvidenceRecord({ params: { query: 'private' },
+      response: { query: 'private', results: [{ ...page, ...claim }] } });
+    assert.equal(summarizeProbe([invalid]).results_with_publisher_instant, 0);
+  }
 });
 
 test('offline supply keeps refused hours, separates configurations and rejects duplicate traces', () => {

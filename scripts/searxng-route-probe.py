@@ -189,13 +189,28 @@ class EngineRuntime:
         return results
 
 
+def resolve_categories(entry, profile, module):
+    # Explicit empty lists disable category matching. Only an absent key may
+    # inherit the native default from the already verified parser.
+    if "categories" in entry:
+        categories = entry["categories"]
+    elif "categories" in profile:
+        raise ProbeError("settings_unresolved")
+    else:
+        categories = getattr(module, "categories", None)
+        if not categories:
+            raise ProbeError("settings_unresolved")
+    if not isinstance(categories, list) or any(not isinstance(c, str) or not c for c in categories):
+        raise ProbeError("settings_unresolved")
+    return {**entry, "categories": list(categories)}
+
+
 def load_engine(package, manifest, entry):
     name = entry.get("name")
     approved = next((item for item in manifest["registry"] if item["engine"] == name), None)
     if approved is None or approved["module"] != ENGINE_MODULES[name]:
         raise ProbeError("provenance_error")
-    if (entry.get("engine") != approved["module"] or not isinstance(entry.get("categories"), list)
-            or any(not isinstance(category, str) for category in entry["categories"])
+    if (entry.get("engine") != approved["module"]
             or type(entry.get("disabled")) is not bool or type(entry.get("inactive", False)) is not bool):
         raise ProbeError("settings_unresolved")
     parser_options = {"quark": {"quark_category": "general"}, "chinaso news": {"chinaso_news_source": "all"},
@@ -214,6 +229,7 @@ def load_engine(package, manifest, entry):
         module = importlib.import_module(f"searx.engines.{module_name}")
         if Path(module.__file__) != expected or Path(module.__spec__.origin) != expected:
             raise ProbeError("provenance_error")
+        entry = resolve_categories(entry, profile, module)
         if name == "bing":
             from searx.data import ENGINE_TRAITS
             from searx.enginelib.traits import EngineTraits

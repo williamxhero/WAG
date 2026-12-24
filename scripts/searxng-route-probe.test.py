@@ -27,6 +27,26 @@ def helper():
 
 
 class CandidateTests(unittest.TestCase):
+    def test_category_defaults_only_apply_to_absent_unconfigured_keys(self):
+        probe = helper()
+        module = SimpleNamespace(categories=["general", "web"])
+        entry = {"name": "bing"}
+        result = probe.resolve_categories(entry, {}, module)
+        self.assertEqual(result["categories"], ["general", "web"])
+        result["categories"].append("news")
+        self.assertEqual(module.categories, ["general", "web"])
+        self.assertNotIn("categories", entry)
+        for categories in ([], ["news"]):
+            explicit = dict(entry, categories=categories)
+            self.assertEqual(probe.resolve_categories(explicit, {}, module), explicit)
+        for malformed in (None, "general", [None], [""]):
+            with self.assertRaisesRegex(probe.ProbeError, "settings_unresolved"):
+                probe.resolve_categories(dict(entry, categories=malformed), {}, module)
+        with self.assertRaisesRegex(probe.ProbeError, "settings_unresolved"):
+            probe.resolve_categories(entry, {"categories": ["news"]}, module)
+        with self.assertRaisesRegex(probe.ProbeError, "settings_unresolved"):
+            probe.resolve_categories(entry, {}, SimpleNamespace(categories=[]))
+
     def test_candidate_only_changes_existing_enabled_domestic_engine(self):
         probe = helper()
         base = {"engines": [{"name": "quark", "disabled": False},
@@ -495,10 +515,15 @@ class NativeParserTests(unittest.TestCase):
 
             for name, (case, text) in fixtures.items():
                 with self.subTest(name=name):
-                    result = probe.load_engine(package, manifest, {
+                    entry = {
                         "name": name, "engine": probe.ENGINE_MODULES[name], "disabled": False,
                         "categories": ["news" if name == "chinaso news" else "general"],
-                    })
+                    }
+                    if name == "bing" and "categories" not in next(
+                            item for item in manifest["registry"] if item["engine"] == name
+                    )["profile"].get("settings", {}):
+                        del entry["categories"]
+                    result = probe.load_engine(package, manifest, entry)
                     params = result.build(case)
                     request = httpx.Request("GET", params["url"])
                     response = httpx.Response(200, text=text, request=request)

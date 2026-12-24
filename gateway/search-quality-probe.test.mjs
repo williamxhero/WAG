@@ -324,7 +324,8 @@ test('offline supply keeps refused hours, separates configurations and rejects d
       query_echo_ok: status === 'admitted', elapsed_ms: 900,
       results: [{ engine: 'bing' }, { engine: 'bing' }, { provider: 'gdelt', engine: 'other' }],
       outbound_protection: { config_digest, engines: [{ engine: 'bing', category: 'general',
-        status, outcome, elapsed_s, result_count: outcome === 'ok' ? 1 : 0 }] } };
+        status, outcome, elapsed_s, connection_attempts: outcome === 'not_sent' ? 0 : 1,
+        result_count: outcome === 'ok' ? 1 : 0 }] } };
   }
   const first = { ...report, searches: [row('1', '09', 'admitted', 'ok', .1),
     row('2', '09', 'admitted', 'captcha', .5), row('3', '09', 'skipped', null, null)] };
@@ -344,6 +345,11 @@ test('offline supply keeps refused hours, separates configurations and rejects d
   assert.equal(hourly[1].success_rate, null);
   assert.equal(hourly[2].not_sent, 1);
   assert.equal(hourly[2].p95_ms, null);
+  const unknown = row('6', '11', 'admitted', 'timeout', 1);
+  unknown.outbound_protection.engines[0].connection_attempts = null;
+  const missing = mergeSupplyReports([{ ...report, searches: [unknown] }]).hourly[0];
+  assert.equal(missing.attempt_unknown, 1);
+  assert.equal(missing.success_rate, null);
   assert.throws(() => mergeSupplyReports([first, first]), /Duplicate/);
   assert.throws(() => mergeSupplyReports([first, { ...second, gateway_host: 'other' }]), /Incompatible/);
 });

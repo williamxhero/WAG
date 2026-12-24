@@ -162,6 +162,8 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(requests, [(arm, {"cookies": {"nonce": "one"}}) for arm in ("direct", "proxy")])
         samples = [entry[1] for entry in reports if entry[0] == "result"]
         self.assertEqual([sample["http_attempts"] for sample in samples], [1, 2])
+        for sample in samples:
+            self.assertRegex(sample["started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$")
         self.assertNotIn("nonce", str(samples))
 
     def test_native_unknown_connection_count_stays_unknown_and_stops_probe(self):

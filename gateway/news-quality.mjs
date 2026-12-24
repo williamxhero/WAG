@@ -24,13 +24,15 @@ export function summarizeSupply(searches) {
         engine: entry.engine, category: entry.category };
       const id = JSON.stringify(identity);
       if (!hourly.has(id)) hourly.set(id, { ...identity, attempted: 0, nonempty: 0, empty: 0,
-        captcha: 0, refused: 0, skipped: 0, unfinished: 0, not_sent: 0, times: [] });
+        captcha: 0, refused: 0, skipped: 0, unfinished: 0, not_sent: 0, attempt_unknown: 0, times: [] });
       const bucket = hourly.get(id);
       if (entry.status !== 'admitted') {
         if (['skipped', 'refused', 'unfinished'].includes(entry.status)) bucket[entry.status]++;
         continue;
       }
-      if (entry.outcome === 'not_sent') { bucket.not_sent++; continue; }
+      if (entry.connection_attempts === 0) { bucket.not_sent++; continue; }
+      if (!Number.isSafeInteger(entry.connection_attempts) || entry.connection_attempts < 0 ||
+          entry.outcome === 'not_sent') { bucket.attempt_unknown++; continue; }
       bucket.attempted++;
       if (entry.outcome === 'ok' && entry.result_count > 0) bucket.nonempty++;
       if (entry.outcome === 'empty') bucket.empty++;

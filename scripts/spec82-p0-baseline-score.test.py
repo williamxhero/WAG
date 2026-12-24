@@ -36,6 +36,28 @@ def batch(*items):
 
 
 class BatchTests(unittest.TestCase):
+    def test_hourly_keeps_routes_and_missing_timestamps_separate(self):
+        def hourly(*items):
+            return module["score_hourly"](json.dumps(item).encode() for item in items)
+
+        first, second = fixed(8), fixed(8)
+        for i, row in enumerate(first["samples"]):
+            row["started_at"] = f"2026-12-20T1{i}:59:59.123456Z"
+        second["samples"][0].update(started_at="2026-12-20T10:59:59.123457Z", status="captcha", result_count=None)
+        result = hourly(first, second)
+        direct, proxy = result["hourly"]
+        self.assertEqual((direct["hour"], direct["arm"], direct["captcha_rate"]), ("2026-12-20T10:00:00Z", "direct", .5))
+        self.assertEqual((proxy["hour"], proxy["arm"], proxy["actual_attempted"]), ("2026-12-20T11:00:00Z", "proxy", 1))
+        self.assertEqual(result["undated"][0]["arm"], "proxy")
+        with self.assertRaises(ValueError):
+            hourly(first, first)
+        second["samples"][0]["started_at"] = first["samples"][0]["started_at"]
+        with self.assertRaises(ValueError):
+            hourly(first, second)
+        second["samples"][0]["started_at"] = "2026-12-20"
+        with self.assertRaises(ValueError):
+            hourly(second)
+
     def test_redirect_refusal_is_distinct_from_unrecognized_outcomes(self):
         item = fixed(1, "bing")
         for row, status in zip(item["samples"], ("redirect_refused", "private-detail")):

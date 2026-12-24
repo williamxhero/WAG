@@ -7,7 +7,7 @@ ledger. Reports carry bounded outcomes and known accounting counters.
 import argparse
 import asyncio
 import copy
-from datetime import date
+from datetime import date, datetime, timezone
 import errno
 import hashlib
 import importlib
@@ -396,7 +396,9 @@ def run_probe(plan, runtimes, store, transport, report):
             if result["status"] is None:
                 deadline = time.monotonic() + ARM_SECONDS - build_elapsed
                 report("arm", index, arm, deadline)
+                started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
                 result = attempt_arm(store, runtime, transport, copy.deepcopy(request), arm, deadline)
+                result["started_at"] = started_at
                 if result.get("elapsed") is not None:
                     result["elapsed"] += build_elapsed
                 if result["status"] in PAUSE_OUTCOMES:

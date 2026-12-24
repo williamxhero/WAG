@@ -12,31 +12,16 @@ const header = 'utc_month,provider,settled_cny_cents,statement_sha256';
 function nextAllocation(month, providers) {
   const next = new Date(month + '-01T00:00:00Z');
   next.setUTCMonth(next.getUTCMonth() + 1);
-  const days = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
   const plan = { month: next.toISOString().slice(0, 7), applied: false, reason: 'review_discrepancy', limits_cents: null };
   if (Object.values(providers).some(p => !p.within_limit || !p.covered_by_reservations)) return plan;
   const costs = { aliyun: 1, tencent: 3 };
   const paid = Object.keys(costs);
   const limits = Object.fromEntries(names.map(name => [name, providers[name].limit_cents]));
   const exhausted = paid.filter(name => limits[name] - providers[name].reserved_cents < costs[name]);
-  if (exhausted.length !== 1) return { ...plan, reason: 'retain_split', limits_cents: limits };
-  const recipient = exhausted[0];
-  const donor = paid.find(name => name !== recipient);
-  const daily = name => DEFAULT_PROVIDER_LIMITS[name].dailyCalls * costs[name];
-  // Never move more than one day of capacity or displace the donor's prior usage.
-  const spare = limits[donor] - providers[donor].reserved_cents;
-  // A review proposal must stay within the frozen per-provider and global caps.
-  // The default paid allowances are already at the per-provider ceiling, so
-  // this also makes an exhausted provider retain its split instead of creating
-  // an impossible >500-cent recommendation.
-  const providerRoom = Math.max(0, DEFAULT_PROVIDER_LIMITS[recipient].monthlyCents - limits[recipient]);
-  const globalRoom = Math.max(0, DEFAULT_GLOBAL_MONTHLY_CENTS - Object.values(limits).reduce((sum, value) => sum + value, 0));
-  const available = Math.min(spare, daily(recipient), daily(recipient) * days - limits[recipient], providerRoom, globalRoom);
-  const transfer = Math.floor((limits[recipient] + available) / costs[recipient]) * costs[recipient] - limits[recipient];
-  if (transfer <= 0) return { ...plan, reason: 'retain_split', limits_cents: limits };
-  limits[donor] -= transfer;
-  limits[recipient] += transfer;
-  return { ...plan, reason: 'reservation_capacity', limits_cents: limits, recipient, transfer_cents: transfer };
+  // Both paid allowances already equal their individual ceilings. Report
+  // demand for review without treating the other provider's balance as credit.
+  return { ...plan, reason: 'retain_split', limits_cents: limits,
+    ...(exhausted.length ? { exhausted_providers: exhausted } : {}) };
 }
 function digest(file, limit) {
   const stat = lstatSync(file);

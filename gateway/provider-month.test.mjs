@@ -92,6 +92,9 @@ test('allocation review respects reservations, frozen provider caps and whole re
     const plan = reconcile(f.directory, '2024-02', options).next_allocation;
     assert.equal(plan.applied, false);
     assert.equal(plan.reason, 'retain_split');
+    assert.deepEqual(plan.exhausted_providers, [
+      ...(ali === 500 ? ['aliyun'] : []), ...(ten === 498 ? ['tencent'] : []),
+    ]);
     assert.deepEqual(plan.limits_cents, { baidu: 0, aliyun: 500, tencent: 500 });
     assert.ok(Object.values(plan.limits_cents).every(value => value <= 500));
     assert.ok(Object.values(plan.limits_cents).reduce((sum, value) => sum + value, 0) <= 1000);

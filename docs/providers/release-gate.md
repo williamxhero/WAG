@@ -67,12 +67,11 @@ must never be replaced with a zero charge.
 
 The read-only `next_allocation` section identifies the following UTC month.
 If any statement exceeds its limit or its reservations, the proposal is null.
-Otherwise the default split stays in place unless exactly one paid provider
-lacks room for another request. The review proposes at most one day of extra
-capacity for that provider, in whole requests at the current reservation cost.
-It preserves the other provider's previous reservation total, keeps Baidu free,
-and keeps the combined monthly ceiling at CNY 10. Review the preceding month's
-quality and failures before accepting a proposal. Retained reservations include
+Otherwise the report retains the CNY 5 ceiling for each paid provider and
+zero for Baidu. The combined ceiling is CNY 10. When a paid provider has too
+little left for one more reservation, `exhausted_providers` lists it for review.
+Unused credit cannot raise the other provider's ceiling. Review the preceding
+month's quality and failures as well as usage. Retained reservations include
 failed requests. The report never applies a change to the ledger or runtime.
 
 ## Fixed provider observations

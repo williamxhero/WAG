@@ -1,0 +1,172 @@
+"""Build and score the frozen SPEC82 web_search plan. Never sends a request."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import math
+from pathlib import Path
+import runpy
+import sys
+from urllib.parse import urlsplit
+
+
+HERE = Path(__file__).resolve().parent
+GOLDEN = HERE.parent / "eval/spec82-golden-v2.json"
+PIN = "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc"
+DATES = runpy.run_path(str(HERE / "spec82-date-benchmark.py"))
+
+
+def encode(value):
+    return (json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                       separators=(",", ":")) + "\n").encode()
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def labels():
+    raw = GOLDEN.read_bytes()
+    if digest(raw) != PIN:
+        raise ValueError("changed golden file")
+    return json.loads(raw)["queries"]
+
+
+def make_plan(rows):
+    queries = []
+    for row in rows:
+        category = row["category"]
+        args = {"query": row["query"], "language": "zh-CN" if row["language"] == "zh" else "en"}
+        if category == "news":
+            args.update(categories="news", news_mode="ranked")
+        if category == "strict_day":
+            args.update(time_range="day", time_window_strict=True, news_mode="verified", news_window=row["window"])
+        item = {"id": row["id"], "arguments": args}
+        if category == "strict_day":
+            item["reference_clock"] = row["reference_clock"]
+        queries.append(item)
+    return {"schema": "wag.spec82.gateway-plan.v1", "golden_plan_sha256": PIN, "queries": queries}
+
+
+def evaluate(row, planned, attempt):
+    strict = row["category"] == "strict_day"
+    outcome = {"id": row["id"], "category": row["category"], "language": row["language"],
+               "status": "not_run", "elapsed_ms": None, "result_count": None,
+               "recall_at_10": 0, "first_expected": False, "distinct_hosts": None,
+               "verified": 0, "nonverified": 0, "protection": None}
+    if attempt is None:
+        return outcome
+    args = planned["arguments"]
+    elapsed = attempt["elapsed_ms"]
+    if (encode(attempt["arguments"]) != encode(args) or type(elapsed) not in (int, float)
+            or not 0 <= elapsed < math.inf or ("response" in attempt) == ("failure" in attempt)):
+        raise ValueError("invalid capture")
+    outcome["elapsed_ms"] = elapsed
+    if "failure" in attempt:
+        if attempt["failure"] not in DATES["CAPTURE_FAILURES"]:
+            raise ValueError("unknown failure")
+        return dict(outcome, status=attempt["failure"])
+    response = attempt["response"]
+    payload = response.get("structuredContent", {})
+    results = payload.get("results", [])
+    if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
+        raise ValueError("invalid results")
+    outcome["status"] = "tool_error" if response.get("isError") is True else "invalid_response"
+    if strict:
+        outcome["nonverified"] = len(results)
+    if "outbound_protection" in payload:
+        status = payload["outbound_protection"].get("status")
+        if status not in ("complete", "partial", "refused", "unfinished"):
+            return outcome
+        outcome["protection"] = status
+        if status in ("refused", "unfinished"):
+            return dict(outcome, status=status)
+    if (response.get("isError", False) is not False or payload.get("query") != row["query"]
+            or "results" not in payload or any(not DATES["publisher_url"](r.get("url")) for r in results)):
+        return outcome
+    expected = {e["url"] for e in row["expected"]}
+    eligible = results
+    ranked = [r["url"] for r in results[:10]]
+    if strict:
+        clock = DATES["instant"](row["reference_clock"])
+        reference = clock, {(e["url"], e["published_on"]) for e in row["expected"]}
+        status, verified, leaks, _ = DATES["score_attempt"](args, attempt, reference)
+        if status not in ("returned", "empty"):
+            return outcome
+        outcome.update(verified=verified, nonverified=leaks)
+        eligible = [r for r in results if DATES["verified_result"](r, row["window"], clock)]
+        # Never promote a lower-ranked relevant result when a leaked row is excluded.
+        ranked = [r["url"] if DATES["verified_result"](r, row["window"], clock)
+                  and (r["url"], r["published_on"]) in reference[1] else None for r in results[:10]]
+    hosts = {urlsplit(r["url"]).hostname.lower().removeprefix("www.") for r in eligible}
+    outcome.update(status="returned" if results else "empty", result_count=len(results),
+                   distinct_hosts=len(hosts), first_expected=bool(ranked and ranked[0] in expected),
+                   recall_at_10=len(set(ranked) & expected) / len(row["expected"]))
+    return outcome
+
+
+def summarize(rows):
+    successful = [r for r in rows if r["status"] in ("returned", "empty")]
+    times = sorted(r["elapsed_ms"] for r in rows if r["elapsed_ms"] is not None)
+    nonempty = sorted(r["elapsed_ms"] for r in successful if r["status"] == "returned")
+    total = len(rows)
+    return {"planned": total, "captured": len(times), "successful": len(successful),
+            "statuses": dict(Counter(r["status"] for r in rows)),
+            "protection": dict(Counter(r["protection"] for r in rows if r["protection"])),
+            "success_rate": len(successful) / total,
+            "p95_ms": times[math.ceil(.95 * len(times)) - 1] if times else None,
+            "nonempty_p95_ms": nonempty[math.ceil(.95 * len(nonempty)) - 1] if nonempty else None,
+            "zero_rate_among_successes": (sum(r["status"] == "empty" for r in successful) / len(successful)
+                                          if successful else None),
+            "mean_recall_at_10": sum(r["recall_at_10"] for r in rows) / total,
+            "first_expected_rate": sum(r["first_expected"] for r in rows) / total,
+            "two_host_rate": sum((r["distinct_hosts"] or 0) >= 2 for r in rows) / total}
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate field")
+    return fields
+
+
+def score(raw):
+    rows = labels()
+    plan = make_plan(rows)
+    capture = json.loads(raw, object_pairs_hook=unique_fields)
+    if not isinstance(capture["attempts"], list):
+        raise ValueError("invalid attempts")
+    attempts = {item["id"]: item for item in capture["attempts"]}
+    plan_hash = digest(encode(plan))
+    if (capture["plan_sha256"] != plan_hash or len(attempts) != len(capture["attempts"])
+            or attempts.keys() - {row["id"] for row in rows}
+            or capture["mode"] not in ("live", "replay", "synthetic")):
+        raise ValueError("invalid batch")
+    outcomes = [evaluate(row, item, attempts.get(row["id"])) for row, item in zip(rows, plan["queries"])]
+    strict = [r for r in outcomes if r["category"] == "strict_day"]
+    wechat = [r for r, label in zip(outcomes, rows) if any(
+        urlsplit(e["url"]).hostname == "mp.weixin.qq.com" for e in label["expected"])]
+    return {"schema": "wag.spec82.gateway-score.v1", "mode": capture["mode"],
+            "plan_sha256": plan_hash, "captures_sha256": digest(raw), "golden_sha256": PIN,
+            "capture_complete": len(attempts) == len(rows), "overall": summarize(outcomes),
+            "categories": {category: summarize([r for r in outcomes if r["category"] == category])
+                           for category in sorted({r["category"] for r in outcomes})},
+            "chinese": {category: summarize([r for r in outcomes if r["category"] == category
+                                             and r["language"] == "zh"]) for category in ("general", "news")},
+            "wechat": summarize(wechat),
+            "strict_day": {"verified_query_rate": sum(r["verified"] > 0 for r in strict) / len(strict),
+                           "nonverified_results": sum(r["nonverified"] for r in strict)},
+            "unmeasured": ["independent_publishers", "reprint_clusters", "date_extraction_accuracy",
+                           "monthly_cost", "human_first_result_relevance"], "outcomes": outcomes}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--captures", type=Path)
+    args = parser.parse_args()
+    try:
+        sys.stdout.buffer.write(encode(make_plan(labels()) if args.plan else score(args.captures.read_bytes())))
+    except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        parser.exit(1, "Gateway benchmark rejected the input.\n")

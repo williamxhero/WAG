@@ -6,6 +6,16 @@
 
 ## 历史基线复核
 
+### 150 条网关评测的复算方式
+
+使用 `python scripts/spec82-gateway-benchmark.py --plan` 生成固定的 UTF-8 JSON 计划。程序不发送请求。计划绑定 [golden v2](../eval/spec82-golden-v2.json)，输出字节的 SHA-256 为 `745d0edf2659980caca68dd92a045d35574dc56cf7440c29485d3f2e1b28c9ed`。保存时保留 LF 换行。普通、新闻、严格日期、长尾和平台各 30 条，每类中文 21 条、英文 9 条。只有一条标注 URL 属于微信公众号，不能把所有平台查询当作公众号。
+
+用 `python scripts/spec82-gateway-benchmark.py --captures captures.json` 对私有回执评分。回执的 `mode` 为 `live`、`replay` 或 `synthetic`，`plan_sha256` 为上述计划摘要，`attempts` 为逐条记录。每条保留原 `id`、原 `arguments`、客户端耗时 `elapsed_ms` 和完整 MCP `response`。若未收到响应则用 `failure` 记录 `connection`、`timeout`、`refused`、`upstream_error` 或 `invalid_response`。同一批次禁止重复 ID。历史日期的 `reference_clock` 只用于核验响应时钟，不能作为工具参数发送。回放和线上回执分别统计。
+
+成功率、前十召回和首位标注命中均以计划条数为分母。零结果率分母仅含成功响应。延迟同时报告全部有耗时的尝试及非空响应的最近秩 P95。严格日期沿用页面证据校验，漏出的未验证结果占据原排名。报告中的 `capture_complete` 只表示计划内每条都有回执。主机名数量不能证明独立出版者数量，首位标注命中也不能替代人工相关性。转载簇、标注页日期准确率、实际月成本仍需独立证据。
+
+### 旧引擎池实验
+
 从 [2026-10-13 原始记录](wag-pool-ab20-20261013.json)重新分组，共 120 次 HTTP 200 请求，60 个完整配对。每类只用了一条重复查询。两组比较的是默认引擎池与追加 engine 参数，出口没有切换。
 
 | 查询 | 默认组非空 | 追加组非空 | 配对中仅默认 / 仅追加有结果 | 默认 / 追加 p95（毫秒） |

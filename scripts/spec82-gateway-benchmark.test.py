@@ -1,0 +1,119 @@
+"""Offline gateway benchmark checks with synthetic MCP responses."""
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).with_name("spec82-gateway-benchmark.py")
+bench = runpy.run_path(str(SCRIPT))
+rows = bench["labels"]()
+plan = bench["make_plan"](rows)
+queries = {item["id"]: item for item in plan["queries"]}
+pin = hashlib.sha256(bench["encode"](plan)).hexdigest()
+
+
+def capture(attempts, digest=pin):
+    return json.dumps({"plan_sha256": digest, "mode": "synthetic", "attempts": attempts}).encode()
+
+
+def attempt(key, results, elapsed=100):
+    args = queries[key]["arguments"]
+    return {"id": key, "arguments": args, "elapsed_ms": elapsed,
+            "response": {"structuredContent": {"query": args["query"], "results": results}}}
+
+
+class GatewayBenchmarkTests(unittest.TestCase):
+    def test_plan_cli_and_full_denominators(self):
+        raw = subprocess.check_output([sys.executable, SCRIPT, "--plan"])
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), pin)
+        self.assertEqual(len(queries), 150)
+        self.assertEqual(queries["news-zh-01"]["arguments"]["categories"], "news")
+        results = bench["score"](capture([]))
+        self.assertFalse(results["capture_complete"])
+        self.assertEqual(results["overall"]["statuses"], {"not_run": 150})
+        self.assertEqual(results["wechat"]["planned"], 1)
+        self.assertEqual(results["chinese"]["news"]["planned"], 21)
+        self.assertIsNone(results["overall"]["p95_ms"])
+        self.assertIsNone(results["overall"]["zero_rate_among_successes"])
+
+    def test_distinguishes_missing_zero_failure_and_relevance(self):
+        target = rows[0]["expected"][0]
+        items = [attempt("general-zh-01", [{"url": "https://other.example/a"}, target, target]),
+                 attempt("general-zh-02", [], 200),
+                 dict(queries["general-zh-03"], failure="timeout", elapsed_ms=9000)]
+        result = bench["score"](capture(items))
+        general = result["chinese"]["general"]
+        self.assertEqual(general["statuses"], {"not_run": 18, "timeout": 1, "returned": 1, "empty": 1})
+        self.assertEqual(general["zero_rate_among_successes"], .5)
+        self.assertEqual(general["success_rate"], 2 / 21)
+        self.assertEqual(general["mean_recall_at_10"], 1 / 21)
+        self.assertEqual(general["first_expected_rate"], 0)
+        self.assertEqual(general["two_host_rate"], 1 / 21)
+        self.assertEqual(general["p95_ms"], 9000)
+        self.assertEqual(general["nonempty_p95_ms"], 100)
+        self.assertNotIn("other.example", str(result))
+
+    def test_protection_refusal_is_neither_an_empty_success_nor_a_hit(self):
+        item = attempt("general-zh-01", rows[0]["expected"])
+        item["response"]["structuredContent"]["outbound_protection"] = {"status": "refused"}
+        overall = bench["score"](capture([item]))["overall"]
+        self.assertEqual(overall["protection"], {"refused": 1})
+        self.assertEqual(overall["successful"], 0)
+        self.assertEqual(overall["mean_recall_at_10"], 0)
+        self.assertIsNone(overall["zero_rate_among_successes"])
+
+    def test_strict_leaks_cannot_promote_or_match_a_result(self):
+        label = next(row for row in rows if row["category"] == "strict_day")
+        target = label["expected"][0]
+        publisher = runpy.run_path(str(SCRIPT.with_name("spec82-date-benchmark.test.py")))["publisher_result"]
+        verified = publisher(published_on=target["published_on"])
+        verified["url"] = target["url"]
+        for key in ("news_evidence", "spec82_evidence"):
+            verified[key]["evidence_url"] = target["url"]
+        item = attempt(label["id"], [target, verified])
+        payload = item["response"]["structuredContent"]
+        payload.update(time_range="day", time_range_applied=True, time_window_strict=True,
+                       evidence_policy="spec82_page_only",
+                       news_verification={"window": label["window"], "evaluated_at": label["reference_clock"]})
+        result = bench["score"](capture([item]))
+        self.assertEqual(result["strict_day"], {"verified_query_rate": 1 / 30, "nonverified_results": 1})
+        self.assertEqual(result["categories"]["strict_day"]["first_expected_rate"], 0)
+        payload["results"] = [target] * 10 + [verified]
+        result = bench["score"](capture([item]))
+        self.assertEqual(result["categories"]["strict_day"]["mean_recall_at_10"], 0)
+        payload["news_verification"]["evaluated_at"] = "2000-01-01T00:00:00Z"
+        result = bench["score"](capture([item]))
+        self.assertEqual(result["strict_day"], {"verified_query_rate": 0, "nonverified_results": 11})
+
+    def test_full_synthetic_failure_run_is_complete_but_scores_zero(self):
+        items = [dict(q, failure="refused", elapsed_ms=i + 1) for i, q in enumerate(queries.values())]
+        result = bench["score"](capture(items))
+        self.assertTrue(result["capture_complete"])
+        self.assertEqual(result["mode"], "synthetic")
+        self.assertEqual(result["overall"]["success_rate"], 0)
+        self.assertEqual(result["overall"]["p95_ms"], 143)
+
+    def test_invalid_inputs_produce_no_report_or_raw_data(self):
+        item = attempt("general-zh-01", [])
+        for raw in (capture([]).replace(b'"attempts":', b'"attempts":[],"attempts":'),
+                    capture([item], "0"*64), capture([item, item]), capture([dict(item, id="private")]),
+                    capture([dict(item, elapsed_ms=True)]), capture([dict(item, elapsed_ms=float("nan"))]),
+                    capture([dict(item, arguments={"query": "private"})]), capture([dict(item, failure="timeout")])):
+            with self.assertRaises(ValueError):
+                bench["score"](raw)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "captures.json"
+            path.write_bytes(capture([dict(item, id="private")]))
+            result = subprocess.run([sys.executable, SCRIPT, "--captures", path], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
+            self.assertNotIn(b"private", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

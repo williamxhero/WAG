@@ -11,3 +11,7 @@ Use the five canonical triage labels configured for this repository. See `docs/a
 ### Domain docs
 
 This is a single-context repository. See `docs/agents/domain.md`.
+
+### Documentation and search routes
+
+Documentation authority boundaries and current-versus-historical handling are in `docs/AGENTS.md`. The project-local QMD configuration is `.qmd/index.yml`; keep current guidance and evidence in their configured collections.

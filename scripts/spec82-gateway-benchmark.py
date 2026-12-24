@@ -272,6 +272,55 @@ def apply_review(report, attempts, rows, review):
     report["unmeasured"] = ["date_extraction_accuracy", "monthly_cost"]
 
 
+def calibration(report, quality):
+    """Compare the original SPEC82 proposals without freezing or approving them."""
+    checks = {}
+    mode = report["mode"]
+
+    def check(name, scope, observed, bound, target, denominator, ready):
+        comparable = ready and observed is not None and denominator > 0
+        checks[name] = {"scope": scope, "observed": observed if comparable else None,
+                        "denominator": denominator, bound: target,
+                        "within_proposal": (observed >= target if bound == "min" else observed <= target)
+                        if comparable else None}
+
+    current = report["nonhistorical"]
+    general = report["categories"]["general"]
+    strict = report["categories"]["strict_day"]
+    check("gateway_success", mode + "_nonhistorical", current["success_rate"], "min", .99,
+          current["captured"], current["capture_complete"])
+    for category, group, target in (("general", general, 8000), ("strict", strict, 15000)):
+        # Historical local timings never represent gateway latency.
+        check(category + "_p95_ms", mode, group["p95_ms"], "max", target, group["captured"],
+              group["captured"] == group["planned"])
+    for category, target in (("general", .10), ("news", .15)):
+        group = report["chinese"][category]
+        check("zh_" + category + "_zero", mode, group["zero_rate_among_successes"], "max", target,
+              group["successful"], group["captured"] == group["planned"])
+    wx = report["wechat"]
+    check("wechat_expected_at_10", mode, wx["mean_recall_at_10"], "min", .60,
+          wx["captured"], wx["captured"] == wx["planned"])
+    historical = report.get("historical_replay")
+    dates = historical or report["strict_day"]
+    date_scope = historical["mode"] if historical else mode
+    count = report["coverage"]["historical_queries"] if historical else strict["captured"]
+    check("strict_verified_queries", date_scope, dates["verified_query_rate"], "min", .80,
+          count, count == strict["planned"])
+    check("strict_nonverified_results", date_scope, dates["nonverified_results"], "max", 0,
+          count, count == strict["planned"])
+    complete = report["coverage"]["both_slices_captured"] if historical else report["capture_complete"]
+    n = current["captured"] + count
+    ranking = quality if historical else report["overall"]
+    check("recall_at_10", quality["mode"], ranking["mean_recall_at_10"], "min", .70, n, complete)
+    review = quality.get("review", {})
+    for key, bound, target in (("first_relevant_rate", "min", .80), ("two_publisher_rate", "min", .60),
+                               ("max_cluster_at_10", "max", 2)):
+        denominator = review.get("reviewed_queries", 0) if key == "max_cluster_at_10" else n
+        check(key, quality["mode"], review.get(key), bound, target, denominator, complete and bool(review))
+    return {"basis": "spec82_proposed", "checks": checks,
+            "requires_separate_evidence": ["date_extraction_accuracy", "monthly_cost"]}
+
+
 def score(raw, *more, template=False, review=None, local_replay=None):
     rows = labels()
     plan = make_plan(rows)
@@ -323,6 +372,7 @@ def score(raw, *more, template=False, review=None, local_replay=None):
         return review_template(review_scope, attempts)
     if review is not None:
         apply_review(review_scope, attempts, rows, review)
+    report["calibration"] = calibration(report, review_scope)
     return report
 
 
@@ -423,7 +473,8 @@ def compare(baseline, candidate):
         "schema": "wag.spec82.gateway-comparison.v1", "mode": candidate["mode"],
         "plan_sha256": candidate["plan_sha256"], "golden_sha256": PIN,
         **{name: {k: report[k] for k in ("captures_sha256", "input_sha256", "capture_complete",
-                                         "overall", "nonhistorical", "categories", "chinese", "strict_day", "wechat", "official_api")}
+                                         "overall", "nonhistorical", "categories", "chinese", "strict_day", "wechat",
+                                         "official_api", "calibration")}
            for name, report in (("baseline", baseline), ("candidate", candidate))},
         "overall": paired_summary(pairs),
         "categories": {key: paired_summary([(a, b) for a, b in pairs if a["category"] == key])

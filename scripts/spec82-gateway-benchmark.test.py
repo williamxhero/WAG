@@ -37,6 +37,28 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_calibration_keeps_coverage_modes_and_review_requirements_separate(self):
+        items = [attempt(row["id"], row["expected"] if row["category"] != "strict_day" else [], 8000)
+                 for row in rows]
+        for item in items[:2]:
+            item["response"]["structuredContent"]["results"] = []
+        complete = bench["score"](capture(items))["calibration"]["checks"]
+        self.assertTrue(complete["general_p95_ms"]["within_proposal"])
+        self.assertEqual(complete["zh_general_zero"]["observed"], 2 / 21)
+        self.assertTrue(complete["zh_general_zero"]["within_proposal"])
+        self.assertEqual(complete["wechat_expected_at_10"]["denominator"], 1)
+        self.assertEqual(complete["recall_at_10"]["scope"], "synthetic")
+        self.assertFalse(complete["strict_verified_queries"]["within_proposal"])
+        self.assertIsNone(complete["first_relevant_rate"]["within_proposal"])
+        items[2]["response"]["structuredContent"]["results"] = []
+        items[0]["elapsed_ms"] = items[1]["elapsed_ms"] = 8001
+        checks = bench["score"](capture([q for q in items if q["id"] != "platform-zh-08"]))["calibration"]["checks"]
+        self.assertFalse(checks["zh_general_zero"]["within_proposal"])
+        self.assertFalse(checks["general_p95_ms"]["within_proposal"])
+        self.assertIsNone(checks["recall_at_10"]["within_proposal"])
+        self.assertIsNone(checks["gateway_success"]["observed"])
+        self.assertIsNone(checks["wechat_expected_at_10"]["within_proposal"])
+
     def test_gateway_tier_and_reprint_diagnostics_are_checked_when_present(self):
         row = dict(rows[0]["expected"][0], provider="searxng", date_level="E1", state="verified",
                    cluster_representative=True, spec82_evidence={"source_tier": "T2", "reprint_count": 1})

@@ -76,6 +76,13 @@ class StrictReplayTests(unittest.TestCase):
                                                     "both_slices_captured": True})
             self.assertFalse(combined["capture_complete"])
             self.assertEqual(combined["nonhistorical"]["success_rate"], 0)
+            checks = combined["calibration"]["checks"]
+            self.assertEqual(checks["gateway_success"]["denominator"], 120)
+            self.assertFalse(checks["gateway_success"]["within_proposal"])
+            self.assertIsNone(checks["strict_p95_ms"]["within_proposal"])
+            self.assertEqual(checks["strict_verified_queries"]["scope"], "local_index_replay")
+            self.assertEqual(checks["recall_at_10"]["scope"], "live_with_local_replay")
+            self.assertEqual(checks["recall_at_10"]["denominator"], 150)
             self.assertEqual(combined["overall"]["p95_ms"], 600)
             historical = combined["historical_replay"]
             self.assertGreater(historical.pop("local_p95_ms"), 0)
@@ -107,6 +114,12 @@ class StrictReplayTests(unittest.TestCase):
             review.write_bytes(replay["encode"](template))
             reviewed = json.loads(subprocess.check_output([*combine, "--review", review], timeout=30))
             quality = reviewed["combined_quality"]
+            calibrated = reviewed["calibration"]["checks"]
+            self.assertEqual(calibrated["gateway_success"]["scope"], "live_nonhistorical")
+            self.assertEqual(calibrated["first_relevant_rate"]["observed"], 2 / 150)
+            self.assertFalse(calibrated["two_publisher_rate"]["within_proposal"])
+            self.assertEqual(calibrated["max_cluster_at_10"]["observed"], quality["review"]["max_cluster_at_10"])
+            self.assertNotIn("fixture", str(calibrated))
             self.assertEqual(quality["planned"], 150)
             self.assertEqual(quality["mean_recall_at_10"], 1 / len(benchmark["labels"]()[0]["expected"]) / 150)
             self.assertEqual(quality["review"]["first_relevant_rate"], 2 / 150)

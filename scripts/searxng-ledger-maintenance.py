@@ -27,7 +27,7 @@ def discover_units():
     units = set()
     commands = (
         ("list-unit-files", "--no-pager", "--no-legend"),
-        ("list-units", "--all", "--type=service,timer", "--no-pager", "--no-legend"),
+        ("list-units", "--all", "--plain", "--type=service,timer", "--no-pager", "--no-legend"),
     )
     for command in commands:
         result = subprocess.run(
@@ -209,10 +209,44 @@ def clock_reanchor(package, manifest, root, authorization, check_stopped):
         session.close()
 
 
+def terminated_sender(package, manifest, root, authorization, check_stopped):
+    """Finish an interrupted dispatch as unknown after every sender is stopped."""
+    required = ("begin_production_maintenance", "recover", "Refusal")
+    if any(not hasattr(package, name) for name in required):
+        raise MaintenanceError("maintenance_refused")
+    check_stopped()
+    session = package.begin_production_maintenance(
+        root, manifest=manifest, authorization=authorization, decision="terminated_sender"
+    )
+    if isinstance(session, package.Refusal):
+        raise MaintenanceError(session.reason)
+    if not callable(getattr(session, "close", None)):
+        raise MaintenanceError("maintenance_refused")
+    try:
+        if not callable(getattr(session, "seal", None)):
+            raise MaintenanceError("maintenance_refused")
+        try:
+            proof = session.seal()
+            result = package.recover(
+                root, authorization=authorization, decision="terminated_sender", proof=proof
+            )
+        except MaintenanceError:
+            raise
+        except Exception as error:
+            reason = getattr(error, "reason", None)
+            raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused") from None
+        if isinstance(result, package.Refusal):
+            raise MaintenanceError(result.reason)
+        check_stopped()
+        return result
+    finally:
+        session.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--action", choices=("migrate", "clock-reanchor"), default="migrate",
-                        help="migrate the legacy ledger or perform the audited clock reanchor")
+    parser.add_argument("--action", choices=("migrate", "clock-reanchor", "terminated-sender"), default="migrate",
+                        help="migrate the legacy ledger or perform an audited recovery")
     parser.add_argument("--manifest", required=True, help="approved canonical external A manifest")
     parser.add_argument("--manifest-digest", required=True, help="SHA-256 of the approved manifest file")
     parser.add_argument("--authorization", required=True, help="nonsecret maintenance window reference")
@@ -238,6 +272,11 @@ def main():
             result = clock_reanchor(package, manifest, root, args.authorization, verify_stopped)
             print(json.dumps({"status": "clock_reanchored", "recovery_id": result.recovery_id,
                               "senders": "hold"}))
+            return 0
+        if args.action == "terminated-sender":
+            result = terminated_sender(package, manifest, root, args.authorization, verify_stopped)
+            print(json.dumps({"status": "terminated_sender", "recovery_id": result.recovery_id,
+                              "terminated_count": result.terminated_count, "senders": "hold"}))
             return 0
         migrate(package, manifest, root, args.authorization, verify_stopped)
     except (MaintenanceError, adapter.AdapterError) as error:

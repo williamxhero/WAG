@@ -75,10 +75,11 @@ class SenderTests(unittest.TestCase):
             SimpleNamespace(returncode=0, stdout=core),
             SimpleNamespace(returncode=0, stdout=transient),
         ]
-        with patch("subprocess.run", side_effect=responses):
+        with patch("subprocess.run", side_effect=responses) as run:
             self.assertIn(
                 "web-access-transient.service", maintenance["discover_units"]()
             )
+            self.assertIn("--plain", run.call_args.args[0])
 
     def test_inactive_unit_with_surviving_pid_is_refused(self):
         response = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=inactive\nMainPID=42\nControlPID=0\n")
@@ -86,7 +87,7 @@ class SenderTests(unittest.TestCase):
             maintenance["verify_stopped"]()
 
 
-class ClockReanchorTests(unittest.TestCase):
+class RecoveryFixtures:
     class Refusal:
         def __init__(self, reason):
             self.reason = reason
@@ -107,7 +108,7 @@ class ClockReanchorTests(unittest.TestCase):
                 raise self.failure
             return self.selections
 
-        def seal(self, *, clear_poison):
+        def seal(self, *, clear_poison=()):
             if clear_poison != self.selections:
                 raise AssertionError("proof selection changed")
             return self.proof
@@ -129,6 +130,8 @@ class ClockReanchorTests(unittest.TestCase):
         return SimpleNamespace(begin_production_maintenance=begin, recover=recover,
                                Refusal=self.Refusal), calls
 
+
+class ClockReanchorTests(RecoveryFixtures, unittest.TestCase):
     def test_legacy_package_without_clock_api_fails_closed_before_recovery(self):
         package = SimpleNamespace()
         stopped = Mock()
@@ -207,6 +210,88 @@ class ClockReanchorTests(unittest.TestCase):
 
         session.close.assert_called_once_with()
         self.assertEqual([call[0] for call in calls], ["begin"])
+
+
+class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
+    def invoke(self, package, stopped):
+        return maintenance["terminated_sender"](
+            package, {}, Path("/fixture"), "window-test", stopped
+        )
+
+    def test_legacy_package_refused_before_session(self):
+        stopped = Mock()
+        with self.assertRaisesRegex(Failure, "maintenance_refused"):
+            self.invoke(SimpleNamespace(), stopped)
+        stopped.assert_not_called()
+
+    def test_active_sender_prevents_session(self):
+        package, calls = self.package(self.Session(), None)
+        with self.assertRaisesRegex(Failure, "senders_not_stopped"):
+            self.invoke(package, Mock(side_effect=Failure("senders_not_stopped")))
+        self.assertEqual(calls, [])
+
+    def test_begin_refusal_never_reaches_recover(self):
+        package, calls = self.package(self.Refusal("lock_busy"), None)
+        with self.assertRaisesRegex(Failure, "lock_busy"):
+            self.invoke(package, Mock())
+        self.assertEqual([call[0] for call in calls], ["begin"])
+
+    def test_missing_close_refused_before_sealing(self):
+        session = SimpleNamespace(seal=Mock())
+        package, calls = self.package(session, None)
+        with self.assertRaisesRegex(Failure, "maintenance_refused"):
+            self.invoke(package, Mock())
+        session.seal.assert_not_called()
+        self.assertEqual([call[0] for call in calls], ["begin"])
+
+    def test_seal_failure_closes_session_without_recovery(self):
+        session = self.Session()
+        session.seal = Mock(side_effect=self.NativeFailure("evidence_unknown"))
+        package, calls = self.package(session, None)
+        with self.assertRaisesRegex(Failure, "evidence_unknown"):
+            self.invoke(package, Mock())
+        self.assertTrue(session.closed)
+        self.assertEqual([call[0] for call in calls], ["begin"])
+
+    def test_failed_final_stop_check_closes_session_without_retry(self):
+        session = self.Session()
+        package, calls = self.package(session, SimpleNamespace(recovery_id=2, terminated_count=1))
+        stopped = Mock(side_effect=[None, Failure("senders_not_stopped")])
+        with self.assertRaisesRegex(Failure, "senders_not_stopped"):
+            self.invoke(package, stopped)
+        self.assertTrue(session.closed)
+        self.assertEqual([call[0] for call in calls], ["begin", "recover"])
+
+
+    def test_terminated_sender_checks_hold_and_consumes_one_proof(self):
+        session = self.Session()
+        result = SimpleNamespace(recovery_id=19, terminated_count=1)
+        package, calls = self.package(session, result)
+        stopped = Mock()
+
+        actual = maintenance["terminated_sender"](
+            package, {"artifact_digest": "a" * 64}, Path("/fixture"), "window-19", stopped
+        )
+
+        self.assertIs(actual, result)
+        self.assertEqual(stopped.call_count, 2)
+        self.assertTrue(session.closed)
+        self.assertEqual(calls, [
+            ("begin", Path("/fixture"), {"artifact_digest": "a" * 64}, "window-19", "terminated_sender"),
+            ("recover", Path("/fixture"), "window-19", "terminated_sender", session.proof),
+        ])
+
+    def test_terminated_sender_native_refusal_keeps_hold_and_closes_session(self):
+        session = self.Session()
+        package, calls = self.package(session, self.Refusal("evidence_unknown"))
+
+        with self.assertRaisesRegex(Failure, "evidence_unknown"):
+            maintenance["terminated_sender"](
+                package, {}, Path("/fixture"), "window-refused", Mock()
+            )
+
+        self.assertTrue(session.closed)
+        self.assertEqual([call[0] for call in calls], ["begin", "recover"])
 
 
 @unittest.skipUnless(os.geteuid() == 0, "needs real Linux root for ownership and permission transitions")

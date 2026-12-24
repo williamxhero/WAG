@@ -211,16 +211,27 @@ def resolved_native_digest(merged):
                 virtualenv = value
             elif key == "pythonpath":
                 pythonpath = value
-    if not virtualenv or not pythonpath:
+    interpreter = None
+    if virtualenv:
+        interpreter = Path(virtualenv) / "bin" / "python3"
+        if not interpreter.is_file():
+            interpreter = Path(virtualenv) / "bin" / "python"
+    if (interpreter is None or not interpreter.is_file()) and pythonpath:
+        # Production A artifacts pin the interpreter in the external manifest
+        # while uWSGI supplies only the package path.
+        protection = merged.get("outgoing", {}).get("wag_protection", {})
+        manifest_path = protection.get("artifact_manifest") if isinstance(protection, dict) else None
+        try:
+            manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+            candidate = Path(manifest.get("python_executable", ""))
+            if candidate.is_file():
+                interpreter = candidate
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    if interpreter is None or not interpreter.is_file() or not pythonpath:
         # Offline CI and standalone overlay tests do not have the production
         # SearXNG installation. Keep those checks deterministic with the same
-        # projection used before native resolution was available. Production
-        # always has the authoritative uwsgi paths and takes the loader path.
-        return digest(canonical(native_digest_projection(merged)))
-    interpreter = Path(virtualenv) / "bin" / "python3"
-    if not interpreter.is_file():
-        interpreter = Path(virtualenv) / "bin" / "python"
-    if not interpreter.is_file():
+        # projection used before native resolution was available.
         return digest(canonical(native_digest_projection(merged)))
     with tempfile.NamedTemporaryFile("w", suffix=".yml", encoding="utf-8", delete=False) as handle:
         yaml.safe_dump(merged, handle, sort_keys=False, allow_unicode=True)
@@ -248,6 +259,23 @@ def resolved_native_digest(merged):
     return value
 
 
+def preserve_approved_native_config(settings):
+    """Keep an already-approved native settings projection byte-for-byte stable."""
+    protection = settings.get("outgoing", {}).get("wag_protection", {})
+    if not isinstance(protection, dict) or protection.get("enabled") is not True:
+        return False
+    manifest_path = protection.get("artifact_manifest")
+    if not isinstance(manifest_path, str):
+        return False
+    try:
+        manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        expected = manifest.get("config_digest")
+        return (isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected)
+                and resolved_native_digest(settings) == expected)
+    except (OSError, ValueError, TypeError, KeyError, ReleaseError):
+        return False
+
+
 def provenance(projection):
     return {"schema": 1, "tool_versions": {"PyYAML": yaml.__version__},
             "effective_digest": projection.get("native_digest", digest(canonical(projection))),
@@ -261,8 +289,11 @@ def prepare(settings, overlay, backup, transaction=None):
             not settings.is_file() or settings.is_symlink()):
         raise ReleaseError("settings must be an existing canonical regular file")
     base, addition = mapping(settings), mapping(Path(overlay))
-    merged = merge(base, addition)
-    names = sorted(e["name"] for e in addition.get("engines", []))
+    preserve_native = preserve_approved_native_config(base)
+    merged = copy.deepcopy(base) if preserve_native else merge(base, addition)
+    base_names = {e["name"] for e in base.get("engines", [])}
+    names = sorted(e["name"] for e in addition.get("engines", [])
+                   if not preserve_native or e["name"] in base_names)
     if not names:
         raise ReleaseError("reviewed overlay engines missing")
     projection = effective(merged, names)
@@ -297,6 +328,7 @@ def prepare(settings, overlay, backup, transaction=None):
     save(backup / "state.json", {"schema": 1, "status": "prepared", "settings": str(settings),
                                 "release_id": release_id,
                                 "active": active == "active", "names": names,
+                                "preserve_approved_native": preserve_native,
                                 "overlay": str(Path(overlay).resolve()),
                                 "expected": projection, "provenance": provenance(projection)})
     return provenance(projection)
@@ -444,7 +476,9 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
         # without persisting or printing a hash of secret-bearing settings.
         staged_expected = effective(staged, state["names"])
         staged_expected["native_digest"] = resolved_native_digest(staged)
-        if (staged != merge(mapping(snapshot), mapping(Path(state["overlay"])))
+        expected_staged = (mapping(snapshot) if state.get("preserve_approved_native")
+                           else merge(mapping(snapshot), mapping(Path(state["overlay"]))))
+        if (staged != expected_staged
                 or staged_expected != state["expected"]):
             raise ReleaseError("staged effective overlay drift")
         state["status"] = "applying"

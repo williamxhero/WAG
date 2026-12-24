@@ -151,6 +151,8 @@ jobs:
           repository: ${{ steps.native.outputs.fork_repository }}
           ref: ${{ steps.native.outputs.fork_commit }}
           path: .native-fork
+          # Git's abbreviated commit length affects the wheel version and digest.
+          fetch-depth: 1
           persist-credentials: false
       - name: Build and install the exact pinned fork wheel
         env:
@@ -183,6 +185,31 @@ jobs:
           test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
           printf '%s  %s\n' "$WHEEL_SHA256" "${wheels[0]}" | sha256sum --check -
           "$stage/runtime/bin/python" -m pip install --no-compile --no-index --no-deps "${wheels[0]}"
+      - name: Verify installed stopped-sender recovery on isolated ledgers
+        run: |
+          stage="$RUNNER_TEMP/wag-native"
+          TMPDIR="$RUNNER_TEMP" "$stage/runtime/bin/python" -I -B - <<'PY'
+          import pathlib, sys, sysconfig, unittest
+          from wag_protection import ledger
+
+          installed = pathlib.Path(sysconfig.get_path("purelib")).resolve()
+          if not pathlib.Path(ledger.__file__).resolve().is_relative_to(installed):
+              raise SystemExit("recovery tests require the installed wheel")
+          sys.path.append(str(pathlib.Path(".native-fork/tests/unit").resolve()))
+          import test_wag_protection as tests
+
+          # The synthetic manifest must hash the same files that Python imports.
+          tests.WORKSPACE = installed
+          case = tests.SystemdWitnessContractTest
+          suite = unittest.TestSuite(case(name) for name in (
+              "test_production_terminated_sender_accepts_stopped_service_proof",
+              "test_production_terminated_sender_rejects_empty_ledger",
+              "test_production_terminated_sender_rejects_standalone_probe",
+          ))
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or result.testsRun != 3:
+              raise SystemExit("installed recovery checks incomplete")
+          PY
       - name: Exercise installed native parser, loopback proxy, ledger and MCP release
         run: |
           set -euo pipefail

@@ -30,6 +30,8 @@ The target gateway, SearXNG, healthcheck timer, egress proxy, Crawl4AI, Playwrig
 
 ### Yandex q008 probe attempt
 
+Release `runtime-_650i4gb` (ID `134dde4cfef84383894711c7a1d4908c`) committed revision `ba6e06ec8` after [CI 51611621095](https://github.com/williamxhero/WAG/actions/runs/51611621095) and 71 passing Linux deployment tests. The installed offline q008 plan verified the corpus. A subsequent file check found the required routing template absent from the installed tree. No new live pair was started during those checks. Public readiness remained degraded.
+
 A single authorized fixed-corpus Yandex direct/proxy pair invocation used q008 after release commit. The deployed route-probe CLI referenced its corpus under reports/, which the release coordinator intentionally excludes. corpus_pair failed before native worker creation, ledger access, reservation, or transport startup, so the invocation sent zero requests. The generic input_or_storage_error report was not saved to the requested file. The corpus is now duplicated under eval/ and included as a required release artifact with an installed-path offline test. The failed invocation remains excluded from scoring. It was not retried before exact-head CI and controlled deployment of the fix. Details are in [the report-side note](../reports/spec82-p0-baseline-20261224/yandex-q008-operator-note.md).
 
 ## Current authoritative state

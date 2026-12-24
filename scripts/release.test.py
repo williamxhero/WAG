@@ -117,6 +117,32 @@ class BrowserProbeTests(unittest.TestCase):
 
 
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+    def test_staged_probe_loads_corpus_and_routing_template_offline(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        source = SOURCE.resolve().parents[1]
+        _, entries = release.inventory(source)
+        self.assertIn("config/searxng/cn-routing-candidate.yml", release.REQUIRED)
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            for name, entry in entries.items():
+                release.copy(source / entry["source"], stage / name)
+            probe = stage / "scripts/searxng-route-probe.py"
+            settings = stage / "fixture.json"
+            settings.write_text('{"engines":[{"name":"chinaso news","disabled":false}]}')
+
+            def run_probe(*args):
+                result = subprocess.run([sys.executable, "-I", "-B", probe, *args],
+                                        cwd=stage, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                return json.loads(result.stdout)
+
+            self.assertEqual(run_probe("baseline-plan", "--query-id", "q008")["mode"], "offline")
+            proposal = run_probe("candidate", "--isolated-dir", stage, "--settings", settings)
+            self.assertEqual(proposal["overlay"]["engines"], [{"name": "chinaso news", "proxies": {}}])
+
     def test_offline_provider_gate_and_entrypoint_are_required_release_files(self):
         module = ast.parse(SOURCE.read_text())
         required = next(node.value for node in module.body if isinstance(node, ast.Assign)

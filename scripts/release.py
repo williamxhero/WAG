@@ -73,6 +73,7 @@ REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/proxy/server.mjs", "runtime/proxy/public-address.mjs", "runtime/crawl4ai-service/app.py", "eval/samples.json",
             "scripts/bootstrap-bind.py", "scripts/healthcheck.sh", "scripts/healthcheck-diagnostics.py",
             "scripts/searxng-apply-overlay.sh", "scripts/cleanup-artifacts.sh", "scripts/install-artifact-cleanup.sh",
+            "config/searxng/cn-routing-candidate.yml",
             "config/searxng/settings-overlay.yml") + MANIFESTS + LOCAL_INDEX_RUNTIME + tuple("systemd/" + x for x in UNITS)
 
 # Each sync driver owns an event loop, so their contexts must not overlap.
@@ -292,7 +293,8 @@ def inventory(source):
                 destination = target + name[len(prefix):]
                 break
         if name.startswith("config/") and (name.endswith(".env.template") or name in
-                {"config/crawl4ai-requirements.lock", "config/searxng/settings-overlay.yml"}):
+                {"config/crawl4ai-requirements.lock", "config/searxng/settings-overlay.yml",
+                 "config/searxng/cn-routing-candidate.yml"}):
             destination = name
         if destination:
             file = source / name

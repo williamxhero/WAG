@@ -253,3 +253,7 @@ Across the 19 `scripts/*.test.py` files at code HEAD `51915aa03`, the 18 Linux-c
 ## Current-HEAD crawler and Python syntax verification (2026-12-24)
 
 On the Linux-native checkout at code HEAD `51915aa03`, the deterministic crawler lifecycle/readiness command from `.github/workflows/ci.yml` passed: `python3.12 -m unittest discover --start-directory crawl4ai --pattern '*_test.py' -v` ran **15 tests, 15 passed**. The workflow's tracked-Python syntax check was also repeated against this checkout and compiled **63 tracked Python files** successfully. These checks add offline engineering evidence only and do not change the previously recorded production/live quality gates.
+
+## Quarantined untracked protection placeholder (2026-12-24)
+
+A local untracked root package named `wag_protection` was found to return success unconditionally when marked enabled. It was not part of the approved native artifact and was not referenced by tracked product code. To prevent accidental import or packaging while preserving the files for inspection, it was moved to `tmp/quarantined-wag-protection-placeholder/` with a warning README. The active repository root no longer resolves a `wag_protection` module. Windows Python 3.13 `scripts/searxng-protection-state.test.py` passed 11 tests with 2 existing skips. This quarantine does not alter the installed/production A artifact or prove native production acceptance.

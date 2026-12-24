@@ -102,7 +102,7 @@ def evaluate(row, planned, attempt):
     strict = row["category"] == "strict_day"
     outcome = {"id": row["id"], "category": row["category"], "language": row["language"],
                "status": "not_run", "elapsed_ms": None, "result_count": None,
-               "recall_at_10": 0, "first_expected": False, "distinct_hosts": None,
+               "recall_at_10": 0, "first_expected": False, "first_expected_rank_at_10": None, "distinct_hosts": None,
                "verified": 0, "nonverified": 0, "protection": None}
     if attempt is None:
         return outcome
@@ -159,6 +159,7 @@ def evaluate(row, planned, attempt):
         outcome["provider_outcomes"] = provider_outcomes(payload, results, ranked, expected, flags)
     outcome.update(status="returned" if results else "empty", result_count=len(results),
                    distinct_hosts=len(hosts), first_expected=bool(ranked and ranked[0] in expected),
+                   first_expected_rank_at_10=next((i for i, url in enumerate(ranked, 1) if url in expected), None),
                    recall_at_10=len(set(ranked) & expected) / len(row["expected"]))
     return outcome
 
@@ -298,6 +299,58 @@ def score(raw, *more, template=False, review=None):
     return report
 
 
+def rank_change(a, b):
+    if any(r["status"] not in ("returned", "empty") or r["protection"] == "partial" for r in (a, b)):
+        return "excluded"
+    before, after = a["first_expected_rank_at_10"], b["first_expected_rank_at_10"]
+    if before == after:
+        return "missed_both" if before is None else "same_rank"
+    if before is None or after is None:
+        return "gained" if before is None else "lost"
+    return "moved_up" if after < before else "moved_down"
+
+
+def paired_summary(pairs):
+    # Coverage uses every planned ID. Compare quality only on two usable responses.
+    usable = [(a, b) for a, b in pairs if rank_change(a, b) != "excluded"]
+    changes = Counter(rank_change(a, b) for a, b in usable)
+    gains = [b for a, b in usable if rank_change(a, b) == "gained"]
+    return {
+        "planned": len(pairs), "paired_successes": len(usable),
+        "excluded": len(pairs) - len(usable),
+        "expected_at_10": dict(changes),
+        "official_api_on_gains": provider_summary(gains),
+        "empty_to_returned": sum(a["status"] == "empty" and b["status"] == "returned" for a, b in usable),
+        "returned_to_empty": sum(a["status"] == "returned" and b["status"] == "empty" for a, b in usable),
+        "baseline_paired": summarize([a for a, _ in usable]) if usable else None,
+        "candidate_paired": summarize([b for _, b in usable]) if usable else None,
+    }
+
+
+def compare(baseline, candidate):
+    if baseline["mode"] != candidate["mode"]:
+        raise ValueError("comparison requires the same capture mode")
+    pairs = list(zip(baseline["outcomes"], candidate["outcomes"], strict=True))
+    if any(a["id"] != b["id"] for a, b in pairs):
+        raise ValueError("comparison requires the same query order")
+    fields = ("status", "protection", "first_expected_rank_at_10", "elapsed_ms", "verified", "nonverified")
+    return {
+        "schema": "wag.spec82.gateway-comparison.v1", "mode": candidate["mode"],
+        "plan_sha256": candidate["plan_sha256"], "golden_sha256": PIN,
+        **{name: {k: report[k] for k in ("captures_sha256", "input_sha256", "capture_complete",
+                                         "overall", "categories", "chinese", "strict_day", "wechat", "official_api")}
+           for name, report in (("baseline", baseline), ("candidate", candidate))},
+        "overall": paired_summary(pairs),
+        "categories": {key: paired_summary([(a, b) for a, b in pairs if a["category"] == key])
+                       for key in candidate["categories"]},
+        "chinese": {key: paired_summary([(a, b) for a, b in pairs if a["category"] == key and a["language"] == "zh"])
+                    for key in candidate["chinese"]},
+        "outcomes": [{"id": a["id"], "expected_at_10": rank_change(a, b),
+                      **{side: {k: row[k] for k in (*fields, "provider_outcomes") if k in row}
+                         for side, row in (("baseline", a), ("candidate", b))}} for a, b in pairs],
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -306,13 +359,17 @@ if __name__ == "__main__":
     judgement = parser.add_mutually_exclusive_group()
     judgement.add_argument("--review-template", action="store_true")
     judgement.add_argument("--review", type=Path)
+    judgement.add_argument("--baseline-captures", type=Path, nargs="+",
+                           help="Compare candidate captures with the same golden plan in a separate run.")
     args = parser.parse_args()
-    if args.plan and (args.review_template or args.review):
-        parser.error("review requires captures")
+    if args.plan and (args.review_template or args.review or args.baseline_captures):
+        parser.error("review and comparison require captures")
     try:
         result = make_plan(labels()) if args.plan else score(
             *(p.read_bytes() for p in args.captures), template=args.review_template,
             review=args.review.read_bytes() if args.review else None)
+        if args.baseline_captures:
+            result = compare(score(*(p.read_bytes() for p in args.baseline_captures)), result)
         sys.stdout.buffer.write(encode(result))
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         parser.exit(1, "Gateway benchmark rejected the input.\n")

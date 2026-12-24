@@ -20,6 +20,20 @@
 
 30 道历史题可用[本地索引回放命令](spec82-subscription-probe.md#replay-the-30-historical-days-offline)单独复算。该计划保留原查询、参考时钟和日期窗口，省略本地索引不支持的外部引擎语言参数。回放耗时只包含本地检索，不能计入线上网关 P95，也不能用回放回执补齐线上分母。
 
+### 同题对照 P0 与 P1
+
+将两个阶段各自留存的网关原始回执交给同一版本的评分器。两边都可以给多个文件，顺序不影响按题号配对。以下命令仅做离线复算。
+
+```sh
+python scripts/spec82-gateway-benchmark.py --captures p1/general.json p1/news.json --baseline-captures p0/general.json p0/news.json
+```
+
+两组必须使用同一冻结计划和采集模式。报告中的 `baseline`、`candidate` 保留各自的原始文件摘要、全计划统计、严格日期泄漏数和官方 API 路由统计。先检查各自的缺测、失败、保护状态以及采集时的版本与配置记录。相同计划和模式只能确认题目一致，不能证明环境一致。
+
+顶层 `overall`、`categories`、`chinese` 单列配对结果。只有双方都成功返回且保护状态均非 `partial` 时，才纳入 `paired_successes`。空集是成功响应。其余题计入 `excluded`，逐题状态见 `outcomes`。配对均值和 P95 仅描述这个子集，不能替代全计划验收。
+
+当前每题只有一个标注网址。`expected_at_10` 区分新增命中、丢失、两次均未命中、排名上升、下降和不变。严格日期仍需通过页面证据及标注发布日期校验。`official_api_on_gains` 仅汇总新增命中题的路由记录。结合逐题的 `provider_outcomes` 检查缓存和共同命中，不能据此认定某个 API 导致了增益。
+
 ### P1 官方 API 对标注结果的贡献
 
 同一评分命令会生成 `official_api`。其中 `responses_with_routing` 只统计携带 `provider_attempts` 的成功响应，空数组表示没有官方 API 路由决策。缺少该字段的历史回执仍参与整体评分，不能据此推断三家 API 均未使用。各家 `statuses` 区分成功、空结果、缓存、超时、未配置和预算拒绝等状态。决策次数不能换算成账单，实际月费用另按[月结流程](providers/release-gate.md#reconcile-a-closed-utc-month)核对。

@@ -37,6 +37,54 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_comparison_rescores_raw_batches_without_treating_failed_pairs_as_losses(self):
+        other = {"url": "https://private.example/unrelated"}
+        def hit(i, rank=1):
+            return attempt(rows[i]["id"], [other] * (rank - 1) + rows[i]["expected"])
+
+        baseline = [attempt(rows[0]["id"], []), hit(1), hit(2, 3), hit(3), hit(4), hit(5), hit(6), hit(7)]
+        candidate = [hit(0, 10), attempt(rows[1]["id"], []), hit(2), hit(3, 2), hit(4, 11),
+                     dict(queries[rows[5]["id"]], failure="timeout", elapsed_ms=8000), hit(6)]
+        candidate[-1]["response"]["structuredContent"]["outbound_protection"] = {"status": "partial"}
+        routed = candidate[0]["response"]["structuredContent"]
+        routed["provider_attempts"] = [{"provider": "baidu", "status": "cache_hit"}]
+        routed["results"] = [dict(row, providers=["searxng"]) for row in routed["results"]]
+        routed["results"][-1]["providers"].append("baidu")
+        with tempfile.TemporaryDirectory() as folder:
+            first, second, new = (Path(folder) / name for name in ("a", "b", "c"))
+            first.write_bytes(capture(baseline[::2]))
+            second.write_bytes(capture(baseline[1::2]))
+            new.write_bytes(capture(candidate[::-1]))
+            cmd = [sys.executable, SCRIPT, "--captures", new, "--baseline-captures", first, second]
+            report = json.loads(subprocess.check_output(cmd))
+            self.assertNotIn("private.example", str(report))
+            self.assertEqual(report["baseline"]["input_sha256"],
+                             [hashlib.sha256(path.read_bytes()).hexdigest() for path in (first, second)])
+            self.assertEqual(report["candidate"]["overall"]["statuses"]["timeout"], 1)
+            self.assertEqual(report["overall"]["excluded"], 145)
+            group = report["chinese"]["general"]
+            self.assertEqual(group["planned"], 21)
+            self.assertEqual(group["paired_successes"], 5)
+            self.assertEqual(group["expected_at_10"],
+                             {"gained": 1, "lost": 2, "moved_up": 1, "moved_down": 1})
+            self.assertEqual((group["empty_to_returned"], group["returned_to_empty"]), (1, 1))
+            self.assertEqual(group["baseline_paired"]["mean_recall_at_10"], 4 / 5)
+            self.assertEqual(group["candidate_paired"]["mean_recall_at_10"], 3 / 5)
+            gains = group["official_api_on_gains"]["providers"]["baidu"]
+            self.assertEqual(gains["statuses"], {"cache_hit": 1})
+            self.assertEqual(gains["queries_with_expected_at_10"], 1)
+            self.assertEqual(gains["queries_with_exclusive_expected_at_10"], 0)
+            self.assertEqual(report["outcomes"][0]["expected_at_10"], "gained")
+            self.assertEqual(report["outcomes"][5]["expected_at_10"], "excluded")
+            self.assertIsNone(report["categories"]["news"]["baseline_paired"])
+            self.assertEqual(report["outcomes"][0]["candidate"]["first_expected_rank_at_10"], 10)
+            self.assertEqual(report["outcomes"][6]["candidate"]["protection"], "partial")
+            self.assertEqual(report["outcomes"][7]["candidate"]["status"], "not_run")
+            new.write_bytes(capture(candidate).replace(b"synthetic", b"live"))
+            rejected = subprocess.run(cmd, capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertEqual(rejected.stdout, b"")
+
     def test_provider_contribution_distinguishes_cached_shared_and_exclusive_hits(self):
         items = []
         for i, status in enumerate(("success", "cache_hit", "timeout", "provider_unconfigured")):
@@ -163,6 +211,8 @@ class GatewayBenchmarkTests(unittest.TestCase):
                        evidence_policy="spec82_page_only",
                        news_verification={"window": label["window"], "evaluated_at": label["reference_clock"]})
         result = bench["score"](capture([item]))
+        with_leak = result
+        self.assertEqual(next(r for r in result["outcomes"] if r["id"] == label["id"])["first_expected_rank_at_10"], 2)
         self.assertEqual(result["strict_day"], {"verified_query_rate": 1 / 30, "nonverified_results": 1})
         self.assertEqual(result["categories"]["strict_day"]["first_expected_rate"], 0)
         routed = dict(verified, providers=["aliyun", "baidu"])
@@ -185,6 +235,9 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(result["review"]["first_relevant_rate"], 0)
         self.assertEqual(result["review"]["max_cluster_at_10"], 10)
         self.assertEqual(result["categories"]["strict_day"]["mean_recall_at_10"], 0)
+        comparison = bench["compare"](with_leak, result)
+        self.assertEqual(comparison["categories"]["strict_day"]["expected_at_10"], {"lost": 1})
+        self.assertEqual(comparison["candidate"]["strict_day"]["nonverified_results"], 10)
         payload["news_verification"]["evaluated_at"] = "2000-01-01T00:00:00Z"
         result = bench["score"](capture([item]))
         self.assertEqual(result["strict_day"], {"verified_query_rate": 0, "nonverified_results": 11})

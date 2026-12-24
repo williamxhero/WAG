@@ -92,10 +92,17 @@ are required. The evidence bridge never fetches. The default coverage probe disc
 **Only use the following full-coverage example after approval of all 91 routes and
 publisher retrieval.** The CLI requires exactly 91 unique catalog routes. Passing a
 catalog does not select a subset, and the probe does not consult the disabled flags in
-`sources/feeds.yaml`. For partial approval use the [private snapshot policy](#private-snapshot-handoff-to-the-index)
-on both `run` and `aggregate` with the same full catalog. It filters to admitted routes
-and publisher hosts and retains private HTML on `run`. If that retention is not approved,
-do not run a partial batch.
+`sources/feeds.yaml`. For partial approval use the [source policy format](#private-snapshot-handoff-to-the-index)
+with the same full catalog on both `run` and `aggregate`. Select one mode.
+
+- `--coverage-policy FILE` limits collection to the admitted routes and HTTPS publisher hosts.
+  It discards HTML after evaluation. The private journal still includes URLs, hashes and date evidence.
+- `--snapshot-policy FILE` also retains HTML for private index ingestion. Use only with retention approval.
+
+Both modes require a private POSIX journal directory and reject feed redirects before fetching a
+second route. Publisher redirects must remain on the admitted HTTPS host. The journal binds the mode
+and exact policy bytes. Reuse both on resume and aggregation. The operator approval and isolated
+upstream controls above still apply. The denominator is three publisher samples per selected route.
 
 Create an evidence directory **outside the checkout**. With a fixed, explicit UTC clock:
 

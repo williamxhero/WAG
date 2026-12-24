@@ -513,6 +513,15 @@ class ProbeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'snapshot digest mismatch'):
                     snapshots.export(resumed.events, article)
             self.assertEqual(manifest.read_bytes(), before)
+            coverage = self.journal("coverage", now=CLOCK, window=window, coverage_policy_sha256=policy_sha)
+            client = probe.SafeHTTP(coverage, http.origin, resolve=resolve, connect=connector, context=client_context)
+            with patch.object(probe, "iso_now", return_value=CLOCK):
+                measured = probe.run_probe([source], coverage, client, coverage_routes=routes)
+            self.assertEqual(measured["sources"], report["sources"])
+            self.assertNotIn("outside.example", dns)
+            self.assertNotIn("UNRELATED-MARKER", coverage.path.read_text())
+            self.assertFalse((self.directory / "coverage-snapshots").exists())
+            self.assertEqual([row["path"] for row in publisher_requests], ["/valid", "/unrelated", "/redirect"] * 2)
 
     def test_interrupted_attempts_and_requests_never_resend_and_origin_stop(self):
         rows = probe.load_catalog(CATALOG)
@@ -604,6 +613,39 @@ class ProbeTests(unittest.TestCase):
                        'https://127.0.0.1:18081', 'http://127.0.0.1:18081/', 'http://user:SECRET@127.0.0.1:18081']:
             with self.subTest(origin=origin), self.assertRaises(ValueError):
                 probe.isolated_origin(origin)
+
+    @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
+    def test_coverage_policy_selects_one_route_without_retaining_html_or_following_another_route(self):
+        policy = self.directory / "coverage-policy.json"
+        row = probe.load_catalog(CATALOG)[0]
+        policy.write_text(json.dumps({"version": 1, "routes": {row["route"]: {
+            "source_id": "official-test", "publisher": "publisher-test", "tier": "T1",
+            "host": "synthetic.example", "body_selector": "article"}}}), encoding="utf-8")
+        path = self.directory / "coverage.jsonl"
+        def redirect(handler):
+            reply(handler, status=302, headers={"Location": "/not-approved"})
+        with fixture(redirect) as (port, requests):
+            command = [sys.executable, str(ROOT / "scripts/spec82-subscription-probe.py")]
+            args = ["--artifact", str(path), "--origin", f"http://127.0.0.1:{port}", "--now", CLOCK]
+            selected = [*args, "--coverage-policy", str(policy)]
+            result = subprocess.run([*command, "run", *selected, "--operator-approved"],
+                                    capture_output=True, check=True, timeout=20)
+            self.assertEqual([r["path"] for r in requests], [row["route"]])
+        report = json.loads(result.stdout)
+        self.assertEqual(report["sample_denominator"], 3)
+        self.assertIn("unsafe_feed_redirect", path.read_text())
+        self.assertNotIn("snapshot_batch", report)
+        self.assertFalse((self.directory / "coverage-snapshots").exists())
+        replay = subprocess.run([*command, "aggregate", *selected], capture_output=True, check=True, timeout=20)
+        self.assertEqual(json.loads(replay.stdout), report)
+        for options in (args, [*args, "--snapshot-policy", str(policy)]):
+            rejected = subprocess.run([*command, "aggregate", *options], capture_output=True, timeout=20)
+            self.assertEqual(rejected.returncode, 1)
+        policy.write_bytes(policy.read_bytes() + b"\n")
+        changed = subprocess.run([*command, "aggregate", *selected], capture_output=True, timeout=20)
+        self.assertEqual(changed.returncode, 1)
+        with self.assertRaisesRegex(ValueError, "unapproved_route"):
+            probe.run_probe([row], None, None, coverage_routes={})
 
     def test_headers_are_bounded_during_read_and_utf16_entities_rejected(self):
         def respond(handler):

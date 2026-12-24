@@ -351,7 +351,7 @@ class SafeHTTP:
                         target = publisher_url(target)
                         if publisher is not None and not permitted(target, publisher):
                             raise ValueError("publisher_not_admitted")
-                    elif not target.startswith(self.origin + "/") or urlsplit(target).netloc != urlsplit(self.origin).netloc or urlsplit(target).query or urlsplit(target).fragment:
+                    elif publisher is not None or not target.startswith(self.origin + "/") or urlsplit(target).netloc != urlsplit(self.origin).netloc or urlsplit(target).query or urlsplit(target).fragment:
                         raise ValueError("unsafe_feed_redirect")
                     url, hops = target, hops + 1
                     continue
@@ -387,7 +387,12 @@ def safe_cause(error):
     return str(error) if type(error) is ValueError and str(error) in SAFE_CAUSES else "probe_error"
 
 
-def run_probe(catalog, journal, http, *, node=None, snapshots=None):
+def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_routes=None):
+    if snapshots is not None and coverage_routes is not None:
+        raise ValueError("conflicting_retention_modes")
+    routes = snapshots.routes if snapshots is not None else coverage_routes
+    if routes is not None and any(not isinstance(routes.get(row["route"]), dict) for row in catalog):
+        raise ValueError("unapproved_route")
     feeds = {event["source"]["route"]: event for event in journal.events if event["type"] == "feed"}
     pages = {event["page_url"]: event for event in journal.events if event["type"] == "page"}
     for page in list(pages.values()):
@@ -396,7 +401,7 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None):
     samples = {(event["route"], event["page_url"]) for event in journal.events if event["type"] == "sample"}
     binding = journal.events[0]["binding"]
     for row in catalog:
-        publisher = snapshots.routes[row["route"]] if snapshots is not None else None
+        publisher = routes[row["route"]] if routes is not None else None
         source_url = http.origin + quote(row["route"], safe="/")
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
@@ -405,7 +410,7 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None):
             try:
                 if attempted:
                     raise ValueError("interrupted_attempt")
-                response = http.fetch(source_url, "feed", feed_id)
+                response = http.fetch(source_url, "feed", feed_id, publisher=publisher)
                 parsed = parse_feed(response["body"])
                 items, rejected = [], 0
                 for item in parsed["items"]:
@@ -676,7 +681,9 @@ def main(argv=None):
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--operator-approved", action="store_true", help="Explicit isolated-origin ownership and robots/terms approval.")
     parser.add_argument("--catalog", type=Path, default=ROOT / "docs/subscription-validation-20261013.json")
-    parser.add_argument("--snapshot-policy", type=Path, help="Admitted routes and publishers for a private index batch.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--snapshot-policy", type=Path, help="Admitted routes and publishers for a private index batch.")
+    selection.add_argument("--coverage-policy", type=Path, help="Admitted routes and publishers without HTML retention.")
     args = parser.parse_args(argv)
     try:
         path = Path(args.artifact).absolute()
@@ -688,18 +695,20 @@ def main(argv=None):
             raise ValueError("missing_artifact")
         binding = make_binding(args.catalog, args.origin, args.now, args.window)
         snapshots = None
-        if args.snapshot_policy:
+        policy_path = args.snapshot_policy or args.coverage_policy
+        if policy_path:
             if os.name != "posix":
                 raise ValueError("snapshot handoff requires a private POSIX spool")
             private_directory(path.parent)
-            routes, sources, approval_sha = read_policy(args.snapshot_policy, binding["catalog"])
-            binding["snapshot_policy_sha256"] = approval_sha
+            routes, sources, approval_sha = read_policy(policy_path, binding["catalog"])
+            binding["snapshot_policy_sha256" if args.snapshot_policy else "coverage_policy_sha256"] = approval_sha
             binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
         with Journal(path, binding) as journal:
             if args.operation == "run":
                 if args.snapshot_policy:
                     snapshots = SnapshotBatch(path, routes, sources)
-                report = run_probe(binding["catalog"], journal, SafeHTTP(journal, binding["origin"]), snapshots=snapshots)
+                report = run_probe(binding["catalog"], journal, SafeHTTP(journal, binding["origin"]), snapshots=snapshots,
+                                   coverage_routes=routes if args.coverage_policy else None)
                 if snapshots is not None:
                     report["snapshot_batch"] = snapshots.export(journal.events, lambda html, url, source: evidence_bridge({
                         "operation": "snapshot_article", "now": binding["now"], "window": args.window,

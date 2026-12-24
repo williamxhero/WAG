@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractPageEvidence } from './evidence-metadata.mjs';
+import { JSDOM } from 'jsdom';
+import { publisherFingerprint } from './spec82-reprint-fusion.mjs';
 import { searchSearxng } from './search.mjs';
 import { createProviderRouting, createSearchProviderRuntime, loadProviderCredentials } from './provider-routing.mjs';
 import { createPersistentBudgetLedger } from './provider-budget.mjs';
@@ -306,6 +308,40 @@ test('redirect aliases do not multiply RRF votes or reorder results by read comp
     } });
   assert.deepEqual(response.results.map(item => item.url), [results[0].url, final, results[3].url]);
   assert.deepEqual(response.results[1].requested_urls, [results[1].url, results[2].url]);
+});
+
+test('strict searches use the earliest bound publisher date across reprints, including cached pages', async () => {
+  const html = '<article><h1>城市轨道交通建设计划正式发布</h1><p>市交通部门公布城际铁路项目的首轮站点安排，建设范围包括老城与新区之间的通勤走廊。项目说明同时列出了施工阶段、换乘方案以及后续公开征求意见的时间。</p></article>';
+  const fingerprint = publisherFingerprint(new JSDOM(html).window.document);
+  assert.ok(fingerprint);
+  assert.equal(publisherFingerprint(new JSDOM(html + html).window.document), null);
+  const results = ['copy', 'original', 'independent'].map(name => ({ ...recall[0], url: 'https://' + name + '.example/news' }));
+  for (const [date, visible] of [['2026-10-09T00:00:00Z', false], ['2026-10-13', false], ['2026-10-13T09:00:00Z', true]]) {
+    const router = createProviderRouting({ now: () => NOW });
+    let reads = 0;
+    const search = () => router.search({ input: { query: 'report', time_range: 'day', news_mode: 'verified' },
+      results, strict: true, verifyPage: candidate => {
+        reads++;
+        if (candidate.url === results[2].url) return publisherPage(candidate);
+        const value = candidate.url === results[1].url ? date : '2026-10-13T10:00:00Z';
+        return { ...extractPageEvidence('<meta name="pubdate" content="' + value + '">', candidate.url, {},
+          new Date(NOW).toISOString(), { chinesePublicationDates: true }), fingerprint };
+      } });
+    for (let i = 0; i < 2; i++) {
+      const response = await search();
+      assert.deepEqual(response.results.map(item => item.url), results.slice(visible ? 1 : 2).map(item => item.url));
+      assert.equal(response.news_verification.distinct_publishers, visible ? 2 : 1);
+      assert.ok(!JSON.stringify(response).includes(fingerprint.body));
+      if (visible) {
+        const first = response.results[0];
+        assert.equal(first.cluster_representative, true);
+        assert.equal(first.spec82_evidence.reprint_count, 1);
+        assert.equal(first.spec82_evidence.evidence_url, results[1].url);
+        assert.equal(first.published_at, '2026-10-13T09:00:00.000Z');
+      }
+    }
+    assert.equal(reads, 3);
+  }
 });
 
 test('strict page proof is bound to the requested URL unless the trusted reader records a validated redirect', async () => {

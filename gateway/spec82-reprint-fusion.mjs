@@ -67,6 +67,39 @@ function matchingGroup(groups, member) {
     && similar(member.bodyHash(), item.bodyHash(), 8)));
 }
 
+// Search reads retain only JSON-safe fingerprints in the bounded page cache.
+// Do not cluster discovery snippets, navigation, or multi-article listings.
+export function publisherFingerprint(document) {
+  const articles = document.querySelectorAll('article, [itemprop="articleBody"], #js_content');
+  const roots = [...articles].filter(node => !node.parentElement?.closest('article, [itemprop="articleBody"], #js_content'));
+  if (roots.length !== 1 || roots[0].querySelector('article')) return null;
+  const root = roots[0].cloneNode(true);
+  root.querySelectorAll('aside, nav, footer, script, style, template, noscript, [hidden], [aria-hidden="true"]').forEach(node => node.remove());
+  const headline = root.querySelector('h1') ?? (document.querySelectorAll('h1').length === 1 ? document.querySelector('h1') : null);
+  const title = simhash(headline?.textContent.slice(0, 256), 6);
+  if (title === null) return null;
+  root.querySelectorAll('header, h1, time').forEach(node => node.remove());
+  const text = root.textContent.trim();
+  // Bound hashing cost without letting a shared long introduction stand in for the article.
+  const middle = Math.floor(text.length / 2);
+  const sample = text.length <= 4096 ? text :
+    text.slice(0, 1024) + text.slice(middle - 1024, middle + 1024) + text.slice(-1024);
+  const body = simhash(sample, 32);
+  return body === null ? null : { title: title.toString(16), body: body.toString(16) };
+}
+
+export function publisherReprints(fingerprints) {
+  const groups = [];
+  for (const [url, fingerprint] of [...fingerprints].sort(([a], [b]) => compareText(a, b))) {
+    if (![fingerprint?.title, fingerprint?.body].every(value => typeof value === 'string' && /^[a-f0-9]{1,16}$/.test(value))) continue;
+    const member = { url, titles: [BigInt('0x' + fingerprint.title)], bodyHash: () => BigInt('0x' + fingerprint.body) };
+    const group = matchingGroup(groups, member);
+    if (group) group.push(member);
+    else groups.push([member]);
+  }
+  return groups.filter(group => group.length > 1).map(group => group.map(item => item.url));
+}
+
 function articleMember(url, article, contributions, fingerprints, witness = null) {
   const cached = fingerprints?.get(article);
   if (cached) return { url, ...cached, contributions, witness };

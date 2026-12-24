@@ -1,5 +1,6 @@
 import { evaluateIndexedEvidence, evaluateSpec82Evidence } from './spec82-evidence.mjs';
 import { reciprocalRankScore } from './spec82-rrf.mjs';
+import { publisherReprints } from './spec82-reprint-fusion.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
 import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
@@ -292,6 +293,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       }
       const candidates = new Map();
       const ranks = new Map();
+      const datedArticles = new Map();
       const evaluated = new Map();
       const attempts = [];
       let reads = 0;
@@ -399,6 +401,13 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
             }
             const evaluatePage = evidencePolicy === 'spec82_page_only' ? evaluateIndexedEvidence : evaluateSpec82Evidence;
             const evidence = evaluatePage(page, window, { auxiliary: candidate.temporal_evidence, checked_at: checkedAt });
+            if (strict && evidencePolicy === 'spec82_page_only' && page.fingerprint && page.source?.url) {
+              const calendar = evaluateIndexedEvidence(page, resolveNewsWindow({ now: evaluatedAt, window: 'calendar_today' }));
+              if (['verified', 'out_of_window'].includes(calendar.status)) {
+                datedArticles.set(key, { fingerprint: page.fingerprint,
+                  time: Date.parse(calendar.published_at ?? calendar.published_on + 'T00:00:00+08:00') });
+              }
+            }
             if (evidencePolicy === 'spec78_legacy') {
               evaluated.set(key, { ...candidate, policy: evidencePolicy, date_level: evidence.evidence_level,
                 state: candidate.news_evidence?.status ?? evidence.status });
@@ -430,6 +439,8 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       function fusedResults() {
         const unique = new Map();
         const finalRanks = new Map();
+        const fingerprints = new Map();
+        const publicationTimes = new Map();
         // Keep discovery order for equal scores regardless of publisher read timing.
         for (const requested of candidates.keys()) {
           const item = evaluated.get(requested);
@@ -441,6 +452,11 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
             best.set(source, Math.min(rank, best.get(source) ?? Infinity));
           }
           const previous = unique.get(key);
+          const article = datedArticles.get(requested);
+          if (article && article.time < (publicationTimes.get(key) ?? Infinity)) {
+            fingerprints.set(key, article.fingerprint);
+            publicationTimes.set(key, article.time);
+          }
           if (!previous) {
             // URL coalescing alone does not establish a reprint cluster.
             unique.set(key, { ...item, url: item.final_url ?? item.url, cluster_representative: false,
@@ -458,6 +474,15 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
                 published_at: null, published_on: null, precision: null };
             }
           }
+        }
+        // Keep the oldest dated page's own evidence and attribution. A recent copy
+        // cannot supply a better date, rank, or an extra independent publisher.
+        for (const group of publisherReprints(fingerprints)) {
+          const [original, ...copies] = group.sort((a, b) => publicationTimes.get(a) - publicationTimes.get(b));
+          const result = unique.get(original);
+          result.cluster_representative = true;
+          result.spec82_evidence = { ...result.spec82_evidence, reprint_count: copies.length };
+          for (const copy of copies) unique.delete(copy);
         }
         // A provider gets one vote per final article, even through multiple aliases.
         const scored = [...unique].map(([key, result]) => ({

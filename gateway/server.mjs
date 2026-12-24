@@ -11,6 +11,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { JSDOM } from 'jsdom';
+import { publisherFingerprint } from './spec82-reprint-fusion.mjs';
 import TurndownService from 'turndown';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -489,7 +490,7 @@ function applyPagePolicy(page) {
     precision: conflict ? null : verdict.precision, policy: evidencePolicy, state: verdict.status,
     date_level: verdict.evidence_level, spec82_evidence: verdict };
 }
-function publisherEvidence(html, finalUrl, headers = {}) {
+function publisherEvidence(html, finalUrl, headers = {}, forSearch = false) {
   const page = extractPageEvidence(html, finalUrl, headers, new Date().toISOString(), { chinesePublicationDates: evidencePolicy === 'spec82_page_only' });
   if (evidencePolicy !== 'spec82_page_only') return page;
   // The shared extractor keeps dates, not the declaring Article's identity. Bind
@@ -527,13 +528,14 @@ function publisherEvidence(html, finalUrl, headers = {}) {
       valid = ['url', '@id', 'mainEntityOfPage'].every(key => !Object.hasOwn(entity, key) || identityMatches(entity[key]));
     }
   }
+  const fingerprint = forSearch && valid ? publisherFingerprint(document) : null;
   dom.window.close();
-  return applyPagePolicy({ ...page, publication_identity_validated: valid });
+  return applyPagePolicy({ ...page, publication_identity_validated: valid, ...(fingerprint ? { fingerprint } : {}) });
 }
-function evidenceFromRendered(rendered, finalUrl) {
+function evidenceFromRendered(rendered, finalUrl, forSearch = false) {
   const html = rendered?.result?.html;
   if (typeof html === 'string' && html && (evidencePolicy !== 'spec82_page_only' ||
-      (Number.isInteger(rendered.result.status_code) && rendered.result.status_code >= 200 && rendered.result.status_code < 300 && rendered.result.success !== false))) return publisherEvidence(html, finalUrl);
+      (Number.isInteger(rendered.result.status_code) && rendered.result.status_code >= 200 && rendered.result.status_code < 300 && rendered.result.success !== false))) return publisherEvidence(html, finalUrl, {}, forSearch);
   const retrievedAt = new Date().toISOString();
   return applyPagePolicy({
     published_at: null,
@@ -628,7 +630,7 @@ async function readPublisherPage(candidate, { signal, render = 'never' } = {}) {
     if (!fetched.contentType.toLowerCase().includes('html')) throw rejectError('publisher page is not HTML', 'unsupported_content_type');
     const decoded = decodePageBody(fetched.body, fetched.contentType);
     if (render !== 'auto' || evidencePolicy !== 'spec82_page_only' || lightExtract(decoded.text, fetched.finalUrl).markdown.length >= 700) {
-      return { ...publisherEvidence(decoded.text, fetched.finalUrl, fetched.headers), requested_url: candidate.url, final_url: fetched.finalUrl, redirect_validated: true };
+      return { ...publisherEvidence(decoded.text, fetched.finalUrl, fetched.headers, true), requested_url: candidate.url, final_url: fetched.finalUrl, redirect_validated: true };
     }
     renderUrl = fetched.finalUrl;
   }
@@ -637,7 +639,7 @@ async function readPublisherPage(candidate, { signal, render = 'never' } = {}) {
   const rendered = await callCrawl4ai(renderUrl, 'markdown', signal);
   const finalUrl = await validatedRenderedUrl(rendered, renderUrl, signal);
   if (Number.isInteger(rendered.result.status_code) && rendered.result.status_code >= 400) throw rejectError('publisher renderer did not recover', 'upstream_http_status');
-  return { ...evidenceFromRendered(rendered, finalUrl), requested_url: candidate.url, final_url: finalUrl, redirect_validated: true };
+  return { ...evidenceFromRendered(rendered, finalUrl, true), requested_url: candidate.url, final_url: finalUrl, redirect_validated: true };
 }
 function validateArtifactEncoding(value) {
   if (value == null || value === '') return null;

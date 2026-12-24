@@ -80,6 +80,51 @@ test('replay returns original results and elapsed time with zero new backend tra
   assert.equal(result.release_search_status, 'passed');
 });
 
+test('committed replay requires the current transaction and no pending release', async t => {
+  const { args } = await fixture(t);
+  const stateFile = path.join(args.transaction, 'state.json');
+  const state = JSON.parse(await readFile(stateFile));
+  await writeFile(stateFile, JSON.stringify({ ...state, status: 'committed' }));
+  const pending = path.join(args.root, '.release-pending');
+  await rm(pending);
+  await writeFile(path.join(args.root, '.release-current'), args.transaction);
+  assert.equal((await replayReleaseSearch(args)).backend_transactions, 0);
+  const snapshot = args.protectionState.snapshot;
+  let calls = 0;
+  args.protectionState.snapshot = async () => {
+    calls++;
+    await writeFile(pending, args.transaction);
+    return snapshot();
+  };
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
+  }
+  assert.equal(calls, 1);
+});
+
+test('replay rejects changes while reading the native snapshot even with an unchanged pointer', async t => {
+  for (const variant of ['restoring', 'changed-binding', 'changed-samples', 'expired']) {
+    await t.test(variant, async t => {
+      const { args, sample } = await fixture(t);
+      const snapshot = args.protectionState.snapshot;
+      const stateFile = path.join(args.transaction, 'state.json');
+      const state = JSON.parse(await readFile(stateFile));
+      let reads = 0;
+      if (variant === 'expired') args.now = () => ++reads === 1 ? now() : Date.parse(checkedAt) + 60000;
+      args.protectionState.snapshot = async () => {
+        if (variant === 'restoring') await writeFile(stateFile, JSON.stringify({ ...state, status: 'restoring' }));
+        if (variant === 'changed-binding') {
+          state.protection.manifest_sha256 = 'f'.repeat(64);
+          await writeFile(stateFile, JSON.stringify(state));
+        }
+        if (variant === 'changed-samples') await writeFile(sample, '{}');
+        return snapshot();
+      };
+      await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
+    });
+  }
+});
+
 test('replay rejects stale, mismatched, tampered and superseded evidence', async t => {
   for (const variant of ['stale', 'wrong-query', 'wrong-domain', 'changed-samples', 'wrong-release',
     'tamper', 'superseded', 'wrong-config', 'wrong-results', 'wrong-responsive-engine-count']) {

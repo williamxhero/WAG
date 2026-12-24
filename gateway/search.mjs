@@ -403,10 +403,13 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     ? null
     : applyEnginePool({ layer: selectEngineLayer(input), pools, health: engineHealth, now });
   if (poolSelection && poolSelection.engines.length === 0) {
-    throw searchError('configured engine pool has no available engines', 'search_engine_pool_empty', {
+    const error = searchError('configured engine pool has no available engines', 'search_engine_pool_empty', {
       retryable: false,
       engine_pool: poolSelection,
     });
+    // This typed refusal is raised before release ingress consumption and before any backend work.
+    if (release) error.unsentReleaseId = releaseId;
+    throw error;
   }
   const effectiveInput = poolSelection
     ? { ...input, engines: poolSelection.engines.join(',') }

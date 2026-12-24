@@ -17,6 +17,23 @@ const NOW = Date.parse('2026-10-13T12:00:00Z');
 const recall = [{ title: 'Publisher report', url: 'https://publisher.example/articles/report', content: 'A substantive publisher report.', publishedDate: '2026-10-13T10:00:00Z', engine: 'fixture' }];
 const fetchRecall = async () => ({ ok: true, json: async () => ({ results: recall }) });
 
+test('WeChat intent recognizes exact hosts and keywords without matching lookalike URLs', async () => {
+  const router = createProviderRouting({ now: () => NOW });
+  const attempts = async (query, options = {}) => (await router.search({
+    input: { query, wechat_intent: false }, results: recall, ...options,
+  })).provider_attempts.map(item => item.provider);
+  for (const query of ['公众号报告', '微信文章', 'WeChat', 'site:mp.weixin.qq.com report', 'https://mp.weixin.qq.com/s/report']) {
+    assert.deepEqual(await attempts(query), ['tencent'], query);
+  }
+  for (const query of ['mp.weixin.qq.com.example.org', 'https://example.org/mp.weixin.qq.com', 'xmp.weixin.qq.com']) {
+    assert.deepEqual(await attempts(query), [], query);
+  }
+  const input = { query: 'report', wechat_intent: true };
+  assert.deepEqual(await attempts('', { input, candidateOnly: true }), []);
+  assert.deepEqual((await router.search({ input, results: recall })).provider_attempts,
+    [{ provider: 'tencent', status: 'provider_unconfigured' }]);
+});
+
 test('Tencent runtime preserves only projected diagnostics and leaves E4 results unverified', async t => {
   const { budget, databasePath } = await ledgerFixture(t);
   let sends = 0;

@@ -298,7 +298,8 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       const pageLimit = strict ? Math.min(maxCandidates, input.news_max_reads ?? maxCandidates) : 20;
       const readFailures = [];
       const bindingFailures = [];
-      const wechat = /公众号|微信文章|微信公众号|\bwechat\b|mp\.weixin\.qq\.com/i.test(input.query);
+      const wechat = input.wechat_intent === true || /公众号|微信文章|\bwechat\b/i.test(input.query) ||
+        /(?:^|[\s"'(（，。])(?:site:|https?:\/\/)?mp\.weixin\.qq\.com(?=$|[\s/"')），。])/i.test(input.query);
       function merge(items, provider, limit = 20) {
         for (const item of items) {
           const key = normalizeUrlForDedup(item.url);

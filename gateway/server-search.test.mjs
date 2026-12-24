@@ -126,6 +126,7 @@ const strictDay = { query: '经济政策', time_range: 'day', time_window_strict
 
 test('local routing requires unpinned strict day and a compatible configuration', () => {
   assert.ok(localDayRequest(strictDay));
+  assert.ok(localDayRequest({ ...strictDay, wechat_intent: true }), 'intent cannot bypass local-only routing');
   for (const override of [{ time_range: 'month' }, { time_window_strict: false }, { engines: 'bing' },
     { news_source: 'searxng' }, { news_source: 'gdelt' }, { news_mode: 'ranked' }, { page: 1 },
     { news_mode: 'verified', news_render: 'auto' },

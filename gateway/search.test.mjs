@@ -157,6 +157,17 @@ test('strict pools fail closed when all configured engines reject the requested 
   assert.equal(sends, 0);
 });
 
+test('release probes refuse provider intent before consuming ingress or sending recall', async () => {
+  const releaseId = 'e'.repeat(32);
+  for (const wechat_intent of [true, false]) {
+    await assert.rejects(searchSearxng({ baseUrl: 'http://searxng.test', releaseId,
+      input: { query: 'report', wechat_intent },
+      protectionState: { snapshot: () => assert.fail('unexpected snapshot'), consumeReleaseIngress: () => assert.fail('unexpected ingress') },
+      fetchImpl: () => assert.fail('unexpected recall'),
+    }), error => error.blockedReason === 'provenance_error' && error.unsentReleaseId === releaseId);
+  }
+});
+
 test('an empty strict pool refuses before release ingress and reports the unsent release ID', async () => {
   const releaseId = 'd'.repeat(32);
   let consumes = 0;

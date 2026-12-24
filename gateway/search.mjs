@@ -381,6 +381,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     if (release) error.unsentReleaseId = releaseId;
     return error;
   };
+  if (release && input.wechat_intent !== undefined) throw refuseBeforeSearch('provenance_error');
   if (release && !protectionState) throw refuseBeforeSearch('manifest_required');
   if (protectionState) {
     let snapshot;

@@ -129,6 +129,25 @@ export function createProviderAdapter(options) {
         TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' } : {}) } };
 }
 
+test('MCP explicit WeChat intent stays internal and uses the budgeted Tencent route', { timeout: 20000 }, async t => {
+  const injection = await diagnosticInjection(t, { respond: true });
+  const { search, queries, client } = await fixture(t, { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only' }, injection);
+  const schema = (await client.listTools()).tools.find(tool => tool.name === 'web_search').inputSchema;
+  assert.equal(schema.properties.wechat_intent.type, 'boolean');
+  assert.equal((await search({ query: 'report', wechat_intent: 'true' })).isError, true);
+  assert.equal(queries.length, 0);
+  const regular = await search({ query: 'report', wechat_intent: false });
+  assert.deepEqual(regular.structuredContent.provider_attempts, []);
+  await assert.rejects(stat(injection.requestMarker), { code: 'ENOENT' });
+  const explicit = await search({ query: 'report', wechat_intent: true });
+  const payload = explicit.structuredContent;
+  assert.deepEqual(payload.provider_attempts.map(item => item.provider), ['tencent']);
+  assert.equal(payload.provider_attempts[0].diagnostic.auth_success, true);
+  assert.equal(payload.provider_budget.providers.tencent.monthlyCents, 3);
+  assert.deepEqual(queries.map(url => url.searchParams.get('q')), ['report', 'report']);
+  assert.ok(queries.every(url => !url.searchParams.has('wechat_intent')));
+});
+
 test('MCP emits only complete Tencent diagnostics and never promotes provider dates beyond E4', { timeout: 20000 }, async t => {
   const injection = await diagnosticInjection(t, { respond: true });
   const { search } = await fixture(t, { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only' }, injection);

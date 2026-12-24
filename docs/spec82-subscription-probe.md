@@ -231,6 +231,10 @@ The producer publishes the original manifest bytes to `current.json` only after 
 
 Run `python scripts/spec82-date-benchmark.py <page-labels.json>` to compare annotated dates and states against hashed HTML snapshots. Use `--strict-plan <plan.json> --strict-captures <captures.json>` to score strict day separately or in the same invocation.
 
+Review `coverage.by_host` alongside the accuracy figure. It separates all pages, pages with an annotated publication date and correct extractions. Hostnames combine the www prefix and bare host. The report counts distinct HTML digests, hosts with dated samples and dated pages from mp.weixin.qq.com. Check repeated snapshots and compare the hosts against the intended 50 common domains before using the roughly 200-page set for acceptance. Host counts alone cannot establish popularity or publisher independence. Keep reports private because they include source hostnames.
+
+Use YYYY-MM for month labels and YYYY-MM-DD for other publication dates. Instant labels also require a UTC timestamp with milliseconds, such as `2026-10-13T05:00:00.000Z`. An invalid label stops scoring the manifest.
+
 A page label may include `expected.reason` to check that the verdict has the specified reason. Use `conflicting_evidence` or `mismatched_evidence_url` with expected status `unknown`. Set the field to `null` to require an ordinary verdict without a fail-closed reason. The report gives reason matches their own denominator.
 
 Freeze the query plan before collecting responses. The plan contains a `queries` array. Each entry has a distinct `id` and the exact `web_search` `arguments`, including `query`, `time_range` set to `day`, `time_window_strict` set to `true`, `news_mode` set to `verified`, and an explicit `news_window`. Capture JSON supplies the SHA-256 of the plan bytes as `plan_sha256` and an `attempts` array. Each attempt repeats the query `id` and `arguments` and includes the returned MCP envelope in `response` or one transport `failure` code (`connection`, `timeout`, `refused`, `upstream_error`, `invalid_response`).

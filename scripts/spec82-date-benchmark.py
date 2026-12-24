@@ -70,6 +70,14 @@ def validate_label(sample):
         raise ValueError("invalid expected publication date")
     if expected["status"] == "verified" and publication is None:
         raise ValueError("verified label requires a publication date")
+    if publication is not None:
+        day = publication["published_on"] + ("-01" if publication["precision"] == "month" else "")
+        if date.fromisoformat(day).isoformat() != day:
+            raise ValueError("expected a canonical publication date")
+        if publication["precision"] == "instant":
+            stamp = instant(publication["published_at"])
+            if stamp is None or stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z") != publication["published_at"]:
+                raise ValueError("expected a UTC timestamp with milliseconds")
     return expected
 
 
@@ -83,12 +91,18 @@ def score(manifest, node):
 
     outcomes = []
     evidence_urls = set()
+    hosts = {}
+    bodies = set()
     for sample in samples:
         expected = validate_label(sample)
         result = evaluate(node, sample, read_snapshot(manifest.parent, sample))
         if result["evidence_url"] in evidence_urls:
             raise ValueError("duplicate normalized page URL")
         evidence_urls.add(result["evidence_url"])
+        host = urlsplit(result["evidence_url"]).hostname.lower().rstrip(".").removeprefix("www.")
+        stats = hosts.setdefault(host, {"pages": 0, "dated": 0, "correct": 0})
+        stats["pages"] += 1
+        bodies.add(sample["sha256"])
         actual = {key: result[key] for key in DATE_FIELDS}
         publication = expected["publication"]
         reason = result.get("reason")
@@ -96,6 +110,9 @@ def score(manifest, node):
             actual == publication and reason not in FAIL_CLOSED_REASONS
             if publication is not None else None
         )
+        if date_match is not None:
+            stats["dated"] += 1
+            stats["correct"] += int(date_match)
         outcomes.append({
             "id": sample["id"], "date_match": date_match,
             "expected_status": expected["status"], "status": result["status"],
@@ -109,6 +126,13 @@ def score(manifest, node):
     return {
         "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "page_count": len(outcomes),
+        "coverage": {
+            "unique_snapshots": len(bodies),
+            "hosts": len(hosts),
+            "dated_hosts": sum(stats["dated"] > 0 for stats in hosts.values()),
+            "wechat_dated_pages": hosts.get("mp.weixin.qq.com", {}).get("dated", 0),
+            "by_host": dict(sorted(hosts.items())),
+        },
         "date_denominator": len(date_samples),
         "dates_correct": dates_correct,
         "date_accuracy": dates_correct / len(date_samples) if date_samples else None,

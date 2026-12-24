@@ -75,12 +75,36 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["page_count"], 5)
         self.assertEqual(report["date_denominator"], 2)
         self.assertEqual(report["date_accuracy"], 0.5)
+        self.assertEqual(report["coverage"]["unique_snapshots"], 4)
+        self.assertEqual(report["coverage"]["by_host"]["publisher.example"], {"pages": 5, "dated": 2, "correct": 1})
         self.assertEqual(report["status_correct"], 3)
         self.assertEqual(report["reason_denominator"], 3)
         self.assertEqual(report["reasons_correct"], 2)
         self.assertEqual(report["false_verified"], 1)
         self.assertEqual(report["outcomes"][-1]["reason"], "conflicting_evidence")
         self.assertFalse(report["outcomes"][-2]["reason_match"])
+
+    def test_coverage_distinguishes_unlabelled_domains_and_wechat(self):
+        publication = {"published_on": "2026-10-13", "published_at": None, "precision": "day"}
+        samples = []
+        for i, host in enumerate(["www.publisher.example", "publisher.example", "mp.weixin.qq.com", "other.example"]):
+            sample = self.sample(str(i), "<article></article>", {
+                "status": "unknown", "publication": None if i == 3 else publication})
+            sample["url"] = f"https://{host}/s/{i}"
+            samples.append(sample)
+        result = self.run_benchmark(samples)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        coverage = json.loads(result.stdout)["coverage"]
+        self.assertEqual((coverage["hosts"], coverage["dated_hosts"], coverage["wechat_dated_pages"]), (3, 2, 1))
+        self.assertEqual(coverage["unique_snapshots"], 1)
+
+    def test_invalid_human_labels_are_rejected_before_extraction(self):
+        validate = runpy.run_path(str(SCRIPT))["validate_label"]
+        for day, stamp, precision in [("2026-02-29", None, "day"), ("2026-13", None, "month"),
+                                      ("20261013", None, "day"), ("2026-10-13", "invalid", "instant")]:
+            with self.assertRaises(ValueError):
+                validate({"window": "calendar_today", "expected": {"status": "unknown", "publication": {
+                    "published_on": day, "published_at": stamp, "precision": precision}}})
 
     def test_refuses_changed_snapshot_instead_of_dropping_it_from_denominator(self):
         sample = self.sample("changed", "<article></article>", {"status": "unknown", "publication": None})

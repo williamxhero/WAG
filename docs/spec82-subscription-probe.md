@@ -227,6 +227,28 @@ Export to the approved private inbox. For a gateway index, pass the resulting `*
 
 The producer publishes the original manifest bytes to `current.json` only after the index has acknowledged the previous batch. The importer rechecks snapshot digests and independently evaluates publication evidence before committing the batch acknowledgment. Standalone offline experiments may omit `--gateway` on both commands.
 
+### Task Center polling for approved direct routes
+
+The optional Linux scheduler runs one tick through the same database and inbox locks as manual maintenance. No task is installed or enabled by default. Only use this mode after approving recurring feed and publisher requests, HTML retention, the isolated RSSHub instance, its upstream rate limits and cache settings, and the job account's private storage. Keep one dedicated inbox per job and use the existing `index.sqlite` and `publishers.json` layout. Do not run other collectors against the same sources concurrently.
+
+Start with a private copy of the reviewed snapshot policy above. Add the following fields to its root object.
+
+- Set `scheduled_snapshots_approved` to the JSON boolean `true` only after approval.
+- Set `origin` to the exact isolated loopback origin and `catalog_sha256` to the SHA-256 of the approved 91-row catalog bytes.
+- Within each approved route set `enabled` to `true`, `proxy` to `false` and `interval_minutes` to 10, 15, 30 or 120. Omit unapproved routes. The job rejects catalogs requiring proxy egress for a selected route.
+
+Configure Task Center to invoke the installed shell file with absolute paths, for example every ten minutes. The command below can make real outbound requests. It does not read the candidate YAML.
+
+```sh
+bash "$WAG_ROOT/scripts/spec82-index-maintenance.sh" --gateway --poll-approved \
+  "$PRIVATE/catalog.json" "$PRIVATE/scheduled-policy.json" http://127.0.0.1:18081 \
+  "$PRIVATE/inbox" "$PRIVATE/index/index.sqlite"
+```
+
+Each route becomes eligible on the first tick at least its interval after the previous batch completed. Ticks less than 60 seconds after completion do no network work. Every run retains the probe's three-link limit per feed, serial request budgets, publisher checks and durable subscription health. A successful tick saves the journal, private snapshots and batch, publishes to the managed inbox and records index acknowledgement. The report distinguishes the offered `handoff` from the current manifest when an earlier empty batch was already acknowledged. Review the journal for individual feed failures. Schedule retention for the private spool separately from the index's 90-day retention.
+
+Lock contention exits 75. A host stop, interrupted tick or failed handoff leaves `subscription-poll.json` pending. Later ticks refuse to send. Suspend the task and reconcile the private journal, upstream restriction and index acknowledgement before any operator-approved recovery. Preserve the original files. Changing the job directory or removing state to retry can duplicate requests.
+
 ## Score page dates and strict day queries
 
 Run `python scripts/spec82-date-benchmark.py <page-labels.json>` to compare annotated dates and states against hashed HTML snapshots. Use `--strict-plan <plan.json> --strict-captures <captures.json>` to score strict day separately or in the same invocation.

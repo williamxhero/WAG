@@ -90,6 +90,70 @@ class ProbeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
 
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_scheduled_snapshots_use_intervals_and_stop_across_processes(self):
+        import fcntl
+        spec = importlib.util.spec_from_file_location("poll", ROOT / "scripts/spec82-subscription-poll.py")
+        poll = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(poll)
+        rows = probe.load_catalog(CATALOG)[:2]
+        policy = self.directory / "policy.json"
+        database = self.directory / "index.sqlite"
+        sources = {row["route"]: dict(source_id=f"test-{i}", publisher="gov", tier="T1",
+                   host="synthetic.example", interval_minutes=interval, enabled=True, proxy=False)
+                   for i, (row, interval) in enumerate(zip(rows, [10, 120]))}
+        registry = {s["source_id"]: dict(publisher="gov", tier="T1") for s in sources.values()}
+        (self.directory / "publishers.json").write_text(json.dumps(registry))
+        status = 200
+        feed = b"<rss><channel><item><title>x</title></item></channel></rss>"
+        html = b"<article><h1>Policy</h1><p>Approved announcement today.</p></article>"
+        server, client = self.tls_fixture_contexts()
+        with fixture(lambda handler: reply(handler, feed, status=status)) as (port, requests), \
+                fixture(lambda handler: reply(handler, html), server) as (publisher_port, pages):
+            origin = f"http://127.0.0.1:{port}"
+            config = dict(version=1, origin=origin, catalog_sha256=probe.digest(CATALOG.read_bytes()), routes=sources)
+            policy.write_text(json.dumps(config))
+            command = ["bash", ROOT / "scripts/spec82-index-maintenance.sh", "--gateway", "--poll-approved",
+                       CATALOG, policy, origin, self.directory, database]
+            def invoke():
+                return subprocess.run(command, capture_output=True, timeout=25)
+            self.assertEqual(invoke().returncode, 1)
+            config["scheduled_snapshots_approved"] = True
+            policy.write_text(json.dumps(config))
+            with open(str(database) + ".schedule.lock", "ab") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertEqual(invoke().returncode, 75)
+            self.assertEqual(requests, [])
+            result = invoke()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["due"], 2)
+            self.assertEqual(json.loads(invoke().stdout)["status"], "cooling")
+            state = self.directory / "subscription-poll.json"
+            completed = json.loads(state.read_bytes())["completed_at"]
+            def tick(seconds):
+                return poll.tick(CATALOG, policy, origin, self.directory, database, clock=lambda: completed + seconds)
+            self.assertEqual(tick(599)["status"], "not_due")
+            feed = b"<rss><channel><item><link>https://synthetic.example/report</link></item></channel></rss>"
+            def transport(journal, origin):
+                return probe.SafeHTTP(journal, origin, resolve=lambda *_: ["8.8.8.8"], context=client,
+                    connect=lambda address, target, timeout: socket.create_connection(
+                        ("127.0.0.1", publisher_port if target == 443 else port), timeout))
+            with patch.object(poll.probe, "SafeHTTP", transport):
+                indexed = tick(600)
+            self.assertEqual((indexed["due"], indexed["processed"]), (1, 1))
+            self.assertEqual([r["path"] for r in pages], ["/report"])
+            with contextlib.closing(poll.OfflineIndex(database, "pretokenized", read_only=True)) as db:
+                self.assertTrue(db.acknowledged_inbox(str(self.directory / "current.json"), indexed["manifest_sha256"]))
+            self.assertEqual([r["path"] for r in requests], [rows[0]["route"], rows[1]["route"], rows[0]["route"]])
+            feed = b"<rss><channel><item><title>x</title></item></channel></rss>"
+            self.assertEqual(tick(1200)["processed"], 0)
+            status = 429
+            with self.assertRaises(RuntimeError):
+                tick(7200)
+            self.assertEqual(json.loads(state.read_bytes())["status"], "pending")
+            self.assertEqual(invoke().returncode, 1)
+            self.assertEqual(len(requests), 5)
+
     @unittest.skipUnless(os.name == "posix", "private subscription ledger")
     def test_thirty_complete_days_disable_before_fetch_and_survive_restart_and_monthly_report(self):
         row = probe.load_catalog(CATALOG)[0]

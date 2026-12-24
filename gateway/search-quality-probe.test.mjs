@@ -413,17 +413,18 @@ test('published_at coverage separates verified page instants from API claims and
   const dates = { published_at, published_on: '2026-12-20', precision: 'instant' };
   const url = 'https://paper.example/news';
   const page = { ...dates, url, policy: 'spec82_page_only', state: 'verified', date_level: 'E1',
-    spec82_evidence: { ...dates, status: 'verified', evidence_level: 'E1', source: 'html.meta',
+    spec82_evidence: { ...dates, status: 'verified', evidence_level: 'E1', source: 'html.meta[property="article:published_time"]',
       evidence_url: url, conflict_count: 0 } };
   const row = buildSearchEvidenceRecord({ params: { query: 'private' }, response: { query: 'private', results: [
     page, { ...page, url: url + '/other' }, { ...page, spec82_evidence: { ...page.spec82_evidence, conflict_count: 1 } },
+    { ...page, spec82_evidence: { ...page.spec82_evidence, source: 'html.meta' } },
     { ...dates, temporal_evidence: [{ kind: 'published_at', source: 'provider.aliyun.claimed_date', value: published_at }] },
     { published_at: '2026-12-20', temporal_evidence: [{ kind: 'published_at', source: 'html.meta', value: '2026-12-20' }] },
   ] } });
   const report = summarizeProbe([row]);
   assert.equal(report.results_with_publisher_instant, 1);
-  assert.equal(report.supply.native_supply[0].published_at_rate, 4 / 5);
-  assert.equal(report.supply.native_supply[0].publisher_instant_rate, 1 / 5);
+  assert.equal(report.supply.native_supply[0].published_at_rate, 5 / 6);
+  assert.equal(report.supply.native_supply[0].publisher_instant_rate, 1 / 6);
 });
 
 test('offline supply keeps refused hours, separates configurations and rejects duplicate traces', () => {

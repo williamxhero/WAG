@@ -1087,7 +1087,7 @@ app.all('/mcp', (_req, res) => res.status(405).json({ error: 'method not allowed
 // Run under the actual service identity with the staged Python, FTS and Node
 // bridge before allowing a deployment health check to pass.
 if (localIndex) await localIndex({
-  input: { query: 'waglocalindexreadinessprobe' }, now: Date.now, signal: AbortSignal.timeout(10000),
+  input: { query: 'waglocalindexreadinessprobe繁體简体' }, now: Date.now, signal: AbortSignal.timeout(10000),
 });
 app.listen(cfg.port, cfg.bindHost, () => {
   if (cfg.allowAnonymous) console.warn('WARNING: GATEWAY_ALLOW_ANONYMOUS=1 — gateway is running WITHOUT authentication.');

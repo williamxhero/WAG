@@ -27,7 +27,7 @@ def strict_plan():
     return {"schema": "wag.spec82.local-strict-plan.v1", "golden_plan_sha256": BENCH["PIN"], "queries": queries}
 
 
-def replay(index, output):
+def replay(index, output, *, expansion_sha256=None, convert_chinese=False):
     if output.exists() or output.is_symlink():
         raise ValueError("output exists")
     plan = encode(strict_plan())
@@ -44,11 +44,25 @@ def replay(index, output):
         with database.open("rb") as stream:
             snapshot_hash = hashlib.file_digest(stream, "sha256").hexdigest()
         (directory / "publishers.json").write_bytes(registry)
+        env = os.environ.copy()
+        env.pop("WAG_SEARCH_LOCAL_EXPANSION_SHA256", None)
+        env["WAG_SEARCH_LOCAL_OPENCC"] = "1" if convert_chinese else "0"
+        if expansion_sha256 is not None:
+            vocabulary = index / "expansion.json"
+            if vocabulary.is_symlink() or not vocabulary.is_file():
+                raise ValueError("invalid expansion input")
+            with vocabulary.open("rb") as stream:
+                raw = stream.read(65537)
+            if len(raw) > 65536 or digest(raw) != expansion_sha256:
+                raise ValueError("expansion digest mismatch")
+            (directory / "expansion.json").write_bytes(raw)
+            env["WAG_SEARCH_LOCAL_EXPANSION_SHA256"] = expansion_sha256
         result = subprocess.run([NODE, GATEWAY / "spec82-strict-replay.mjs", directory],
-                                input=plan, capture_output=True, check=True, timeout=360)
+                                input=plan, capture_output=True, check=True, timeout=360, env=env)
         attempts = json.loads(result.stdout, object_pairs_hook=BENCH["unique_fields"])
         provenance = {"mode": "local_index_replay", "index_sha256": snapshot_hash,
-                      "publishers_sha256": digest(registry)}
+                      "publishers_sha256": digest(registry), "expansion_sha256": expansion_sha256,
+                      "convert_chinese": convert_chinese}
         captures = encode({**provenance, "plan_sha256": digest(plan), "attempts": attempts})
         frozen = directory / "plan.json"
         records = directory / "captures.json"
@@ -68,8 +82,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--expansion-sha256")
+    parser.add_argument("--convert-chinese", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(replay(args.index, args.output)))
+        print(json.dumps(replay(args.index, args.output, expansion_sha256=args.expansion_sha256,
+                                convert_chinese=args.convert_chinese)))
     except (OSError, sqlite3.Error, subprocess.SubprocessError, KeyError, TypeError, AttributeError, ValueError):
         parser.exit(1, "Strict replay unavailable. Check the local snapshot and unused output directory.\n")

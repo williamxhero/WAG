@@ -499,6 +499,13 @@ def score_strict_queries(plan, captures, golden=None):
                       verified_expected_query_rate=expected_queries / count)
     if local:
         result.update({key: capture[key] for key in ("mode", "index_sha256", "publishers_sha256")})
+        if "expansion_sha256" in capture or "convert_chinese" in capture:
+            vocabulary = capture.get("expansion_sha256")
+            if ("expansion_sha256" not in capture or type(capture.get("convert_chinese")) is not bool
+                    or (vocabulary is not None and (not isinstance(vocabulary, str)
+                        or not re.fullmatch("[0-9a-f]{64}", vocabulary)))):
+                raise ValueError("invalid local replay expansion metadata")
+            result.update(expansion_sha256=vocabulary, convert_chinese=capture["convert_chinese"])
     return result
 
 

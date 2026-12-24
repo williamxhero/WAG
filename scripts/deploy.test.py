@@ -1760,6 +1760,24 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
                         configure(self.root, self.source, {})
             set_local(page_only, directory)
             self.assertEqual(configure(self.root, self.source, {})["search_local_index_dir"], str(directory))
+            vocabulary = directory / "expansion.json"
+            vocabulary.write_bytes(b"{}")
+            expected = release["digest"](vocabulary.read_bytes())
+            enabled = page_only + f"WAG_SEARCH_LOCAL_EXPANSION_SHA256={expected}\nWAG_SEARCH_LOCAL_OPENCC=1\n"
+            file.write_text(enabled)
+            with self.assertRaisesRegex(release["ReleaseError"], "expansion configuration"):
+                configure(self.root, self.source, {})
+            set_local(enabled, directory)
+            self.assertEqual(configure(self.root, self.source, {})["search_local_expansion"],
+                             {"WAG_SEARCH_LOCAL_EXPANSION_SHA256": expected, "WAG_SEARCH_LOCAL_OPENCC": "1"})
+            vocabulary.write_bytes(b"{}\n")
+            with self.assertRaisesRegex(release["ReleaseError"], "expansion digest"):
+                configure(self.root, self.source, {})
+            vocabulary.unlink()
+            vocabulary.symlink_to(publishers)
+            with self.assertRaisesRegex(release["ReleaseError"], "expansion input"):
+                configure(self.root, self.source, {})
+            set_local(page_only, directory)
             publishers.unlink()
             with self.assertRaisesRegex(release["ReleaseError"], "invalid local search index inputs"):
                 configure(self.root, self.source, {})

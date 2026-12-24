@@ -134,6 +134,8 @@ test('local routing requires unpinned strict day and a compatible configuration'
   }
   assert.throws(() => createLocalIndex('spec78_legacy', tmpdir()));
   assert.throws(() => createLocalIndex('spec82_page_only', 'relative'));
+  assert.throws(() => createLocalIndex('spec82_page_only', tmpdir(), { WAG_SEARCH_LOCAL_OPENCC: 'yes' }));
+  assert.throws(() => createLocalIndex('spec82_page_only', tmpdir(), { WAG_SEARCH_LOCAL_EXPANSION_SHA256: 'bad' }));
 });
 
 async function buildLocalIndex(directory) {
@@ -199,6 +201,51 @@ test('gateway refuses an unusable local index before listening', async t => {
   await assert.rejects(start(), /Local search index unavailable/);
   await writeFile(database, 'corrupt');
   await assert.rejects(start(), /Local search index unavailable/);
+});
+
+test('local OpenCC requires the service interpreter and converts traditional MCP queries when installed', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'wag-local-opencc-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await buildLocalIndex(directory);
+  const start = () => searchFixture(t, () => ({ results: [] }), {
+    WAG_SEARCH_LOCAL_INDEX_DIR: directory, WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+    WAG_SEARCH_LOCAL_OPENCC: '1',
+  });
+  const installed = execFileSync('python3', ['-E', '-s', '-B', '-c',
+    'import importlib.util; print(int(importlib.util.find_spec("opencc") is not None))'], { encoding: 'utf8' });
+  if (installed.trim() === '0') {
+    await assert.rejects(start(), /Local search index unavailable/);
+    return;
+  }
+  const fixture = await start();
+  const reply = await fixture.search({ ...strictDay, query: '經濟', news_mode: 'verified' });
+  assert.equal(reply.structuredContent.results[0].url, 'https://city.example/report');
+  assert.equal(fixture.calls(), 0);
+});
+
+test('strict MCP searches use pinned local aliases and translations and reject drift without egress', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'wag-local-expansion-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await buildLocalIndex(directory);
+  const file = path.join(directory, 'expansion.json');
+  const vocabulary = JSON.stringify({ aliases: [['经策', '经济政策']], technology: { 公交快讯: 'Transit update' } });
+  const env = { WAG_SEARCH_LOCAL_INDEX_DIR: directory, WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+    WAG_SEARCH_LOCAL_EXPANSION_SHA256: crypto.createHash('sha256').update(vocabulary).digest('hex') };
+  await writeFile(file, vocabulary);
+  const fixture = await searchFixture(t, () => ({ results: [] }), env);
+  for (const [query, expected] of [['经策', 'report'], ['公交快讯', 'council']]) {
+    const reply = await fixture.search({ ...strictDay, query, news_mode: 'verified' });
+    const rows = reply.structuredContent.results;
+    assert.ok(rows.some(row => row.url === 'https://city.example/' + expected), JSON.stringify(reply));
+    assert.ok(rows.every(row => row.state === 'verified' && !row.url.endsWith('/old')));
+  }
+  const long = await fixture.search({ ...strictDay, query: 'x'.repeat(300) });
+  assert.deepEqual(long.structuredContent.results, []);
+  await writeFile(file, '{}');
+  const failure = await fixture.search({ ...strictDay, query: '经策' });
+  assert.equal(failure.structuredContent.error.kind, 'local_index_unavailable');
+  assert.equal(fixture.calls(), 0);
+  await assert.rejects(searchFixture(t, () => ({ results: [] }), env), /Local search index unavailable/);
 });
 
 test('strict local MCP search preserves archive evidence and never falls through on empty or failure', async t => {

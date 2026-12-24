@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, interleave, timestamp, validate_publishers
-from spec82_query_expansion import expand_query_forms
+from spec82_query_expansion import MAX_TERM_LENGTH, expand_query_forms, load_expansion
 
 
 def source_article(row, registry):
@@ -142,6 +142,7 @@ def main():
     query.add_argument("--gateway", action="store_true", help="Read a strict query as a JSON string on stdin.")
     parser.add_argument("--expansion-config", type=Path,
                         help="Optional JSON with entity aliases, English technology queries and GitHub project names.")
+    parser.add_argument("--expansion-sha256", help="Pin the gateway index directory's expansion.json.")
     parser.add_argument("--convert-chinese", action="store_true",
                         help="Include simplified and traditional forms using the optional OpenCC Python package.")
     parser.add_argument("--source", help="Restrict ranked candidates to one registered source ID.")
@@ -163,7 +164,14 @@ def main():
     parser.add_argument("--limit", type=int, choices=range(1, 21), default=10)
     args = parser.parse_args()
     try:
+        if args.expansion_sha256 is not None:
+            if not args.gateway or args.expansion_config is not None:
+                raise ValueError("invalid expansion binding")
+            args.expansion_config = args.database.with_name("expansion.json")
         if args.gateway:
+            if args.expansion_config is not None and (args.expansion_sha256 is None
+                    or args.expansion_config.is_symlink() or not args.expansion_config.is_file()):
+                raise ValueError("invalid gateway expansion input")
             for path in (args.database, args.publishers):
                 if not path.is_absolute() or path.resolve() != path or not path.is_file():
                     raise ValueError("invalid local index input")
@@ -171,8 +179,15 @@ def main():
             if not args.strict or not isinstance(args.query, str) or not 0 < len(args.query) <= 500:
                 raise ValueError("invalid local gateway request")
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
-        queries, projects, conversions = expand_query_forms(
-            args.query, args.expansion_config, convert_chinese=args.convert_chinese)
+        if args.gateway and len(args.query) > MAX_TERM_LENGTH:
+            # The MCP contract accepts 500 characters. Keep longer queries literal.
+            if args.expansion_config:
+                load_expansion(args.expansion_config, args.expansion_sha256)
+            queries, projects, conversions = [args.query], {}, []
+        else:
+            queries, projects, conversions = expand_query_forms(
+                args.query, args.expansion_config, convert_chinese=args.convert_chinese,
+                expected_digest=args.expansion_sha256)
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
             registry = begin_query(index, args.publishers, timestamp(now), args.gateway)
             if args.source is not None and args.source not in registry:

@@ -394,7 +394,9 @@ def safe_configuration(root, candidate, env):
                          "WAG_SEARCH_PAGE_TIMEOUT_MS": "10000"}
     local_index_setting = "WAG_SEARCH_LOCAL_INDEX_DIR"
     local_index = None
-    config_keys = endpoints.keys() | provider_controls.keys() | {local_index_setting}
+    expansion_keys = {"WAG_SEARCH_LOCAL_EXPANSION_SHA256", "WAG_SEARCH_LOCAL_OPENCC"}
+    expansion = {}
+    config_keys = endpoints.keys() | provider_controls.keys() | {local_index_setting} | expansion_keys
     for line in (root / "secrets/gateway.env").read_text().splitlines():
         line = line.strip()
         if line.startswith("export "):
@@ -411,6 +413,8 @@ def safe_configuration(root, candidate, env):
             raise ReleaseError("invalid gateway configuration")
         if key == local_index_setting:
             local_index = values[0]
+        elif key in expansion_keys:
+            expansion[key] = values[0]
         elif key in provider_controls:
             provider_controls[key] = values[0]
         else:
@@ -432,6 +436,20 @@ def safe_configuration(root, candidate, env):
         if provider_controls["WAG_SEARCH_EVIDENCE_POLICY"] != "spec82_page_only":
             raise ReleaseError("local search index requires spec82_page_only")
         result["search_local_index_dir"] = local_index_directory(local_index)
+    convert = expansion.get("WAG_SEARCH_LOCAL_OPENCC", "0")
+    expected = expansion.get("WAG_SEARCH_LOCAL_EXPANSION_SHA256")
+    if convert not in ("0", "1") or (local_index is None and (convert == "1" or expected is not None)):
+        raise ReleaseError("invalid local query expansion configuration")
+    if expected is not None:
+        vocabulary = Path(local_index) / "expansion.json"
+        if vocabulary.is_symlink() or not vocabulary.is_file():
+            raise ReleaseError("invalid local query expansion input")
+        with vocabulary.open("rb") as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536 or digest(raw) != expected:
+            raise ReleaseError("invalid local query expansion digest")
+    if convert == "1" or expected is not None:
+        result["search_local_expansion"] = expansion
     projection = {}
     for key, raw in endpoints.items():
         try:

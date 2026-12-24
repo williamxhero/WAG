@@ -29,18 +29,26 @@ class StrictReplayTests(unittest.TestCase):
                 self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
                 self.assertFalse(output.exists())
                 index.ingest([{"source_id": "source", "source_tier": "T1", "document_id": "one",
-                               "title": first["arguments"]["query"], "body": "private article",
+                               "title": "FixtureAliasUnique", "body": "private article",
                                "canonical_url": "https://fixture.example/news",
                                "page_url": "https://fixture.example/news?utm_source=archive",
                                "html": '<meta name="pubdate" content="2026-11-16">',
                                "retrieved_at": "2026-11-17T00:00:00Z"}], "2026-11-17T00:00:00Z")
             before = db.read_bytes()
+            vocabulary = replay["encode"]({"aliases": [[first["arguments"]["query"], "FixtureAliasUnique"]]})
+            (folder / "expansion.json").write_bytes(vocabulary)
+            command.append("--expansion-sha256")
+            self.assertNotEqual(subprocess.run(command + ["0" * 64], capture_output=True).returncode, 0)
+            self.assertFalse(output.exists())
+            command.append(replay["digest"](vocabulary))
             result = subprocess.run(command, capture_output=True, timeout=360)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn(b"private article", result.stdout)
             self.assertEqual(db.read_bytes(), before)
             report = json.loads(result.stdout)
             self.assertEqual(report["mode"], "local_index_replay")
+            self.assertEqual(report["expansion_sha256"], replay["digest"](vocabulary))
+            self.assertFalse(report["convert_chinese"])
             self.assertTrue(report["capture_complete"])
             self.assertFalse(report["thresholds_met"])
             self.assertEqual(report["queries"], 30)
@@ -58,6 +66,10 @@ class StrictReplayTests(unittest.TestCase):
             self.assertEqual(json.loads((output / "score.json").read_bytes()), saved)
             raw = records.read_bytes()
             golden = replay["BENCH"]["GOLDEN"]
+            for key, value in (("expansion_sha256", "invalid"), ("convert_chinese", "false")):
+                records.write_bytes(replay["encode"]({**json.loads(raw), key: value}))
+                with self.assertRaises(ValueError):
+                    scorer(plan, records, golden)
             for field in ("provider", "time", "reads"):
                 data = json.loads(raw)
                 payload = data["attempts"][0]["response"]["structuredContent"]

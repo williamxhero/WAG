@@ -309,6 +309,8 @@ python3 -B scripts/spec82-date-benchmark.py --strict-plan "$PRIVATE/replay/plan.
 
 The first command snapshots SQLite read-only and records digests of the snapshot and publisher registry. It invokes the local index module directly at each golden v2 reference clock. The separate local plan omits the provider language filter. No MCP traffic, external fallback, provider calls or publisher reads are involved. An index failure aborts the run. An empty search stays in the denominator. The second command independently recomputes the metrics saved in `score.json`.
 
+Replay ignores ambient gateway expansion settings. For a second run in a separate output directory, pass `--expansion-sha256` with the approved digest of the archive's `expansion.json` and/or `--convert-chinese` for OpenCC. The replay snapshots the pinned vocabulary privately for all 30 questions. Captures and scores record the vocabulary digest and conversion switch.
+
 Keep `local_index_replay` separate from the 150-query gateway benchmark. The elapsed times cover only local lookup. Archived pages can have been collected after the reference day, so replay does not establish historical live availability. `queries_with_verified_expected` counts queries matching an annotated publisher URL and publication day. `queries_with_verified` measures publisher date coverage for the 80% gate. Inspect the archive's provenance before using either measure for acceptance.
 
 ## Monthly discovery from verified results

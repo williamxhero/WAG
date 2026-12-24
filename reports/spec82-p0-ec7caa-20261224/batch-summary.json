@@ -1,18 +1,18 @@
 {
   "corpus_sha256": "cb5465f450cdaf4d19db5a2ac6727a62fd280229d03eea6a6685e94659de77c2",
   "counts": {
-    "actual_attempted": 2,
-    "planned": 2,
-    "reserved": 2,
-    "skipped": 0,
+    "actual_attempted": 7,
+    "planned": 8,
+    "reserved": 7,
+    "skipped": 1,
     "unknown": 0
   },
   "coverage": {
     "general_news_queries_per_engine": {
-      "bing": 0,
-      "chinaso news": 0,
+      "bing": 1,
+      "chinaso news": 1,
       "quark": 0,
-      "yandex": 1
+      "yandex": 2
     },
     "strict_day": {
       "evaluated": false,
@@ -32,7 +32,86 @@
     }
   },
   "engines": {
-    "yandex": {
+    "bing": {
+      "arms": {
+        "direct": {
+          "actual_attempted": 1,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": 0.0,
+          "elapsed_samples": 1,
+          "nonempty": 0,
+          "nonempty_elapsed_samples": 0,
+          "nonempty_p95_ms": null,
+          "nonempty_rate": 0.0,
+          "not_attempted": 0,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "redirect_refused": 1
+          },
+          "p95_ms": 227.849,
+          "parsed": 0,
+          "planned": 1,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            }
+          }
+        },
+        "proxy": {
+          "actual_attempted": 0,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": null,
+          "elapsed_samples": 0,
+          "nonempty": 0,
+          "nonempty_elapsed_samples": 0,
+          "nonempty_p95_ms": null,
+          "nonempty_rate": null,
+          "not_attempted": 1,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "aborted": 1
+          },
+          "p95_ms": null,
+          "parsed": 0,
+          "planned": 1,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 0,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 0,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 0,
+              "unknown_arms": 0
+            }
+          }
+        }
+      },
+      "pairs": {
+        "both_attempted": 0,
+        "both_nonempty": 0,
+        "neither_nonempty": 0,
+        "not_comparable": 1,
+        "only_direct_nonempty": 0,
+        "only_proxy_nonempty": 0,
+        "planned_pairs": 1
+      }
+    },
+    "chinaso news": {
       "arms": {
         "direct": {
           "actual_attempted": 1,
@@ -42,14 +121,14 @@
           "elapsed_samples": 1,
           "nonempty": 1,
           "nonempty_elapsed_samples": 1,
-          "nonempty_p95_ms": 1860.575,
+          "nonempty_p95_ms": 294.741,
           "nonempty_rate": 1.0,
           "not_attempted": 0,
           "observed_elapsed_over_3s": 0,
           "outcomes": {
             "ok": 1
           },
-          "p95_ms": 1860.575,
+          "p95_ms": 294.741,
           "parsed": 1,
           "planned": 1,
           "wire": {
@@ -75,14 +154,14 @@
           "elapsed_samples": 1,
           "nonempty": 1,
           "nonempty_elapsed_samples": 1,
-          "nonempty_p95_ms": 1764.796,
+          "nonempty_p95_ms": 240.447,
           "nonempty_rate": 1.0,
           "not_attempted": 0,
           "observed_elapsed_over_3s": 0,
           "outcomes": {
             "ok": 1
           },
-          "p95_ms": 1764.796,
+          "p95_ms": 240.447,
           "parsed": 1,
           "planned": 1,
           "wire": {
@@ -110,6 +189,85 @@
         "only_proxy_nonempty": 0,
         "planned_pairs": 1
       }
+    },
+    "yandex": {
+      "arms": {
+        "direct": {
+          "actual_attempted": 2,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": 0.0,
+          "elapsed_samples": 2,
+          "nonempty": 2,
+          "nonempty_elapsed_samples": 2,
+          "nonempty_p95_ms": 2023.813,
+          "nonempty_rate": 1.0,
+          "not_attempted": 0,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "ok": 2
+          },
+          "p95_ms": 2023.813,
+          "parsed": 2,
+          "planned": 2,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 2,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 2,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 2,
+              "unknown_arms": 0
+            }
+          }
+        },
+        "proxy": {
+          "actual_attempted": 2,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": 0.0,
+          "elapsed_samples": 2,
+          "nonempty": 2,
+          "nonempty_elapsed_samples": 2,
+          "nonempty_p95_ms": 1913.322,
+          "nonempty_rate": 1.0,
+          "not_attempted": 0,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "ok": 2
+          },
+          "p95_ms": 1913.322,
+          "parsed": 2,
+          "planned": 2,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 2,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 4,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 4,
+              "unknown_arms": 0
+            }
+          }
+        }
+      },
+      "pairs": {
+        "both_attempted": 2,
+        "both_nonempty": 2,
+        "neither_nonempty": 0,
+        "not_comparable": 0,
+        "only_direct_nonempty": 0,
+        "only_proxy_nonempty": 0,
+        "planned_pairs": 2
+      }
     }
   },
   "limitations": [
@@ -125,7 +283,6 @@
       "q005",
       "q006",
       "q007",
-      "q008",
       "q009",
       "q010",
       "q011",
@@ -185,7 +342,6 @@
       "q023",
       "q024",
       "q025",
-      "q026",
       "q027",
       "q028",
       "q029",
@@ -268,7 +424,6 @@
       "q023",
       "q024",
       "q025",
-      "q026",
       "q027",
       "q028",
       "q029",
@@ -288,6 +443,16 @@
   "mode": "live",
   "partial": true,
   "provenance": {
+    "bing": {
+      "artifact_digest": "ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c",
+      "parser_sha256": "ab2efa12f0dfcb607abed2222f092e22e9ecda516cd2afe11f5de21853b131cb",
+      "revision": "d3b52a0d4d80b81e9545dcafc8e4a1c0c381d6d6"
+    },
+    "chinaso news": {
+      "artifact_digest": "ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c",
+      "parser_sha256": "6bae6decce7abf4312a203fbc2185b10be5c4766b4aed4a7e6508ce466f0896e",
+      "revision": "d3b52a0d4d80b81e9545dcafc8e4a1c0c381d6d6"
+    },
     "yandex": {
       "artifact_digest": "ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c",
       "parser_sha256": "5a4bf5fd6891b64412b247e0b7e1326101aea5c7ef3865a58afaf1d079246622",
@@ -296,6 +461,28 @@
   },
   "schema": "wag.baseline-batch.v1",
   "sources": [
+    {
+      "engine": "bing",
+      "outcomes": {
+        "direct": "redirect_refused",
+        "proxy": "aborted"
+      },
+      "partial": true,
+      "query_id": "q008",
+      "source_sha256": "9475c6b810d309765d86156c6a7ac222c60b15de56b1ed62649b303c9f017453",
+      "status": null
+    },
+    {
+      "engine": "chinaso news",
+      "outcomes": {
+        "direct": "ok",
+        "proxy": "ok"
+      },
+      "partial": false,
+      "query_id": "q026",
+      "source_sha256": "232344396c21f8cb485ac2aa009c448e2b2064caf9b3d4b06affb98bc678c081",
+      "status": null
+    },
     {
       "engine": "yandex",
       "outcomes": {
@@ -306,9 +493,182 @@
       "query_id": "q008",
       "source_sha256": "d7822656bc1a8c67b2c8784c80efa649d5cff9b5e31aeb00f728bef6bead984c",
       "status": null
+    },
+    {
+      "engine": "yandex",
+      "outcomes": {
+        "direct": "ok",
+        "proxy": "ok"
+      },
+      "partial": false,
+      "query_id": "q026",
+      "source_sha256": "0cb4fc8485fdeed756508749f28fcb14572c84b0896747eb473d72f0f743b8ab",
+      "status": null
     }
   ],
   "strata": [
+    {
+      "arms": {
+        "direct": {
+          "actual_attempted": 1,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": 0.0,
+          "elapsed_samples": 1,
+          "nonempty": 0,
+          "nonempty_elapsed_samples": 0,
+          "nonempty_p95_ms": null,
+          "nonempty_rate": 0.0,
+          "not_attempted": 0,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "redirect_refused": 1
+          },
+          "p95_ms": 227.849,
+          "parsed": 0,
+          "planned": 1,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            }
+          }
+        },
+        "proxy": {
+          "actual_attempted": 0,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": null,
+          "elapsed_samples": 0,
+          "nonempty": 0,
+          "nonempty_elapsed_samples": 0,
+          "nonempty_p95_ms": null,
+          "nonempty_rate": null,
+          "not_attempted": 1,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "aborted": 1
+          },
+          "p95_ms": null,
+          "parsed": 0,
+          "planned": 1,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 0,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 0,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 0,
+              "unknown_arms": 0
+            }
+          }
+        }
+      },
+      "case": "general",
+      "engine": "bing",
+      "pairs": {
+        "both_attempted": 0,
+        "both_nonempty": 0,
+        "neither_nonempty": 0,
+        "not_comparable": 1,
+        "only_direct_nonempty": 0,
+        "only_proxy_nonempty": 0,
+        "planned_pairs": 1
+      }
+    },
+    {
+      "arms": {
+        "direct": {
+          "actual_attempted": 1,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": 0.0,
+          "elapsed_samples": 1,
+          "nonempty": 1,
+          "nonempty_elapsed_samples": 1,
+          "nonempty_p95_ms": 294.741,
+          "nonempty_rate": 1.0,
+          "not_attempted": 0,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "ok": 1
+          },
+          "p95_ms": 294.741,
+          "parsed": 1,
+          "planned": 1,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            }
+          }
+        },
+        "proxy": {
+          "actual_attempted": 1,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": 0.0,
+          "elapsed_samples": 1,
+          "nonempty": 1,
+          "nonempty_elapsed_samples": 1,
+          "nonempty_p95_ms": 240.447,
+          "nonempty_rate": 1.0,
+          "not_attempted": 0,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "ok": 1
+          },
+          "p95_ms": 240.447,
+          "parsed": 1,
+          "planned": 1,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 2,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 2,
+              "unknown_arms": 0
+            }
+          }
+        }
+      },
+      "case": "news",
+      "engine": "chinaso news",
+      "pairs": {
+        "both_attempted": 1,
+        "both_nonempty": 1,
+        "neither_nonempty": 0,
+        "not_comparable": 0,
+        "only_direct_nonempty": 0,
+        "only_proxy_nonempty": 0,
+        "planned_pairs": 1
+      }
+    },
     {
       "arms": {
         "direct": {
@@ -379,6 +739,87 @@
         }
       },
       "case": "general",
+      "engine": "yandex",
+      "pairs": {
+        "both_attempted": 1,
+        "both_nonempty": 1,
+        "neither_nonempty": 0,
+        "not_comparable": 0,
+        "only_direct_nonempty": 0,
+        "only_proxy_nonempty": 0,
+        "planned_pairs": 1
+      }
+    },
+    {
+      "arms": {
+        "direct": {
+          "actual_attempted": 1,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": 0.0,
+          "elapsed_samples": 1,
+          "nonempty": 1,
+          "nonempty_elapsed_samples": 1,
+          "nonempty_p95_ms": 2023.813,
+          "nonempty_rate": 1.0,
+          "not_attempted": 0,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "ok": 1
+          },
+          "p95_ms": 2023.813,
+          "parsed": 1,
+          "planned": 1,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            }
+          }
+        },
+        "proxy": {
+          "actual_attempted": 1,
+          "attempt_unknown": 0,
+          "captcha": 0,
+          "captcha_rate": 0.0,
+          "elapsed_samples": 1,
+          "nonempty": 1,
+          "nonempty_elapsed_samples": 1,
+          "nonempty_p95_ms": 1913.322,
+          "nonempty_rate": 1.0,
+          "not_attempted": 0,
+          "observed_elapsed_over_3s": 0,
+          "outcomes": {
+            "ok": 1
+          },
+          "p95_ms": 1913.322,
+          "parsed": 1,
+          "planned": 1,
+          "wire": {
+            "connection_attempts": {
+              "confirmed": 1,
+              "unknown_arms": 0
+            },
+            "http_attempts": {
+              "confirmed": 2,
+              "unknown_arms": 0
+            },
+            "reservations": {
+              "confirmed": 2,
+              "unknown_arms": 0
+            }
+          }
+        }
+      },
+      "case": "news",
       "engine": "yandex",
       "pairs": {
         "both_attempted": 1,

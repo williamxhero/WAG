@@ -16,6 +16,9 @@ reports/spec82-p0-ec7caa-20261224/*
 !reports/spec82-p0-ec7caa-20261224/README.md
 !reports/spec82-p0-ec7caa-20261224/batch-summary.json
 !reports/spec82-p0-ec7caa-20261224/yandex-q008.json
+!reports/spec82-p0-ec7caa-20261224/bing-q008.json
+!reports/spec82-p0-ec7caa-20261224/chinaso-q026.json
+!reports/spec82-p0-ec7caa-20261224/yandex-q026.json
 runtime/evals/
 runtime/**/artifacts/
 *.tmp

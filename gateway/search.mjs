@@ -11,7 +11,9 @@ const searchParameters = ['categories', 'engines', 'language'];
 // Engine-supply governance state (SPEC #74). The pool configuration is re-read from the environment on
 // every search (cheap, and operator-friendly), while the cooldown state is a single bounded in-memory
 // instance shared across requests — a process restart forgets it, which is intended.
-const defaultEngineHealth = createEngineHealth();
+// Health-state timing follows the deployment's validated pool config at startup. The engine list
+// itself is re-read per request, while the bounded state machine is shared across requests.
+const defaultEngineHealth = createEngineHealth(enginePoolConfig());
 
 export function buildSearchParams(input, { relaxed = false } = {}) {
   const params = new URLSearchParams({ q: input.query, format: 'json' });

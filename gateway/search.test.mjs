@@ -153,7 +153,6 @@ test('strict pools fail closed when all configured engines reject the requested 
     && error.engine_pool.rejected.join(',') === 'yandex');
   assert.equal(sends, 0);
 });
-
 test('empty search retries once without time range and exposes unresponsive engines', async () => {
   const requests = [];
   const bodies = [

@@ -61,8 +61,8 @@ test('a time-range query uses the strict layer and rejects non-time_range engine
   assert.deepEqual(result.engine_pool.rejected, ['yandex', 'bing'], 'engines SearXNG would silently skip are never asked');
 });
 
-test('week uses the strict pool for news and keeps the filter even when no configured engine qualifies', async () => {
-  for (const strict of [['bing', 'quark'], ['bing']]) {
+test('week uses the strict pool for news and fails closed when no configured engine qualifies', async () => {
+  for (const strict of [['bing', 'quark']]) {
     const { result, requests } = await searchFixture([{ results: [] }], {
       input: { query: 'report', categories: 'news', time_range: 'week' },
       timeWindowStrict: true, enginePools: { ...EMPTY_POOLS, strict },
@@ -70,11 +70,23 @@ test('week uses the strict pool for news and keeps the filter even when no confi
     assert.equal(requests.length, 1);
     assert.equal(requests[0].searchParams.get('time_range'), 'week');
     assert.equal(requests[0].searchParams.get('categories'), 'news');
-    assert.equal(requests[0].searchParams.get('engines'), strict.includes('quark') ? 'quark' : null);
+    assert.equal(requests[0].searchParams.get('engines'), 'quark');
     assert.equal(result.engine_pool.layer, 'strict');
     assert.deepEqual(result.engine_pool.rejected, ['bing']);
     assert.equal(result.time_range_enforced, false);
   }
+  const requests = [];
+  await assert.rejects(searchSearxng({
+    baseUrl: 'http://searxng.test/', input: { query: 'report', categories: 'news', time_range: 'week' },
+    timeWindowStrict: true, enginePools: { ...EMPTY_POOLS, strict: ['bing'] },
+    fetchImpl: async url => { requests.push(new URL(url)); return { ok: true, json: async () => ({ results: [] }) }; },
+  }), error => {
+    assert.equal(error.kind, 'search_engine_pool_empty');
+    assert.equal(error.retryable, false);
+    assert.deepEqual(error.engine_pool.rejected, ['bing']);
+    return true;
+  });
+  assert.equal(requests.length, 0, 'an empty configured strict pool must fail before any backend transaction');
 });
 
 test('a caller-supplied engines list always wins over a configured pool', async () => {

@@ -25,7 +25,13 @@ function nextAllocation(month, providers) {
   const daily = name => DEFAULT_PROVIDER_LIMITS[name].dailyCalls * costs[name];
   // Never move more than one day of capacity or displace the donor's prior usage.
   const spare = limits[donor] - providers[donor].reserved_cents;
-  const available = Math.min(spare, daily(recipient), daily(recipient) * days - limits[recipient]);
+  // A review proposal must stay within the frozen per-provider and global caps.
+  // The default paid allowances are already at the per-provider ceiling, so
+  // this also makes an exhausted provider retain its split instead of creating
+  // an impossible >500-cent recommendation.
+  const providerRoom = Math.max(0, DEFAULT_PROVIDER_LIMITS[recipient].monthlyCents - limits[recipient]);
+  const globalRoom = Math.max(0, DEFAULT_GLOBAL_MONTHLY_CENTS - Object.values(limits).reduce((sum, value) => sum + value, 0));
+  const available = Math.min(spare, daily(recipient), daily(recipient) * days - limits[recipient], providerRoom, globalRoom);
   const transfer = Math.floor((limits[recipient] + available) / costs[recipient]) * costs[recipient] - limits[recipient];
   if (transfer <= 0) return { ...plan, reason: 'retain_split', limits_cents: limits };
   limits[donor] -= transfer;

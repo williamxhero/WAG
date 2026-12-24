@@ -71,8 +71,8 @@ test('no cross-provider offsets, no tolerance for paid Baidu or exceeding indivi
   }
 });
 
-test('allocation review respects reservations, daily ceilings and whole requests without changing the ledger', t => {
-  for (const [ali, ten, expected] of [[500, 3, 520], [1, 498, 466], [500, 498, 500], [499, 498, 499]]) {
+test('allocation review respects reservations, frozen provider caps and whole requests without changing the ledger', t => {
+  for (const [ali, ten] of [[500, 3], [1, 498], [500, 498], [499, 498]]) {
     const f = fixture(t);
     const filename = path.join(f.directory, 'capacity.sqlite');
     let clock = Date.parse('2024-02-01T12:00:00Z');
@@ -91,7 +91,10 @@ test('allocation review respects reservations, daily ceilings and whole requests
     const before = readFileSync(filename);
     const plan = reconcile(f.directory, '2024-02', options).next_allocation;
     assert.equal(plan.applied, false);
-    assert.deepEqual(plan.limits_cents, { baidu: 0, aliyun: expected, tencent: 1000 - expected });
+    assert.equal(plan.reason, 'retain_split');
+    assert.deepEqual(plan.limits_cents, { baidu: 0, aliyun: 500, tencent: 500 });
+    assert.ok(Object.values(plan.limits_cents).every(value => value <= 500));
+    assert.ok(Object.values(plan.limits_cents).reduce((sum, value) => sum + value, 0) <= 1000);
     assert.deepEqual(readFileSync(filename), before);
   }
 });

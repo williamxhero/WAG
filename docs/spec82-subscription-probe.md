@@ -249,9 +249,13 @@ Each route becomes eligible on the first tick at least its interval after the pr
 
 Lock contention exits 75. A host stop, interrupted tick or failed handoff leaves `subscription-poll.json` pending. Later ticks refuse to send. Suspend the task and reconcile the private journal, upstream restriction and index acknowledgement before any operator-approved recovery. Preserve the original files. Changing the job directory or removing state to retry can duplicate requests.
 
-Scheduled collection uses up to three page slots per feed. It prioritizes unseen links in feed order, then changed feed dates, then unsuccessful attempts starting with the oldest. Only links still present in the feed are eligible. The health ledger tracks all admitted links for the 30-day inactivity check, including links that did not fit this tick. Discovery alone never marks a page as indexed.
+Scheduled collection uses up to three page slots per feed. It first revisits pages captured before their declared publication once that time arrives. Next come unseen links in feed order, changed feed dates, then unsuccessful attempts starting with the oldest. Only links still present in the feed are eligible. The health ledger tracks all admitted links for the 30-day inactivity check, including links that did not fit this tick. Discovery alone never marks a page as indexed.
 
 After the index acknowledges the batch, the job skips successfully exported pages with unchanged feed dates for seven days from the start of that poll. A changed policy or route cannot reuse that record. The ledger stores hashes of the route and URL binding and the feed dates. A feed date change can prompt a fresh page read but never establishes a verified date. The receipt counts skipped pages in `cached_pages` and eligible links beyond this tick's limit in `deferred_pages`. If a page changes without a feed date change, it becomes eligible again after expiry. Actual refresh depends on continued feed inclusion and available page slots.
+
+An unambiguous E1 or E2 future publication sets a numeric refresh time in the ledger, overriding the normal cache when due. Day-only declarations use midnight in Beijing. A new capture must supply its own evidence. An earlier capture cannot become verified simply because time has passed.
+
+After cooldown and handoff checks, a tick with no routes due still removes expired documents and their full-text entries from the existing index. The `not_due` receipt reports the count in `expired`. This cleanup makes no network requests.
 
 ## Score page dates and strict day queries
 

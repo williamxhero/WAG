@@ -9,7 +9,7 @@ import sys
 import time
 import uuid
 
-from spec82_index import OfflineIndex, check_source, timestamp, validate_publishers
+from spec82_index import OfflineIndex, check_source, clock as parse_time, timestamp, validate_publishers
 from spec82_snapshot_batch import SnapshotBatch, publish, read_policy
 from spec82_subscription_health import SubscriptionHealth
 
@@ -56,6 +56,8 @@ class PageQueue:
             db.execute("""CREATE TABLE IF NOT EXISTS page_attempts (
                 page TEXT PRIMARY KEY, dates TEXT NOT NULL, attempted REAL NOT NULL, indexed INTEGER NOT NULL
             ) WITHOUT ROWID""")
+            if "release_at" not in {row[1] for row in db.execute("PRAGMA table_info(page_attempts)")}:
+                db.execute("ALTER TABLE page_attempts ADD COLUMN release_at REAL")
             if db.execute("SELECT 1 FROM page_attempts WHERE attempted > ? LIMIT 1", (started,)).fetchone():
                 raise RuntimeError("page clock rollback")
             db.execute("DELETE FROM page_attempts WHERE attempted <= ?", (started - self.MAX_AGE,))
@@ -64,35 +66,54 @@ class PageQueue:
         return probe.digest(probe.canonical([self.policy, route, item["page_url"]]))
 
     def select(self, route, items):
-        fresh, changed, retries = [], [], []
+        released, fresh, changed, retries = [], [], [], []
         for item in items:
-            row = self.db.execute("SELECT dates, attempted, indexed FROM page_attempts WHERE page=?",
+            row = self.db.execute("SELECT dates, attempted, indexed, release_at FROM page_attempts WHERE page=?",
                                   (self.key(route, item),)).fetchone()
             if not row:
                 fresh.append(item)
+            elif row[3] is not None and row[3] <= self.started:
+                released.append(item)
             elif row[0] != probe.digest(probe.canonical(item["feed_dates"])):
                 changed.append(item)
             elif not row[2]:
                 retries.append((row[1], item))
             else:
                 self.cached += 1
-        self.deferred += max(0, len(fresh) + len(changed) + len(retries) - 3)
-        return (fresh + changed + [item for _, item in sorted(retries, key=lambda pair: pair[0])])[:3]
+        pending = released + fresh + changed + [item for _, item in sorted(retries, key=lambda pair: pair[0])]
+        self.deferred += max(0, len(pending) - 3)
+        return pending[:3]
+
+    @staticmethod
+    def future_release(page):
+        proof = page.get("evidence") or {}
+        if (proof.get("evidence_level") not in ("E1", "E2")
+                or proof.get("reason") not in (None, "publication_after_capture")):
+            return None
+        if proof.get("precision") == "instant" and proof.get("published_at"):
+            release = parse_time(proof["published_at"])
+        elif proof.get("precision") == "day" and proof.get("published_on"):
+            release = parse_time(proof["published_on"] + "T00:00:00+08:00")
+        else:
+            return None
+        return release.timestamp() if release > parse_time(page["retrieved_at"]) else None
 
     def acknowledge(self, events, manifest, digest):
         raw = index.read_inbox_manifest(manifest)
         if probe.digest(raw) != digest:
             raise RuntimeError("changed poll batch")
         indexed = {(doc["route"], doc["page_url"]) for doc in json.loads(raw)["documents"]}
-        pages = {e["id"]: e.get("final_url") for e in events if e["type"] == "page"}
+        pages = {e["id"]: e for e in events if e["type"] == "page"}
         with self.db:
             for item in events:
                 if item["type"] != "sample":
                     continue
                 route = item["route"]
-                self.db.execute("INSERT OR REPLACE INTO page_attempts VALUES(?,?,?,?)", (
+                page = pages[item["page_id"]]
+                accepted = (route, page.get("final_url")) in indexed
+                self.db.execute("INSERT OR REPLACE INTO page_attempts VALUES(?,?,?,?,?)", (
                     self.key(route, item), probe.digest(probe.canonical(item["feed_dates"])), self.started,
-                    int((route, pages[item["page_id"]]) in indexed)))
+                    int(accepted), self.future_release(page) if accepted else None))
 
 
 def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
@@ -158,7 +179,11 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
                 if not db.acknowledged_inbox(str(current), prior):
                     raise ValueError("pending inbox")
         if not due:
-            return {"status": "not_due"}
+            expired = 0
+            if database.exists():
+                with closing(OfflineIndex(database, "pretokenized")) as db:
+                    expired = len(db.retention(timestamp(now)))
+            return {"status": "not_due", "expired": expired}
         artifact = inbox / ("poll-" + uuid.uuid4().hex + ".jsonl")
         binding["catalog"] = [row for row in binding["catalog"] if row["route"] in due]
         binding["snapshot_policy_sha256"] = approval

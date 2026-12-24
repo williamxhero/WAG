@@ -123,6 +123,17 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(queue(604800).select(route, items), items[:3])
 
     @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_queue_rechecks_only_publisher_dates_at_beijing_midnight(self):
+        poll = self.poll_module()
+        future = poll.PageQueue.future_release
+        proof = dict(evidence_level="E2", precision="day", published_on="2026-12-26")
+        page = dict(retrieved_at="2026-12-25T15:59:59Z", evidence=proof)
+        self.assertEqual(future(page), poll.parse_time("2026-12-25T16:00:00Z").timestamp())
+        self.assertIsNone(future(dict(page, retrieved_at="2026-12-25T16:00:00Z")))
+        self.assertIsNone(future(dict(page, evidence=dict(proof, evidence_level="E4"))))
+        self.assertIsNone(future(dict(page, evidence=dict(proof, reason="conflicting_evidence"))))
+
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
     def test_scheduled_snapshots_use_intervals_and_stop_across_processes(self):
         import fcntl
         poll = self.poll_module()
@@ -180,20 +191,33 @@ class ProbeTests(unittest.TestCase):
             with contextlib.closing(poll.OfflineIndex(database, "pretokenized", read_only=True)) as db:
                 self.assertTrue(db.acknowledged_inbox(str(self.directory / "current.json"), indexed["manifest_sha256"]))
             self.assertEqual([r["path"] for r in requests], [rows[0]["route"], rows[1]["route"], rows[0]["route"]])
+            def instant(offset):
+                return poll.timestamp(poll.datetime.fromtimestamp(completed + offset, poll.timezone.utc))
+            with contextlib.closing(poll.OfflineIndex(database, "pretokenized")) as db:
+                with db.db:
+                    db.db.execute("UPDATE documents SET expires_at=? WHERE canonical_url LIKE '%/two'", (instant(700),))
+                self.assertEqual(tick(700), {"status": "not_due", "expired": 0})
+                self.assertEqual(tick(701), {"status": "not_due", "expired": 1})
+                for table in ("documents", "documents_fts"):
+                    self.assertEqual(db.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 2)
+            self.assertEqual((len(requests), len(pages)), (3, 3))
+            html = f'<meta property="article:published_time" content="{instant(2000)}">'.encode() + html
             with patch.object(poll.probe, "SafeHTTP", transport):
                 next_run = tick(1200)
                 self.assertEqual((next_run["cached_pages"], next_run["processed"]), (3, 1))
                 self.assertEqual(tick(1800)["processed"], 0)
                 feed = articles("<pubDate>2026-12-23</pubDate>")
-                refreshed = tick(2400)
-                self.assertEqual((refreshed["cached_pages"], refreshed["processed"]), (3, 1))
-            self.assertEqual([r["path"] for r in pages], ["/report", "/two", "/three", "/four", "/report"])
+                with patch.object(probe, "iso_now", return_value=instant(2400)):
+                    refreshed = tick(2400)
+                self.assertEqual((refreshed["cached_pages"], refreshed["processed"]), (2, 2))
+                self.assertEqual(tick(3000)["processed"], 0)
+            self.assertEqual([r["path"] for r in pages], ["/report", "/two", "/three", "/four", "/four", "/report"])
             status = 429
             with self.assertRaises(RuntimeError):
                 tick(7200)
             self.assertEqual(json.loads(state.read_bytes())["status"], "pending")
             self.assertEqual(invoke().returncode, 1)
-            self.assertEqual(len(requests), 7)
+            self.assertEqual(len(requests), 8)
 
     @unittest.skipUnless(os.name == "posix", "private subscription ledger")
     def test_thirty_complete_days_disable_before_fetch_and_survive_restart_and_monthly_report(self):

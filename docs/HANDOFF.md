@@ -10,6 +10,8 @@ The restored `runtime-15etar2n` used receipt 3. After its single lock-busy send,
 
 The recorded post-commit invocation for `runtime-g0mo4rjp` supplied a mistyped manifest pin (substring `4b70c8c7` instead of `4b70f8c7`). This fails the adapter's raw byte digest check before package import or store access. The isolated installed loader and native contract validator under UID 1000 accepted the correct pinned manifest, Python 3.12, 205 files and 44 wheel/distribution bindings without opening the store. This establishes artifact integrity only. Use `scripts/release.py check-admission TRANSACTION` for a separately authorized current-release check. It verifies retained provenance, live manifest, gateway binding and installed inventory before invoking the installed helper once.
 
+The corrected coordinator check ran from WAG `1b75bc064` code included in `e7a03ab45` against the installed helper for release `a38abc571b5e4068abdc3fcf91816934`. It returned `admission=available`, `public_readiness=degraded`. The [separate q008 batch](../reports/spec82-p0-ec7caa-20261224/README.md) then succeeded on both Yandex routes. The updated coordinator and probe were run separately from the installed release. Neither is deployed as a persistent change.
+
 ## Historical production reconciliation — 2026-12-24
 
 ### Read-only admission follow-up

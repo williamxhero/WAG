@@ -48,9 +48,12 @@ class BatchTests(unittest.TestCase):
         self.assertNotIn("private-detail", json.dumps(result))
 
     def test_saved_baseline_reproduces_batch_and_source_digests(self):
-        folder = Path(__file__).resolve().parents[1] / "reports" / "spec82-p0-baseline-20261224"
-        actual = score_batch(p.read_bytes() for p in sorted(folder.glob("*-q*.json")))
-        self.assertEqual(actual, json.loads((folder / "batch-summary.json").read_bytes()))
+        reports = Path(__file__).resolve().parents[1] / "reports"
+        for name in ("spec82-p0-baseline-20261224", "spec82-p0-ec7caa-20261224"):
+            with self.subTest(batch=name):
+                folder = reports / name
+                actual = score_batch(p.read_bytes() for p in sorted(folder.glob("*-q*.json")))
+                self.assertEqual(actual, json.loads((folder / "batch-summary.json").read_bytes()))
 
     def test_pools_observed_latencies_and_keeps_distinct_engine_and_case_denominators(self):
         items = [fixed(i) for i in range(1, 21)] + [fixed(26), fixed(1, "bing")]

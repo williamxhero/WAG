@@ -64,3 +64,26 @@ and its own reservations. Exit 2 returns a report with a discrepancy. Check
 Negative differences can occur after failed calls or conservative rounding.
 Exit 1 means the evidence or ledger could not be evaluated. Missing evidence
 must never be replaced with a zero charge.
+
+## Fixed provider observations
+
+The optional observation mode uses the existing single-provider canary, credentials,
+tariff checks and persistent ledger. It can incur a charge. Only run it within an
+approved sampling window and budget. The syntax is
+`node scripts/provider-canary.mjs --observe PROVIDER QUERY_ID --confirm-send`.
+Select one of `baidu`, `aliyun` or `tencent` and one fixed baseline ID,
+`q008` (general) or `q026` (news). There is no scheduler, retry or fallback.
+Stop on a refusal, challenge, rate limit or lock contention. Retain the single
+JSON record even on a nonzero exit. The normal canary output remains unchanged.
+
+To combine saved observations offline, run
+`node gateway/search-quality-probe.mjs --provider-supply first.json second.json`.
+Keep observations from different deployments separate. The report rejects
+duplicate observation IDs and groups by provider, fixed query and UTC hour.
+An attempt begins at invocation of the HTTP client. It does not prove receipt
+by the provider. The headers percentiles cover responses only. Total latency
+includes parsing and cleanup, and also counts failed attempts. Success means a
+nonempty parsed response. A cache hit, budget refusal or disabled provider never
+contributes to either latency or success. The API contracts expose throttling,
+so the report counts it separately and leaves CAPTCHA rate unknown. A positive
+reservation alone cannot establish an attempt or a settlement.

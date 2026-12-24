@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { evaluateNewsQuality, summarizeSupply } from './news-quality.mjs';
+import { evaluateNewsQuality, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
 import { failureClasses } from './engine-health.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
@@ -356,9 +356,10 @@ export function mergeSupplyReports(reports) {
 async function main() {
   const args = process.argv.slice(2);
   if (args.length) {
-    if (args[0] !== '--supply' || args.length < 2) throw new Error('Expected --supply REPORT.json [...]');
+    if (!['--supply', '--provider-supply'].includes(args[0]) || args.length < 2) throw new Error('Expected --supply or --provider-supply REPORT.json [...]');
     const reports = args.slice(1).map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
-    console.log(JSON.stringify(mergeSupplyReports(reports), null, 2));
+    const summary = args[0] === '--provider-supply' ? summarizeProviderObservations(reports) : mergeSupplyReports(reports);
+    console.log(JSON.stringify(summary, null, 2));
     return;
   }
   const token = process.env.GATEWAY_TOKEN ?? '';

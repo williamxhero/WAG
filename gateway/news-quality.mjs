@@ -7,6 +7,59 @@ function latency(values) {
   return { latency_samples: sorted.length, p50_ms: percentile(.5), p95_ms: percentile(.95) };
 }
 
+// Official APIs expose rate limits, but their response contracts have no CAPTCHA signal.
+export function summarizeProviderObservations(rows) {
+  const seen = new Set();
+  const groups = new Map();
+  const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value;
+  for (const row of rows) {
+    const attempted = row.attempted_at !== null;
+    const success = row.status === 'success';
+    const empty = row.status === 'empty';
+    if (row.schema !== 'wag.provider-observation.v1' || typeof row.observation_id !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(row.observation_id) ||
+        seen.has(row.observation_id) || !['baidu', 'aliyun', 'tencent'].includes(row.provider) ||
+        !['q008', 'q026'].includes(row.query_id) || !validTime(row.started_at) ||
+        typeof row.status !== 'string' || !row.status || typeof row.response_received !== 'boolean' ||
+        (row.response_received ? !Number.isSafeInteger(row.headers_ms) || row.headers_ms < 0 ||
+          row.headers_ms > row.elapsed_ms : row.headers_ms !== null) ||
+        !Number.isSafeInteger(row.resultcount) || row.resultcount < 0 ||
+        (row.reserved_cents !== null && (!Number.isSafeInteger(row.reserved_cents) || row.reserved_cents < 0)) ||
+        (attempted ? !validTime(row.attempted_at) || !Number.isSafeInteger(row.elapsed_ms) || row.elapsed_ms < 0 ||
+          row.status === 'cache_hit' : row.elapsed_ms !== null || row.response_received) ||
+        ((success || empty || row.status === 'rate_limited') && !row.response_received) ||
+        (row.status !== 'cache_hit' && success !== (row.resultcount > 0))) {
+      throw new Error('Invalid or duplicate provider observation');
+    }
+    seen.add(row.observation_id);
+    const hour = (row.attempted_at ?? row.started_at).slice(0, 13) + ':00:00.000Z';
+    const key = [hour, row.provider, row.query_id].join('/');
+    if (!groups.has(key)) groups.set(key, { hour, provider: row.provider, query_id: row.query_id,
+      attempted: 0, responses: 0, nonempty: 0, empty: 0, rate_limited: 0, cache_hits: 0,
+      budget_denied: 0, other_not_attempted: 0, times: [], headerTimes: [] });
+    const bucket = groups.get(key);
+    if (!attempted) {
+      if (row.status === 'cache_hit') bucket.cache_hits++;
+      else if (row.status.startsWith('budget_')) bucket.budget_denied++;
+      else bucket.other_not_attempted++;
+      continue;
+    }
+    bucket.attempted++;
+    bucket.times.push(row.elapsed_ms);
+    if (row.response_received) { bucket.responses++; bucket.headerTimes.push(row.headers_ms); }
+    if (success) bucket.nonempty++;
+    if (empty) bucket.empty++;
+    if (row.status === 'rate_limited') bucket.rate_limited++;
+  }
+  return [...groups.keys()].sort().map(key => {
+    const { times, headerTimes, ...bucket } = groups.get(key);
+    return { ...bucket, success_rate: bucket.attempted ? bucket.nonempty / bucket.attempted : null,
+      rate_limited_rate: bucket.attempted ? bucket.rate_limited / bucket.attempted : null,
+      captcha_rate: null, headers: latency(headerTimes), ...latency(times) };
+  });
+}
+
 // Use only returned native engines for diversity. A responsive empty engine is not a contributor.
 export function summarizeSupply(searches) {
   const groups = new Map();

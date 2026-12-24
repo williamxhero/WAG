@@ -20,10 +20,11 @@ This is a partial live increment for #128, not a completed baseline or quality a
 | chinaso news | q027 | 10 results, 0.384 s | 10 results, 0.362 s | Both `ok` |
 | chinaso news | q028 | 3 results, 0.293 s | 3 results, 0.323 s | Both `ok` |
 | chinaso news | q029 | 0 requests | 0 requests | Both arms refused as `engine_rate` before reservation. Expansion for this engine stopped. |
+| chinaso news | q030 | 10 results, 0.382 s | 10 results, 0.363 s | Both `ok` after the preceding reservations had aged beyond the documented 60-second engine window |
 | yandex | q001 | 10 results, 1.862 s | 10 results, 2.970 s | Both `ok`, no deadline breach |
 | bing | q001 | No parsed results, 0.251 s | No parsed results, 0.210 s | Both `redirect_refused`, with no redirect follow-up |
 
-The batch summary counts 12 planned arms, 10 attempted arms, 2 skipped arms, and 0 unknown arms. Proxy arms reserve two requests for CONNECT and GET. The observed totals are 15 underlying reservations across the five attempted pairs. No CAPTCHA, unfinished attempt, lock error, or unknown send was reported. Quark was not sampled because its approved registry entry remains `live_hold=true`.
+The batch summary counts 14 planned arms, 12 attempted arms, 2 skipped arms, and 0 unknown arms. Proxy arms reserve two requests for CONNECT and GET. The observed totals are 18 underlying reservations across the six attempted pairs. The `engine_rate` refusal on q029 was respected, with no retry during the protected window. q030 was attempted only after those earlier reservations had aged beyond the documented rolling 60-second window and the ledger admitted the new pair. No CAPTCHA, unfinished attempt, lock error, or unknown send was reported. Quark was not sampled because its approved registry entry remains `live_hold=true`.
 
 ## Limits and next work
 

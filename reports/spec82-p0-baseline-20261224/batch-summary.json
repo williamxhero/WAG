@@ -1,16 +1,16 @@
 {
   "corpus_sha256": "cb5465f450cdaf4d19db5a2ac6727a62fd280229d03eea6a6685e94659de77c2",
   "counts": {
-    "actual_attempted": 10,
-    "planned": 12,
-    "reserved": 10,
+    "actual_attempted": 12,
+    "planned": 14,
+    "reserved": 12,
     "skipped": 2,
     "unknown": 0
   },
   "coverage": {
     "general_news_queries_per_engine": {
       "bing": 1,
-      "chinaso news": 4,
+      "chinaso news": 5,
       "quark": 0,
       "yandex": 1
     },
@@ -114,82 +114,82 @@
     "chinaso news": {
       "arms": {
         "direct": {
-          "actual_attempted": 3,
+          "actual_attempted": 4,
           "attempt_unknown": 0,
           "captcha": 0,
           "captcha_rate": 0.0,
-          "elapsed_samples": 3,
-          "nonempty": 3,
-          "nonempty_elapsed_samples": 3,
+          "elapsed_samples": 4,
+          "nonempty": 4,
+          "nonempty_elapsed_samples": 4,
           "nonempty_p95_ms": 456.025,
           "nonempty_rate": 1.0,
           "not_attempted": 1,
           "observed_elapsed_over_3s": 0,
           "outcomes": {
             "engine_rate": 1,
-            "ok": 3
+            "ok": 4
           },
           "p95_ms": 456.025,
-          "parsed": 3,
-          "planned": 4,
+          "parsed": 4,
+          "planned": 5,
           "wire": {
             "connection_attempts": {
-              "confirmed": 3,
+              "confirmed": 4,
               "unknown_arms": 0
             },
             "http_attempts": {
-              "confirmed": 3,
+              "confirmed": 4,
               "unknown_arms": 0
             },
             "reservations": {
-              "confirmed": 3,
+              "confirmed": 4,
               "unknown_arms": 0
             }
           }
         },
         "proxy": {
-          "actual_attempted": 3,
+          "actual_attempted": 4,
           "attempt_unknown": 0,
           "captcha": 0,
           "captcha_rate": 0.0,
-          "elapsed_samples": 3,
-          "nonempty": 3,
-          "nonempty_elapsed_samples": 3,
-          "nonempty_p95_ms": 362.052,
+          "elapsed_samples": 4,
+          "nonempty": 4,
+          "nonempty_elapsed_samples": 4,
+          "nonempty_p95_ms": 363.275,
           "nonempty_rate": 1.0,
           "not_attempted": 1,
           "observed_elapsed_over_3s": 0,
           "outcomes": {
             "engine_rate": 1,
-            "ok": 3
+            "ok": 4
           },
-          "p95_ms": 362.052,
-          "parsed": 3,
-          "planned": 4,
+          "p95_ms": 363.275,
+          "parsed": 4,
+          "planned": 5,
           "wire": {
             "connection_attempts": {
-              "confirmed": 3,
+              "confirmed": 4,
               "unknown_arms": 0
             },
             "http_attempts": {
-              "confirmed": 6,
+              "confirmed": 8,
               "unknown_arms": 0
             },
             "reservations": {
-              "confirmed": 6,
+              "confirmed": 8,
               "unknown_arms": 0
             }
           }
         }
       },
       "pairs": {
-        "both_attempted": 3,
-        "both_nonempty": 3,
+        "both_attempted": 4,
+        "both_nonempty": 4,
         "neither_nonempty": 0,
         "not_comparable": 1,
         "only_direct_nonempty": 0,
         "only_proxy_nonempty": 0,
-        "planned_pairs": 4
+        "planned_pairs": 5
       }
     },
     "yandex": {
@@ -344,7 +344,6 @@
       "q023",
       "q024",
       "q025",
-      "q030",
       "q031",
       "q032",
       "q033",
@@ -517,6 +516,17 @@
       "status": null
     },
     {
+      "engine": "chinaso news",
+      "outcomes": {
+        "direct": "ok",
+        "proxy": "ok"
+      },
+      "partial": false,
+      "query_id": "q030",
+      "source_sha256": "094d845fc155642663a4912f4998dd8f559dfe22b39b5140588fbb8070317540",
+      "status": null
+    },
+    {
       "engine": "yandex",
       "outcomes": {
         "direct": "ok",
@@ -613,69 +623,69 @@
     {
       "arms": {
         "direct": {
-          "actual_attempted": 3,
+          "actual_attempted": 4,
           "attempt_unknown": 0,
           "captcha": 0,
           "captcha_rate": 0.0,
-          "elapsed_samples": 3,
-          "nonempty": 3,
-          "nonempty_elapsed_samples": 3,
+          "elapsed_samples": 4,
+          "nonempty": 4,
+          "nonempty_elapsed_samples": 4,
           "nonempty_p95_ms": 456.025,
           "nonempty_rate": 1.0,
           "not_attempted": 1,
           "observed_elapsed_over_3s": 0,
           "outcomes": {
             "engine_rate": 1,
-            "ok": 3
+            "ok": 4
           },
           "p95_ms": 456.025,
-          "parsed": 3,
-          "planned": 4,
+          "parsed": 4,
+          "planned": 5,
           "wire": {
             "connection_attempts": {
-              "confirmed": 3,
+              "confirmed": 4,
               "unknown_arms": 0
             },
             "http_attempts": {
-              "confirmed": 3,
+              "confirmed": 4,
               "unknown_arms": 0
             },
             "reservations": {
-              "confirmed": 3,
+              "confirmed": 4,
               "unknown_arms": 0
             }
           }
         },
         "proxy": {
-          "actual_attempted": 3,
+          "actual_attempted": 4,
           "attempt_unknown": 0,
           "captcha": 0,
           "captcha_rate": 0.0,
-          "elapsed_samples": 3,
-          "nonempty": 3,
-          "nonempty_elapsed_samples": 3,
-          "nonempty_p95_ms": 362.052,
+          "elapsed_samples": 4,
+          "nonempty": 4,
+          "nonempty_elapsed_samples": 4,
+          "nonempty_p95_ms": 363.275,
           "nonempty_rate": 1.0,
           "not_attempted": 1,
           "observed_elapsed_over_3s": 0,
           "outcomes": {
             "engine_rate": 1,
-            "ok": 3
+            "ok": 4
           },
-          "p95_ms": 362.052,
-          "parsed": 3,
-          "planned": 4,
+          "p95_ms": 363.275,
+          "parsed": 4,
+          "planned": 5,
           "wire": {
             "connection_attempts": {
-              "confirmed": 3,
+              "confirmed": 4,
               "unknown_arms": 0
             },
             "http_attempts": {
-              "confirmed": 6,
+              "confirmed": 8,
               "unknown_arms": 0
             },
             "reservations": {
-              "confirmed": 6,
+              "confirmed": 8,
               "unknown_arms": 0
             }
           }
@@ -684,13 +694,13 @@
       "case": "news",
       "engine": "chinaso news",
       "pairs": {
-        "both_attempted": 3,
-        "both_nonempty": 3,
+        "both_attempted": 4,
+        "both_nonempty": 4,
         "neither_nonempty": 0,
         "not_comparable": 1,
         "only_direct_nonempty": 0,
         "only_proxy_nonempty": 0,
-        "planned_pairs": 4
+        "planned_pairs": 5
       }
     },
     {

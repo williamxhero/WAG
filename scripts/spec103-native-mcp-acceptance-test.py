@@ -285,7 +285,7 @@ def simultaneous_check(commands, environment, observations, resume_search, dupli
             process = [*command[:4], __file__, "--race-claim", ready, release_workers, *command[4:]]
             child = stack.enter_context(running(process, env=environment, stdout=subprocess.PIPE,
                                                stderr=subprocess.PIPE, text=True))
-            # Stagger setup so the contenders join the race after opening the native store.
+            # Both contenders must finish journal inspection before either can write.
             wait_for_claim_boundary(child, ready)
             children.append(child)
         release_workers.touch()
@@ -303,11 +303,11 @@ def simultaneous_check(commands, environment, observations, resume_search, dupli
                 raise RuntimeError("did not observe one admitted search and one refused claimant")
             loser, = exited
             winner = 1 - loser
-            refused = json.loads(children[loser].communicate(timeout=2)[0])
-            if (children[loser].returncode != 1 or refused.get("status") != "refused"
+            refused = claim_exit(children[loser])
+            if (refused["exit"] != 1 or refused.get("status") != "refused"
                     or refused.get("reason") not in {"lock_busy", "release_consumed"}
                     or refused.get("backend_transactions") != 0):
-                raise RuntimeError(f"competing native claim was not refused: {refused}")
+                raise RuntimeError(f"unexpected native claim outcome: {refused}")
             same_root = subprocess.run(commands[winner], env=environment, capture_output=True, text=True, timeout=5)
             concurrent = json.loads(same_root.stdout)
             if same_root.returncode != 1 or concurrent.get("backend_transactions") != 0:
@@ -387,13 +387,36 @@ def stall_after_claim(script, args):
     return run_with_claim_hook(script, args, make_claim)
 
 
+@contextmanager
+def claim_lock_boundary(ledger, ready, start):
+    # The pinned store inspects SQLite sidecars before opening the lock. A
+    # journal can disappear during that inspection if the other worker has
+    # already committed. Synchronize immediately before the real lock open.
+    original = ledger._open_lock
+
+    def synchronized_open(path):
+        ledger._open_lock = original
+        ready.touch()
+        deadline = time.monotonic() + 5
+        while not start.is_file():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("native claim barrier timed out")
+            time.sleep(0.005)
+        return original(path)
+
+    ledger._open_lock = synchronized_open
+    try:
+        yield
+    finally:
+        ledger._open_lock = original
+
+
 def race_claim(ready, start, script, args):
     def make_claim(claim, refusal):
         def wait_then_claim(self, *args):
-            ready.touch()
-            while not start.is_file():
-                time.sleep(0.005)
-            receipt = claim(self, *args)
+            from wag_protection import ledger
+            with claim_lock_boundary(ledger, ready, start):
+                receipt = claim(self, *args)
             # Both processes compete for a fresh ID. Finish arbitration before
             # the winner reacquires the ledger lock in run_release_check.
             refused = start.with_suffix(".refused")

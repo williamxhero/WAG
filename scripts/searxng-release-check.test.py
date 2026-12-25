@@ -21,6 +21,27 @@ CHECK = Path(__file__).with_name("searxng-release-check.py")
 
 
 class NativeClaimDiagnosticsTests(unittest.TestCase):
+    def test_claim_barrier_gates_only_the_first_lock_and_restores_on_failure(self):
+        boundary = runpy.run_path(str(CHECK.with_name("spec103-native-mcp-acceptance-test.py")))["claim_lock_boundary"]
+        original = Mock(return_value=42)
+        ledger = SimpleNamespace(_open_lock=original)
+        ready, start = Mock(), Mock()
+        start.is_file.side_effect = [False, True]
+        with boundary(ledger, ready, start):
+            ready.touch.assert_not_called()
+            self.assertEqual(ledger._open_lock("lock"), 42)
+            self.assertIs(ledger._open_lock, original)
+            self.assertEqual(ledger._open_lock("lock"), 42)
+        ready.touch.assert_called_once_with()
+        self.assertEqual(original.call_count, 2)
+        start.is_file.side_effect = None
+        start.is_file.return_value = False
+        with patch("time.monotonic", side_effect=[0, 6]), self.assertRaisesRegex(RuntimeError, "timed out"):
+            with boundary(ledger, ready, start):
+                ledger._open_lock("lock")
+        self.assertIs(ledger._open_lock, original)
+        self.assertEqual(original.call_count, 2)
+
     def test_early_exits_report_only_bounded_claim_fields(self):
         describe = runpy.run_path(str(CHECK.with_name("spec103-native-mcp-acceptance-test.py")))["claim_exit"]
         child = Mock(returncode=1)

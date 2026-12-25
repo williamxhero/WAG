@@ -85,7 +85,7 @@ export async function capture(argv, token, send = fetch) {
   }
   const payload = result.response?.structuredContent;
   if (result.response?.isError || payload?.query !== item.arguments.query || !Array.isArray(payload.results)
-      || payload.retryable !== true || parseSearchProtection(payload)?.status !== 'complete') throw new Error();
+      || payload.degraded === true || payload.retryable !== true || parseSearchProtection(payload)?.status !== 'complete') throw new Error();
   unlinkSync(lock);
 }
 

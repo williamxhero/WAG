@@ -8,6 +8,11 @@ const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 2 });
 // those counts for reconciliation without granting the old allowance.
 const retainedDailyLimit = provider => provider === 'baidu' ? 100 : DEFAULT_PROVIDER_LIMITS[provider].dailyCalls;
 class InvalidBudgetClock extends TypeError {}
+// These failures affect every provider sharing the ledger. Quota refusals
+// remain local to the attempted reservation, including its estimated cost.
+export function isSharedBudgetFailure(status) {
+  return ['budget_period_changed', 'budget_clock_invalid', 'budget_clock_regression', 'budget_storage_error'].includes(status);
+}
 function budgetError(kind = 'budget_storage_error') {
   return Object.assign(new Error(`Provider budget failed: ${kind}`), { kind });
 }
@@ -206,6 +211,7 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       onReservation?.(charged);
       if (!reservation.allowed) {
         attempts.push({ provider: provider.name, status: reservation.reason });
+        if (isSharedBudgetFailure(reservation.reason)) break;
         continue;
       }
       if (input.signal?.aborted || performance.now() >= deadlineAt) {

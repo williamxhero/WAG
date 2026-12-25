@@ -161,7 +161,10 @@ def evaluate(row, planned, attempt):
         outcome["diagnostics"] = DATES["result_diagnostics"](results)
     if "provider_attempts" in payload:
         outcome["provider_outcomes"] = provider_outcomes(payload, results, ranked, expected, flags)
-    outcome.update(status="returned" if results else "empty", result_count=len(results),
+    status = "returned" if results else "empty"
+    if outcome["protection"] != "partial" and (payload.get("degraded") is True or payload.get("retryable") is False):
+        status = "degraded"
+    outcome.update(status=status, result_count=len(results),
                    distinct_hosts=len(hosts), first_expected=bool(ranked and ranked[0] in expected),
                    first_expected_rank_at_10=next((i for i, url in enumerate(ranked, 1) if url in expected), None),
                    recall_at_10=len(set(ranked) & expected) / len(row["expected"]))

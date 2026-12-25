@@ -277,6 +277,18 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(overall["mean_recall_at_10"], 0)
         self.assertIsNone(overall["zero_rate_among_successes"])
 
+    def test_degraded_provider_replies_keep_evidence_without_counting_as_healthy(self):
+        items = [attempt(rows[0]["id"], []), attempt(rows[1]["id"], rows[1]["expected"])]
+        items[0]["response"]["structuredContent"].update(degraded=True, retryable=True,
+            provider_attempts=[{"provider": "baidu", "status": "budget_period_changed"}])
+        items[1]["response"]["structuredContent"].update(retryable=False)
+        report = bench["score"](capture(items))
+        self.assertEqual(report["overall"]["successful"], 0)
+        self.assertEqual(report["overall"]["statuses"]["degraded"], 2)
+        self.assertEqual(report["outcomes"][0]["provider_outcomes"]["baidu"]["status"], "budget_period_changed")
+        self.assertEqual(report["outcomes"][1]["result_count"], len(rows[1]["expected"]))
+        self.assertEqual(bench["rank_change"](*report["outcomes"][:2]), "excluded")
+
     def test_nonhistorical_coverage_distinguishes_degraded_results_from_normal_empty_and_refusal(self):
         items = [attempt(key, []) for key, q in queries.items() if "reference_clock" not in q]
         items[0] = attempt(items[0]["id"], rows[0]["expected"])

@@ -19,6 +19,48 @@ const NOW = Date.parse('2026-10-13T12:00:00Z');
 const recall = [{ title: 'Publisher report', url: 'https://publisher.example/articles/report', content: 'A substantive publisher report.', publishedDate: '2026-10-13T10:00:00Z', engine: 'fixture' }];
 const fetchRecall = async () => ({ ok: true, json: async () => ({ results: recall }) });
 
+test('provider throttling allows independent fallback but prevents replay of the query', async t => {
+  const { budget } = await ledgerFixture(t);
+  const calls = [];
+  const baidu = createProviderAdapter({ name: 'baidu', enabled: true,
+    transport: async () => ({ status: 429, body: '{}' }) });
+  const router = createProviderRouting({ now: () => NOW, budget, providers: [baidu,
+    providerFixture('aliyun', budget, calls, ['https://publisher.example/article/1'])] });
+  const result = await router.search({ input: { query: 'report', time_range: 'day' },
+    results: [], strict: true, verifyPage: publisherPage });
+  assert.deepEqual(result.provider_attempts.map(item => item.status), ['rate_limited', 'success']);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.retryable, false);
+  assert.equal(result.degraded, true);
+  assert.equal(budget.snapshot().globalMonthlyCents, 1);
+});
+
+test('shared ledger failures stop fallback while a local quota still permits the next provider', async t => {
+  for (const reason of ['budget_period_changed', 'budget_clock_invalid', 'budget_clock_regression', 'budget_storage_error', 'budget_exhausted']) {
+    const { budget } = await ledgerFixture(t);
+    const calls = [];
+    const reservations = [];
+    const router = createProviderRouting({ now: () => NOW,
+      providers: ['baidu', 'aliyun'].map(name => providerFixture(name, budget, calls, [])),
+      budget: { ...budget, reserve(name, ...args) {
+        reservations.push(name);
+        if (name !== 'baidu') return budget.reserve(name, ...args);
+        if (reason === 'budget_storage_error') throw Object.assign(new Error(), { kind: reason });
+        return { allowed: false, reason };
+      } },
+    });
+    const result = await router.search({ input: { query: 'report', time_range: 'day' },
+      results: recall, strict: true, verifyPage: publisherPage });
+    const local = reason === 'budget_exhausted';
+    assert.deepEqual(reservations, local ? ['baidu', 'aliyun'] : ['baidu'], reason);
+    assert.equal(calls.length, local ? 1 : 0);
+    assert.equal(result.provider_attempts[0].status, reason);
+    assert.equal(result.results.length, 1);
+    assert.equal(result.degraded, local ? undefined : true);
+    assert.equal(result.retryable, local ? undefined : false);
+  }
+});
+
 test('WeChat intent recognizes exact hosts and keywords without matching lookalike URLs', async () => {
   const router = createProviderRouting({ now: () => NOW });
   const attempts = async (query, options = {}) => (await router.search({

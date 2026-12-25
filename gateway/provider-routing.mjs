@@ -3,7 +3,7 @@ import { reciprocalRankScore } from './spec82-rrf.mjs';
 import { publisherReprints, TIER_WEIGHT } from './spec82-reprint-fusion.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
-import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
+import { createBudgetedProviderSearch, createPersistentBudgetLedger, isSharedBudgetFailure } from './provider-budget.mjs';
 import { isTencentResponseVersion, projectProviderDiagnostic } from './provider-contract.mjs';
 import { createProviderHttpTransport } from './provider-http-transport.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
@@ -518,7 +518,9 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         return scored.sort((a, b) => b.score - a.score).map(entry => entry.result);
       }
       const verifiedCount = () => fusedResults().filter(item => item.state === 'verified').length;
+      const ledgerFailed = () => attempts.some(item => isSharedBudgetFailure(item.status));
       async function dispatch(name) {
+        if (ledgerFailed()) return;
         if (signal?.aborted || performance.now() >= deadlineAt) { attempts.push({ provider: name, status: 'timeout' }); return; }
         const dispatcher = dispatchers.get(name);
         if (!dispatcher) { attempts.push({ provider: name, status: unavailable[name] ?? 'provider_unconfigured' }); return; }
@@ -553,7 +555,11 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       const all = fusedResults();
       let providerBudget = null;
       try { providerBudget = budget?.snapshot() ?? null; } catch { /* Unknown is not zero. */ }
-      return { provider_budget: providerBudget, results: strict ? all.filter(item => item.state === 'verified') : all, evidence_policy: evidencePolicy, provider_attempts: attempts,
+      // A provider's throttle permits independent fallback, but callers must
+      // not replay this query or continue an automated sampling batch.
+      const degraded = ledgerFailed() || attempts.some(item => item.status === 'rate_limited');
+      return { ...(degraded ? { degraded: true, retryable: false } : {}),
+        provider_budget: providerBudget, results: strict ? all.filter(item => item.state === 'verified') : all, evidence_policy: evidencePolicy, provider_attempts: attempts,
         ...(evidencePolicy === 'spec82_page_only' && input.time_range ? { time_range_enforced: verifiedCount() > 0 && (strict || all.every(item => item.state === 'verified')),
           time_range_note: strict ? 'Only publisher PAGE-proven results within the requested window are returned.' : 'Discovery dates are claims; no publisher PAGE verification was requested.' } : {}),
         ...(evidencePolicy === 'spec82_page_only' && input.news_mode === 'verified' ? { news_verification: {

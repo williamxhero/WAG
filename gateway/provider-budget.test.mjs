@@ -163,7 +163,11 @@ test('a UTC rollover during commit keeps the charge but cannot authorize a new-d
     sends++;
     return { status: 200, body: JSON.stringify({ pageItems: [] }) };
   } });
-  const search = createBudgetedProviderSearch({ budget: ledger, providers: [provider], now });
+  const fallback = createProviderAdapter({ name: 'baidu', enabled: true, transport: async () => {
+    sends++;
+    return { status: 200, body: JSON.stringify({ references: [] }) };
+  } });
+  const search = createBudgetedProviderSearch({ budget: ledger, providers: [provider, fallback], now });
   const first = await search({ query: 'midnight' });
   assert.equal(sends, 0);
   assert.equal(first.reserved_cents, 1);
@@ -173,7 +177,7 @@ test('a UTC rollover during commit keeps the charge but cannot authorize a new-d
     day: '2026-10-14', month: '2026-10', dailyCalls: 0, monthlyCalls: 1, monthlyCents: 1,
   });
   assert.equal((await search({ query: 'midnight' })).attempts[0].status, 'empty');
-  assert.equal(sends, 1);
+  assert.equal(sends, 2);
   assert.equal(observer.snapshot().globalMonthlyCents, 2);
 });
 

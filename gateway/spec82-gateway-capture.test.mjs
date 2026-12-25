@@ -34,6 +34,7 @@ function fixture(t, status = 200) {
       retryable: true, engines: [] };
     return reply({ content: [{ type: 'text', text: 'retained' }], structuredContent: {
       query: params.arguments.query, results: [], retryable: status !== 'partial',
+      ...(status === 'degraded' ? { degraded: true } : {}),
       outbound_protection: status === 'partial' ? { ...protection, status, retryable: false } : protection } });
   }
   return { dir, plan, calls, run: id => capture(['--live-once', plan, id, dir], token, send),
@@ -69,7 +70,7 @@ test('historical, unknown, altered and preexisting records cause no traffic', as
   assert.equal(f.calls.length, 0);
 });
 
-for (const status of [302, 429, 503, 'partial']) test('stops batch on ' + status, async t => {
+for (const status of [302, 429, 503, 'partial', 'degraded']) test('stops batch on ' + status, async t => {
   const f = fixture(t, status);
   await assert.rejects(f.run(queries[0].id));
   await assert.rejects(f.run(queries[1].id));
@@ -77,6 +78,7 @@ for (const status of [302, 429, 503, 'partial']) test('stops batch on ' + status
   assert.equal(record.includes(token), false);
   const attempt = JSON.parse(record).attempts[0];
   if (status === 'partial') assert.equal(attempt.response.structuredContent.outbound_protection.status, status);
+  else if (status === 'degraded') assert.equal(attempt.response.structuredContent.degraded, true);
   else assert.equal(attempt.failure, status === 503 ? 'upstream_error' : 'refused');
   assert.equal(f.calls.filter(c => c[2] === 'POST').length, 3);
   assert.ok(f.calls.every(c => c[0] === 'http://127.0.0.1:8930/mcp' && c[1] === 'manual'));

@@ -8,6 +8,8 @@ The local continuation branch is at `a737c41267ba096ba31dc57ae11aa7098e349eea`, 
 
 The fixed-path Linux-native gateway and proxy regression completed 842 tests with 841 passed, 1 existing opt-in skip, and no failures. The earlier full-run failure was caused by the test environment selecting system Node 18 and omitting the test Python shim. With the locked Node 24 and Python paths, the handshake-timeout and crawler proxy cases passed in the complete run. The focused release-evidence, engine-pool, server-search and outbound-protection suites passed 73/73, and the proxy suite passed 50/50 including real Playwright and crawler routing. These are offline engineering receipts only. No production service or ledger state was changed, and no provider request was made by the local validation.
 
+The current Windows checkout also passed the open-ticket focused Node suite with Node 24.19.0. It completed 157 tests with 151 passed, 0 failed and 6 explicit environment skips across engine health, engine pools, strict time windows, evidence metadata, outbound protection, release replay and SPEC82 evidence/RRF. This remains offline engineering evidence and does not replace the missing production supply or public snapshot.
+
 ## Current production and delivery state — 2026-12-25
 
 The latest controlled Yandex q002 direct/proxy parser probe used the `ec7caa...` artifact matching the active SearXNG artifact at collection time. Both arms returned 10 parsed results. This was an isolated parser probe, not an active WAG/SearXNG search, and is excluded from production supply and P0 quality scoring. It provides no publisher-page or strict-day evidence. The scorer correctly rejects combining q001 from a different artifact.

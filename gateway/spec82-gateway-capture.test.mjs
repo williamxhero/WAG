@@ -83,3 +83,35 @@ for (const status of [302, 429, 503, 'partial', 'degraded']) test('stops batch o
   assert.equal(f.calls.filter(c => c[2] === 'POST').length, 3);
   assert.ok(f.calls.every(c => c[0] === 'http://127.0.0.1:8930/mcp' && c[1] === 'manual'));
 });
+
+test('operator endpoint override is restricted and reaches the named WAG host', async t => {
+  const previous = process.env.GATEWAY_EVAL_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.GATEWAY_EVAL_URL;
+    else process.env.GATEWAY_EVAL_URL = previous;
+  });
+  process.env.GATEWAY_EVAL_URL = 'http://yosef-server:8930/mcp';
+  const f = fixture(t);
+  await f.run(queries[0].id);
+  assert.ok(f.calls.length > 0);
+  assert.ok(f.calls.every(c => c[0] === 'http://yosef-server:8930/mcp'));
+});
+
+test('operator endpoint override rejects credentials, routes and unknown hosts', async t => {
+  const previous = process.env.GATEWAY_EVAL_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.GATEWAY_EVAL_URL;
+    else process.env.GATEWAY_EVAL_URL = previous;
+  });
+  for (const value of [
+    'https://yosef-server:8930/mcp',
+    'http://yosef-server:8930/other',
+    'http://user@yosef-server:8930/mcp',
+    'http://192.168.50.2:8930/mcp',
+  ]) {
+    process.env.GATEWAY_EVAL_URL = value;
+    const f = fixture(t);
+    await assert.rejects(f.run(queries[0].id));
+    assert.equal(f.calls.length, 0);
+  }
+});

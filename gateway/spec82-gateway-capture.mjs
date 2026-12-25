@@ -7,9 +7,21 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { parseSearchProtection } from './outbound-protection.mjs';
 
 const pin = '745d0edf2659980caca68dd92a045d35574dc56cf7440c29485d3f2e1b28c9ed';
-const endpoint = 'http://127.0.0.1:8930/mcp';
+const defaultEndpoint = 'http://127.0.0.1:8930/mcp';
 
-async function search(args, token, send) {
+function captureEndpoint() {
+  const raw = process.env.GATEWAY_EVAL_URL?.trim() || defaultEndpoint;
+  let parsed;
+  try { parsed = new URL(raw); } catch { throw new Error('invalid gateway evaluation endpoint'); }
+  if (parsed.protocol !== 'http:' || parsed.username || parsed.password || parsed.search || parsed.hash
+      || parsed.pathname !== '/mcp' || parsed.port && parsed.port !== '8930'
+      || !['127.0.0.1', 'localhost', 'yosef-server'].includes(parsed.hostname)) {
+    throw new Error('invalid gateway evaluation endpoint');
+  }
+  return parsed.href;
+}
+
+async function search(args, token, send, endpoint) {
   const deadline = AbortSignal.timeout(30000);
   let failure = 'connection';
   let started = performance.now();
@@ -59,6 +71,7 @@ async function search(args, token, send) {
 export async function capture(argv, token, send = fetch) {
   const [flag, plan, id, directory] = argv;
   if (argv.length !== 4 || flag !== '--live-once' || !directory || !token || token.trim().length < 32) throw new Error();
+  const endpoint = captureEndpoint();
   const raw = readFileSync(plan);
   if (createHash('sha256').update(raw).digest('hex') !== pin) throw new Error();
   const item = JSON.parse(raw).queries.find(q => q.id === id);
@@ -77,7 +90,7 @@ export async function capture(argv, token, send = fetch) {
   const fd = openSync(record, 'wx', 0o600);
   let result;
   try {
-    result = await search(item.arguments, token, send);
+    result = await search(item.arguments, token, send, endpoint);
     writeFileSync(fd, JSON.stringify({ plan_sha256: pin, mode, attempts: [{ ...item, ...result }] }) + '\n');
     fsyncSync(fd);
   } finally {

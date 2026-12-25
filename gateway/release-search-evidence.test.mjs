@@ -80,6 +80,21 @@ test('replay returns original results and elapsed time with zero new backend tra
   assert.equal(result.release_search_status, 'passed');
 });
 
+test('replay observes the native lifetime even when the wall clock lags', async t => {
+  const { args, public_snapshot } = await fixture(t);
+  public_snapshot.age_s = 59.5;
+  const snapshot = args.protectionState.snapshot;
+  let calls = 0;
+  args.protectionState.snapshot = async () => { calls++; return snapshot(); };
+  for (const elapsed of [499, 500, -1, NaN]) {
+    const times = [1000, 1100, 1000 + elapsed];
+    const replay = replayReleaseSearch({ ...args, monotonicNow: () => times.shift() });
+    if (elapsed === 499) assert.equal((await replay).backend_transactions, 0);
+    else await assert.rejects(replay, { kind: 'release_evidence_unavailable', retryable: false });
+  }
+  assert.equal(calls, 4);
+});
+
 test('committed replay requires the current transaction and no pending release', async t => {
   const { args } = await fixture(t);
   const stateFile = path.join(args.transaction, 'state.json');
@@ -127,7 +142,7 @@ test('replay rejects changes while reading the native snapshot even with an unch
 
 test('replay rejects stale, mismatched, tampered and superseded evidence', async t => {
   for (const variant of ['stale', 'wrong-query', 'wrong-domain', 'changed-samples', 'wrong-release',
-    'tamper', 'superseded', 'wrong-config', 'wrong-results', 'wrong-responsive-engine-count']) {
+    'tamper', 'superseded', 'wrong-snapshot-release', 'wrong-config', 'wrong-results', 'wrong-responsive-engine-count']) {
     await t.test(variant, async t => {
       const { args, file, sample, public_snapshot } = await fixture(t);
       if (variant === 'stale') args.now = () => Date.parse(checkedAt) + 61000;
@@ -135,6 +150,7 @@ test('replay rejects stale, mismatched, tampered and superseded evidence', async
       if (variant === 'wrong-domain') args.expectedDomain = 'other.test';
       if (variant === 'changed-samples') await writeFile(sample, JSON.stringify({ search: { query: args.query, expected_domain: 'other.test' } }));
       if (variant === 'wrong-release') args.releaseId = 'e'.repeat(32);
+      if (variant === 'wrong-snapshot-release') public_snapshot.release_id = 'e'.repeat(32);
       if (variant === 'tamper') await writeFile(file, '{"results":[]}');
       if (variant === 'superseded') await writeFile(path.join(args.root, '.release-pending'), '/superseded');
       if (variant === 'wrong-config') public_snapshot.config_digest = 'e'.repeat(64);

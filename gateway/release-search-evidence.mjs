@@ -32,7 +32,8 @@ async function readBounded(file, limit, signal) {
   }
 }
 
-export async function replayReleaseSearch({ root, transaction, releaseId, query, expectedDomain, protectionState, signal, now = Date.now }) {
+export async function replayReleaseSearch({ root, transaction, releaseId, query, expectedDomain, protectionState,
+  signal, now = Date.now, monotonicNow = () => performance.now() }) {
   try {
     if (!isReleaseId(releaseId) || !protectionState || !path.isAbsolute(root)
         || await fs.realpath(root) !== root) throw unavailable();
@@ -75,6 +76,9 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
         || typeof binding.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(binding.manifest_sha256)
         || protectionState.manifestPath !== binding.manifest
         || protectionState.manifestDigest !== binding.manifest_sha256) throw unavailable();
+    // Include the CLI round trip conservatively. A wall-clock adjustment must
+    // never extend the native snapshot's remaining lifetime.
+    const started = monotonicNow();
     const snapshot = await protectionState.snapshot({ signal });
     const evidence = snapshot?.public_snapshot;
     if (snapshot?.enabled !== true || !snapshot.descriptor || evidence?.release_id !== releaseId
@@ -84,9 +88,14 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
     const bytes = await readBounded(path.join(transaction, 'search-evidence.json'), 1024 * 1024, signal);
     if (createHash('sha256').update(bytes).digest('hex') !== evidence.search?.quality_evidence_digest) throw unavailable();
     const record = JSON.parse(bytes);
+    let previous = started;
     function checkAge() {
       const age = now() - Date.parse(record.checked_at);
-      if (!Number.isFinite(age) || age < 0 || age >= 60000) throw unavailable();
+      const current = monotonicNow();
+      if (!Number.isFinite(age) || age < 0 || age >= 60000
+          || !Number.isFinite(started) || !Number.isFinite(current) || current < previous
+          || current - started >= 60000 - evidence.age_s * 1000) throw unavailable();
+      previous = current;
     }
     checkAge();
     const payload = record.payload;

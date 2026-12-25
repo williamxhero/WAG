@@ -13,3 +13,11 @@ The first active gateway capture (`general-zh-01`) returned a typed protection r
 A separate capture using the next frozen non-historical query (`general-zh-02`) returned a typed partial refusal. Bing was refused with `cooldown` and reserved zero requests. Yandex recorded one connection attempt, one HTTP attempt, two ledger reservations, and `runtime_error`. The capture wrote `pending-or-stopped.json` and was not retried.
 
 These results are active WAG gateway evidence. They do not establish successful search supply, strict-day compliance, publisher-page verification, or SPEC82 P0 quality. The protected engine cooldown remains in force. No ledger file or row was edited directly.
+
+## Restart and read-only admission follow-up
+
+After the owner authorized a restart, the target's WAG and SearXNG units were active while the egress proxy, Crawl4AI, Playwright, and WAG healthcheck timer were inactive. The committed startup order was applied to SearXNG, egress proxy, Crawl4AI, Playwright, and WAG. The WAG healthcheck and artifact-cleanup timers were started. All seven units reported active afterward.
+
+The installed `healthcheck.sh --core-only` exited successfully. Process, gateway, Crawl4AI, and Playwright checks passed, and the readiness response reported `core_ok=true`. It reported public connectivity as degraded and kept SearXNG search and egress evidence `not_checked`.
+
+A single read-only native `check-admission` using the approved manifest and its recorded SHA-256 returned `provenance_error`. This is a protection refusal. No follow-up admission call, sender query, retry, ledger mutation, or settings change was made. Live sampling remains stopped until provenance is reconciled through an approved release or maintenance path.

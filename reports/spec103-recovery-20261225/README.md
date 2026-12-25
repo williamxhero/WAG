@@ -26,7 +26,7 @@ The command was rerun read-only with the SearXNG-side path and matching digest. 
 
 ## Installed source comparison on 2026-12-25 UTC
 
-The active manifest identifies fork commit `d3b52a0d4d80b81e9545dcafc8e4a1c0c381d6d6`, also pinned in WAG's native CI configuration. For each file below, the installed bytes, manifest entry and GitHub contents at that commit produced the same SHA-256.
+The active manifest identifies fork commit `d3b52a0d4d80b81e9545dcafc8e4a1c0c381d6d6`, which WAG pinned at `3f0868ca4970e8bece7340f4bc4a5ac3b87345c8`. The later CI pin at WAG `eacb29d76` covers the staged candidate described below. For each file below, the installed bytes, manifest entry and GitHub contents at that commit produced the same SHA-256.
 
 | File | SHA-256 |
 | --- | --- |
@@ -35,6 +35,12 @@ The active manifest identifies fork commit `d3b52a0d4d80b81e9545dcafc8e4a1c0c381
 | `searx/search/processors/online.py` | `3a9b135c25e6fd445454ee6ca945fefe0e55a3277d485d0a2bd2fda57b4e2d8a` |
 
 In this revision, `_execute_engine` in `ledger.py` maps a caught `ProtectionError('capability_refused')` to `runtime_error`. Multiple checks can emit that refusal. The retained Yandex outcome cannot identify the exact check. The comparison covers these three files only. All seven units were active on recheck and core-only health still reported both public checks as `not_checked`. No search was sent.
+
+### Interpreting the missing snapshot
+
+The [installed revision's public_snapshot](https://github.com/williamxhero/searxng-ex/blob/d3b52a0d4d80b81e9545dcafc8e4a1c0c381d6d6/wag_protection/ledger.py) selects the newest claim for the artifact and configuration. It checks the evidence ID against that row. It receives no WAG transaction ID. A missing row, incomplete claim, unused ingress, different boot, missing evidence or age outside 0 through 60 seconds can all yield `evidence_unknown`. The [adapter](../../scripts/searxng-protection-state.py) then omits `public_snapshot`. The saved descriptor alone cannot distinguish those cases or establish an interrupted dispatch.
+
+[Release replay](../../gateway/release-search-evidence.mjs) separately requires the requested release ID to match the transaction, snapshot and saved evidence. The [one-shot checker](../../scripts/searxng-release-check.py) requires an activated pending transaction. The committed transaction cannot be used to refresh the record. No new claim or recovery follows from this source review.
 
 ## Native proxy regression and merged fork build
 

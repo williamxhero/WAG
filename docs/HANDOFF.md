@@ -16,6 +16,8 @@ A subsequent read-only native `check-admission` against the same pinned manifest
 
 The latest read-only native `snapshot` call against that same root and manifest again returned only `enabled` plus the matching descriptor and digests, with no `public_snapshot`. Admission availability therefore does not establish ledger cleanliness or supply the missing recovery evidence. No recovery command or sender action followed this snapshot.
 
+PR #385 head `2955a4615feb02b071aadde3b69aa320442a5bf3` completed GitHub reliability run `51722905358` successfully, including the full `test` job and `SPEC103 installed native acceptance`. RSSHub offline deployment run `51722905398` also passed on the same head. These are exact-head engineering receipts only. They do not change the stopped production state or close the live supply, quality, date, or readiness gates.
+
 At 2026-12-24 18:41:30 UTC the target pointed to committed `runtime-g0mo4rjp` with no pending release. Gateway and SearXNG were active, as were the proxy, Crawl4AI, Playwright and both timers. The healthcheck oneshot failed and public readiness was degraded. The stopped-sender observations below predate the successful resume and do not describe the current release.
 
 The restored `runtime-15etar2n` used receipt 3. After its single lock-busy send, recovery issued receipt 4. A later maintenance refusal issued no new receipt. Missing public evidence alone did not establish an unfinished attempt. The subsequent guarded resume of `runtime-2ly9x62y` used receipt 4 and committed. No replacement receipt is required for that completed resume.

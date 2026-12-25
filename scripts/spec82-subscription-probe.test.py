@@ -414,6 +414,69 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(health.monthly("2024-03")[0]["reason"], "no_new_content")
         self.assertNotIn(b"synthetic.example", (self.directory / "subscription-health.sqlite").read_bytes())
 
+    def test_preview_binds_private_selection_without_requests_or_journal(self):
+        origin = "http://127.0.0.1:18081"
+        policy = self.directory / "policy.json"
+        rows = probe.load_catalog(CATALOG)
+        route = rows[0]["route"]
+        entry = dict(source_id="example", publisher="publisher", tier="T2", host="news.example",
+                     body_selector="private-selector")
+        data = dict(version=1, catalog_sha256=probe.digest(CATALOG.read_bytes()), origin=origin,
+                    routes={route: entry})
+        policy.write_bytes(probe.canonical(data))
+        command = [sys.executable, probe.__file__, "preview", "--origin", origin]
+        for option in ("--snapshot-policy", "--coverage-policy"):
+            report = json.loads(subprocess.check_output([*command, option, policy], timeout=10))
+            self.assertEqual(report["retain_html"], option == "--snapshot-policy")
+            self.assertEqual(report["policy_sha256"], probe.digest(policy.read_bytes()))
+            self.assertEqual(report["catalog_sha256"], data["catalog_sha256"])
+            self.assertEqual((report["feed_count"], report["sample_slots"]), (1, 3))
+            self.assertIsNone(report["upstream_requests"])
+            self.assertEqual(report["routes"], [dict(route=route, catalog_tier="T1", source_id="example",
+                                                       publisher="publisher", tier="T2", host="news.example")])
+            self.assertNotIn("private-selector", str(report))
+        self.assertEqual(list(self.directory.glob("*.jsonl")), [])
+        for raw in (probe.canonical(dict(data, origin=origin + "1")),
+                    probe.canonical(dict(data, catalog_sha256="0" * 64)),
+                    probe.canonical(dict(data, version=True)),
+                    probe.canonical(dict(data, routes={route: dict(entry, robots_terms_approved=False)})),
+                    probe.canonical(data).replace(b'"tier":', b'"tier":"T3","tier":')):
+            policy.write_bytes(raw)
+            with self.assertRaises(ValueError):
+                probe.preview(CATALOG, origin, policy, False)
+        with self.assertRaises(ValueError):
+            probe.parse_catalog(CATALOG.read_bytes().replace(b'"count":', b'"count":91,"count":', 1))
+
+    @unittest.skipUnless(os.name == "posix", "private spool requires POSIX modes")
+    def test_selection_digest_cannot_authorize_retention_or_a_changed_policy(self):
+        origin = "http://127.0.0.1:18081"
+        policy = self.directory / "review.json"
+        row = probe.load_catalog(CATALOG)[0]
+        entry = dict(source_id="news", publisher="example", tier="T1", host="news.example")
+        data = dict(version=1, routes={row["route"]: entry})
+        policy.write_bytes(probe.canonical(data))
+        selected = probe.preview(CATALOG, origin, policy, False)["selection_sha256"]
+        artifact = self.directory / "review.jsonl"
+        args = ["--artifact", str(artifact), "--origin", origin, "--now", CLOCK, "--selection-sha256", selected]
+        with patch.object(probe, "SafeHTTP") as client, patch.object(probe, "Journal") as journal, \
+                patch.object(probe.sys, "stderr") as stderr:
+            self.assertEqual(probe.main(["run", *args, "--coverage-policy", str(policy)]), 1)
+            self.assertEqual(probe.main(["run", *args, "--operator-approved", "--snapshot-policy", str(policy)]), 1)
+            with patch.dict(entry, host="other.example"):
+                policy.write_bytes(probe.canonical(data))
+                self.assertEqual(probe.main(["run", *args, "--operator-approved", "--coverage-policy", str(policy)]), 1)
+            self.assertEqual(stderr.write.call_count, 3)
+            journal.assert_not_called()
+            client.assert_not_called()
+        policy.write_bytes(probe.canonical(data))
+        binding = probe.make_binding(CATALOG, origin, CLOCK, "rolling_24h")
+        binding.update(catalog=[row], coverage_policy_sha256=probe.digest(policy.read_bytes()))
+        with probe.Journal(artifact, binding):
+            pass
+        with patch.object(probe.sys, "stdout") as stdout:
+            self.assertEqual(probe.main(["aggregate", *args, "--coverage-policy", str(policy)]), 0)
+            stdout.buffer.write.assert_called_once()
+
     def test_catalog_exact_91_identity_and_duplicate_fail_closed(self):
         rows = probe.load_catalog(CATALOG)
         self.assertEqual(len(rows), 91)

@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from spec82_index import GATEWAY, NODE
-from spec82_snapshot_batch import SnapshotBatch, permitted, private_directory, read_policy
+from spec82_snapshot_batch import SnapshotBatch, permitted, private_directory, read_policy, unique_fields
 from spec82_subscription_health import SubscriptionHealth
 
 
@@ -52,7 +52,11 @@ SOURCE_FIELDS = ("name", "tier", "group", "route", "source_line", "note")
 
 
 def load_catalog(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return parse_catalog(Path(path).read_bytes())
+
+
+def parse_catalog(content):
+    data = json.loads(content.decode("utf-8"), object_pairs_hook=unique_fields)
     rows = [{key: row[key] for key in SOURCE_FIELDS} for row in data["rows"]]
     if data.get("count") != 91 or len(rows) != 91 or len({row["route"] for row in rows}) != 91:
         raise ValueError("invalid_catalog")
@@ -699,14 +703,15 @@ class Journal:
 
 
 def make_binding(catalog_path, origin, now, window, *, publisher_rows=None):
-    rows = load_catalog(catalog_path) if publisher_rows is None else publisher_rows
+    content = Path(catalog_path).read_bytes()
+    rows = parse_catalog(content) if publisher_rows is None else publisher_rows
     resolved = evidence_bridge({"operation": "window", "now": now, "window": window})
     implementation = ["scripts/spec82-subscription-probe.py", "scripts/spec82_snapshot_batch.py", "scripts/spec82_index.py",
                       "scripts/spec82_subscription_health.py",
                       "gateway/spec82-subscription-evidence.mjs",
                       "gateway/spec82-page-identity.mjs",
                       "gateway/evidence-metadata.mjs", "gateway/spec82-evidence.mjs", "gateway/news-verified.mjs"]
-    return {"version": 1, "synthetic": False, "catalog_sha256": digest(Path(catalog_path).read_bytes()),
+    return {"version": 1, "synthetic": False, "catalog_sha256": digest(content),
             **({"catalog_kind": "publisher_xml"} if publisher_rows is not None else {}),
             "catalog": rows, "origin": isolated_origin(origin), "now": resolved["evaluated_at"], "window": resolved,
             "policy": POLICY, "implementation": {
@@ -715,20 +720,52 @@ def make_binding(catalog_path, origin, now, window, *, publisher_rows=None):
             "operator_robots_terms_approved": True}
 
 
+def preview(catalog, origin, policy, retain):
+    content = catalog.read_bytes()
+    rows = parse_catalog(content)
+    origin = isolated_origin(origin)
+    checksum = digest(content)
+    routes, _, approval = read_policy(policy, rows, origin=origin, catalog_sha256=checksum)
+    return selection_report(rows, origin, checksum, routes, approval, retain)
+
+
+def selection_report(rows, origin, checksum, routes, approval, retain):
+    selected = [{"route": row["route"], "source_id": entry["source_id"], "host": entry["host"],
+                 "tier": entry["tier"], "catalog_tier": row["tier"], "publisher": entry["publisher"]}
+                for row in rows if (entry := routes.get(row["route"]))]
+    report = {"schema": "wag.spec82.subscription-preview.v1", "origin": origin, "catalog_sha256": checksum,
+              "policy_sha256": approval, "retain_html": retain, "routes": selected,
+              "feed_count": len(selected), "sample_slots": 3 * len(selected),
+              "probe_limits": POLICY, "upstream_requests": None}
+    return {**report, "selection_sha256": digest(canonical(report))}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Isolated SPEC82 coverage only; no retries, no accuracy claim.")
-    parser.add_argument("operation", choices=["run", "aggregate"])
-    parser.add_argument("--artifact", required=True)
+    parser.add_argument("operation", choices=["run", "aggregate", "preview"])
+    parser.add_argument("--artifact")
     parser.add_argument("--origin", required=True)
-    parser.add_argument("--now", required=True, help="Fixed ISO clock; reuse exactly on resume.")
+    parser.add_argument("--now", help="Fixed ISO clock; reuse exactly on resume.")
     parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
     parser.add_argument("--operator-approved", action="store_true", help="Explicit isolated-origin ownership and robots/terms approval.")
     parser.add_argument("--catalog", type=Path, default=ROOT / "docs/subscription-validation-20261013.json")
+    parser.add_argument("--selection-sha256", help="Require this exact reviewed preview before opening the journal.")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--snapshot-policy", type=Path, help="Admitted routes and publishers for a private index batch.")
     selection.add_argument("--coverage-policy", type=Path, help="Admitted routes and publishers without HTML retention.")
     args = parser.parse_args(argv)
     try:
+        policy_path = args.snapshot_policy or args.coverage_policy
+        if args.selection_sha256 is not None and (not policy_path or args.operation == "preview"):
+            raise ValueError("selection digest needs a policy-bound run or aggregate")
+        if args.operation == "preview":
+            if not policy_path or args.artifact or args.now or args.operator_approved:
+                raise ValueError("preview requires only source configuration")
+            report = preview(args.catalog, args.origin, policy_path, bool(args.snapshot_policy))
+            sys.stdout.buffer.write(canonical(report) + b"\n")
+            return 0
+        if not args.artifact or not args.now:
+            raise ValueError("missing run binding")
         path = Path(args.artifact).absolute()
         if path.suffix != ".jsonl" or not path.parent.is_dir() or path.resolve().is_relative_to(ROOT.resolve()):
             raise ValueError("invalid_artifact")
@@ -738,12 +775,17 @@ def main(argv=None):
             raise ValueError("missing_artifact")
         binding = make_binding(args.catalog, args.origin, args.now, args.window)
         snapshots = None
-        policy_path = args.snapshot_policy or args.coverage_policy
         if policy_path:
             if os.name != "posix":
                 raise ValueError("snapshot handoff requires a private POSIX spool")
             private_directory(path.parent)
-            routes, sources, approval_sha = read_policy(policy_path, binding["catalog"])
+            routes, sources, approval_sha = read_policy(policy_path, binding["catalog"], origin=binding["origin"],
+                                                        catalog_sha256=binding["catalog_sha256"])
+            if args.selection_sha256 is not None:
+                report = selection_report(binding["catalog"], binding["origin"], binding["catalog_sha256"],
+                                          routes, approval_sha, bool(args.snapshot_policy))
+                if report["selection_sha256"] != args.selection_sha256:
+                    raise ValueError("selection changed")
             binding["snapshot_policy_sha256" if args.snapshot_policy else "coverage_policy_sha256"] = approval_sha
             binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
         with Journal(path, binding) as journal, ExitStack() as stack:

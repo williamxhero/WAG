@@ -13,14 +13,26 @@ from urllib.parse import urlsplit
 MAX_HTML_BYTES = 1048576
 
 
-def read_policy(path, catalog):
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate configuration field")
+    return fields
+
+
+def read_policy(path, catalog, *, origin=None, catalog_sha256=None):
     content = Path(path).read_bytes()
-    data = json.loads(content)
+    data = json.loads(content, object_pairs_hook=unique_fields)
     routes = data["routes"]
-    if data.get("version") != 1 or not isinstance(routes, dict) or not routes or routes.keys() - {
+    for key, value in (("origin", origin), ("catalog_sha256", catalog_sha256)):
+        if key in data and (value is None or data[key] != value):
+            raise ValueError("source policy binding mismatch")
+    if type(data.get("version")) is not int or data["version"] != 1 or not isinstance(routes, dict) or not routes or routes.keys() - {
         row["route"] for row in catalog
     }:
         raise ValueError("invalid snapshot source policy")
+    if any(entry.get("robots_terms_approved", True) is not True for entry in routes.values()):
+        raise ValueError("publisher not approved")
     return routes, validate_source_identities(routes), hashlib.sha256(content).hexdigest()
 
 

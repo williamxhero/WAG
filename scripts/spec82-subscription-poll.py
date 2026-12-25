@@ -11,7 +11,7 @@ import time
 import uuid
 
 from spec82_index import OfflineIndex, check_source, clock as parse_time, timestamp, validate_publishers
-from spec82_snapshot_batch import SnapshotBatch, private_directory, publish, read_policy
+from spec82_snapshot_batch import SnapshotBatch, private_directory, publish, read_policy, unique_fields
 from spec82_subscription_health import SubscriptionHealth
 
 
@@ -24,13 +24,6 @@ def load(name):
 
 probe = load("spec82-subscription-probe")
 index = load("spec82-index-ingest")
-
-
-def unique_fields(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("duplicate configuration field")
-    return fields
 
 
 class ScheduledJournal(probe.Journal):
@@ -233,7 +226,8 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
         if (probe.digest(catalog_bytes) != binding["catalog_sha256"]
                 or binding["catalog"] != [{k: row[k] for k in probe.SOURCE_FIELDS} for row in rows]):
             raise ValueError("catalog changed")
-        routes, sources, approval = read_policy(policy, binding["catalog"])
+        routes, sources, approval = read_policy(policy, binding["catalog"], origin=binding["origin"],
+                                                catalog_sha256=binding["catalog_sha256"])
         raw = policy.read_bytes()
         config = json.loads(raw, object_pairs_hook=unique_fields)
         days = config.get("spool_retention_days")

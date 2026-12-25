@@ -86,6 +86,21 @@ provides no evidence of upstream availability, admission or publication-date acc
 
 ## Invocation and durable resume
 
+### Review a subset before contacting RSSHub
+
+Run the following from the repository root with a private [source policy](#private-snapshot-handoff-to-the-index). The preview reads local files only. It creates no journal, sends no requests and grants no approval.
+
+```sh
+python3 -B scripts/spec82-subscription-probe.py preview \
+  --origin http://127.0.0.1:18081 --coverage-policy "$PRIVATE/approved.json"
+```
+
+Review the selected routes, publisher hosts, source identities and any difference between catalog and publisher tiers. Use `--snapshot-policy` instead if HTML retention is part of the review. Each feed has three sample slots. The request cap covers probe traffic only. The preview leaves RSSHub upstream traffic unknown. Keep this output private.
+
+To bind a later authorized run to the review, pass the returned `selection_sha256` as `--selection-sha256` alongside the same policy option and origin. The probe checks this value before opening the journal. The digest covers catalog and policy bytes, origin, retention choice, selected sources and probe limits. It does not replace `--operator-approved`. The same check is available on `aggregate`. A policy may pin `catalog_sha256` and `origin` directly. Duplicate JSON fields, conflicting pins or an explicit denial of route terms stop processing.
+
+### Run and resume
+
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies
 are required. The evidence bridge never fetches. The default coverage probe discards HTML after evaluation.
 

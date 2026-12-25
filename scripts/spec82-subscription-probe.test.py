@@ -524,10 +524,15 @@ class ProbeTests(unittest.TestCase):
         parsed = probe.parse_feed(rss)
         self.assertEqual(parsed["format"], "rss")
         self.assertEqual(parsed["item_count"], 1)
+        self.assertEqual(parsed["pubdate_items"], 1)
+        redacted = probe.parse_feed(b'<rss><channel><item><pubDate> </pubDate></item><item><pubDate>secret</pubDate></item></channel></rss>')
+        self.assertEqual(redacted["pubdate_items"], 1)
+        self.assertNotIn("secret", str(redacted))
         self.assertEqual(parsed["items"], [{"page_url": "https://synthetic.example/a", "feed_dates": [{"source": "feed.item.pubDate", "raw": "Tue, 13 Oct 2026 03:30:00 GMT"}]}])
         atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="https://synthetic.example/a"/><published>2026-10-13T03:30Z</published></entry></feed>'.encode()
         self.assertEqual(probe.parse_feed(atom)["format"], "atom")
         self.assertEqual(probe.parse_feed(atom)["item_count"], 1)
+        self.assertNotIn("pubdate_items", probe.parse_feed(atom))
         for body in [b'<html><item>not a feed</item></html>', b'<rss><channel/></rss>', b'<rss><item><link>https://synthetic.example/a</link></item></rss>', b'<rss><channel><item/></channel></rss>', b'<feed xmlns="http://www.w3.org/2005/Atom"/>', b'<!DOCTYPE rss [<!ENTITY x "private">]><rss><channel><item><title>&x;</title></item></channel></rss>']:
             with self.subTest(body=body), self.assertRaises(ValueError):
                 probe.parse_feed(body)
@@ -633,9 +638,37 @@ class ProbeTests(unittest.TestCase):
         for address in ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:8.8.8.8", "2002:0808:0808::1", "224.0.0.1", "100.64.0.1"]:
             self.assertFalse(probe.public_address(address), address)
 
+    def test_date_hits_distinguish_extraction_from_freshness(self):
+        rows = probe.load_catalog(CATALOG)[:2]
+        events = [{"type": "run", "binding": {}}]
+        for index, html in enumerate([
+                '<time pubdate datetime="2026-10-10T19:30Z">published</time>',
+                '<meta name="pubdate" content="2026-10-13">',
+                '<meta name="pubdate" content="2026-10-14">']):
+            url = f"https://synthetic.example/{index}"
+            result = self.evidence(html, page_url=url, validated_url=url)
+            page = {"type": "page", "id": index, "status": "ok", "final_url": url, "retrieved_at": CLOCK, **result}
+            events.extend([page, {"type": "sample", "route": rows[0]["route"], "page_id": index}])
+            for invalid in ({"conflict_count": False}, {"conflicts": [{}]}, {"reason": "conflicting_evidence"},
+                            {"evidence_level": "E4"}, {"evidence_url": url + "x"}):
+                self.assertIsNone(probe.page_date_hit({**page, "evidence": {**page["evidence"], **invalid}}))
+        found, missing = probe.aggregate(events, rows)["sources"]
+        self.assertEqual(found["page_date_hits"], {"E1": 1, "E2": 1})
+        self.assertEqual(found["page_date_hit_rate"], 2 / 3)
+        self.assertEqual(found["verified_coverage"], 0)
+        self.assertIsNone(missing["pubdate_items"])
+        self.assertIsNone(missing["item_count"])
+        self.assertEqual(missing["page_date_hit_rate"], 0)
+        feed = {"type": "feed", "source": rows[0], "source_url": "http://127.0.0.1:18081/feed",
+                "status": "ok", "cause": None, "items": [], "format": "rss", "item_count": 1}
+        for count in (True, 2, -1, "0", None):
+            with self.assertRaisesRegex(ValueError, "journal_schema"):
+                probe.validate_event({**feed, "pubdate_items": count}, events[:1])
+
     def test_run_three_unique_global_dedupe_durable_resume_and_raw_aggregate(self):
         rows = probe.load_catalog(CATALOG)[:2]
-        items = ''.join(f'<item><link>http://synthetic.example/{path}</link></item>' for path in ['a', 'a', 'b', 'c', 'd'])
+        items = ''.join(f'<item><link>http://synthetic.example/{path}</link></item>' for path in ['a', 'a', 'b', 'c'])
+        items += '<item><link>http://synthetic.example/d</link><pubDate>2026-10-13</pubDate></item>'
         feed = f'<rss><channel>{items}</channel></rss>'.encode()
         def respond(handler):
             if handler.path.startswith('/gov/'):
@@ -650,6 +683,10 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual([entry['path'] for entry in received if not entry['path'].startswith('/gov/')], ['/a', '/b', '/c'])
             self.assertEqual(report['sample_denominator'], 6)
             self.assertEqual(report['verified_pages'], 6)
+            for source in report["sources"]:
+                self.assertEqual((source["format"], source["item_count"], source["pubdate_items"]), ("rss", 5, 1))
+                self.assertEqual(source["page_date_hits"], {"E1": 3, "E2": 0})
+                self.assertEqual(source["page_date_hit_rate"], 1)
             self.assertEqual(report['observed_unique_pages'], 3, 'global final-page dedupe must not count shared source slots twice')
             self.assertEqual(report['raw_event_counts']['page'], 3)
             self.assertEqual(report['raw_event_counts']['sample'], 6)

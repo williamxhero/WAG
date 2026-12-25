@@ -125,7 +125,11 @@ def parse_feed(body, *, sitemap=False):
                 dates.append({"source": "feed.item." + field, "raw": raw})
         # Titles, summaries, GUIDs and feed-level dates are not page proof or durable data.
         items.append({"page_url": url, "feed_dates": dates})
-    return {"format": form, "item_count": len(entries), "items": items}
+    parsed = {"format": form, "item_count": len(entries), "items": items}
+    if form == "rss":
+        # Count before URL filtering, deduplication or the three-page sample.
+        parsed["pubdate_items"] = sum(bool(entry.findtext("pubDate", "").strip()) for entry in entries)
+    return parsed
 
 
 POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
@@ -462,6 +466,8 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
                 feed = {"type": "feed", "source": row, "source_url": source_url, "status": "ok", "cause": None,
                         "final_url": response["final_url"], "sha256": response["sha256"], "retrieved_at": response["retrieved_at"],
                         "format": parsed["format"], "item_count": parsed["item_count"], "rejected_urls": rejected, "items": selected}
+                if "pubdate_items" in parsed:
+                    feed["pubdate_items"] = parsed["pubdate_items"]
             except ValueError as error:
                 cause = safe_cause(error)
                 feed = {"type": "feed", "source": row, "source_url": source_url, "status": "blocked" if cause in {"http_403", "http_429", "captcha", "html_not_feed", "host_stopped", "request_cap", "interrupted_attempt"} else "failed",
@@ -508,12 +514,44 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
     return aggregate(journal.events, catalog)
 
 
+def page_date_hit(page):
+    proof = page.get("evidence")
+    if (not isinstance(proof, dict) or proof.get("evidence_level") not in ("E1", "E2")
+            or proof.get("status") != page["classification"] or proof.get("reason") is not None
+            or type(proof.get("conflict_count")) is not int or proof["conflict_count"] != 0
+            or proof.get("conflicts") != [] or proof.get("evidence_url") != page["final_url"]):
+        return None
+    # A calendar date can be extracted even when rolling_24h needs an instant.
+    beijing = datetime.timezone(datetime.timedelta(hours=8))
+    def instant(value):
+        stamp = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            raise ValueError
+        return stamp.astimezone(datetime.timezone.utc)
+    try:
+        cutoff = min(instant(page["retrieved_at"]), instant(page["window"]["evaluated_at"]))
+        day = datetime.date.fromisoformat(proof["published_on"])
+        if day.isoformat() != proof["published_on"]:
+            return None
+        if proof["precision"] == "instant" and page["classification"] in ("verified", "out_of_window"):
+            published = instant(proof["published_at"])
+            if published <= cutoff and published.date() == day:
+                return proof["evidence_level"]
+        if (proof["precision"] == "day" and day <= cutoff.astimezone(beijing).date() and proof.get("published_at") is None
+                and page["classification"] in ("unknown", "verified", "out_of_window")):
+            return proof["evidence_level"]
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        return None
+    return None
+
+
 def aggregate(events, catalog):
     pages = {event["id"]: event for event in events if event["type"] == "page"}
     feeds = {event["source"]["route"]: event for event in events if event["type"] == "feed"}
     reports = []
     for row in catalog:
         observed, classifications, seen = 0, {}, set()
+        levels = {"E1": 0, "E2": 0}
         for event in events:
             if event["type"] != "sample" or event["route"] != row["route"]:
                 continue
@@ -525,8 +563,14 @@ def aggregate(events, catalog):
             observed += 1
             label = page["classification"]
             classifications[label] = classifications.get(label, 0) + 1
+            level = page_date_hit(page)
+            if level:
+                levels[level] += 1
         feed = feeds.get(row["route"], {})
         reports.append({"source": row, "feed_status": feed.get("status", "not_checked"), "cause": feed.get("cause"),
+                        "format": feed.get("format"), "item_count": feed.get("item_count"),
+                        "pubdate_items": feed.get("pubdate_items"), "rejected_urls": feed.get("rejected_urls"),
+                        "page_date_hits": levels, "page_date_hit_rate": sum(levels.values()) / 3,
                         "sample_denominator": 3, "observed_unique_pages": observed, "short_samples": max(0, 3 - observed),
                         "classifications": classifications, "verified_coverage": classifications.get("verified", 0) / 3,
                         "accuracy": None})
@@ -551,7 +595,7 @@ def validate_event(event, events):
         "sample": {"type", "route", "source_url", "page_url", "page_id", "feed_dates"},
     }
     optional = {"response": {"status", "sha256", "retrieved_at"},
-                "feed": {"final_url", "sha256", "retrieved_at", "format", "item_count", "rejected_urls", "no_request"},
+                "feed": {"final_url", "sha256", "retrieved_at", "format", "item_count", "pubdate_items", "rejected_urls", "no_request"},
                 "page": {"final_url", "sha256", "retrieved_at", "window", "evidence", "raw_fields", "feed_dates", "no_request"}}
     if kind not in required or not required[kind] <= event.keys() or not event.keys() <= required[kind] | optional.get(kind, set()):
         raise ValueError("journal_schema")
@@ -597,6 +641,11 @@ def validate_event(event, events):
         if not any(old["type"] == "request" and old["id"] == event["request_id"] for old in events) or any(old["type"] == "response" and old["request_id"] == event["request_id"] for old in events):
             raise ValueError("journal_state")
     if kind == "feed":
+        if "pubdate_items" in event and (
+                event.get("format") != "rss" or event.get("status") != "ok"
+                or type(event.get("item_count")) is not int or type(event["pubdate_items"]) is not int
+                or not 0 <= event["pubdate_items"] <= event["item_count"]):
+            raise ValueError("journal_schema")
         if not isinstance(event["source"], dict) or set(event["source"]) != set(SOURCE_FIELDS) or not isinstance(event["items"], list) or len(event["items"]) > 3:
             raise ValueError("journal_schema")
         if any(old["type"] == "feed" and old["source"]["route"] == event["source"]["route"] for old in events):

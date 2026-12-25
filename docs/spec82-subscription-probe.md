@@ -207,7 +207,20 @@ and the catalog denominator is **273**, including blocked, unknown and short sam
 page counts deduplicate final URLs. Verified counts represent source sample slots, not 273
 independent fetches. `raw_event_counts` exposes actual attempts, socket reservations, responses,
 feed/page results, sample references and stops. Without independent human labels, `accuracy`
-is always `null`; this is coverage only, never the SPEC's real-page accuracy exit metric.
+is always `null`. These counts measure coverage only.
+
+Each source reports `format`, `item_count`, `rejected_urls` and `pubdate_items`.
+The last field counts RSS entries containing a nonblank `pubDate` before link filtering,
+deduplication and sampling. Zero means an observed RSS feed had no such entries.
+Unavailable fields are `null`, including `pubdate_items` for Atom and sitemaps.
+Field presence does not establish a valid publication date.
+
+`page_date_hits` separates E1 and E2 publisher dates. `page_date_hit_rate` divides
+their sum by three. Dates must match the final page, have no conflicts and be no
+later than capture or evaluation. Instant dates use UTC and day-only dates use
+the Beijing calendar. Out-of-window dates and day-only dates may count as hits
+even when they cannot establish freshness. `verified_coverage` still requires
+the selected window to pass. Neither metric grants source admission.
 
 ## Private snapshot handoff to the index
 

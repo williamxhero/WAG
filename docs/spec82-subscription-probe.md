@@ -99,6 +99,25 @@ Review the selected routes, publisher hosts, source identities and any differenc
 
 To bind a later authorized run to the review, pass the returned `selection_sha256` as `--selection-sha256` alongside the same policy option and origin. The probe checks this value before opening the journal. The digest covers catalog and policy bytes, origin, retention choice, selected sources and probe limits. It does not replace `--operator-approved`. The same check is available on `aggregate`. A policy may pin `catalog_sha256` and `origin` directly. Duplicate JSON fields, conflicting pins or an explicit denial of route terms stop processing.
 
+### Limit article reads for the latest policy feed
+
+For one-shot coverage of `/gov/zhengce/zuixin`, the route entry in the private
+coverage policy can specify `"rsshub_article_limit": 3`. The preview binds
+`rsshub_queries` to the fixed value `sorted=false&limit=3` for this route.
+Review the new selection digest before collection. Keep the catalog route
+unchanged. The journal records the actual loopback request including the
+query. Other routes, limits, snapshot policies and scheduled runs reject this
+option. Omitting it preserves the original RSSHub behavior.
+
+The pinned handler fetches article bodies before it returns a feed. With
+eight synthetic links and a cold cache, the isolated handler test observes
+one index read and eight article reads both by default and with `limit=3`
+alone. The combined option selects the first three links in source order
+before fetching bodies. These three reads may run concurrently. Redirects,
+index JSON discovery, transport retries and WAG's separate publisher page
+checks can add requests. Keep `upstream_requests` unknown and verify rate
+limits, terms and upstream controls independently before admission.
+
 ### Run and resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies

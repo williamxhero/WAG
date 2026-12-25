@@ -136,6 +136,38 @@ POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
           "max_requests": 364, "global_per_minute": 30, "host_per_minute": 6}
 
 
+POLICY_ROUTE = "/gov/zhengce/zuixin"
+POLICY_QUERY = "sorted=false&limit=3"
+
+
+def coverage_options(routes, retain):
+    options = {}
+    for route, source in routes.items():
+        if "rsshub_article_limit" not in source:
+            continue
+        limit = source["rsshub_article_limit"]
+        if retain or route != POLICY_ROUTE or type(limit) is not int or limit != 3:
+            raise ValueError("unsupported RSSHub article limit")
+        options[route] = POLICY_QUERY
+    return {"rsshub_queries": options} if options else {}
+
+
+def bounded_feed_url(binding):
+    if "rsshub_queries" not in binding:
+        return None
+    if (not binding.get("coverage_policy_sha256") or "snapshot_policy_sha256" in binding
+            or binding["rsshub_queries"] != {POLICY_ROUTE: POLICY_QUERY}):
+        raise ValueError("invalid RSSHub query binding")
+    return binding["origin"] + POLICY_ROUTE + "?" + POLICY_QUERY
+
+
+def valid_feed_query(value, parsed, binding):
+    bounded = bounded_feed_url(binding)
+    if bounded and parsed.path == POLICY_ROUTE:
+        return value == bounded
+    return not parsed.query
+
+
 def iso_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -278,7 +310,8 @@ class SafeHTTP:
             raise ValueError("already_attempted")
         if kind == "feed":
             parsed = urlsplit(value)
-            if value[:len(self.origin)] != self.origin or f"{parsed.scheme}://{parsed.netloc}" != self.origin or parsed.query or parsed.fragment:
+            if (value[:len(self.origin)] != self.origin or f"{parsed.scheme}://{parsed.netloc}" != self.origin
+                    or parsed.fragment or not valid_feed_query(value, parsed, self.journal.events[0]["binding"])):
                 raise ValueError("unsafe_feed_url")
             url = value
         else:
@@ -337,7 +370,10 @@ class SafeHTTP:
                 connection = http.client.HTTPConnection(host, port, timeout=remaining)
                 connection.sock = sock
                 connection.response_class = BoundedResponse
-                connection.request("GET", parsed.path or "/", headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
+                target = parsed.path or "/"
+                if kind == "feed" and parsed.query:
+                    target += "?" + POLICY_QUERY
+                connection.request("GET", target, headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
                     "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html", "Connection": "close"})
                 response = connection.getresponse()
                 headers = response.getheaders()
@@ -432,11 +468,17 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
             pages.setdefault(page["final_url"], page)
     samples = {(event["route"], event["page_url"]) for event in journal.events if event["type"] == "sample"}
     binding = journal.events[0]["binding"]
+    options = coverage_options(routes or {}, snapshots is not None)
+    if binding.get("rsshub_queries") != options.get("rsshub_queries"):
+        raise ValueError("invalid RSSHub query binding")
+    bounded = bounded_feed_url(binding)
     discovery_urls = set(binding.get("discovery_url_hashes", ()))
     for row in catalog:
         publisher = routes[row["route"]] if routes is not None else None
         direct = binding.get("catalog_kind") == "publisher_xml"
         source_url = row["route"] if direct else http.origin + quote(row["route"], safe="/")
+        if bounded and row["route"] == POLICY_ROUTE:
+            source_url = bounded
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
         if row["note"] == "走代理":
@@ -633,7 +675,7 @@ def validate_event(event, events):
         if event["kind"] == "feed":
             url = urlsplit(event["url"])
             isolated_origin(f"{url.scheme}://{url.netloc}")
-            if url.query or url.fragment:
+            if url.fragment or not valid_feed_query(event["url"], url, events[0]["binding"]):
                 raise ValueError("journal_schema")
     if kind == "request":
         attempts = [old for old in events if old["type"] == "attempt" and old["id"] == event["attempt_id"]]
@@ -806,7 +848,7 @@ def selection_report(rows, origin, checksum, routes, approval, retain):
     report = {"schema": "wag.spec82.subscription-preview.v1", "origin": origin, "catalog_sha256": checksum,
               "policy_sha256": approval, "retain_html": retain, "routes": selected,
               "feed_count": len(selected), "sample_slots": 3 * len(selected),
-              "probe_limits": POLICY, "upstream_requests": None}
+              "probe_limits": POLICY, "upstream_requests": None, **coverage_options(routes, retain)}
     return {**report, "selection_sha256": digest(canonical(report))}
 
 
@@ -851,6 +893,7 @@ def main(argv=None):
             private_directory(path.parent)
             routes, sources, approval_sha = read_policy(policy_path, binding["catalog"], origin=binding["origin"],
                                                         catalog_sha256=binding["catalog_sha256"])
+            binding.update(coverage_options(routes, bool(args.snapshot_policy)))
             if args.operation == "run":
                 check_direct_selection(binding["catalog"], routes)
             if args.selection_sha256 is not None:

@@ -228,6 +228,7 @@ def tick(catalog, policy, origin, inbox, database, *, clock=time.time):
             raise ValueError("catalog changed")
         routes, sources, approval = read_policy(policy, binding["catalog"], origin=binding["origin"],
                                                 catalog_sha256=binding["catalog_sha256"])
+        probe.coverage_options(routes, retain=True)
         raw = policy.read_bytes()
         config = json.loads(raw, object_pairs_hook=unique_fields)
         days = config.get("spool_retention_days")

@@ -1112,6 +1112,73 @@ class ProbeTests(unittest.TestCase):
             with self.subTest(origin=origin), self.assertRaises(ValueError):
                 probe.isolated_origin(origin)
 
+    def test_article_limit_is_bound_to_reviewed_coverage_and_recorded_on_the_wire(self):
+        route = "/gov/zhengce/zuixin"
+        policy = self.directory / "policy.json"
+        source = dict(source_id="official-test", publisher="publisher-test", tier="T1", host="synthetic.example")
+        with fixture(lambda h: reply(h, status=429)) as (port, requests):
+            origin = f"http://127.0.0.1:{port}"
+            policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+            original = probe.preview(CATALOG, origin, policy, False)
+            source["rsshub_article_limit"] = 3
+            policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+            limited = probe.preview(CATALOG, origin, policy, False)
+            self.assertNotEqual(original["selection_sha256"], limited["selection_sha256"])
+            self.assertEqual(limited["rsshub_queries"], {route: "sorted=false&limit=3"})
+            with self.assertRaises(ValueError):
+                probe.preview(CATALOG, origin, policy, True)
+            for invalid in (True, 3.0, "3", 4, None):
+                with self.assertRaises(ValueError):
+                    probe.coverage_options({route: {"rsshub_article_limit": invalid}}, False)
+            with self.assertRaises(ValueError):
+                probe.coverage_options({"/other": source}, False)
+            journal = self.journal(origin=origin, coverage_policy_sha256=limited["policy_sha256"],
+                                   rsshub_queries=limited["rsshub_queries"])
+            http = self.http(journal, port)
+            for suffix in (route, "/other?sorted=false&limit=3", route + "?limit=3", route + "?sorted=false&limit=30"):
+                with self.assertRaisesRegex(ValueError, "unsafe_feed_url"):
+                    http.fetch(origin + suffix, "feed", "feed:invalid")
+            missing = self.journal("missing", origin=origin, coverage_policy_sha256=limited["policy_sha256"])
+            with self.assertRaisesRegex(ValueError, "invalid RSSHub query binding"):
+                probe.run_probe([probe.load_catalog(CATALOG)[0]], missing, self.http(missing, port),
+                                coverage_routes={route: source})
+            self.assertEqual(requests, [])
+            probe.run_probe([probe.load_catalog(CATALOG)[0]], journal, http, coverage_routes={route: source})
+            target = route + "?sorted=false&limit=3"
+            self.assertEqual([r["path"] for r in requests], [target])
+            self.assertEqual([e["url"] for e in journal.events if e["type"] == "request"], [origin + target])
+            binding = journal.events[0]["binding"]
+            journal.close()
+            with probe.Journal(journal.path, binding) as reopened:
+                probe.run_probe([probe.load_catalog(CATALOG)[0]], reopened, self.http(reopened, port),
+                                coverage_routes={route: source})
+            self.assertEqual(len(requests), 1)
+            with self.assertRaises(ValueError):
+                probe.Journal(journal.path, {**binding, "rsshub_queries": {}})
+
+    @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
+    def test_bounded_coverage_cli_checks_selection_before_request_and_replays(self):
+        policy = self.directory / "limited.json"
+        route = "/gov/zhengce/zuixin"
+        source = dict(source_id="official-test", publisher="publisher-test", tier="T1",
+                      host="synthetic.example", rsshub_article_limit=3)
+        policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+        path = self.directory / "limited.jsonl"
+        command = [sys.executable, str(ROOT / "scripts/spec82-subscription-probe.py")]
+        with fixture(lambda h: reply(h, status=429)) as (port, requests):
+            selection = ["--coverage-policy", str(policy), "--origin", f"http://127.0.0.1:{port}"]
+            preview = subprocess.run([*command, "preview", *selection], capture_output=True, check=True, timeout=20)
+            args = [*selection, "--artifact", str(path), "--now", CLOCK, "--selection-sha256"]
+            run = [*command, "run", "--operator-approved", *args]
+            self.assertEqual(subprocess.run([*run, "0" * 64], capture_output=True, timeout=20).returncode, 1)
+            self.assertFalse(path.exists())
+            self.assertEqual(requests, [])
+            sha = json.loads(preview.stdout)["selection_sha256"]
+            result = subprocess.run([*run, sha], capture_output=True, check=True, timeout=20)
+            replay = subprocess.run([*command, "aggregate", *args, sha], capture_output=True, check=True, timeout=20)
+            self.assertEqual(json.loads(result.stdout), json.loads(replay.stdout))
+            self.assertEqual([r["path"] for r in requests], [route + "?sorted=false&limit=3"])
+
     @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
     def test_coverage_policy_selects_one_route_without_retaining_html_or_following_another_route(self):
         policy = self.directory / "coverage-policy.json"

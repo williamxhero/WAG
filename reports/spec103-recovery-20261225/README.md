@@ -62,7 +62,7 @@ Run from WAG with an independently reviewed baseline directory, the pinned wheel
 /usr/bin/python3.12 -I -S -B scripts/spec103-stage-bundle.py "$baseline" \
   0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65 \
   config/searxng/native-ci-artifact.json "$wheel" "$output"
-/usr/bin/python3.12 -I -S -B scripts/spec103-stage-bundle.test.py "$output"
+/usr/bin/python3.12 -I -S -B scripts/spec103-stage-bundle-check.py "$output"
 ```
 
 The production overlay still points to the earlier approved artifact. The projected manifest requires independent validation at its destination. No live request, registry amendment, deployment or production acceptance is implied by these offline results.

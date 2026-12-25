@@ -122,6 +122,52 @@ def run_bounded(command, deadline, *, data=None, env=None):
     return child.returncode, output
 
 
+def unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def validate_client_result(result, request):
+    """Only the three release-search-once envelopes establish a dispatch count."""
+    if not isinstance(result, dict):
+        raise ValueError
+    if 'backend_transactions' in result:
+        count = result['backend_transactions']
+        if len(result) != 1 or type(count) is not int or count != 0:
+            raise ValueError
+        return result
+    search = result.get('search')
+    if not isinstance(search, dict) or set(search) != {
+            'status', 'result_count', 'responsive_engine_count', 'protection_status', 'reason'}:
+        raise ValueError
+    responsive = search['responsive_engine_count']
+    protection = search['protection_status']
+    if type(responsive) is not int or responsive < 0 or protection not in ('complete', 'partial', 'refused', 'unfinished'):
+        raise ValueError
+    if search['status'] == 'refused':
+        if (len(result) != 1 or search['result_count'] is not None or protection == 'complete'
+                or search['reason'] != 'operation_failed'):
+            raise ValueError
+        return result
+    payload = result.get('payload')
+    count = search['result_count']
+    if (set(result) != {'search', 'payload', 'total_ms'} or not isinstance(payload, dict)
+            or type(result['total_ms']) is not int or not 0 <= result['total_ms'] <= TOTAL_S * 1000
+            or payload.get('release_id') != request['releaseId'] or payload.get('query') != request['search']['query']
+            or type(payload.get('backend_transactions')) is not int or payload['backend_transactions'] != 1
+            or type(count) is not int or not isinstance(payload.get('results'), list)
+            or not 0 <= count == len(payload['results']) <= 20):
+        raise ValueError
+    if search['status'] == 'passed':
+        if protection != 'complete' or responsive < 2 or not count or search['reason'] is not None:
+            raise ValueError
+    elif search['status'] != 'degraded' or search['reason'] != ('quality_failed' if count else 'empty'):
+        raise ValueError
+    return result
+
+
 def one_search(node, script, request, deadline):
     request['budgetMs'] = max(1, int(remaining(deadline) * 1000))
     try:
@@ -134,7 +180,7 @@ def one_search(node, script, request, deadline):
         raise DeadlineExceeded()
     if status != 0 or len(output) > LIMIT:
         raise ValueError
-    return json.loads(output)
+    return validate_client_result(json.loads(output, object_pairs_hook=unique_fields), request)
 
 
 def egress_diagnostic(deadline, fixture_ca=None):

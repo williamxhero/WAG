@@ -151,6 +151,53 @@ class ReleaseCheckTests(unittest.TestCase):
                 self.assertGreaterEqual(result["elapsed_ms"], 0)
                 self.assertEqual(search.call_count, int(phase in ("search", "report")))
 
+    def test_client_receipt_requires_consistent_release_and_search_counts(self):
+        request = {"releaseId": "1" * 32, "search": {"query": "fixture"}}
+        payload = {"release_id": request["releaseId"], "query": "fixture", "backend_transactions": 1,
+                   "results": [{"url": "https://example.invalid/"}]}
+        search = {"status": "passed", "result_count": 1, "responsive_engine_count": 2,
+                  "protection_status": "complete", "reason": None}
+        passed = {"search": search, "payload": payload, "total_ms": 80}
+        degraded = {**passed, "search": {**search, "status": "degraded", "result_count": 0, "reason": "empty"},
+                    "payload": {**payload, "results": []}}
+        refused = {"search": {"status": "refused", "result_count": None, "responsive_engine_count": 0,
+                              "protection_status": "refused", "reason": "operation_failed"}}
+        validate = self.scope["validate_client_result"]
+        for valid in (passed, degraded, refused):
+            self.assertIs(validate(valid, request), valid)
+        for change in ({"payload": {**payload, "release_id": "2" * 32}}, {"payload": {**payload, "query": "other"}},
+                       {"payload": {**payload, "backend_transactions": True}}, {"total_ms": 10001},
+                       {"search": {**search, "result_count": 2}}, {"search": {**search, "responsive_engine_count": 1}},
+                       {"search": {**search, "protection_status": "partial"}}, refused):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate({**passed, **change}, request)
+
+    def test_ambiguous_client_receipts_never_assert_dispatch_or_start_egress(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            state, _, patches, _ = self.release_fixture(root)
+            args = SimpleNamespace(transaction=str(root), store=str(root), synthetic=True,
+                                   fixture_egress_ca=None, check_egress=True)
+            for raw, count in (
+                (b'{"backend_transactions":0}', 0),
+                (b'{"backend_transactions":false}', None),
+                (b'{"backend_transactions":0.0}', None),
+                (b'{"backend_transactions":1,"backend_transactions":0}', None),
+                (b'{"backend_transactions":0,"search":{}}', None),
+                (b'{"search":{"status":"passed"},"payload":{},"total_ms":1}', None),
+            ):
+                runner = Mock(return_value=(0, raw))
+                observed = {"backend_transactions": 0}
+                with (self.subTest(raw=raw), patch.dict(os.environ, {"GATEWAY_TOKEN": "fixture"}),
+                      patch.dict(self.scope, {**patches, "run_bounded": runner})):
+                    with self.assertRaises(ValueError):
+                        self.scope["check"](args, time.monotonic() + 5, observed)
+                    self.assertEqual(observed["release_id"], state["release_id"])
+                    self.assertIs(observed["backend_transactions"], count)
+                    runner.assert_called_once()
+                    patches["write_evidence"].assert_not_called()
+                    patches["egress_diagnostic"].assert_not_called()
+
     def test_mcp_timeout_escapes_the_native_callback_exception_handler(self):
         expired = self.scope["DeadlineExceeded"]
         for child_outcome in (Mock(side_effect=subprocess.TimeoutExpired("node", 0.5)),

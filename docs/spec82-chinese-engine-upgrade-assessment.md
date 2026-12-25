@@ -2,7 +2,7 @@
 
 [WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-25
 
-上游固定基线为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。2026-12-25 核对时，用户 fork 的 [wag-production](https://github.com/williamxhero/searxng/commit/d3b52a0d4d80b81e9545dcafc8e4a1c0c381d6d6) 在该基线上另有 107 个提交。最新官方候选为 `2026.12.23-83df62b08`，原生保护工件仍绑定 Python 3.12，不能直接替换。本次未升级或改变引擎准入。
+上游固定基线为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。2026-12-25 核对时，用户 fork 的 [wag-production](https://github.com/williamxhero/searxng-ex/commit/2cb32065262d6dbbe32ac93ef7195842abcc8bb5) 在该基线上另有 109 个提交。随后 GHCR `latest` 更新为官方候选 `2026.12.25-06c57d66c`，完整源码提交为 `06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc`。原生保护工件仍绑定 Python 3.12，不能直接替换。本次未升级或改变引擎准入。
 
 ## 2026-12-21 最新镜像复核
 
@@ -21,7 +21,7 @@
 
 对固定基线的提交差为 277（前一候选为 275）。上一个候选已记录的 `network.py` debug 日志仍会打印抽取后的客户端 kwargs，可能包含自定义 `curl_options` 值。此次两个提交未改动该网络日志；任何升级或启用 debug 之前仍需确认不会记录秘密。此处没有确认现网正在泄露敏感值。
 
-## 2026-12-25 最新镜像复核
+## 2026-12-25 已拉取镜像复核（12 月 23 日构建）
 
 初次复核仅查询 GHCR `latest` 元数据。后续按下表的 Linux amd64 摘要拉取官方镜像，在禁网只读容器中通过镜像自带虚拟环境复核，未启动搜索服务。
 
@@ -41,6 +41,14 @@
 相较 12 月 20 日候选 `7338ddb4683a620c534c4803b7c29dc091949131`，上游前进 6 个提交。差异包括移除危险的 remote `command` 引擎、修复 Seznam 和 weather、校验 SQLite engine cache 名称，以及调整 Exa API search type。该六提交区间未修改本报告评估的百度、搜狗/微信、360、Quark 和 ChinaSo 引擎源码。当前固定基线仍落后 283 个提交。
 
 固定到新 revision 的官方 `searx/settings.yml` 静态核对显示，百度网页/图片/开发分类、搜狗网页/图片/视频/微信、360 网页/视频和 Quark 网页/图片均为 `disabled: true`；ChinaSo news 同时为 `disabled: true` 和 `inactive: true`。因此新镜像不改变中文引擎准入结论。没有执行搜索请求、真实出口采样或付费 API 请求，也没有升级生产。
+
+### 12 月 25 日稍后 GHCR latest 元数据复核
+
+Linux amd64 manifest 为 `sha256:bf34fbca1118392f2385bfb4cacb4f0e429521fc5497cf7eb211105abf047c1a`，config digest 为 `sha256:24f9434d3760f4bb154188be48eaad0a7e2a8460fbc45695ed43236fa65cf76e`。镜像标签写明 `2026.12.25-06c57d66c`，revision 为 `06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc`，amd64 manifest 创建于 `2026-12-25T07:44:44.533084583Z`。
+
+GitHub compare 显示 `83df62b08fba75f8bc54de31e44a105291cbd125` 到该 revision 前进两个提交，只涉及 `requirements-dev.txt`、`requirements.txt` 和 `searx/botdetection/http_sec_fetch.py`。本报告评估的中文引擎源码与 `settings.yml` 均未变化。新 amd64 manifest 的 base digest `sha256:557c207355e459c4517b80d94f5e40c672c3e5dc7ddcb7f9af3e8581c2d51a4e` 与前次已检查镜像相同。使用同目录下的 `verify.ps1 -Tag 2026.12.25-06c57d66c` 在禁网、只读、无挂载容器中独立复核。[新版回执](../reports/spec82-upstream-20261225/receipt-06c57d66c.json) 确认 Python `3.14.8` 和 `cpython-314-x86_64-linux-gnu`，362 个 Python 文件及 settings 与源码一致，生成的版本标签匹配。19 个引擎条目均默认禁用，其中仅 ChinaSo news 同时标记 inactive。
+
+这次更新没有改变生产版本或引擎准入。当前候选的保护工件和部署解释器仍绑定既有 Python 3.12 运行时。新镜像不能替代现有工件，也不构成升级或线上质量验收。
 
 生产时间线更正见 [交接记录](HANDOFF.md)。先前 `runtime-15etar2n` 遇到锁忙，恢复编号 4 对应的交易被回滚；其后 `runtime-2ly9x62y` 使用编号 4 恢复并提交。2026-12-25 对当前发布 `runtime-g0mo4rjp` 的只读准入最初返回 `unfinished_attempt`。按既有授权停止 WAG/SearXNG 发送方后，原生 `terminated_sender` 恢复签发编号 6，确认终止 1 个未完成发送，随后只读准入返回 `available`。重启后的一条新 gateway 查询仍触发保护拒绝：Bing 为 `cooldown`，Yandex 记录一次连接、一次 HTTP 尝试和 `runtime_error`，批次写入停止标记且没有重试。当前核心 readiness 为正常，公网状态为 degraded。脱敏细节见 [2026-12-25 受保护恢复报告](../reports/spec103-recovery-20261225/README.md)。这些状态和路由结果不能证明完整真实质量或严格日期门槛。
 
@@ -85,3 +93,4 @@ SearXNG 采用滚动发布。2026-12-20 通过 GHCR `latest` 解析到 2026-12-1
 ## 升级验收
 
 保留当前固定基线。最新版使用 Python 3.14，与当前 A 工件的 Python 3.12 ABI 不同，不能复用原安装验收。虽然逐模块静态审阅已完成，升级前仍需审阅上游差异对原生解析、保护挂载、模块 provenance、运行依赖及 ABI 的影响，并由 A 交付流程固定新目标工件、锁定依赖及核验运行准入。新引擎需有已批准的 capability、明确的路由与样本上限，再按 [#128](https://github.com/williamxhero/WAG/issues/128) 的对照口径记录成功率、验证码率、P95 和日期证据。尚未执行升级、启用引擎或真实出口复测。
+

@@ -1,7 +1,12 @@
+param([ValidateSet('2026.12.23-83df62b08','2026.12.25-06c57d66c')][string]$Tag='2026.12.23-83df62b08')
 # Requires PowerShell 7, gh and Docker. No service startup, host mount or container network.
 $ErrorActionPreference = 'Stop'
 $img='ghcr.io/searxng/searxng@sha256:1fa5cf15cee68f62cfd89b1a778e16f9177a02e39d5fc7c7674a311b2377688d'
 $revision='83df62b08fba75f8bc54de31e44a105291cbd125'
+if ($Tag -eq '2026.12.25-06c57d66c') {
+    $img='ghcr.io/searxng/searxng@sha256:bf34fbca1118392f2385bfb4cacb4f0e429521fc5497cf7eb211105abf047c1a'
+    $revision='06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc'
+}
 $tree=gh api "repos/searxng/searxng/git/trees/${revision}?recursive=1" | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $tree.truncated -or $tree.sha -ne $revision) {throw 'no complete source tree'}
 $files=$tree.tree | Where-Object {$_.path -match '^searx/(settings.yml|.*\.py)$'}
@@ -25,7 +30,8 @@ version = {
     for x in ast.parse(frozen).body
     if isinstance(x, ast.Assign)
 }
-assert version["DOCKER_TAG"] == "2026.12.23-83df62b08"
+assert version["DOCKER_TAG"] == sys.argv[1]
+assert sysconfig.get_config_var("SOABI") == "cpython-314-x86_64-linux-gnu"
 engines = [
     {k: e.get(k, False) for k in ["name", "engine", "disabled", "inactive"]}
     for e in yaml.safe_load(pathlib.Path("searx/settings.yml").read_bytes())["engines"]
@@ -66,7 +72,7 @@ print(
 '@
 $paths=@{}
 foreach ($f in $files){$paths[$f.path]=$f.sha}
-$result = ($paths | ConvertTo-Json -Compress) | docker run -i --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/searxng/.venv/bin/python $img -I -B -c $program
+$result = ($paths | ConvertTo-Json -Compress) | docker run -i --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/searxng/.venv/bin/python $img -I -B -c $program $Tag
 if ($LASTEXITCODE -ne 0) { throw 'Candidate image verification failed' }
 $receipt = $result | ConvertFrom-Json
 $receipt | Add-Member -NotePropertyName image -NotePropertyValue $img

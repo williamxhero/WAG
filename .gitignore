@@ -43,3 +43,4 @@ secrets/
 # Editor and operating-system metadata
 .DS_Store
 Thumbs.db
+!reports/spec82-upstream-20261225/receipt-06c57d66c.json

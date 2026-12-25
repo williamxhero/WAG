@@ -2,6 +2,12 @@
 
 This section is the current handoff for the active delivery goal. The historical 2026-11-19 snapshot follows unchanged below for provenance.
 
+## Current local continuation evidence — 2026-12-26
+
+The local continuation branch is at `cfe5cd00b5629c560e21d46632416ea75d5cd074`, six commits ahead of the remote draft PR head. The one-shot release client now validates duplicate-free, typed MCP result envelopes before recording dispatch counts or running the optional egress check. It rejects boolean/float counts, inconsistent release or query identity, incomplete success payloads, and malformed refusal envelopes. The focused release-check and native protection suites passed 13/13 and 14/14. Python release and deploy regression passed 78/78 with the locked Node 24 runtime on a Linux-native checkout.
+
+The Linux-native gateway and proxy suite with the same head and provisioned dependencies completed 842 tests with 840 passed, 1 existing skip, and 1 timing-sensitive failure in `proxy/server.test.mjs` during the full resource-heavy run. The handshake-timeout case passed when rerun alone. The focused release-evidence, engine-pool, server-search and outbound-protection suites passed 73/73, and the proxy suite passed 50/50 including real Playwright and crawler routing. These are offline engineering receipts only. The six commits are not pushed to PR #385, no production service or ledger state was changed, and no provider request was made.
+
 ## Current production and delivery state — 2026-12-25
 
 The latest controlled Yandex q002 direct/proxy parser probe used the `ec7caa...` artifact matching the active SearXNG artifact at collection time. Both arms returned 10 parsed results. This was an isolated parser probe, not an active WAG/SearXNG search, and is excluded from production supply and P0 quality scoring. It provides no publisher-page or strict-day evidence. The scorer correctly rejects combining q001 from a different artifact.

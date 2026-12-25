@@ -80,6 +80,9 @@ export function buildSearchEvidenceRecord({ traceId, params, response }) {
     filtered_reasons: response?.filtered_reasons ?? null,
     unresponsive_engines: response?.unresponsive_engines ?? null,
     failure_classes: response?.failure_classes ?? failureClasses(response?.unresponsive_engines),
+    ...(response?.engine_pool?.source === 'config' && Array.isArray(response.engine_pool.engines)
+      ? { engine_pool: { source: 'config', layer: response.engine_pool.layer, engines: response.engine_pool.engines,
+          cooling: response.engine_pool.cooling ?? [] } } : {}),
     evidence_policy: response?.evidence_policy ?? null,
     news_verification: response?.news_verification ?? null,
     provider_attempts: response?.provider_attempts?.map(({ provider, status }) => ({ provider, status })) ?? null,

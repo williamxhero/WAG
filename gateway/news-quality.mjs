@@ -169,6 +169,34 @@ function supplyTargets(params, calls, missing, multi, timed) {
     latency_at_target: calls >= 20 && timed.latency_samples === calls ? timed.p95_ms <= 4000 : null };
 }
 
+// Compare selection to the matching native attempt, never to a later cooldown
+// snapshot. A failure can start a new cooldown during the request itself.
+function cooldownAudit(rows) {
+  const audit = { pool_calls: 0, cooling_slots: 0, selected_while_cooling: 0,
+    connection_observed: 0, zero_connections: 0, absent_from_complete_summary: 0, unconfirmed: 0 };
+  for (const row of rows) {
+    const pool = row.engine_pool;
+    if (pool?.source !== 'config' || !Array.isArray(pool.engines) || !Array.isArray(pool.cooling)) continue;
+    audit.pool_calls++;
+    const native = row.outbound_protection;
+    for (const engine of new Set(pool.cooling)) {
+      if (typeof engine !== 'string' || !engine.trim()) continue;
+      audit.cooling_slots++;
+      if (pool.engines.includes(engine)) audit.selected_while_cooling++;
+      const matches = Array.isArray(native?.engines) ? native.engines.filter(e => e.engine === engine) : [];
+      if (matches.some(e => Number.isSafeInteger(e.connection_attempts) && e.connection_attempts > 0)) {
+        audit.connection_observed++;
+      } else if (native?.status === 'complete' && Array.isArray(native.engines)
+          && native.engines.length && matches.every(e => e.connection_attempts === 0)
+          && native.engines.every(e => typeof e.engine === 'string' && e.engine.trim())) {
+        if (matches.length) audit.zero_connections++;
+        else audit.absent_from_complete_summary++;
+      } else audit.unconfirmed++;
+    }
+  }
+  return audit;
+}
+
 function supplyWindow(rows, identity) {
   const outcomes = {};
   const successful = rows.filter(successfulSearch);
@@ -184,6 +212,7 @@ function supplyWindow(rows, identity) {
   const published = results.filter(r => instant(r.published_at)).length;
   const publisher = results.filter(hasPublisherInstant).length;
   return { ...identity, calls, successful: successful.length, native_outcomes: outcomes,
+    cooldown_audit: cooldownAudit(rows),
     spec74_comparison: supplyTargets(rows[0].params ?? {}, calls, missing, multi, timed),
     without_native_results: missing, without_native_rate: missing / calls, multi_engine_rate: multi / calls,
     ...timed, results: results.length, published_at: published, publisher_instants: publisher,

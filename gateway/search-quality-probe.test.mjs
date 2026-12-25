@@ -349,6 +349,24 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
   }
 });
 
+test('cooldown audit uses the selected pool and native attempts, excluding new post-search failures', () => {
+  const entry = (engine, connection_attempts) => ({ engine, connection_attempts, status: 'admitted', outcome: 'empty' });
+  const record = (engines, status = 'complete', selected = ['b']) => buildSearchEvidenceRecord({
+    params: { query: 'fixture' }, response: { query: 'fixture', results: [],
+      engine_pool: { source: 'config', layer: 'general', engines: selected, cooling: ['a', 'a'], private: 'omit' },
+      cooldown_engines: [{ engine: 'b', reason: 'omit' }],
+      outbound_protection: engines ? { status, engines } : undefined },
+  });
+  const rows = [record([entry('b', 1)]), record([entry('a', 0)]), record([entry('a', null)]),
+    record([entry('a', 0), entry('a', 1)], 'partial', ['a']), record([entry('b', 1)], 'partial'),
+    record([]), record(null), { params: { query: 'fixture' } }];
+  assert.ok(!JSON.stringify(rows).includes('omit'));
+  assert.deepEqual(summarizeProbe(rows).supply.native_supply[0].cooldown_audit, {
+    pool_calls: 7, cooling_slots: 7, selected_while_cooling: 1, connection_observed: 1,
+    zero_connections: 1, absent_from_complete_summary: 1, unconfirmed: 4,
+  });
+});
+
 test('native supply distinguishes empty, failed, unobserved and filtered recall behind API fallback', () => {
   const report = { probe: 'wag-search-quality-probe', gateway_host: 'fixture', searches: [] };
   const api = { provider: 'baidu', engine: 'not-native' };

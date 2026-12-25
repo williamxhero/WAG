@@ -471,6 +471,8 @@ sudo ss -ltnp '( sport = :8930 or sport = :8931 or sport = :11235 )'
 
 `spec74_comparison` 按语言、类别和日期参数列出 #74 数值对照。每组不足 20 次时比较结果为 null，缺任一次耗时则不判定 P95 是否达标。连续串行采样、固定题目、冷却期行为及生产准入仍需核对原始回执。日期覆盖以成功响应中的全部结果为分母，`published_at_rate` 统计有效的标准 UTC 时间戳，`publisher_instant_rate` 对 SPEC82 只统计页面地址和日期一致的 verified E1/E2 时间戳。旧版沿用页面或 SearXNG 日期字段，不计官方 API 声明日期。
 
+`native_supply[].cooldown_audit` 只对照同次响应里的配置引擎池与原生保护摘要。每次调用按引擎名去重，`pool_calls` 统计带配置池记录的调用数，`cooling_slots` 统计选择时跳过的冷却引擎数。若同一引擎仍在选中列表中，`selected_while_cooling` 单独计数。连接证据分为观察到连接、明确零连接、完整摘要中未列出该引擎和无法确认。未列出不能证明零连接。重试只能核对最终一次选择和摘要，响应后新增的冷却状态不追溯到选择时。旧报告没有引擎池记录时无法验收冷却行为。
+
 在线搜索遇到保护拒绝、部分放行、验证码、限流或调用错误会保存已采证据并非零退出。后续查询计入 `untested`，候选保持未读。读取遇到限流或超时也停止。SPEC 82 结果保留 provider、证据等级、状态和 `cluster_representative`。只有本地索引实际合并转载时代表页标为 true，单页及仅按网址去重的结果标为 false，旧响应缺字段时记录 null。
 
 ```bash

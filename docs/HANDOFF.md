@@ -10,7 +10,9 @@ After an authorized `terminated-sender` recovery returned recovery ID 6 for one 
 
 A read-only native admission check using the SearXNG manifest path and matching manifest digest returned `admission=available` with the approved artifact, config and registry digests. A subsequent read-only snapshot returned the matching descriptor but no `public_snapshot`, so public ledger evidence remains unknown. No provider query, retry, ledger edit or settings change followed. Do not start live sampling while that evidence is unknown.
 
-PR #385 is open and draft at `25acc60bdb8b891792a4f4d563b006e69fd01476`, based on WAG main `790062e004367a7ce83b7232e83594ea78f64a94`. Its RSSHub offline run `51747133373`, Reliability run `51747133376` (including the full `test` job), and installed SPEC103 native acceptance all completed successfully. Merge state is `CLEAN`. These exact-head engineering checks do not close the live supply, 150-query P0 quality, strict-day, publisher-date, RSSHub first-sample or public-readiness gates.
+On 2026-12-25, the owner-account core-only healthcheck completed successfully. Process, gateway and Crawl4AI checks returned `ok=true`; Playwright returned its expected HTTP 400 MCP handshake; readiness reported `core_ok=true`. The response was HTTP 503 because `public_connectivity_ok=false`, with SearXNG search and egress both `not_checked` and `public_unknown=true`. This core-only check made no provider search and does not authorize live sampling.
+
+At the preceding exact-head review, PR #385 was open and draft at `54ea212759680f5a96decad70af8824639a858d1`, based on WAG main `790062e004367a7ce83b7232e83594ea78f64a94`. Its RSSHub offline, Reliability `test`, and installed SPEC103 native acceptance checks all completed successfully, with merge state `CLEAN`. These engineering checks do not close the live supply, 150-query P0 quality, strict-day, publisher-date, RSSHub first-sample or public-readiness gates.
 
 ## Historical production reconciliation — 2026-12-24
 

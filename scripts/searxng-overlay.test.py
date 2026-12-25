@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -362,6 +363,62 @@ class OverlayCliTests(unittest.TestCase):
         self.assertEqual(restore.returncode, 0, restore.stdout + restore.stderr)
         self.assertEqual(self.settings.read_bytes(), BASE.encode())
         self.assertNotIn("systemctl restart searxng.service", self.effects.read_text())
+
+    def test_artifact_rotation_and_interrupted_restore(self):
+        helper = load_helper()
+        root = self.settings.parent
+        ini = root / "uwsgi-wag-artifact.ini"
+        def fixture(label):
+            manifest = root / (label + ".json")
+            manifest.write_text(json.dumps({"module_root": "/" + label}))
+            return {"manifest": str(manifest), "config_digest": "c"*64}
+        previous, candidate = fixture("old"), fixture("new")
+        base = helper.merge(yaml.safe_load(BASE), helper.mapping(OVERLAY))
+        base["outgoing"]["wag_protection"]["artifact_manifest"] = previous["manifest"]
+        self.settings.write_text(yaml.safe_dump(base))
+        ini.write_text(f"[uwsgi]\nenv = SEARXNG_SETTINGS_PATH={self.settings}\n"
+                       "chdir = /old/searx\npythonpath = /old\nworkers = 2\n")
+        original = self.settings.read_bytes(), ini.read_bytes()
+        for attempt in ("interrupted", "complete"):
+            tx = root / attempt
+            tx.mkdir()
+            backup = tx / "searxng"
+            release = dict(release_id="a"*32, switch_settings=str(self.settings), switch_uwsgi=str(ini),
+                           protection=candidate, switch_from=previous)
+            for name in ("state.json", "provenance.json"):
+                helper.save(tx / name, release)
+            with patch.dict(os.environ, dict(self.env, OVERLAY_INACTIVE="1")), patch.object(
+                    helper, "resolved_native_digest", return_value="c"*64):
+                helper.prepare(self.settings, OVERLAY, backup, tx)
+                self.assertEqual((self.settings.read_bytes(), ini.read_bytes()), original)
+                with self.assertRaises(helper.ReleaseError):
+                    helper.operate("apply", backup)
+                ini.write_bytes(original[1] + b"pythonpath = /other\n")
+                with self.assertRaises(helper.ReleaseError):
+                    helper.operate("apply", backup, hold_native=True)
+                ini.write_bytes(original[1])
+                if attempt == "interrupted":
+                    real = helper.replace
+                    def fail_settings(source, target, *args):
+                        if target == self.settings:
+                            raise OSError("interrupted")
+                        real(source, target, *args)
+                    with patch.object(helper, "replace", side_effect=fail_settings), self.assertRaises(OSError):
+                        helper.operate("apply", backup, hold_native=True)
+                    self.assertEqual(self.settings.read_bytes(), original[0])
+                else:
+                    helper.operate("apply", backup, hold_native=True)
+                    self.assertEqual(helper.mapping(self.settings)["outgoing"]["wag_protection"]["artifact_manifest"],
+                                     candidate["manifest"])
+                    helper.operate("verify", backup, hold_native=True)
+                    ini.write_bytes(original[1])
+                    with self.assertRaises(helper.ReleaseError):
+                        helper.operate("verify", backup, hold_native=True)
+                    ini.write_bytes(original[1].replace(b"/old", b"/new"))
+                self.assertEqual(ini.read_bytes(), original[1].replace(b"/old", b"/new"))
+                helper.operate("restore", backup, hold_native=True)
+                self.assertEqual((self.settings.read_bytes(), ini.read_bytes()), original)
+                helper.operate("prove-rollback-settings", backup, expected_protection=previous)
 
     def test_nested_overlay_requires_parent_attempt_before_creating_backup(self):
         tx = Path(self.temp.name) / "runtime-transaction"

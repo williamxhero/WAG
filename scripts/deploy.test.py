@@ -609,6 +609,74 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
             hold = self.units / (unit + ".d") / "90-wag-protection-rollback.conf"
             self.assertTrue(hold.is_file())
 
+    def test_coordinated_artifact_rotation_and_rollback(self):
+        import hashlib
+        import yaml
+        manifest = self.protected_overlay_fixture()
+        artifacts = self.base / "artifacts"
+        coordinator = self.base / "coordinator"
+        coordinator.mkdir()
+        for name in ("release.py", "searxng-overlay.py", "searxng-protection-state.py"):
+            shutil.copy2(SOURCE / "scripts" / name, coordinator / name)
+        # Relocate only the production artifact prefix in the disposable CLI.
+        script = coordinator / "release.py"
+        script.write_text(script.read_text().replace('Path("/opt/wag-searxng/artifacts")', f'Path("{artifacts}")'))
+        def invoke(*args, **env):
+            return subprocess.run(["python3", script, *args], env={**self.env, **env},
+                                  capture_output=True, text=True, timeout=30)
+        self.command = invoke
+        self.stub("native", """if [[ "$*" == *check-admission* ]]; then
+  printf '%s\\n' "$TEST_RECOVERY_RESULT"
+else
+  printf '%064d\\n' 0
+fi""")
+        env = self.root / "secrets/gateway.env"
+        old = json.loads(manifest.read_bytes())
+        old.update(module_root=str(artifacts / old["artifact_digest"] / "runtime"),
+                   python_executable=str(self.bin / "native"), config_digest="0"*64,
+                   python_digest=hashlib.sha256((self.bin / "native").read_bytes()).hexdigest())
+        new = dict(old, artifact_digest="d"*64, module_root=str(artifacts / ("d"*64) / "runtime"))
+        candidate = artifacts / new["artifact_digest"] / "review.json"
+        for file, item in ((manifest, old), (candidate, new)):
+            (Path(item["module_root"]) / "searx").mkdir(parents=True)
+            file.write_text(json.dumps(item))
+        def pin(file):
+            return hashlib.sha256(file.read_bytes()).hexdigest()
+        env.write_text(env.read_text().split("WAG_PROTECTION_MANIFEST_SHA256=")[0]
+                       + "WAG_PROTECTION_MANIFEST_SHA256=" + pin(manifest) + "\n")
+        ini = self.settings.with_name("uwsgi-wag-artifact.ini")
+        ini.write_text(f"[uwsgi]\nenv = SEARXNG_SETTINGS_PATH={self.settings}\n"
+                       f"chdir = {old['module_root']}/searx\npythonpath = {old['module_root']}\n")
+        self.env["WAG_UWSGI_CONFIG"] = str(ini)
+        config = Path(self.env["TEST_PROTECTED_CONFIG"])
+        config.write_text(config.read_text().replace("c"*64, "0"*64))
+        self.activate_protected(manifest)
+        originals = [file.read_bytes() for file in (env, ini, self.settings)]
+        args = ("prepare", self.source, "--target", self.root, "--units", self.units,
+                "--searxng-settings", self.settings, "--protection-manifest", candidate, "--switch-manifest-sha256")
+        self.assertNotEqual(invoke(*args, "f"*64).returncode, 0)
+        result = invoke(*args, pin(candidate))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tx = Path(json.loads(result.stdout)["transaction"])
+        self.assertEqual(originals, [f.read_bytes() for f in (env, ini, self.settings)])
+        self.assertNotEqual(invoke("activate-held", tx).returncode, 0)
+        self.env.update(OVERLAY_INACTIVE="1", TEST_RECOVERY_RESULT=self.recovery_snapshot().replace(
+            "a"*64, "d"*64).replace("c"*64, "0"*64))
+        config.write_text(config.read_text().replace("a"*64, "d"*64))
+        for action in ("activate", "commit"):
+            result = invoke(action, tx)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(pin(candidate), env.read_text())
+        self.assertIn("dummy-preserve-credential", env.read_text())
+        self.assertEqual(ini.read_text().count(new["module_root"]), 2)
+        self.assertEqual(yaml.safe_load(self.settings.read_bytes())["outgoing"]["wag_protection"]["artifact_manifest"],
+                         str(candidate))
+        self.assertNotIn("recovery_id", json.loads((tx / "state.json").read_bytes()))
+        result = invoke("restore", tx)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        self.assertEqual(originals, [f.read_bytes() for f in (env, ini, self.settings)])
+
     def test_verified_protected_rollback_resumes_native_and_prior_gateway(self):
         manifest = self.protected_overlay_fixture()
         self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"

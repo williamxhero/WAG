@@ -119,6 +119,20 @@ can ignore the proof header. Preserve both release headers end to end. A proof
 without an attempt ID is rejected. If both headers are stripped, the gateway cannot
 distinguish the request from an ordinary search.
 
+## Rotate an approved native artifact
+
+Use this path only for a healthy, committed protected release with an independently validated replacement. Keep both external artifacts and manifests available. Confirm the actual systemd unit reads the intended INI, stop independent probes and evaluators, and check that the registry and resolved configuration digests match across versions. A change to either digest requires a separate review.
+
+During the maintenance window, use the reviewed coordinator with the usual explicit source, target and unit roots. Supply all three prepare options together.
+
+- `--searxng-settings` names the live settings file. The coordinator records the path of `WAG_UWSGI_CONFIG`, which defaults to `/data/searxng/config/uwsgi-wag-artifact.ini`. Both files must reside in the same directory.
+- `--protection-manifest` names the new `/opt/wag-searxng/artifacts/<artifact_digest>/review.json`.
+- `--switch-manifest-sha256` supplies the independently reviewed digest of that exact file.
+
+Prepare leaves the active bindings unchanged. Use ordinary `activate` on the returned transaction. It refuses existing sender holds, stops and checks the sender units, checks admission and switches the gateway pins, native settings and uWSGI paths while senders remain held. The files are replaced individually. Keep the journal and snapshots for interrupted activation. The operator's gateway environment stays outside the release tree. Only the two literal manifest assignments are rewritten.
+
+Check the native descriptor and core readiness before commit. A rotation does not issue a recovery receipt or run a public search. Keep public readiness degraded until matching evidence exists. On failure inspect the journal and service holds. Use the same coordinator and transaction for abort or restore. A cross-artifact restore can leave senders held even when the old files have been restored. Never reuse a recovery ID to restart them.
+
 ## Roll back a release
 
 Restore the WAG code and SearXNG configuration only after confirming compatibility with the current schema-v2 ledger, the same external identity, and the prior approved artifact. Confirm the WAG caller has zero-search readiness and a compatible protection adapter. If either side is incompatible or unverified, keep the affected search process and automated callers stopped. Report degraded readiness until a compatible configuration is verified.

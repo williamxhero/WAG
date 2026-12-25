@@ -46,6 +46,7 @@ ROLLBACK_CALLERS = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
                     "runtime/gateway/readiness.mjs", "runtime/gateway/outbound-protection.mjs",
                     "scripts/searxng-protection-state.py", "scripts/healthcheck.sh")
 CLI_PIN_COMMANDS = ("snapshot", "consume-release-ingress")
+ARTIFACTS = Path("/opt/wag-searxng/artifacts")
 MAPPING = {"gateway": "runtime/gateway", "crawl4ai": "runtime/crawl4ai-service",
            "proxy": "runtime/proxy", "scripts": "scripts", "systemd": "systemd",
            "eval": "eval", "tools": "tools", "runtime/playwright-mcp": "runtime/playwright-mcp"}
@@ -152,7 +153,7 @@ def protection_binding(value, mode=None):
         raise ReleaseError("invalid protection manifest fingerprints")
     if manifest.get("mode") == "production":
         value = manifest.get("module_root")
-        base = Path("/opt/wag-searxng/artifacts") / manifest["artifact_digest"]
+        base = ARTIFACTS / manifest["artifact_digest"]
         module = Path(value) if isinstance(value, str) else None
         if (module is None or base not in module.parents or str(module) != value
                 or module.resolve() != module):
@@ -636,7 +637,12 @@ def prepare(args):
     if protection is not None and any(Path(protection["manifest"]).is_relative_to(directory)
                                       for directory in (root, source, unit_dir)):
         raise ReleaseError("protection manifest must be external to the release trees")
-    if protection is not None:
+    switch = getattr(args, "switch_manifest_sha256", None)
+    if switch is not None:
+        if (not protection or not args.searxng_settings or protection["manifest_sha256"] != switch
+                or Path(protection["manifest"]) != ARTIFACTS / protection["artifact_digest"] / "review.json"):
+            raise ReleaseError("artifact switch requires a pinned coordinated production manifest")
+    elif protection is not None:
         verify_gateway_binding(root, protection)
     revision, entries = inventory(source)
     releases = root / "releases"
@@ -926,8 +932,12 @@ def overlay_command(tx, command, *flags):
     if ((release_id is not None or overlay_release_id is not None)
             and (not valid_release_id(release_id) or release_id != overlay_release_id)):
         raise ReleaseError("overlay release attempt does not match the transaction")
+    env = None
+    state = load(tx / "state.json")
+    if state.get("switch_uwsgi"):
+        env = dict(os.environ, WAG_UWSGI_CONFIG=state["switch_uwsgi"])
     output, _ = run(["python3", helper, command, backup, *flags], "overlay " + command,
-                    timeout=480)
+                    env=env, timeout=480)
     return json.loads(output)
 
 
@@ -999,6 +1009,59 @@ def rollback_target(state, root):
         return None
 
 
+def gateway_update(root, old, new, *, restore=False, apply=False):
+    """Only change the two literal pins. Never stage gateway secrets in a release."""
+    file = root / "secrets/gateway.env"
+    if file.resolve() != file or not file.is_file() or file.stat().st_nlink != 1:
+        raise ReleaseError("unsafe gateway configuration")
+    raw = file.read_bytes()
+    keys = {"WAG_PROTECTION_MANIFEST": "manifest", "WAG_PROTECTION_MANIFEST_SHA256": "manifest_sha256"}
+    lines = raw.splitlines(keepends=True)
+    seen = set()
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        exported = stripped.startswith(b"export ")
+        expression = stripped.removeprefix(b"export ")
+        name = expression.partition(b"=")[0].strip().decode()
+        if name == "ARTIFACT_MANIFEST_PATH" or line.rstrip().endswith(b"\\"):
+            raise ReleaseError("ambiguous gateway configuration")
+        if name not in keys:
+            continue
+        if name in seen:
+            raise ReleaseError("duplicate gateway pin")
+        seen.add(name)
+        value = line.rstrip(b"\r\n")
+        prefix = b"export " if exported else b""
+        before = prefix + (name + "=" + old[keys[name]]).encode()
+        after = prefix + (name + "=" + new[keys[name]]).encode()
+        if value != before and not (restore and value == after):
+            raise ReleaseError("unexpected gateway pin")
+        lines[index] = after + line[len(value):]
+    if seen != keys.keys():
+        raise ReleaseError("missing gateway pin")
+    if apply and raw != b"".join(lines):
+        info = file.stat()
+        fd, name = tempfile.mkstemp(dir=file.parent)
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.writelines(lines)
+                stream.flush()
+                os.fchown(fd, info.st_uid, info.st_gid)
+                os.fchmod(fd, info.st_mode & 0o777)
+                os.fsync(fd)
+            if file.read_bytes() != raw:
+                raise ReleaseError("gateway configuration changed during switch")
+            tmp.replace(file)
+            directory = os.open(file.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def verify_gateway_binding(root, binding):
     values = {}
     keys = ("WAG_PROTECTION_MANIFEST", "ARTIFACT_MANIFEST_PATH", "WAG_PROTECTION_MANIFEST_SHA256",
@@ -1024,7 +1087,26 @@ def verify_transaction_binding(tx, state, root):
     if binding is not None:
         if protection_binding(binding["manifest"], mode="production") != binding:
             raise ReleaseError("protection manifest changed after prepare")
-        verify_gateway_binding(root, binding)
+        previous = state.get("switch_from")
+        proof = load(tx / "provenance.json")
+        if previous != proof.get("switch_from"):
+            raise ReleaseError("artifact switch provenance changed")
+        if previous:
+            overlay = load(tx / "searxng/state.json")
+            if (not state.get("searxng") or state["searxng"] != proof.get("searxng")
+                    or state["searxng"].get("effective_digest") != binding["config_digest"]
+                    or overlay.get("artifact_switch") is not True
+                    or state.get("switch_settings") != proof.get("switch_settings")
+                    or state.get("switch_uwsgi") != proof.get("switch_uwsgi")
+                    or overlay.get("uwsgi") != state["switch_uwsgi"]):
+                raise ReleaseError("artifact switch overlay mismatch")
+        if previous and state["status"] == "prepared":
+            if (not rollback_target(state, root) or state["rollback_target"]["protection"] != previous
+                    or (root / ".release-current").read_text().strip() != state["rollback_target"]["transaction"]):
+                raise ReleaseError("unavailable prior artifact")
+            verify_gateway_binding(root, previous)
+        else:
+            verify_gateway_binding(root, binding)
 
 
 def resume_compatible(tx, state, root, unit_dir, binding, inventory):
@@ -1076,6 +1158,13 @@ def restore_protected(tx, state, root, unit_dir):
     write_state(tx, state, "restoring")
     try:
         establish_hold(unit_dir)
+        previous = state.get("switch_from")
+        if previous:
+            if load(tx / "provenance.json").get("switch_from") != previous:
+                raise ReleaseError("artifact rollback provenance mismatch")
+            if load(tx / "searxng/state.json").get("artifact_switch") is not True:
+                raise ReleaseError("missing artifact rollback snapshot")
+            gateway_update(root, state["protection"], state["switch_from"], restore=True, apply=True)
         if state.get("searxng"):
             overlay_command(tx, "restore", "--hold-native")
         restore_runtime(tx, state, root, unit_dir, finalize=False, held_units=PROTECTED_SENDERS)
@@ -1183,6 +1272,18 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
     pending(root, tx)
     if state["status"] != "prepared":
         raise ReleaseError("only a prepared transaction can activate")
+    if state.get("switch_from"):
+        if bootstrap:
+            raise ReleaseError("artifact switch cannot bootstrap")
+        reject_sender_holds(unit_dir)
+        held_activation(tx, state, root, unit_dir, rotating=True)
+        try:
+            start_held(tx, state, root, unit_dir, None)
+        except BaseException:
+            if state["status"] == "activated_held":
+                restore(tx, state, root, unit_dir)
+            raise
+        return
     # A protected release must carry the coordinated native settings snapshot.
     # Starting only the gateway while native is held creates a guaranteed core
     # readiness failure and can obscure the actual migration prerequisite.
@@ -1308,12 +1409,14 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
         raise
 
 
-def held_activation(tx, state, root, unit_dir):
+def held_activation(tx, state, root, unit_dir, *, rotating=False):
     pending(root, tx)
     if state["status"] != "prepared":
         raise ReleaseError("only a prepared transaction can activate held")
     if not state.get("protection") or not state.get("searxng"):
         raise ReleaseError("held activation requires coordinated protection")
+    if bool(state.get("switch_from")) != rotating:
+        raise ReleaseError("artifact switches require ordinary coordinated activation")
     candidate = tx / "candidate"
     stage = "validate_candidate"
     try:
@@ -1321,6 +1424,15 @@ def held_activation(tx, state, root, unit_dir):
         write_state(tx, state, "activating_held")
         stage = "sender_hold"
         establish_hold(unit_dir)
+        if state.get("switch_from"):
+            stage = "artifact_switch"
+            for unit in PROTECTED_SENDERS:
+                status, _ = run(["systemctl", "is-active", unit], "artifact switch stop proof", allowed=(3,))
+                if status not in ("inactive", "failed"):
+                    raise ReleaseError("artifact switch requires stopped senders")
+            verify_recovery_ready(state["protection"], installed_cli=candidate / "scripts/searxng-protection-state.py")
+            gateway_update(root, state["switch_from"], state["protection"], apply=True)
+            verify_gateway_binding(root, state["protection"])
         stage = "overlay_apply"
         overlay_command(tx, "apply", "--hold-native")
         stage = "service_stop"
@@ -1405,24 +1517,35 @@ def verify_recovery_ready(binding, *, installed_cli=None):
 
 
 def resume_held(tx, state, root, unit_dir, recovery_id):
+    if state.get("switch_from") or not isinstance(recovery_id, str) or not re.fullmatch(r"[1-9][0-9]{0,17}", recovery_id):
+        raise ReleaseError("a native recovery receipt is required")
+    start_held(tx, state, root, unit_dir, recovery_id)
+
+
+def start_held(tx, state, root, unit_dir, recovery_id):
     pending(root, tx)
     if state["status"] != "activated_held":
         raise ReleaseError("only a held activation can resume")
     binding = state.get("protection")
     if not binding or not state.get("searxng"):
         raise ReleaseError("held activation has no coordinated protection")
-    if not re.fullmatch(r"[1-9][0-9]{0,17}", recovery_id):
-        raise ReleaseError("a native recovery receipt is required")
+    if (recovery_id is None) != bool(state.get("switch_from")):
+        raise ReleaseError("invalid activation mode")
     verify_transaction_binding(tx, state, root)
     validate_candidate(tx, state, root)
     observed = overlay_command(tx, "verify", "--hold-native")
     if observed != state["searxng"]:
         raise ReleaseError("held native overlay changed")
-    verify_recovery_ready(binding)
+    if state.get("switch_from"):
+        verify(root, state["inventory"])
+        verify_recovery_ready(binding, installed_cli=root / "scripts/searxng-protection-state.py")
+    else:
+        verify_recovery_ready(binding)
     stage = "resume_holds"
     try:
-        state["recovery_id"] = int(recovery_id)
-        state["recovery_verified"] = True
+        if recovery_id is not None:
+            state["recovery_id"] = int(recovery_id)
+            state["recovery_verified"] = True
         write_state(tx, state, "resuming_held")
         hold_senders(unit_dir, PROTECTED_SENDERS, False)
         run(["systemctl", "daemon-reload"], "held resume reload")
@@ -1430,6 +1553,8 @@ def resume_held(tx, state, root, unit_dir, recovery_id):
         run(["systemctl", "enable", *RUNTIME, TIMERS[0]], "held resume enable")
         stage = "native_start"
         run(["systemctl", "start", "searxng.service"], "held native start")
+        if state.get("switch_from"):
+            prove_native(binding)
         stage = "service_restart"
         run(["systemctl", "restart", *RUNTIME], "held resume restart")
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
@@ -1489,6 +1614,7 @@ def main():
     stage.add_argument("--units", required=True)
     stage.add_argument("--searxng-settings", help="opt in to coordinated reviewed overlay and runtime release")
     stage.add_argument("--protection-manifest", help="bind an externally approved A artifact to this release")
+    stage.add_argument("--switch-manifest-sha256", help="rotate a committed artifact using this reviewed manifest pin")
     for name in ("activate", "bootstrap", "commit", "abort", "restore", "status", "check-admission"):
         sub.add_parser(name).add_argument("transaction")
     held = sub.add_parser("activate-held", help="install coordinated files while protected senders remain held")
@@ -1510,12 +1636,33 @@ def main():
             state = load(tx / "state.json")
             try:
                 prior_protection(root, state)
+                if args.switch_manifest_sha256 is not None:
+                    target = rollback_target(state, root)
+                    if not target or target[0]["artifact_digest"] == state["protection"]["artifact_digest"]:
+                        raise ReleaseError("artifact switch needs a verified distinct rollback target")
+                    previous = target[0]
+                    if any(previous[key] != state["protection"][key] for key in ("config_digest", "registry_digest")):
+                        raise ReleaseError("artifact switch cannot change registry or configuration")
+                    verify_gateway_binding(root, previous)
+                    gateway_update(root, previous, state["protection"])
+                    state["switch_from"] = previous
+                    state["switch_settings"] = str(Path(args.searxng_settings).resolve())
+                    state["switch_uwsgi"] = str(Path(os.environ.get(
+                        "WAG_UWSGI_CONFIG", "/data/searxng/config/uwsgi-wag-artifact.ini")).resolve())
+                    proof = load(tx / "provenance.json")
+                    save(tx / "provenance.json", dict(proof, switch_from=previous,
+                                                       switch_settings=state["switch_settings"],
+                                                       switch_uwsgi=state["switch_uwsgi"]))
+                    save(tx / "state.json", state)
                 state["obsolete"] = obsolete(root, state["inventory"])
                 snapshot(tx, state)
                 if args.searxng_settings:
+                    overlay_env = (dict(os.environ, WAG_UWSGI_CONFIG=state["switch_uwsgi"])
+                                   if state.get("switch_from") else None)
                     output, _ = run(["python3", Path(__file__).with_name("searxng-overlay.py"), "prepare",
                                      args.searxng_settings, tx / "candidate/config/searxng/settings-overlay.yml",
-                                     "--backup", tx / "searxng", "--transaction", tx], "overlay snapshot")
+                                     "--backup", tx / "searxng", "--transaction", tx], "overlay snapshot",
+                                    env=overlay_env)
                     state["searxng"] = json.loads(output)
                     provenance = load(tx / "provenance.json")
                     provenance["searxng"] = state["searxng"]

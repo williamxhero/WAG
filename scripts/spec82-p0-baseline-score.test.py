@@ -36,6 +36,20 @@ def batch(*items):
 
 
 class BatchTests(unittest.TestCase):
+    def test_ambiguous_saved_reports_are_rejected_before_pooling(self):
+        clean = json.dumps(fixed(1))
+        for field, replacement in (
+            ('"mode":', '"mode": "live", "mode":'),
+            ('"attempted":', '"attempted": false, "attempted":'),
+            ('"status":', '"status": "captcha", "status":'),
+            ('"planned":', '"planned": 0, "planned":'),
+            ('"sample":', '"unused": NaN, "sample":'),
+        ):
+            raw = clean.replace(field, replacement, 1).encode()
+            for scorer in (score, score_batch, module["score_hourly"]):
+                with self.subTest(field=field, scorer=scorer.__name__), self.assertRaises(ValueError):
+                    scorer(raw if scorer is score else [raw])
+
     def test_active_parser_pair_counts_reserved_arms_separately_from_wire_reservations(self):
         folder = Path(__file__).resolve().parents[1] / "reports/spec82-p0-baseline-20261225"
         result = score_batch([(folder / "yandex-q002-live.json").read_bytes()])

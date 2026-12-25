@@ -142,8 +142,19 @@ def corpus_identity(report):
     return {"corpus_sha256": digest, "query_id": query_id}
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate probe report field")
+    return fields
+
+
+def invalid_constant(_):
+    raise ValueError("invalid JSON number")
+
+
 def validated_report(raw):
-    report = json.loads(raw)
+    report = json.loads(raw, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
     if report.get("schema") != "wag.route-probe.v1" or report.get("mode") not in {"live", "synthetic"}:
         raise ValueError("unsupported report schema or mode")
     samples = report["samples"]

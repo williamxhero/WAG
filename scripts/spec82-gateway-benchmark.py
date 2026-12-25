@@ -422,8 +422,10 @@ def score(raw, *more, template=False, review=None, local_replay=None):
             "chinese": {category: summarize([r for r in outcomes if r["category"] == category
                                              and r["language"] == "zh"]) for category in ("general", "news")},
             "wechat": summarize(wechat),
-            "strict_day": {"verified_query_rate": sum(r["verified"] > 0 for r in strict) / len(strict),
-                           "nonverified_results": sum(r["nonverified"] for r in strict)},
+            "strict_day": {"verified_query_rate": sum(r["verified"] > 0 for r in strict
+                                                       if r["protection"] != "partial") / len(strict),
+                           "nonverified_results": sum(r["nonverified"] for r in strict
+                                                      if r["protection"] != "partial")},
             "unmeasured": ["independent_publishers", "reprint_clusters", "date_extraction_accuracy",
                            "monthly_cost", "human_first_result_relevance"], "outcomes": outcomes}
     review_scope = report

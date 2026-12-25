@@ -357,6 +357,11 @@ class GatewayBenchmarkTests(unittest.TestCase):
                        news_verification={"window": label["window"], "evaluated_at": label["reference_clock"]})
         result = bench["score"](capture([item]))
         with_leak = result
+        payload["outbound_protection"] = protection("partial")
+        partial = bench["score"](capture([item]))
+        self.assertEqual(next(r for r in partial["outcomes"] if r["id"] == label["id"])["verified"], 1)
+        self.assertEqual(partial["strict_day"]["verified_query_rate"], 0)
+        payload["outbound_protection"] = protection()
         self.assertEqual(next(r for r in result["outcomes"] if r["id"] == label["id"])["first_expected_rank_at_10"], 2)
         self.assertEqual(result["strict_day"], {"verified_query_rate": 1 / 30, "nonverified_results": 1})
         self.assertEqual(result["categories"]["strict_day"]["first_expected_rate"], 0)

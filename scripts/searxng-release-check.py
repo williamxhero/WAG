@@ -133,9 +133,9 @@ def validate_client_result(result, request):
     """Only the three release-search-once envelopes establish a dispatch count."""
     if not isinstance(result, dict):
         raise ValueError
-    if 'backend_transactions' in result:
+    if set(result) == {'backend_transactions'}:
         count = result['backend_transactions']
-        if len(result) != 1 or type(count) is not int or count != 0:
+        if type(count) is not int or count != 0:
             raise ValueError
         return result
     search = result.get('search')
@@ -147,7 +147,10 @@ def validate_client_result(result, request):
     if type(responsive) is not int or responsive < 0 or protection not in ('complete', 'partial', 'refused', 'unfinished'):
         raise ValueError
     if search['status'] == 'refused':
-        if (len(result) != 1 or search['result_count'] is not None or protection == 'complete'
+        if (set(result) != {'search', 'release_id', 'backend_transactions'}
+                or result['release_id'] != request['releaseId']
+                or type(result['backend_transactions']) is not int or result['backend_transactions'] != 1
+                or search['result_count'] is not None or protection == 'complete'
                 or search['reason'] != 'operation_failed'):
             raise ValueError
         return result

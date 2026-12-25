@@ -49,9 +49,11 @@ async function run({ endpoint, releaseId, manifestProof, expected, budgetMs, sea
     signal.throwIfAborted();
     const payload = result.structuredContent;
     if (result.isError === true && ['outbound_protection_refused', 'search_engine_pool_empty'].includes(payload?.error?.kind)
-        && payload.retryable === false && payload.release_id === releaseId && payload.backend_transactions === 0) {
+        && payload.retryable === false && payload.release_id === releaseId && payload.backend_transactions === 0
+        && !Object.hasOwn(payload, 'outbound_protection')) {
       return { backend_transactions: 0 };
     }
+    if (payload?.release_id !== releaseId || payload.backend_transactions !== 1) throw new Error();
     const summary = parseSearchProtection(payload, expected);
     if (!summary) throw new Error();
     const status = summary.status;
@@ -60,10 +62,11 @@ async function run({ endpoint, releaseId, manifestProof, expected, budgetMs, sea
       if (payload.error?.kind !== 'outbound_protection_refused' || payload.retryable !== false || status === 'complete') {
         throw new Error();
       }
-      return { search: { status: 'refused', result_count: null, responsive_engine_count: responsive,
+      return { release_id: releaseId, backend_transactions: 1,
+        search: { status: 'refused', result_count: null, responsive_engine_count: responsive,
         protection_status: status, reason: 'operation_failed' } };
     }
-    if (payload.release_id !== releaseId || payload.backend_transactions !== 1 || payload.query !== search.query
+    if (payload.query !== search.query
         || !Array.isArray(payload.results) || payload.results.length > 20) throw new Error();
     const checks = searchQualityChecks(payload, search.expected_domain);
     const count = payload.results.length;

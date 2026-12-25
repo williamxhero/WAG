@@ -345,7 +345,8 @@ test('release mode rejects a redirect at the upstream search boundary', async ()
   assert.equal(sends, 1);
 });
 
-test('one receipt authorizes one backend transaction, even for an empty result', { skip: process.platform === 'win32' }, async t => {
+for (const refused of [false, true]) {
+test(`one receipt authorizes one backend transaction for ${refused ? 'a native refusal' : 'an empty result'}`, { skip: process.platform === 'win32' }, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'wag-ingress-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const id = 'd'.repeat(32);
@@ -368,7 +369,8 @@ case "$5" in
 esac
 `, { mode: 0o700 });
   await buildLocalIndex(directory);
-  const fixture = await searchFixture(t, () => ({ results: [], outbound_protection: complete }),
+  const native = refused ? summary('refused', [engine('refused', { reason: 'engine_rate' })]) : complete;
+  const fixture = await searchFixture(t, () => ({ results: [], outbound_protection: native }),
     { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), WAG_PROTECTION_MANIFEST_SHA256: 'a'.repeat(64),
       SEARXNG_PYTHON: interpreter,
       WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only', WAG_SEARCH_LOCAL_INDEX_DIR: directory });
@@ -398,16 +400,22 @@ esac
   assert.equal(fixture.calls(), 0);
   const client = await fixture.connect(headers(id));
   const result = await client.search(strictDay);
-  assert.notEqual(result.isError, true);
+  if (refused) {
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.structuredContent.outbound_protection, native);
+  } else {
+    assert.notEqual(result.isError, true);
+    assert.equal(result.structuredContent.time_range_applied, true);
+  }
   assert.equal(result.structuredContent.release_id, id);
   assert.equal(result.structuredContent.backend_transactions, 1);
-  assert.equal(result.structuredContent.time_range_applied, true);
   const replay = await client.search(strictDay);
   assert.equal(replay.structuredContent.blocked_reason, 'release_consumed');
   assert.equal(replay.structuredContent.release_id, id);
   assert.equal(replay.structuredContent.backend_transactions, 0);
   assert.equal(fixture.calls(), 1);
 });
+}
 
 test('MCP projects a native refusal on a non-2xx response without retrying or leaking raw text', async t => {
   const native = summary('refused', [engine('refused', { reason: 'engine_rate' })]);

@@ -376,7 +376,7 @@ function trimText(text, maximum = 40000) { return text.length > maximum ? `${tex
 function textResult(value) {
   return { structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
 }
-function errorResult(traceId, error) {
+function errorResult(traceId, error, releaseId) {
   const payload = {
     trace_id: traceId,
     error: { kind: error.kind ?? 'request', message: String(error.message ?? error).slice(0, 500) },
@@ -387,7 +387,9 @@ function errorResult(traceId, error) {
     ...(error.blockedReason ? { blocked_reason: error.blockedReason } : {}),
     ...(error.kind === 'outbound_protection_refused' ? { retryable: false,
       ...(isReleaseId(error.unsentReleaseId) ? { release_id: error.unsentReleaseId, backend_transactions: 0 } : {}),
-      ...(error.protection ? { outbound_protection: error.protection } : {}) } : {}),
+      ...(error.protection ? { outbound_protection: error.protection,
+        ...(isReleaseId(releaseId) ? { release_id: releaseId, backend_transactions: 1 } : {})
+      } : {}) } : {}),
     ...(error.kind === 'search_engine_pool_empty' ? { retryable: false,
       ...(error.engine_pool ? { engine_pool: error.engine_pool } : {}),
       ...(isReleaseId(error.unsentReleaseId) ? { release_id: error.unsentReleaseId, backend_transactions: 0 } : {}) } : {}),
@@ -401,7 +403,7 @@ function errorResult(traceId, error) {
 function audit(tool, traceId, started, outcome, details = {}) {
   console.log(JSON.stringify({ trace_id: traceId, tool, duration_ms: Date.now() - started, outcome, ...details }));
 }
-async function executeTool(tool, traceId, operation, defaultHost = null) {
+async function executeTool(tool, traceId, operation, defaultHost = null, releaseId = null) {
   const started = Date.now();
   try {
     const result = await withSlot(requestSlots, operation);
@@ -415,7 +417,7 @@ async function executeTool(tool, traceId, operation, defaultHost = null) {
     return result;
   } catch (error) {
     audit(tool, traceId, started, 'error', { target_host: error.host ?? defaultHost, http_status: error.httpStatus ?? null, error_kind: error.kind ?? 'request', blocked_reason: error.blockedReason ?? null });
-    return errorResult(traceId, error);
+    return errorResult(traceId, error, releaseId);
   }
 }
 function detectCharset(htmlBuffer, contentType = '') {
@@ -859,7 +861,7 @@ function getServer(releaseContext) {
           ? { unresponsive_engines: search.unresponsive_engines }
           : {}),
       });
-    }, new URL(cfg.searxUrl).hostname);
+    }, new URL(cfg.searxUrl).hostname, releaseContext?.id);
   });
   server.registerTool('web_read', { description: 'Read a public URL as clean Markdown. Uses lightweight extraction first and Crawl4AI rendering when needed.', inputSchema: { url: z.string().url(), render: z.enum(['auto', 'never', 'always']).default('auto'), output: z.enum(['markdown', 'screenshot', 'pdf']).default('markdown') }, outputSchema: readOutputSchema }, async input => {
     const trace_id = crypto.randomUUID(); const started = Date.now(); const stages_ms = {};

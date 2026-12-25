@@ -17,6 +17,7 @@ GOLDEN = HERE.parent / "eval/spec82-golden-v2.json"
 PIN = "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc"
 DATES = runpy.run_path(str(HERE / "spec82-date-benchmark.py"))
 PROVIDERS = ("baidu", "aliyun", "tencent")
+PROTECTION_DIGESTS = ("artifact_digest", "registry_digest", "config_digest")
 ENGINE_OUTCOMES = {"ok", "empty", "captcha", "access_denied", "rate_limited", "challenge_unknown", "timeout", "error",
                    "parser_error", "response_limit", "redirect_refused", "protocol_retry_refused", "helper_refused",
                    "interrupted", "runtime_error", "request_refused", "cancelled", "not_sent", "unknown_terminated"}
@@ -25,7 +26,7 @@ PROTECTION_REASONS = {"engine_rate", "domestic_rate", "cooldown", "operator_hold
                       "provenance_error", "capability_refused", "route_unsupported", "deadline_exceeded",
                       "helper_refused", "redirect_refused", "protocol_retry_refused", "challenge_unknown",
                       "release_consumed", "evidence_unknown", "invalid_root", "invalid_release_id", "manifest_required",
-                      "invalid_response", "output_too_large", "unsafe_interpreter", "cancelled", *ENGINE_OUTCOMES}
+                      "invalid_response", "output_too_large", "unsafe_interpreter", "cancelled"}
 PROVIDER_STATUSES = {
     "success", "empty", "cache_hit", "timeout", "provider_unconfigured", "provider_configuration_error",
     "provider_capacity_exhausted", "verification_budget_exhausted", "budget_exhausted", "budget_storage_error",
@@ -116,12 +117,13 @@ def protection_status(payload):
         return None
     required = {"version", "enabled", "contract", "artifact_digest", "registry_digest", "config_digest",
                 "status", "retryable", "engines"}
-    if (set(summary) != required or summary["version"] != 2 or summary["enabled"] is not True
+    if (set(summary) != required or type(summary["version"]) is not int or summary["version"] != 2
+            or summary["enabled"] is not True
             or summary["contract"] != "wag.outbound.v2" or not isinstance(summary["engines"], list)
             or len(summary["engines"]) > 64 or not isinstance(summary["status"], str)
             or type(summary["retryable"]) is not bool):
         return None
-    for key in ("artifact_digest", "registry_digest", "config_digest"):
+    for key in PROTECTION_DIGESTS:
         value = summary[key]
         if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
             return None
@@ -132,13 +134,12 @@ def protection_status(payload):
                 "http_attempts", "result_count", "elapsed_s", "deadline_exceeded"}:
             return None
         label = r"(?:[^\W_]|[ .'()&+-]){1,64}"
-        if (not isinstance(entry["engine"], str) or not re.fullmatch(label, entry["engine"])
-                or not isinstance(entry["category"], str)
-                or not re.fullmatch(label, entry["category"])
+        if (any(not isinstance(value, str) or not re.fullmatch(label, value) or value != value.strip()
+                for value in (entry["engine"], entry["category"]))
                 or entry["status"] not in ("admitted", "refused", "unfinished", "skipped")
                 or entry["reason"] is not None and entry["reason"] not in PROTECTION_REASONS
-                or type(entry["reservations"]) is not int or entry["reservations"] < 0
-                or any(value is not None and (type(value) is not int or value < 0)
+                or type(entry["reservations"]) is not int or not 0 <= entry["reservations"] < 2**53
+                or any(value is not None and (type(value) is not int or not 0 <= value < 2**53)
                        for value in (entry["connection_attempts"], entry["http_attempts"], entry["result_count"]))
                 or entry["elapsed_s"] is not None and (type(entry["elapsed_s"]) not in (int, float)
                                                         or not math.isfinite(entry["elapsed_s"])
@@ -185,11 +186,12 @@ def evaluate(row, planned, attempt, require_protection=True):
     outcome["status"] = "tool_error" if response.get("isError") is True else "invalid_response"
     if strict:
         outcome["nonverified"] = len(results)
+    if require_protection:
+        outcome["protection"] = protection_status(payload)
     if response.get("isError") is True and payload.get("error", {}).get("kind") == "outbound_protection_refused":
         return dict(outcome, status="refused")
     if require_protection:
-        status = protection_status(payload)
-        outcome["protection"] = status
+        status = outcome["protection"]
         if status is None:
             return outcome
         if status in ("refused", "unfinished"):
@@ -404,13 +406,26 @@ def score(raw, *more, template=False, review=None, local_replay=None):
         raise ValueError("invalid batch")
     if capture["mode"] == "live" and any("reference_clock" in q and q["id"] in attempts for q in plan["queries"]):
         raise ValueError("historical query requires replay")
-    outcomes = [evaluate(row, item, attempts.get(row["id"]), capture["mode"] != "replay")
-                for row, item in zip(rows, plan["queries"])]
+    outcomes = []
+    identity = None
+    for row, item in zip(rows, plan["queries"], strict=True):
+        attempt = attempts.get(row["id"])
+        outcome = evaluate(row, item, attempt, capture["mode"] != "replay")
+        outcomes.append(outcome)
+        # Only a validated native summary establishes identity. Transport
+        # failures stay in the denominator without inventing a descriptor.
+        if outcome["protection"] is not None:
+            summary = attempt["response"]["structuredContent"]["outbound_protection"]
+            current_identity = {key: summary[key] for key in PROTECTION_DIGESTS}
+            if identity is not None and identity != current_identity:
+                raise ValueError("mixed protection identities in gateway captures")
+            identity = current_identity
     strict = [r for r in outcomes if r["category"] == "strict_day"]
     current = [r for r in outcomes if r["category"] != "strict_day"]
     wechat = [r for r, label in zip(outcomes, rows) if any(
         urlsplit(e["url"]).hostname == "mp.weixin.qq.com" for e in label["expected"])]
     report = {"schema": "wag.spec82.gateway-score.v1", "mode": capture["mode"],
+            "protection_identity": identity,
             "plan_sha256": plan_hash, "captures_sha256": digest(encode(capture) if more else raw),
             "input_sha256": [digest(data) for data in (raw, *more)], "golden_sha256": PIN,
             "capture_complete": len(attempts) == len(rows), "overall": summarize(outcomes),
@@ -424,8 +439,7 @@ def score(raw, *more, template=False, review=None, local_replay=None):
             "wechat": summarize(wechat),
             "strict_day": {"verified_query_rate": sum(r["verified"] > 0 for r in strict
                                                        if r["protection"] != "partial") / len(strict),
-                           "nonverified_results": sum(r["nonverified"] for r in strict
-                                                      if r["protection"] != "partial")},
+                           "nonverified_results": sum(r["nonverified"] for r in strict)},
             "unmeasured": ["independent_publishers", "reprint_clusters", "date_extraction_accuracy",
                            "monthly_cost", "human_first_result_relevance"], "outcomes": outcomes}
     review_scope = report
@@ -538,7 +552,7 @@ def compare(baseline, candidate):
     return {
         "schema": "wag.spec82.gateway-comparison.v1", "mode": candidate["mode"],
         "plan_sha256": candidate["plan_sha256"], "golden_sha256": PIN,
-        **{name: {k: report[k] for k in ("captures_sha256", "input_sha256", "capture_complete",
+        **{name: {k: report[k] for k in ("captures_sha256", "input_sha256", "capture_complete", "protection_identity",
                                          "overall", "nonhistorical", "categories", "chinese", "strict_day", "wechat",
                                          "official_api", "calibration")}
            for name, report in (("baseline", baseline), ("candidate", candidate))},

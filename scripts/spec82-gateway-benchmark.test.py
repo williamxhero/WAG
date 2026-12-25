@@ -342,6 +342,15 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(bench["score"](capture([item]))["overall"]["statuses"],
                          {"invalid_response": 1, "not_run": 149})
 
+    def test_native_summary_limits_match_gateway(self):
+        for field, value in (("engine", " fixture"), ("category", "news "), ("reservations", 2**53),
+                             ("connection_attempts", 2**53), ("result_count", 2**53), ("http_attempts", 2**53),
+                             ("reason", "ok")):
+            summary = protection("refused")
+            summary["engines"][0][field] = value
+            with self.subTest(field=field):
+                self.assertIsNone(bench["protection_status"]({"outbound_protection": summary}))
+
     def test_strict_leaks_cannot_promote_or_match_a_result(self):
         label = next(row for row in rows if row["category"] == "strict_day")
         target = label["expected"][0]
@@ -361,6 +370,7 @@ class GatewayBenchmarkTests(unittest.TestCase):
         partial = bench["score"](capture([item]))
         self.assertEqual(next(r for r in partial["outcomes"] if r["id"] == label["id"])["verified"], 1)
         self.assertEqual(partial["strict_day"]["verified_query_rate"], 0)
+        self.assertEqual(partial["strict_day"]["nonverified_results"], 1)
         payload["outbound_protection"] = protection()
         self.assertEqual(next(r for r in result["outcomes"] if r["id"] == label["id"])["first_expected_rank_at_10"], 2)
         self.assertEqual(result["strict_day"], {"verified_query_rate": 1 / 30, "nonverified_results": 1})
@@ -405,6 +415,39 @@ class GatewayBenchmarkTests(unittest.TestCase):
         item["response"] = {"isError": True, "structuredContent": {
             "error": {"kind": "outbound_protection_refused"}, "retryable": False}}
         self.assertEqual(bench["score"](capture([item]))["overall"]["statuses"], {"refused": 1, "not_run": 149})
+
+    def test_live_scores_bind_one_protection_identity_per_comparison_side(self):
+        def live(*items):
+            return capture(items).replace(b'"synthetic"', b'"live"')
+
+        first = attempt("general-zh-01", [])
+        base = bench["score"](live(first))
+        for field in ("artifact_digest", "registry_digest", "config_digest"):
+            second = attempt("general-zh-02", [])
+            summary = second["response"]["structuredContent"]["outbound_protection"]
+            summary[field] = "d" * 64
+            for inputs in ((live(first, second),), (live(first), live(second))):
+                with self.subTest(field=field, files=len(inputs)), self.assertRaises(ValueError):
+                    bench["score"](*inputs)
+            comparison = bench["compare"](base, bench["score"](live(second)))
+            self.assertEqual(comparison["candidate"]["protection_identity"][field], "d" * 64)
+            self.assertNotEqual(comparison["baseline"]["protection_identity"][field], "d" * 64)
+        failed = dict(queries["general-zh-02"], failure="timeout", elapsed_ms=100)
+        self.assertIsNone(bench["score"](live(failed))["protection_identity"])
+        self.assertEqual(bench["score"](live(first, failed))["protection_identity"], base["protection_identity"])
+        refusal = attempt("general-zh-02", [])
+        refusal["response"]["isError"] = True
+        payload = refusal["response"]["structuredContent"]
+        payload["error"] = {"kind": "outbound_protection_refused"}
+        payload["outbound_protection"] = dict(protection("refused"), config_digest="d" * 64)
+        with self.assertRaises(ValueError):
+            bench["score"](live(first, refusal))
+        del payload["outbound_protection"]
+        report = bench["score"](live(first, refusal))
+        self.assertEqual(report["overall"]["statuses"]["refused"], 1)
+        self.assertEqual(report["protection_identity"], base["protection_identity"])
+        payload["outbound_protection"] = dict(protection(), version=2.0)
+        self.assertIsNone(bench["score"](live(refusal))["protection_identity"])
 
     def test_multi_file_rejects_mixed_duplicate_and_historical_live(self):
         first = capture([attempt("general-zh-01", [])])

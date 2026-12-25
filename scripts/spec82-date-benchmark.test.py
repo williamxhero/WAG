@@ -290,6 +290,12 @@ class DateBenchmarkTests(unittest.TestCase):
                          "issues": {"provider": 4, "cluster_representative": 4}, "complete_rate": 0})
 
         payload = complete[0]["response"]["structuredContent"]
+        payload["outbound_protection"] = {"status": "partial"}
+        report = score(complete)
+        self.assertEqual(report["verified_query_rate"], 0.6)
+        self.assertEqual(report["outcomes"][0]["verified"], 1)
+        self.assertFalse(report["thresholds_met"])
+        del payload["outbound_protection"]
         payload["results"] = [verified, {**verified, "spec82_evidence": {"status": "claimed", "evidence_level": "E4"}}]
         report = score(complete)
         self.assertEqual(report["verified_query_rate"], 0.8)

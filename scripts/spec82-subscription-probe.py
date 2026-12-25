@@ -409,7 +409,7 @@ SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "r
                "header_cap", "byte_cap", "unsupported_encoding", "transport_error", "tls_failed", "http_403", "http_429",
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
                "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted",
-               "subscription_disabled"}
+               "subscription_disabled", "proxy_required"}
 
 
 def safe_cause(error):
@@ -423,6 +423,8 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
     routes = snapshots.routes if snapshots is not None else coverage_routes
     if routes is not None and any(not isinstance(routes.get(row["route"]), dict) for row in catalog):
         raise ValueError("unapproved_route")
+    if routes is not None:
+        check_direct_selection(catalog, routes)
     feeds = {event["source"]["route"]: event for event in journal.events if event["type"] == "feed"}
     pages = {event["page_url"]: event for event in journal.events if event["type"] == "page"}
     for page in list(pages.values()):
@@ -437,6 +439,12 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
         source_url = row["route"] if direct else http.origin + quote(row["route"], safe="/")
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
+        if row["note"] == "走代理":
+            # Keep the full denominator and never resume page reads for an old feed.
+            if feed is None:
+                journal.append({"type": "feed", "source": row, "source_url": source_url,
+                                "status": "blocked", "cause": "proxy_required", "no_request": True, "items": []})
+            continue
         if health and not health.check(row["route"], publisher):
             if feed is None:
                 journal.append({"type": "feed", "source": row, "source_url": source_url,
@@ -769,12 +777,25 @@ def make_binding(catalog_path, origin, now, window, *, publisher_rows=None):
             "operator_robots_terms_approved": True}
 
 
+def check_direct_selection(rows, routes):
+    # Legacy one-shot policies express approval by inclusion. Explicit scheduling
+    # restrictions still apply when the same policy is used for a manual sample.
+    for row in rows:
+        entry = routes.get(row["route"])
+        if entry is None:
+            continue
+        if (entry.get("enabled", True) is not True or entry.get("proxy", False) is not False
+                or row["note"] == "走代理"):
+            raise ValueError("source unavailable for direct sampling")
+
+
 def preview(catalog, origin, policy, retain):
     content = catalog.read_bytes()
     rows = parse_catalog(content)
     origin = isolated_origin(origin)
     checksum = digest(content)
     routes, _, approval = read_policy(policy, rows, origin=origin, catalog_sha256=checksum)
+    check_direct_selection(rows, routes)
     return selection_report(rows, origin, checksum, routes, approval, retain)
 
 
@@ -830,6 +851,8 @@ def main(argv=None):
             private_directory(path.parent)
             routes, sources, approval_sha = read_policy(policy_path, binding["catalog"], origin=binding["origin"],
                                                         catalog_sha256=binding["catalog_sha256"])
+            if args.operation == "run":
+                check_direct_selection(binding["catalog"], routes)
             if args.selection_sha256 is not None:
                 report = selection_report(binding["catalog"], binding["origin"], binding["catalog_sha256"],
                                           routes, approval_sha, bool(args.snapshot_policy))

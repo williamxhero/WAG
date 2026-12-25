@@ -462,6 +462,51 @@ class ProbeTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 probe.read_policy(path, [row])
 
+    @unittest.skipUnless(os.name == "posix", "private policy spool")
+    def test_manual_probe_respects_disabled_and_proxy_routes_before_journal_or_http(self):
+        origin = "http://127.0.0.1:18081"
+        policy = self.directory / "direct.json"
+        rows = probe.load_catalog(CATALOG)
+        proxy = next(row for row in rows if row["note"] == "走代理")
+        entry = dict(source_id="news", publisher="example", tier="T1", host="news.example",
+                     enabled=True, proxy=False)
+        artifact = self.directory / "direct.jsonl"
+        with patch.object(probe, "SafeHTTP") as client, patch.object(probe, "Journal") as journal, \
+                patch.object(probe.sys, "stderr"):
+            for row, flags in ((rows[0], {"enabled": False}), (rows[0], {"proxy": True}),
+                               (rows[0], {"enabled": 1}), (rows[0], {"proxy": 0}), (proxy, {})):
+                policy.write_bytes(probe.canonical(dict(version=1, routes={row["route"]: {**entry, **flags}})))
+                for mode in ("--coverage-policy", "--snapshot-policy"):
+                    with self.subTest(route=row["route"], flags=flags, mode=mode):
+                        args = ["--origin", origin, mode, str(policy)]
+                        self.assertEqual(probe.main(["preview", *args]), 1)
+                        self.assertEqual(probe.main(["run", *args, "--artifact", str(artifact),
+                                                     "--now", CLOCK, "--operator-approved"]), 1)
+            journal.assert_not_called()
+            client.assert_not_called()
+        binding = probe.make_binding(CATALOG, origin, CLOCK, "rolling_24h")
+        binding.update(catalog=[proxy], coverage_policy_sha256=probe.digest(policy.read_bytes()))
+        with probe.Journal(artifact, binding):
+            pass
+        with patch.object(probe.sys, "stdout"), patch.object(probe, "SafeHTTP") as client:
+            self.assertEqual(probe.main(["aggregate", "--origin", origin, "--coverage-policy", str(policy),
+                                         "--artifact", str(artifact), "--now", CLOCK]), 0)
+            client.assert_not_called()
+
+    def test_full_catalog_keeps_proxy_only_slots_without_contacting_rsshub_on_resume(self):
+        rows = [row for row in probe.load_catalog(CATALOG) if row["note"] == "走代理"]
+        self.assertEqual(len(rows), 3)
+        journal = self.journal(catalog=rows)
+        with fixture(lambda handler: reply(handler)) as (port, requests):
+            for _ in range(2):
+                report = probe.run_probe(rows, journal, self.http(journal, port))
+                self.assertEqual(report["sample_denominator"], 9)
+                self.assertEqual(report["raw_event_counts"]["feed"], 3)
+                self.assertEqual(report["raw_event_counts"]["attempt"], 0)
+                self.assertEqual([(r["feed_status"], r["cause"]) for r in report["sources"]],
+                                 [("blocked", "proxy_required")] * 3)
+            self.assertEqual(requests, [])
+
     @unittest.skipUnless(os.name == "posix", "private spool requires POSIX modes")
     def test_selection_digest_cannot_authorize_retention_or_a_changed_policy(self):
         origin = "http://127.0.0.1:18081"
@@ -977,6 +1022,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_interrupted_attempts_and_requests_never_resend_and_origin_stop(self):
         rows = probe.load_catalog(CATALOG)
+        expected = ['proxy_required' if row['note'] == '走代理' else 'host_stopped' for row in rows[1:]]
         window = probe.evidence_bridge({'operation': 'window', 'now': CLOCK, 'window': 'rolling_24h'})
         with fixture(lambda handler: reply(handler, b'<html>not an RSS feed SECRET-BODY</html>')) as (port, received):
             journal = self.journal('origin-stop', now=CLOCK, window=window)
@@ -985,7 +1031,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report['sample_denominator'], 273)
             self.assertEqual(report['observed_unique_pages'], 0)
             self.assertEqual(report['sources'][0]['cause'], 'html_not_feed')
-            self.assertTrue(all(row['cause'] == 'host_stopped' for row in report['sources'][1:]))
+            self.assertEqual([row['cause'] for row in report['sources'][1:]], expected)
             self.assertTrue(all(e['no_request'] for e in journal.events if e['type'] == 'feed' and e['source']['route'] != rows[0]['route']))
             journal = self.journal('crash', now=CLOCK, window=window)
             origin = f'http://127.0.0.1:{port}'
@@ -1000,7 +1046,7 @@ class ProbeTests(unittest.TestCase):
                 report = probe.run_probe(rows, resumed, self.http(resumed, port))
                 self.assertEqual(len(received), 1, 'crash/resume cannot send any already-attempted or stopped-origin request')
                 self.assertEqual(report['sources'][0]['cause'], 'interrupted_attempt')
-                self.assertTrue(all(row['cause'] == 'host_stopped' for row in report['sources'][1:]))
+                self.assertEqual([row['cause'] for row in report['sources'][1:]], expected)
             self.assertNotIn('SECRET-BODY', path.read_text(encoding="utf-8"))
 
     def test_rate_hop_total_request_caps_and_invalid_policy_fail_closed(self):

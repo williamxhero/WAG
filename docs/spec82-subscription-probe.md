@@ -114,6 +114,14 @@ with the same full catalog on both `run` and `aggregate`. Select one mode.
   It discards HTML after evaluation. The private journal still includes URLs, hashes and date evidence.
 - `--snapshot-policy FILE` also retains HTML for private index ingestion. Use only with retention approval.
 
+For either policy, preview and collection reject the entire selection if a selected catalog
+route is marked `走代理`. If supplied, `enabled` must be the JSON boolean `true` and `proxy`
+must be `false`. Omit disabled or proxy-only routes from a direct sampling policy.
+Offline aggregation can still read historical journals with their original policy.
+In a full catalog run without a selection policy, the three proxy-only routes remain
+in the denominator. The probe records them as blocked with cause `proxy_required`
+and makes no feed or article requests for them.
+
 Both modes require a private POSIX journal directory and reject feed redirects before fetching a
 second route. Publisher redirects must remain on the admitted HTTPS host. The journal binds the mode
 and exact policy bytes. Reuse both on resume and aggregation. The operator approval and isolated

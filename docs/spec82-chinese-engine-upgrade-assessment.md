@@ -42,7 +42,7 @@
 
 固定到新 revision 的官方 `searx/settings.yml` 静态核对显示，百度网页/图片/开发分类、搜狗网页/图片/视频/微信、360 网页/视频和 Quark 网页/图片均为 `disabled: true`；ChinaSo news 同时为 `disabled: true` 和 `inactive: true`。因此新镜像不改变中文引擎准入结论。没有执行搜索请求、真实出口采样或付费 API 请求，也没有升级生产。
 
-生产时间线更正见 [交接记录](HANDOFF.md)。先是 `runtime-15etar2n` 遇到锁忙，恢复签发编号 4，交易回滚。之后一次维护拒绝，未签发新编号。再后来 `runtime-2ly9x62y` 使用编号 4 恢复并提交。12 月 24 日 18:41 UTC 核对时，当前发布为 `runtime-g0mo4rjp`，网关和搜索服务运行中，公共就绪状态仍为降级。该发布提交后的准入检查参数抄错了一位清单摘要，验证在打开账本前即会失败。独立工件校验通过不能证明真实引擎质量达标。
+生产时间线更正见 [交接记录](HANDOFF.md)。先前 `runtime-15etar2n` 遇到锁忙，恢复编号 4 对应的交易被回滚；其后 `runtime-2ly9x62y` 使用编号 4 恢复并提交。2026-12-25 对当前发布 `runtime-g0mo4rjp` 的只读准入最初返回 `unfinished_attempt`。按既有授权停止 WAG/SearXNG 发送方后，原生 `terminated_sender` 恢复签发编号 6，确认终止 1 个未完成发送，随后只读准入返回 `available`。重启后的一条新 gateway 查询仍触发保护拒绝：Bing 为 `cooldown`，Yandex 记录一次连接、一次 HTTP 尝试和 `runtime_error`，批次写入停止标记且没有重试。当前核心 readiness 为正常，公网状态为 degraded。脱敏细节见 [2026-12-25 受保护恢复报告](../reports/spec103-recovery-20261225/README.md)。这些状态和路由结果不能证明完整真实质量或严格日期门槛。
 
 ## 上游候选
 

@@ -8,6 +8,7 @@ import csv
 import hashlib
 import importlib.machinery
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -20,6 +21,8 @@ MAX_MANIFEST = 128 * 1024
 MAX_OUTPUT = 16 * 1024
 SHA256 = re.compile(r'[0-9a-f]{64}')
 RELEASE_ID = re.compile(r'[0-9a-f]{32}')
+CLAIM_STATES = frozenset(('claimed', 'complete', 'unknown'))
+EVIDENCE_STATES = frozenset(('absent', 'invalid', 'stale', 'valid'))
 
 
 class AdapterError(Exception):
@@ -193,10 +196,10 @@ def load_package(args, *, manifest_digest=None):
 
 
 def execute(args):
-    readonly = args.command in ('snapshot', 'check-admission')
+    readonly = args.command in ('snapshot', 'check-admission', 'reconcile-release-claim')
     if args.manifest is None and args.manifest_digest is None and args.command == 'snapshot' and not args.synthetic:
         return {'enabled': False}
-    if not readonly and not RELEASE_ID.fullmatch(args.release_id):
+    if args.command in ('consume-release-ingress', 'reconcile-release-claim') and not RELEASE_ID.fullmatch(args.release_id):
         raise AdapterError('invalid_release_id')
     protection, manifest, root, mode = load_package(args, manifest_digest=args.manifest_digest)
     handle = protection.open_store(root, manifest=manifest, mode=mode, readonly=readonly)
@@ -224,6 +227,25 @@ def execute(args):
         if value is not None:
             raise AdapterError('invalid_response')
         return {**result, 'admission': 'available'}
+    if args.command == 'reconcile-release-claim':
+        inspect = getattr(handle, 'reconcile_release_claim', None)
+        if not callable(inspect):
+            raise AdapterError('invalid_response')
+        value = inspect(args.release_id, artifact, config)
+        if isinstance(value, protection.Refusal):
+            raise AdapterError(value.reason)
+        fields = ('release_id', 'state', 'ingress_used', 'evidence_state', 'boot_matches', 'age_s')
+        if type(value).__name__ != 'ReleaseClaimInspection' or any(not hasattr(value, field) for field in fields):
+            raise AdapterError('invalid_response')
+        claim = {field: getattr(value, field) for field in fields}
+        if (claim['release_id'] != args.release_id or claim['state'] not in CLAIM_STATES
+                or type(claim['ingress_used']) is not bool or claim['evidence_state'] not in EVIDENCE_STATES
+                or type(claim['boot_matches']) is not bool
+                or (claim['age_s'] is not None and (type(claim['age_s']) is bool
+                    or not isinstance(claim['age_s'], (int, float)) or not math.isfinite(claim['age_s'])
+                    or claim['age_s'] < 0))):
+            raise AdapterError('invalid_response')
+        return {**result, 'release_claim': claim}
     value = handle.public_snapshot(artifact, config)
     if isinstance(value, protection.Refusal):
         if value.reason != 'evidence_unknown':
@@ -236,13 +258,13 @@ def execute(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('snapshot', 'check-admission', 'consume-release-ingress'):
+    for name in ('snapshot', 'check-admission', 'consume-release-ingress', 'reconcile-release-claim'):
         command = commands.add_parser(name)
         command.add_argument('--root', required=True)
         command.add_argument('--manifest')
         command.add_argument('--manifest-digest')
         command.add_argument('--synthetic', action='store_true')
-        if name == 'consume-release-ingress':
+        if name in ('consume-release-ingress', 'reconcile-release-claim'):
             command.add_argument('--release-id', required=True)
     args = parser.parse_args()
     try:

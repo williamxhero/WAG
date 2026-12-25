@@ -136,6 +136,15 @@ class Store:
         return [artifact, config]
     def consume_release_ingress(self, release, artifact, config):
         return (release, artifact, config) == ('d' * 32, 'a' * 64, 'b' * 64)
+    def reconcile_release_claim(self, release, artifact, config):
+        class ReleaseClaimInspection:
+            release_id = release
+            state = 'unknown'
+            ingress_used = True
+            evidence_state = 'absent'
+            boot_matches = True
+            age_s = None
+        return ReleaseClaimInspection()
 def open_store(*args, **kwargs): return Store()
 """, encoding='utf-8')
         fields = {'artifact_digest': 'a' * 64, 'config_digest': 'b' * 64, 'registry_digest': 'c' * 64}
@@ -150,6 +159,34 @@ def open_store(*args, **kwargs): return Store()
                      'public_snapshot': ['a' * 64, 'b' * 64]})
         self.expect(self.invoke('consume-release-ingress', '--release-id', 'd' * 32,
                                 manifest=self.manifest, synthetic=True), 0, {'success': True})
+        self.expect(self.invoke('reconcile-release-claim', '--release-id', 'd' * 32,
+                                manifest=self.manifest, synthetic=True), 0, {
+            'enabled': True,
+            'descriptor': {'contract': 'wag.outbound.v2', 'version': 2, **fields},
+            'release_claim': {'release_id': 'd' * 32, 'state': 'unknown', 'ingress_used': True,
+                              'evidence_state': 'absent', 'boot_matches': True, 'age_s': None},
+        })
+
+    def test_reconciliation_requires_the_new_canonical_method(self):
+        package = self.root / 'wag_protection'
+        package.mkdir()
+        source = package / '__init__.py'
+        source.write_text("""CONTRACT = 'wag.outbound.v2'
+VERSION = 2
+class Refusal: pass
+class Store: pass
+def open_store(*args, **kwargs): return Store()
+""", encoding='utf-8')
+        fields = {'artifact_digest': 'a' * 64, 'config_digest': 'b' * 64, 'registry_digest': 'c' * 64}
+        self.manifest.write_text(json.dumps({
+            'schema': 'wag.protection-artifact.v2', 'contract': 'wag.outbound.v2', 'mode': 'synthetic',
+            'root': str(self.root), **fields, 'python_executable': str(Path(sys.executable).resolve()),
+            'python_digest': hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+            'module_root': str(self.root), 'files': {'wag_protection/__init__.py': hashlib.sha256(source.read_bytes()).hexdigest()},
+        }), encoding='utf-8')
+        self.expect(self.invoke('reconcile-release-claim', '--release-id', 'd' * 32,
+                                manifest=self.manifest, synthetic=True), 1,
+                    {'error': True, 'reason': 'invalid_response'})
 
     def test_missing_duplicate_and_oversized_manifest_are_refused(self):
         for payload in [None, '{"schema":1,"schema":2}', ' ' * (128 * 1024 + 1)]:

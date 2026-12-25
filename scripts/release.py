@@ -1137,6 +1137,10 @@ def restore_protected(tx, state, root, unit_dir):
     target = rollback_target(state, root)
     if "rollback_native_active" not in state:
         state["rollback_native_active"] = bool(load(tx / "searxng/state.json")["active"]) if state.get("searxng") else True
+    if state.get("switch_from"):
+        # A stale descriptor cannot clear a failed admission or prove that the
+        # previous binary can safely resume after a cross-artifact restore.
+        state["rollback_native_verified"] = False
     if target and "rollback_native_verified" not in state:
         prior, _ = target
         current = state["protection"]
@@ -1209,7 +1213,10 @@ def restore(tx, state, root, unit_dir):
     overlay_errors = []
     if state.get("searxng"):
         try:
-            overlay_command(tx, "restore")
+            # Cancelling a prepared rotation only retires the overlay journal.
+            # Its CLI still requires the held mode to forbid service restarts.
+            flags = ("--hold-native",) if state.get("switch_from") else ()
+            overlay_command(tx, "restore", *flags)
             state.pop("overlay_restore_errors", None)
         except (ReleaseError, OSError, ValueError, subprocess.TimeoutExpired, Interrupted):
             overlay_errors.append("overlay_restore")

@@ -610,6 +610,12 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
             self.assertTrue(hold.is_file())
 
     def test_coordinated_artifact_rotation_and_rollback(self):
+        self.exercise_rotation(refused=False)
+
+    def test_artifact_rotation_refused_before_switch_keeps_senders_held(self):
+        self.exercise_rotation(refused=True)
+
+    def exercise_rotation(self, *, refused):
         import hashlib
         import yaml
         manifest = self.protected_overlay_fixture()
@@ -655,6 +661,16 @@ fi""")
         args = ("prepare", self.source, "--target", self.root, "--units", self.units,
                 "--searxng-settings", self.settings, "--protection-manifest", candidate, "--switch-manifest-sha256")
         self.assertNotEqual(invoke(*args, "f"*64).returncode, 0)
+        prepared = invoke(*args, pin(candidate))
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        cancelled = Path(json.loads(prepared.stdout)["transaction"])
+        self.effects.write_text("")
+        aborted = invoke("abort", cancelled)
+        self.assertEqual(aborted.returncode, 0, aborted.stderr)
+        self.assertEqual(json.loads(aborted.stdout)["status"], "restored")
+        self.assertFalse((self.root / ".release-pending").exists())
+        self.assertEqual(originals, [f.read_bytes() for f in (env, ini, self.settings)])
+        self.assertNotIn("service start", self.effects.read_text())
         result = invoke(*args, pin(candidate))
         self.assertEqual(result.returncode, 0, result.stderr)
         tx = Path(json.loads(result.stdout)["transaction"])
@@ -662,6 +678,17 @@ fi""")
         self.assertNotEqual(invoke("activate-held", tx).returncode, 0)
         self.env.update(OVERLAY_INACTIVE="1", TEST_RECOVERY_RESULT=self.recovery_snapshot().replace(
             "a"*64, "d"*64).replace("c"*64, "0"*64))
+        if refused:
+            self.effects.write_text("")
+            result = invoke("activate", tx, TEST_RECOVERY_RESULT='{"admission":"refused"}')
+            self.assertNotEqual(result.returncode, 0)
+            journal = json.loads((tx / "state.json").read_bytes())
+            self.assertEqual(journal["failure_stage"], "artifact_switch")
+            self.assertEqual(journal["rollback_readiness"], "held")
+            self.assertEqual(originals, [f.read_bytes() for f in (env, ini, self.settings)])
+            self.assertNotIn("service start", self.effects.read_text())
+            self.assertTrue(list(self.units.rglob("90-wag-protection-rollback.conf")))
+            return
         config.write_text(config.read_text().replace("a"*64, "d"*64))
         for action in ("activate", "commit"):
             result = invoke(action, tx)

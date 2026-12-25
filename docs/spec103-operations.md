@@ -131,7 +131,7 @@ During the maintenance window, use the reviewed coordinator with the usual expli
 
 Prepare leaves the active bindings unchanged. Use ordinary `activate` on the returned transaction. It refuses existing sender holds, stops and checks the sender units, checks admission and switches the gateway pins, native settings and uWSGI paths while senders remain held. The files are replaced individually. Keep the journal and snapshots for interrupted activation. The operator's gateway environment stays outside the release tree. Only the two literal manifest assignments are rewritten.
 
-Check the native descriptor and core readiness before commit. A rotation does not issue a recovery receipt or run a public search. Keep public readiness degraded until matching evidence exists. On failure inspect the journal and service holds. Use the same coordinator and transaction for abort or restore. A cross-artifact restore can leave senders held even when the old files have been restored. Never reuse a recovery ID to restart them.
+Check the native descriptor and core readiness before commit. A rotation does not issue a recovery receipt or run a public search. Keep public readiness degraded until matching evidence exists. On failure inspect the journal and service holds. Use the same coordinator and transaction for abort or restore. Aborting before activation retires the prepared journal without stopping services. Once rotation starts, cross-artifact restore keeps senders held even after restoring the old files. An admission refusal also leaves the holds in place. Never reuse a recovery ID to restart them.
 
 ## Roll back a release
 

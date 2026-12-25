@@ -70,3 +70,11 @@ Run from WAG with an independently reviewed baseline directory, the pinned wheel
 ```
 
 The production overlay still points to the earlier approved artifact. The projected manifest requires independent validation at its destination. No live request, registry amendment, deployment or production acceptance is implied by these offline results.
+
+## Coordinated rotation checks
+
+For WAG `e0bb528de83a4a7c5f4680cecb86c190bdca5c50`, the [installed native job](https://github.com/williamxhero/WAG/actions/runs/51784270233/job/160090644336) and [RSSHub offline job](https://github.com/williamxhero/WAG/actions/runs/51784270228/job/160090644315) passed. Local Linux tests passed 77 deploy and 18 overlay cases. Eight release cases passed with one opt-in browser case skipped. The local Node run had 837 passes, one skip and two missing browser fixture dependencies. All ten proxy pinning cases passed on rerun with locked Playwright and crawler API dependencies.
+
+Two subsequent Linux CLI tests covered cancellation before activation, admission refusal with the previous descriptor still visible, successful rotation, commit and held restore. Both passed. These checks use disposable service fixtures. They do not establish the production status of the candidate.
+
+The target still reported committed transaction `runtime-g0mo4rjp` and five running services. The full healthcheck unit was failed. A new core-only check passed with HTTP 503 on readiness, both public checks unknown and no public query. The stopped samples remain excluded from acceptance.

@@ -3,7 +3,9 @@ import { closeSync, lstatSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, DEFAULT_PROVIDER_LIMITS, DEFAULT_GLOBAL_MONTHLY_CENTS } from './provider-contract.mjs';
 
-const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 2 });
+// Tencent is reserved at the documented maximum tariff before dispatch.
+// Keep the durable default aligned with the router's explicit estimate.
+const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 3 });
 // The previous ledger format permitted 100 Baidu calls per day. Preserve
 // those counts for reconciliation without granting the old allowance.
 const retainedDailyLimit = provider => provider === 'baidu' ? 100 : DEFAULT_PROVIDER_LIMITS[provider].dailyCalls;

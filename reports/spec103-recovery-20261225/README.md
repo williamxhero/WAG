@@ -54,6 +54,8 @@ WAG head `66cf43a31` passed [installed and main CI](https://github.com/williamxh
 
 Two fresh Linux staging directories produced the same artifact `34d3d6397b030ce722ed4712f36a260f14ff696213d4ccebfd97b8a30e40dedd` and projected target manifest SHA-256 `a51dcea41dfa78eb234601d0a4f54c1dbd213bd05b95a321acd0ac670cca0a79`. The local manifests differ in absolute module root. The gateway import policy loaded httpx using pinned RECORD evidence. Removing one launcher from the approved inventory caused validation to fail even after recomputing the projection.
 
+The projected artifact was copied to that digest path on the target and its manifest installed read-only at the artifact root. The manifest SHA matched the projection. WAG UID 1000 and SearXNG UID 999 each validated it successfully. The read-only `check-admission` command returned `available` for the candidate manifest. A separate isolated native SearXNG load using the existing settings also verified the manifest and recomputed the same config digest. The active overlay, gateway environment, and running services still point to the prior approved artifact.
+
 Run from WAG with an independently reviewed baseline directory, the pinned wheel and a new output path. The builder only reads the baseline manifest and its named dependency wheels.
 
 ```sh

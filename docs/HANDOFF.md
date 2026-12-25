@@ -4,6 +4,16 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Corrected production chronology — 2026-12-25
 
+### Latest controlled probe and stopped-sender check (2026-12-25)
+
+The authorized Yandex q002 direct/proxy parser route probe used the `ec7caa...` artifact that matched the active SearXNG artifact at collection time. Both parser arms returned 10 results, with two reservations and zero unknown attempts. Its sanitized report is recorded in `reports/spec82-p0-baseline-20261225/yandex-q002-live.json`. The isolated parser process did not send searches through SearXNG or the WAG gateway, so this is not active-service supply or P0 quality evidence. The baseline scorer accepts q002 individually and reports no strict-day or publisher-page proof. Combining it with q001 is rejected because q001 is from a different artifact.
+
+The local frozen gateway benchmark plan regenerates 150 queries from the pinned golden (`a3b082c2...`), with 105 Chinese-language queries and 30 strict-day queries. This confirms the plan input only. No full MCP capture was available, so #132's 150-query quality evaluation remains open. PR #385 exact head `d9ce4c92b8ee5df466d251c32e9c0aa30cc440ec` is still draft/open/clean and its `offline`, `test`, and `SPEC103 installed native acceptance` checks are green. These CI checks do not satisfy the outstanding live acceptance gates.
+
+Following the owner's explicit maintenance authorization, all discovered WAG and SearXNG sender units and timers were stopped. The installed audited `terminated-sender` command returned `no_unfinished_attempt` and issued no recovery ID. No second recovery call was made. The sender units remain stopped. Do not restart them or attempt another recovery without new qualifying native evidence and an authorized release procedure. This is a protected refusal, not a public-readiness result.
+
+A subsequent read-only native `check-admission` against the same pinned manifest returned `admission=available` and the expected artifact, config and registry digests. It performed no search and issued no recovery receipt. This does not verify public readiness or authorize a sender restart; the stopped service state remains in effect.
+
 At 2026-12-24 18:41:30 UTC the target pointed to committed `runtime-g0mo4rjp` with no pending release. Gateway and SearXNG were active, as were the proxy, Crawl4AI, Playwright and both timers. The healthcheck oneshot failed and public readiness was degraded. The stopped-sender observations below predate the successful resume and do not describe the current release.
 
 The restored `runtime-15etar2n` used receipt 3. After its single lock-busy send, recovery issued receipt 4. A later maintenance refusal issued no new receipt. Missing public evidence alone did not establish an unfinished attempt. The subsequent guarded resume of `runtime-2ly9x62y` used receipt 4 and committed. No replacement receipt is required for that completed resume.

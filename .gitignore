@@ -23,6 +23,11 @@ reports/spec82-p0-ec7caa-20261224/*
 !reports/spec82-p0-ec7caa-20261224/bing-q008.json
 !reports/spec82-p0-ec7caa-20261224/chinaso-q026.json
 !reports/spec82-p0-ec7caa-20261224/yandex-q026.json
+!reports/spec82-p0-baseline-20261225/
+!reports/spec82-p0-baseline-20261225/README.md
+!reports/spec82-p0-baseline-20261225/yandex-q001-live.json
+!reports/spec82-p0-baseline-20261225/yandex-q002-live.json
+!reports/spec82-p0-baseline-20261225/batch-summary.json
 runtime/evals/
 runtime/**/artifacts/
 *.tmp

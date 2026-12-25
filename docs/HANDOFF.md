@@ -4,7 +4,7 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
-The current branch is at commit 0dd0a344d4cbffbbf83b23be9187e8ac7e131b72. Since the prior handoff,
+The implementation head before this documentation update is commit 3123bfe2658b0e6669cb313c91971a063af61046. Since the prior handoff,
 the RSSHub one-shot probe rejects disabled and proxy-only direct selections, the strict-day scorer rejects malformed
 timestamps and excludes partial-protection responses from verified-query credit while retaining their non-verified
 leaks, and the gateway scorer binds each capture set to one protection artifact, registry and config identity. The
@@ -15,6 +15,13 @@ adapter/contract/month/budget 52/52. The provider release gate passed under Node
 RSSHub and WAG reliability CI both passed, including the installed-native SPEC103 acceptance.
 These are engineering receipts only and do not close live supply, public snapshot, strict-day, migration or owner
 acceptance gates.
+
+Subsequent continuation commits aligned the provider release gate and persistent Tencent reservation with the
+documented three-cent maximum, rejected ambiguous saved P0 JSON, hardened strict-day timestamp parsing, and kept
+disabled or proxy-only RSSHub routes out of one-shot direct sampling. The focused offline receipts remain green for
+the date benchmark (20/20), gateway benchmark (21/21), P0 scorer (15/15), and RSSHub suite (36/36 on Linux). The
+Windows subscription run still has one environment failure because `openssl` is unavailable, and it does not
+represent a product regression.
 
 Code revision `c6d19329b` binds a native refusal to the request's release ID and one backend transaction. A pre-dispatch refusal has zero transactions and no native summary. Missing or contradictory dispatch evidence fails closed. The Linux MCP and replay suites passed 44/44 and the release-check suite passed 13/13 after the change. Production still runs `runtime-g0mo4rjp`. Its core-only check passed with HTTP 503 and both public dependencies unknown.
 

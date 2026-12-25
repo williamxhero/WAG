@@ -4,6 +4,17 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
+The current branch is at commit 798485978152c32cccdad211e3f1ee5f8730663b. Since the prior handoff,
+the RSSHub one-shot probe rejects disabled and proxy-only direct selections, the strict-day scorer rejects malformed
+timestamps and excludes partial-protection responses from verified-query credit while retaining their non-verified
+leaks, and the gateway scorer binds each capture set to one protection artifact, registry and config identity. The
+P0 report parser rejects duplicate JSON fields and non-finite numbers. The persistent budget ledger now reserves
+Tencent at the documented three-cent maximum by default, matching the production router. Focused offline suites passed
+RSSHub 36/36, date benchmark 20/20, gateway benchmark 21/21, provider budget/month 27/27, and provider
+adapter/contract/month/budget 52/52. Exact-head RSSHub CI passed. WAG reliability CI is still running for this head.
+These are engineering receipts only and do not close live supply, public snapshot, strict-day, migration or owner
+acceptance gates.
+
 Code revision `c6d19329b` binds a native refusal to the request's release ID and one backend transaction. A pre-dispatch refusal has zero transactions and no native summary. Missing or contradictory dispatch evidence fails closed. The Linux MCP and replay suites passed 44/44 and the release-check suite passed 13/13 after the change. Production still runs `runtime-g0mo4rjp`. Its core-only check passed with HTTP 503 and both public dependencies unknown.
 
 Before that fix, Linux revision `88c0c72f0` passed 841 of 842 gateway/proxy tests with one opt-in skip. The 22 Linux script suites passed 411 of 416 tests with five skips. The Windows-only descendant preflight was excluded. All 15 crawler tests passed.

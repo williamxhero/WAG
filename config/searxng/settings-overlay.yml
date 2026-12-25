@@ -77,6 +77,9 @@ engines:
     disabled: false
     categories: [news]
     timeout: 3.0
+    # ChinaSo was verified on the native target as direct. Make that default
+    # explicit while preserving any existing operator proxy override.
+    proxies: {}
 
   # Disabled: measured to fail on every query from the current egress, with the
   # failure mode that makes them expensive.  Disabling is not optional - the

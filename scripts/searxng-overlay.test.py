@@ -169,6 +169,23 @@ class OverlayReviewTests(unittest.TestCase):
         for name in ENABLED:
             self.assertEqual(merged[name].get("timeout"), BUDGET, name)
 
+    def test_chinaso_direct_route_is_explicit_when_no_operator_override_exists(self):
+        merged = self.engines(self.merged)
+        self.assertEqual(merged["chinaso news"].get("proxies"), {})
+
+    def test_chinaso_operator_proxy_override_survives_overlay(self):
+        base = yaml.safe_load(BASE)
+        base["engines"].append({
+            "name": "chinaso news",
+            "disabled": False,
+            "proxies": {"https://": ["http://operator-proxy.invalid:8080"]},
+        })
+        merged = self.engines(self.helper.merge(base, self.overlay))
+        self.assertEqual(
+            merged["chinaso news"]["proxies"],
+            {"https://": ["http://operator-proxy.invalid:8080"]},
+        )
+
     def test_operator_proxy_map_and_unrelated_settings_survive_the_merge(self):
         self.assertEqual(self.merged["outgoing"]["proxies"], self.base["outgoing"]["proxies"])
         self.assertEqual(self.merged["outgoing"]["unrelated"], "keep")

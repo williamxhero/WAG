@@ -21,19 +21,34 @@ def unique_fields(pairs):
 
 
 def read_policy(path, catalog, *, origin=None, catalog_sha256=None):
-    content = Path(path).read_bytes()
-    data = json.loads(content, object_pairs_hook=unique_fields)
-    routes = data["routes"]
+    try:
+        content = Path(path).read_bytes()
+        data = json.loads(content, object_pairs_hook=unique_fields)
+        routes = data["routes"]
+    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+        raise ValueError("invalid snapshot source policy") from None
     for key, value in (("origin", origin), ("catalog_sha256", catalog_sha256)):
         if key in data and (value is None or data[key] != value):
             raise ValueError("source policy binding mismatch")
-    if type(data.get("version")) is not int or data["version"] != 1 or not isinstance(routes, dict) or not routes or routes.keys() - {
-        row["route"] for row in catalog
-    }:
+    catalog_routes = {row["route"] for row in catalog}
+    if (type(data.get("version")) is not int or data["version"] != 1
+            or not isinstance(routes, dict) or not routes
+            or any(not isinstance(route, str) or not route.startswith("/")
+                   or route.startswith("//") or any(char in route for char in "?#\\\r\n")
+                   for route in routes)
+            or routes.keys() - catalog_routes
+            or any(not isinstance(entry, dict) for entry in routes.values())):
+        raise ValueError("invalid snapshot source policy")
+    required = {"source_id", "publisher", "tier", "host"}
+    if any(not required.issubset(entry) for entry in routes.values()):
         raise ValueError("invalid snapshot source policy")
     if any(entry.get("robots_terms_approved", True) is not True for entry in routes.values()):
         raise ValueError("publisher not approved")
-    return routes, validate_source_identities(routes), hashlib.sha256(content).hexdigest()
+    try:
+        sources = validate_source_identities(routes)
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("invalid snapshot source policy") from None
+    return routes, sources, hashlib.sha256(content).hexdigest()
 
 
 def validate_source_identities(routes):

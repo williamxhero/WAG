@@ -447,6 +447,21 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.parse_catalog(CATALOG.read_bytes().replace(b'"count":', b'"count":91,"count":', 1))
 
+    def test_policy_rejects_malformed_route_keys_and_source_entries_before_identity_lookup(self):
+        row = probe.load_catalog(CATALOG)[0]
+        valid = {"source_id": "news", "publisher": "example", "tier": "T1", "host": "news.example"}
+        cases = [
+            {"version": 1, "routes": {1: valid}},
+            {"version": 1, "routes": {"news.example": valid}},
+            {"version": 1, "routes": {row["route"]: {"source_id": "news"}}},
+            {"version": 1, "routes": {row["route"]: None}},
+        ]
+        for data in cases:
+            path = self.directory / "malformed-policy.json"
+            path.write_bytes(probe.canonical(data))
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                probe.read_policy(path, [row])
+
     @unittest.skipUnless(os.name == "posix", "private spool requires POSIX modes")
     def test_selection_digest_cannot_authorize_retention_or_a_changed_policy(self):
         origin = "http://127.0.0.1:18081"

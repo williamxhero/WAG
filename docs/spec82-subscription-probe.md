@@ -352,6 +352,10 @@ Review `coverage.by_host` alongside the accuracy figure. It separates all pages,
 
 Use YYYY-MM for month labels and YYYY-MM-DD for other publication dates. Instant labels also require a UTC timestamp with milliseconds, such as `2026-10-13T05:00:00.000Z`. For instants, use the UTC date of that timestamp in `published_on`. The UTC+8 boundary applies when deciding calendar window membership. An invalid label stops scoring the manifest.
 
+Before scoring, the evaluator checks that a manually assigned `verified` or `out_of_window` verdict agrees with both the observation time and the evaluation window. A rolling 24-hour verdict requires an instant. Day precision works only for the UTC+8 calendar window. A publication later than capture cannot support either verdict.
+
+Review `coverage.duplicate_snapshots` for sample IDs sharing byte-identical HTML. The report flags different publication labels, including a missing date on only some copies. Different observation windows may legitimately change a verdict. The evaluator keeps the original page denominator and reports `unique_dated_snapshots` separately so repeated content is visible.
+
 A page label may include `expected.reason` to check that the verdict has the specified reason. Use `conflicting_evidence` or `mismatched_evidence_url` with expected status `unknown`. Set the field to `null` to require an ordinary verdict without a fail-closed reason. The report gives reason matches their own denominator.
 
 Freeze the query plan before collecting responses. The plan contains a `queries` array. Each entry has a distinct `id` and the exact `web_search` `arguments`, including `query`, `time_range` set to `day`, `time_window_strict` set to `true`, `news_mode` set to `verified`, and an explicit `news_window`. Capture JSON supplies the SHA-256 of the plan bytes as `plan_sha256` and an `attempts` array. Each attempt repeats the query `id` and `arguments` and includes the returned MCP envelope in `response` or one transport `failure` code (`connection`, `timeout`, `refused`, `upstream_error`, `invalid_response`).

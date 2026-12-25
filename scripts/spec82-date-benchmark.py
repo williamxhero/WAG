@@ -80,8 +80,8 @@ def validate_label(sample):
         or (publication["precision"] != "instant" and publication["published_at"] is not None)
     ):
         raise ValueError("invalid expected publication date")
-    if expected["status"] == "verified" and publication is None:
-        raise ValueError("verified label requires a publication date")
+    if expected["status"] in ("verified", "out_of_window") and publication is None:
+        raise ValueError("window verdict requires a publication date")
     if publication is not None:
         day = publication["published_on"] + ("-01" if publication["precision"] == "month" else "")
         if date.fromisoformat(day).isoformat() != day:
@@ -91,6 +91,20 @@ def validate_label(sample):
             if (stamp is None or stamp.date().isoformat() != day
                     or stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z") != publication["published_at"]):
                 raise ValueError("expected a UTC timestamp with milliseconds")
+        if expected["status"] in ("verified", "out_of_window"):
+            evaluated = instant(sample.get("now"))
+            captured = instant(sample.get("retrieved_at"))
+            if evaluated is None or captured is None:
+                raise ValueError("window verdict requires evaluation and capture times")
+            cutoff = min(evaluated, captured)
+            if publication["precision"] == "day" and sample["window"] == "calendar_today":
+                future = day > cutoff.astimezone(CALENDAR_ZONE).date().isoformat()
+            elif publication["precision"] == "instant":
+                future = stamp > cutoff
+            else:
+                raise ValueError("publication precision cannot establish this window")
+            if future or publication_in_window(publication, sample["window"], evaluated) != (expected["status"] == "verified"):
+                raise ValueError("label contradicts the capture or evaluation window")
     return expected
 
 
@@ -217,7 +231,7 @@ def score_pages(pages, node, target_hosts, provenance):
     outcomes = []
     evidence_urls = set()
     hosts = {}
-    bodies = set()
+    bodies = {}
     for directory, sample, digest in pages:
         expected = sample["expected"]
         result = evaluate(node, sample, read_snapshot(directory, sample))
@@ -227,7 +241,7 @@ def score_pages(pages, node, target_hosts, provenance):
         host = urlsplit(result["evidence_url"]).hostname.lower().rstrip(".").removeprefix("www.")
         stats = hosts.setdefault(host, {"pages": 0, "dated": 0, "correct": 0})
         stats["pages"] += 1
-        bodies.add(sample["sha256"])
+        bodies.setdefault(sample["sha256"], []).append((sample["id"], expected["publication"]))
         actual = {key: result[key] for key in DATE_FIELDS}
         publication = expected["publication"]
         reason = result.get("reason")
@@ -249,6 +263,9 @@ def score_pages(pages, node, target_hosts, provenance):
 
     date_samples = [row for row in outcomes if row["date_match"] is not None]
     dates_correct = sum(row["date_match"] for row in date_samples)
+    duplicates = [{"sample_ids": [key for key, _ in group],
+                   "publication_labels_differ": any(label != group[0][1] for _, label in group)}
+                  for group in bodies.values() if len(group) > 1]
     return {
         **provenance,
         "page_count": len(outcomes),
@@ -256,6 +273,8 @@ def score_pages(pages, node, target_hosts, provenance):
             **(host_coverage(target_hosts, hosts) if target_hosts else {}),
             "pages_short_of_200": max(0, 200 - len(outcomes)),
             "unique_snapshots": len(bodies),
+            "duplicate_snapshots": duplicates,
+            "unique_dated_snapshots": sum(any(label is not None for _, label in group) for group in bodies.values()),
             "hosts": len(hosts),
             "dated_hosts": sum(stats["dated"] > 0 for stats in hosts.values()),
             "wechat_dated_pages": hosts.get("mp.weixin.qq.com", {}).get("dated", 0),

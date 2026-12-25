@@ -84,6 +84,8 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["date_denominator"], 2)
         self.assertEqual(report["date_accuracy"], 0.5)
         self.assertEqual(report["coverage"]["unique_snapshots"], 4)
+        self.assertEqual(report["coverage"]["duplicate_snapshots"], [
+            {"sample_ids": ["published", "false-verified"], "publication_labels_differ": True}])
         self.assertEqual(report["coverage"]["by_host"]["publisher.example"], {"pages": 5, "dated": 2, "correct": 1})
         self.assertEqual(report["status_correct"], 3)
         self.assertEqual(report["reason_denominator"], 3)
@@ -105,6 +107,8 @@ class DateBenchmarkTests(unittest.TestCase):
         coverage = json.loads(result.stdout)["coverage"]
         self.assertEqual((coverage["hosts"], coverage["dated_hosts"], coverage["wechat_dated_pages"]), (3, 2, 1))
         self.assertEqual(coverage["unique_snapshots"], 1)
+        self.assertEqual(coverage["unique_dated_snapshots"], 1)
+        self.assertEqual(coverage["duplicate_snapshots"][0]["sample_ids"], ["0", "1", "2", "3"])
 
     def test_wechat_header_through_offline_snapshot_scoring(self):
         html = ('<div id="js_article"><div id="img-content"><h1 id="activity-name">政策发布</h1>'
@@ -212,6 +216,31 @@ class DateBenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate({"window": "calendar_today", "expected": {"status": "unknown", "publication": {
                     "published_on": day, "published_at": stamp, "precision": precision}}})
+
+    def test_window_labels_respect_capture_cutoff_and_beijing_midnight(self):
+        validate = runpy.run_path(str(SCRIPT))["validate_label"]
+        day = dict(published_on="2026-10-13", precision="day", published_at=None)
+        instant = dict(published_on="2026-10-12", precision="instant", published_at="2026-10-12T16:00:00.000Z")
+        def label(publication, status="verified", window="calendar_today", captured="2026-10-12T16:00:00Z"):
+            return validate(dict(window=window, retrieved_at=captured, now="2026-10-13T01:00:00Z",
+                                 expected=dict(publication=publication, status=status)))
+        label(day)
+        label(instant)
+        label(dict(day, published_on="2026-10-12"), "out_of_window")
+        label(dict(instant, published_at="2026-10-12T01:00:00.000Z"), window="rolling_24h")
+        label(dict(instant, published_at="2026-10-12T00:59:59.999Z"), "out_of_window", "rolling_24h")
+        for publication in (day, instant):
+            with self.assertRaises(ValueError):
+                label(publication, captured="2026-10-12T15:59:59Z")
+            with self.assertRaises(ValueError):
+                label(publication, "out_of_window")
+        for status in ("verified", "out_of_window"):
+            with self.assertRaises(ValueError):
+                label(day, status, "rolling_24h")
+            with self.assertRaises(ValueError):
+                label(None, status)
+            with self.assertRaises(ValueError):
+                label(dict(day, precision="month", published_on="2026-10"), status)
 
     def test_refuses_changed_snapshot_instead_of_dropping_it_from_denominator(self):
         sample = self.sample("changed", "<article></article>", {"status": "unknown", "publication": None})

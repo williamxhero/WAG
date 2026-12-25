@@ -23,3 +23,15 @@ The installed `healthcheck.sh --core-only` exited successfully. Process, gateway
 A single read-only native `check-admission` initially returned `provenance_error` because the command paired `/data/web-access-gateway/config/searxng/protection-artifact.json` with the SHA-256 belonging to `/data/searxng/config/protection-artifact.json`. The WAG-side file hashes to `fd27c5f779adfa6ff9b0e7ead0d127ab5c32b31e694816c178256b87c0634a79`; the SearXNG-side file hashes to `0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65`.
 
 The command was rerun read-only with the SearXNG-side path and matching digest. It returned `admission=available` with artifact `ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c`, config `a3c74f673a20630d1ab7ea1f62ff82d22fc20eef8f9259620fdb3d2ddf1f0cc1`, and registry `70cee163a44e8605db16e1fc1c7b7fb7fe7fdbd675100e27f58abdf2d3fef03d`. A subsequent read-only `snapshot` validated the same descriptor but returned no `public_snapshot`, leaving public evidence unknown. No sender query, retry, ledger mutation, or settings change followed. Live sampling remains stopped while public evidence is unknown.
+
+## Installed source comparison on 2026-12-25 UTC
+
+The active manifest identifies fork commit `d3b52a0d4d80b81e9545dcafc8e4a1c0c381d6d6`, also pinned in WAG's native CI configuration. For each file below, the installed bytes, manifest entry and GitHub contents at that commit produced the same SHA-256.
+
+| File | SHA-256 |
+| --- | --- |
+| `wag_protection/ledger.py` | `d172e4cff7de78110ef15175d28574a60b125b2ae13aaad6e823ee46fc815934` |
+| `searx/network/protected.py` | `25ffcbed37c6f94a5e3e8cdf2eee061fe9ef61f5be2962db862a4a13d23d2466` |
+| `searx/search/processors/online.py` | `3a9b135c25e6fd445454ee6ca945fefe0e55a3277d485d0a2bd2fda57b4e2d8a` |
+
+In this revision, `_execute_engine` in `ledger.py` maps a caught `ProtectionError('capability_refused')` to `runtime_error`. Multiple checks can emit that refusal. The retained Yandex outcome cannot identify the exact check. The comparison covers these three files only. All seven units were active on recheck and core-only health still reported both public checks as `not_checked`. No search was sent.

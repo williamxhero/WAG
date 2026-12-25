@@ -34,6 +34,10 @@ def wire_counts(row):
     if any(value is not None and (type(value) is not int or value < 0) for value in counts):
         raise ValueError("invalid wire count")
     reserved, connections, http = counts
+    if http == 0 and row["status"] in PARSED:
+        raise ValueError("parsed result without an HTTP attempt")
+    if http and (connections == 0 or row["attempted"] is False):
+        raise ValueError("HTTP attempt without a connection")
     for flag, count in ((row["reserved"], reserved), (row["attempted"], connections)):
         if count is not None and flag is not bool(count):
             raise ValueError("wire count disagrees with arm state")

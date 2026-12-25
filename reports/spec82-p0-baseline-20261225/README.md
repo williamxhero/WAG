@@ -16,7 +16,7 @@
 - Probe artifact: `ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c`
 - Query: Yandex `q002` from the frozen 50-query corpus
 - Arms: one direct request and one proxy request
-- Result: both parser arms returned `ok` with 10 parsed results; 2 arms attempted, 2 reservations, 0 unknowns
+- Result: both parser arms returned `ok` with 10 parsed results each. The two reserved arms (`counts.reserved=2`) used three ledger reservations, one direct and two proxy. Neither outcome was unknown.
 - Runtime boundary: this probe used the parser artifact matching the active SearXNG artifact at collection time. It loaded the parser in an isolated route-probe process and did not submit searches through SearXNG or the WAG gateway. It is parser route evidence only and is excluded from active-service supply and P0 quality scoring.
 - Limits: one parser query, no publisher-page verification, no strict-day evidence, and no production processor result.
 - Saved sanitized report: `yandex-q002-live.json`. No raw result URLs or bodies are included.

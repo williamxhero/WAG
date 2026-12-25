@@ -37,6 +37,8 @@ The operation binds a single in-process proof to the boot, complete recorded sys
 The command leaves every sender held and does not restart services. After success, verify the read-only native snapshot through the approved installed artifact and record the recovery receipt. A refusal or interrupted command leaves the hold in place. Do not edit the SQLite checkpoint or poison rows manually, and do not retry with a new authorization until the previous transaction outcome has been reconciled.
 
 
+If the stopped-sender recheck or session close fails after a valid clock recovery, the command exits with code 2 and reports the failure stage and a historical `recovery_reference`. Keep senders stopped. Use the reference to reconcile the maintenance record before making a release decision. A missing or malformed receipt yields no reference.
+
 ## Recover an interrupted sender transaction
 
 Check service admission separately from public release evidence. With the approved interpreter and the release's pinned manifest, run

@@ -134,6 +134,22 @@ class RecoveryFixtures:
 
 
 class ClockReanchorTests(RecoveryFixtures, unittest.TestCase):
+    def receipt(self, **changes):
+        fields = dict(recovery_id=12, terminated_count=0, decision="clock_reanchor", reanchored_count=0)
+        return SimpleNamespace(**(fields | changes))
+
+    def test_clock_receipt_must_match_action_and_have_valid_counts(self):
+        for result in (None, self.receipt(decision="terminated_sender"), self.receipt(terminated_count=1),
+                       self.receipt(reanchored_count=-1), self.receipt(reanchored_count=True),
+                       self.receipt(recovery_id=False), self.receipt(recovery_id=10**18)):
+            session = self.Session()
+            package, _ = self.package(session, result)
+            with self.assertRaises(Failure) as raised:
+                maintenance["clock_reanchor"](package, {}, Path("/fixture"), "window-12", Mock())
+            self.assertEqual(raised.exception.stage, "recovery_receipt")
+            self.assertIsNone(raised.exception.recovery_reference)
+            self.assertTrue(session.closed)
+
     def test_legacy_package_without_clock_api_fails_closed_before_recovery(self):
         package = SimpleNamespace()
         stopped = Mock()
@@ -147,7 +163,7 @@ class ClockReanchorTests(RecoveryFixtures, unittest.TestCase):
 
     def test_clock_reanchor_checks_hold_and_consumes_one_proof(self):
         session = self.Session(selections=((7, "clock_error"),))
-        result = SimpleNamespace(recovery_id=12)
+        result = self.receipt(reanchored_count=3)
         package, calls = self.package(session, result)
         stopped = Mock()
 
@@ -315,19 +331,22 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
             self.assertEqual([call[0] for call in calls], ["begin", "recover"])
 
     def test_cli_retains_only_a_historical_reference_after_late_failure(self):
-        for stage in ("sender_postcheck", "session_close"):
+        for action, stage in (("terminated-sender", "sender_postcheck"), ("terminated-sender", "session_close"),
+                              ("clock-reanchor", "sender_postcheck"), ("clock-reanchor", "session_close")):
             session = self.Session()
             stopped = Mock()
             if stage == "sender_postcheck":
                 stopped.side_effect = [None, subprocess.TimeoutExpired("private", 5)]
             else:
                 session.close = Mock(side_effect=OSError("private"))
-            package, calls = self.package(session, self.receipt())
+            receipt = self.receipt() if action == "terminated-sender" else self.receipt(
+                decision="clock_reanchor", terminated_count=0)
+            package, calls = self.package(session, receipt)
             adapter = SimpleNamespace(PRODUCTION_ROOT=Path("/fixture"), AdapterError=ValueError,
                 load_package=Mock(return_value=(package, {}, Path("/fixture"), "production")))
             contract = SimpleNamespace(validate_manifest=lambda *args: {})
             main = maintenance["main"]
-            args = ["maintenance", "--action", "terminated-sender", "--manifest", "/fixture",
+            args = ["maintenance", "--action", action, "--manifest", "/fixture",
                     "--manifest-digest", "a" * 64, "--authorization", "private", "--senders-stopped"]
             with patch.dict(main.__globals__, adapter_module=lambda: adapter, verify_stopped=stopped), \
                     patch.dict("sys.modules", {"wag_protection.contract": contract}), \

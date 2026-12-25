@@ -4,14 +4,15 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
-The current branch is at commit 798485978152c32cccdad211e3f1ee5f8730663b. Since the prior handoff,
+The current branch is at commit 686246469ed498444d249759b1165537cf06ad08. Since the prior handoff,
 the RSSHub one-shot probe rejects disabled and proxy-only direct selections, the strict-day scorer rejects malformed
 timestamps and excludes partial-protection responses from verified-query credit while retaining their non-verified
 leaks, and the gateway scorer binds each capture set to one protection artifact, registry and config identity. The
 P0 report parser rejects duplicate JSON fields and non-finite numbers. The persistent budget ledger now reserves
 Tencent at the documented three-cent maximum by default, matching the production router. Focused offline suites passed
 RSSHub 36/36, date benchmark 20/20, gateway benchmark 21/21, provider budget/month 27/27, and provider
-adapter/contract/month/budget 52/52. Exact-head RSSHub CI passed. WAG reliability CI is still running for this head.
+adapter/contract/month/budget 52/52. The provider release gate passed under Node 24 with network disabled. Exact-head
+RSSHub and WAG reliability CI both passed, including the installed-native SPEC103 acceptance.
 These are engineering receipts only and do not close live supply, public snapshot, strict-day, migration or owner
 acceptance gates.
 

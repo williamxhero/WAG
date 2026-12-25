@@ -15,6 +15,12 @@ SCRIPT = Path(__file__).with_name("spec82-strict-replay.py")
 replay = runpy.run_path(str(SCRIPT))
 
 
+def protection_summary():
+    return {"version": 2, "enabled": True, "contract": "wag.outbound.v2", "artifact_digest": "a" * 64,
+            "registry_digest": "b" * 64, "config_digest": "c" * 64, "status": "complete", "retryable": True,
+            "engines": []}
+
+
 class StrictReplayTests(unittest.TestCase):
     def test_readonly_replay_and_independent_rescore(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,7 +103,8 @@ class StrictReplayTests(unittest.TestCase):
             del item["failure"]
             target = benchmark["labels"]()[0]["expected"][0]["url"]
             item["response"] = {"structuredContent": {"query": item["arguments"]["query"],
-                                                      "results": [{"url": target}]}}
+                                                      "results": [{"url": target}],
+                                                      "outbound_protection": protection_summary()}}
             original_live = live.read_bytes()
             live.write_bytes(replay["encode"]({**json.loads(original_live), "attempts": attempts}))
             template = json.loads(subprocess.check_output([*combine, "--review-template"], timeout=30))

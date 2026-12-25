@@ -6,8 +6,10 @@ import json
 import math
 from pathlib import Path
 import runpy
+import re
 import sys
 from urllib.parse import urlsplit
+
 
 
 HERE = Path(__file__).resolve().parent
@@ -15,6 +17,15 @@ GOLDEN = HERE.parent / "eval/spec82-golden-v2.json"
 PIN = "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc"
 DATES = runpy.run_path(str(HERE / "spec82-date-benchmark.py"))
 PROVIDERS = ("baidu", "aliyun", "tencent")
+ENGINE_OUTCOMES = {"ok", "empty", "captcha", "access_denied", "rate_limited", "challenge_unknown", "timeout", "error",
+                   "parser_error", "response_limit", "redirect_refused", "protocol_retry_refused", "helper_refused",
+                   "interrupted", "runtime_error", "request_refused", "cancelled", "not_sent", "unknown_terminated"}
+PROTECTION_REASONS = {"engine_rate", "domestic_rate", "cooldown", "operator_hold", "lock_busy", "storage_error",
+                      "clock_error", "unfinished_attempt", "identity_error", "schema_error", "import_error",
+                      "provenance_error", "capability_refused", "route_unsupported", "deadline_exceeded",
+                      "helper_refused", "redirect_refused", "protocol_retry_refused", "challenge_unknown",
+                      "release_consumed", "evidence_unknown", "invalid_root", "invalid_release_id", "manifest_required",
+                      "invalid_response", "output_too_large", "unsafe_interpreter", "cancelled", *ENGINE_OUTCOMES}
 PROVIDER_STATUSES = {
     "success", "empty", "cache_hit", "timeout", "provider_unconfigured", "provider_configuration_error",
     "provider_capacity_exhausted", "verification_budget_exhausted", "budget_exhausted", "budget_storage_error",
@@ -98,7 +109,57 @@ def provider_summary(rows):
     return {"responses_with_routing": len(routed), "providers": summary}
 
 
-def evaluate(row, planned, attempt):
+def protection_status(payload):
+    """Validate the public protection summary and derive its status independently."""
+    summary = payload.get("outbound_protection")
+    if not isinstance(summary, dict):
+        return None
+    required = {"version", "enabled", "contract", "artifact_digest", "registry_digest", "config_digest",
+                "status", "retryable", "engines"}
+    if (set(summary) != required or summary["version"] != 2 or summary["enabled"] is not True
+            or summary["contract"] != "wag.outbound.v2" or not isinstance(summary["engines"], list)
+            or len(summary["engines"]) > 64 or not isinstance(summary["status"], str)
+            or type(summary["retryable"]) is not bool):
+        return None
+    for key in ("artifact_digest", "registry_digest", "config_digest"):
+        value = summary[key]
+        if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+            return None
+    engines = summary["engines"]
+    for entry in engines:
+        if not isinstance(entry, dict) or set(entry) != {
+                "engine", "category", "status", "reason", "outcome", "reservations", "connection_attempts",
+                "http_attempts", "result_count", "elapsed_s", "deadline_exceeded"}:
+            return None
+        label = r"(?:[^\W_]|[ .'()&+-]){1,64}"
+        if (not isinstance(entry["engine"], str) or not re.fullmatch(label, entry["engine"])
+                or not isinstance(entry["category"], str)
+                or not re.fullmatch(label, entry["category"])
+                or entry["status"] not in ("admitted", "refused", "unfinished", "skipped")
+                or entry["reason"] is not None and entry["reason"] not in PROTECTION_REASONS
+                or type(entry["reservations"]) is not int or entry["reservations"] < 0
+                or any(value is not None and (type(value) is not int or value < 0)
+                       for value in (entry["connection_attempts"], entry["http_attempts"], entry["result_count"]))
+                or entry["elapsed_s"] is not None and (type(entry["elapsed_s"]) not in (int, float)
+                                                        or not math.isfinite(entry["elapsed_s"])
+                                                        or entry["elapsed_s"] < 0)
+                or type(entry["deadline_exceeded"]) is not bool):
+            return None
+        if (entry["status"] == "admitted" and (entry["outcome"] not in ENGINE_OUTCOMES or entry["reason"] is not None)
+                or entry["status"] != "admitted" and entry["outcome"] is not None
+                or entry["status"] == "skipped" and entry["reason"] is not None
+                or entry["status"] in ("refused", "unfinished") and entry["reason"] is None):
+            return None
+    complete = all(entry["status"] == "skipped" or entry["status"] == "admitted"
+                   and entry["outcome"] in ("ok", "empty") for entry in engines)
+    derived = "complete" if complete else "unfinished" if any(e["status"] == "unfinished" for e in engines) \
+        else "partial" if any(e["status"] == "admitted" for e in engines) else "refused"
+    if summary["status"] != derived or summary["retryable"] is not (derived == "complete"):
+        return None
+    return derived
+
+
+def evaluate(row, planned, attempt, require_protection=True):
     strict = row["category"] == "strict_day"
     outcome = {"id": row["id"], "category": row["category"], "language": row["language"],
                "status": "not_run", "elapsed_ms": None, "result_count": None,
@@ -124,16 +185,15 @@ def evaluate(row, planned, attempt):
     outcome["status"] = "tool_error" if response.get("isError") is True else "invalid_response"
     if strict:
         outcome["nonverified"] = len(results)
-    if "outbound_protection" in payload:
-        protection = payload["outbound_protection"]
-        status = protection.get("status") if isinstance(protection, dict) else None
-        if status not in ("complete", "partial", "refused", "unfinished"):
-            return outcome
-        outcome["protection"] = status
-        if status in ("refused", "unfinished"):
-            return dict(outcome, status=status)
     if response.get("isError") is True and payload.get("error", {}).get("kind") == "outbound_protection_refused":
         return dict(outcome, status="refused")
+    if require_protection:
+        status = protection_status(payload)
+        outcome["protection"] = status
+        if status is None:
+            return outcome
+        if status in ("refused", "unfinished"):
+            return dict(outcome, status=status)
     if outcome["protection"] == "partial" and not results:
         return outcome
     if (response.get("isError", False) is not False or "error" in payload or "error" in response
@@ -290,7 +350,7 @@ def calibration(report, quality):
     current = report["nonhistorical"]
     general = report["categories"]["general"]
     strict = report["categories"]["strict_day"]
-    check("gateway_success", mode + "_nonhistorical", current["success_rate"], "min", .99,
+    check("gateway_success", mode + "_nonhistorical", current["nonpartial_success_rate"], "min", .99,
           current["captured"], current["capture_complete"])
     for category, group, target in (("general", general, 8000), ("strict", strict, 15000)):
         # Historical local timings never represent gateway latency.
@@ -344,7 +404,8 @@ def score(raw, *more, template=False, review=None, local_replay=None):
         raise ValueError("invalid batch")
     if capture["mode"] == "live" and any("reference_clock" in q and q["id"] in attempts for q in plan["queries"]):
         raise ValueError("historical query requires replay")
-    outcomes = [evaluate(row, item, attempts.get(row["id"])) for row, item in zip(rows, plan["queries"])]
+    outcomes = [evaluate(row, item, attempts.get(row["id"]), capture["mode"] != "replay")
+                for row, item in zip(rows, plan["queries"])]
     strict = [r for r in outcomes if r["category"] == "strict_day"]
     current = [r for r in outcomes if r["category"] != "strict_day"]
     wechat = [r for r, label in zip(outcomes, rows) if any(
@@ -422,7 +483,7 @@ def combined_quality(report, rows, local):
     for row, live in zip(rows, report["outcomes"], strict=True):
         key = row["id"]
         historical = key in plans
-        value = evaluate(row, plans[key], local.get(key)) if historical else live
+        value = evaluate(row, plans[key], local.get(key), require_protection=False) if historical else live
         outcomes.append({**{field: value[field] for field in (
             "id", "status", "recall_at_10", "first_expected", "first_expected_rank_at_10")},
             **({"reference_clock": row["reference_clock"]} if historical else {}),

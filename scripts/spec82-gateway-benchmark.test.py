@@ -24,7 +24,23 @@ def capture(attempts, digest=pin):
 def attempt(key, results, elapsed=100):
     args = queries[key]["arguments"]
     return {"id": key, "arguments": args, "elapsed_ms": elapsed,
-            "response": {"structuredContent": {"query": args["query"], "results": results}}}
+            "response": {"structuredContent": {"query": args["query"], "results": results,
+                                                   "outbound_protection": protection()}}}
+
+
+def protection(status="complete"):
+    engines = [] if status == "complete" else [{
+        "engine": "fixture", "category": "general", "status": "admitted" if status == "partial" else status,
+        "reason": None if status == "partial" else "cooldown",
+        "outcome": "runtime_error" if status == "partial" else None, "reservations": 1,
+        "connection_attempts": 1, "http_attempts": 1, "result_count": 1, "elapsed_s": 0.1,
+        "deadline_exceeded": False,
+    }, *([{"engine": "fixture-two", "category": "general", "status": "admitted", "reason": None,
+           "outcome": "ok", "reservations": 1, "connection_attempts": 1, "http_attempts": 1,
+           "result_count": 1, "elapsed_s": 0.1, "deadline_exceeded": False}] if status == "partial" else [])]
+    return {"version": 2, "enabled": True, "contract": "wag.outbound.v2",
+            "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64,
+            "status": status, "retryable": status == "complete", "engines": engines}
 
 
 def annotate(raw):
@@ -100,7 +116,7 @@ class GatewayBenchmarkTests(unittest.TestCase):
                    dict(local, spec82_evidence={"reprint_count": True}, cluster_representative=1),
                    dict(good, provider="private-provider", state="verified"), {"url": good["url"]}]
         item = attempt(rows[0]["id"], results)
-        item["response"]["structuredContent"]["outbound_protection"] = {"status": "partial"}
+        item["response"]["structuredContent"]["outbound_protection"] = protection("partial")
         failure = attempt(rows[1]["id"], [good])
         failure["response"]["isError"] = True
         report = bench["score"](capture([item, failure]))
@@ -125,7 +141,7 @@ class GatewayBenchmarkTests(unittest.TestCase):
         baseline = [attempt(rows[0]["id"], []), hit(1), hit(2, 3), hit(3), hit(4), hit(5), hit(6), hit(7)]
         candidate = [hit(0, 10), attempt(rows[1]["id"], []), hit(2), hit(3, 2), hit(4, 11),
                      dict(queries[rows[5]["id"]], failure="timeout", elapsed_ms=8000), hit(6)]
-        candidate[-1]["response"]["structuredContent"]["outbound_protection"] = {"status": "partial"}
+        candidate[-1]["response"]["structuredContent"]["outbound_protection"] = protection("partial")
         routed = candidate[0]["response"]["structuredContent"]
         routed["provider_attempts"] = [{"provider": "baidu", "status": "cache_hit"}]
         routed["results"] = [dict(row, providers=["searxng"]) for row in routed["results"]]
@@ -270,7 +286,7 @@ class GatewayBenchmarkTests(unittest.TestCase):
 
     def test_protection_refusal_is_neither_an_empty_success_nor_a_hit(self):
         item = attempt("general-zh-01", rows[0]["expected"])
-        item["response"]["structuredContent"]["outbound_protection"] = {"status": "refused"}
+        item["response"]["structuredContent"]["outbound_protection"] = protection("refused")
         overall = bench["score"](capture([item]))["overall"]
         self.assertEqual(overall["protection"], {"refused": 1})
         self.assertEqual(overall["successful"], 0)
@@ -292,8 +308,8 @@ class GatewayBenchmarkTests(unittest.TestCase):
     def test_nonhistorical_coverage_distinguishes_degraded_results_from_normal_empty_and_refusal(self):
         items = [attempt(key, []) for key, q in queries.items() if "reference_clock" not in q]
         items[0] = attempt(items[0]["id"], rows[0]["expected"])
-        items[0]["response"]["structuredContent"]["outbound_protection"] = {"status": "partial"}
-        items[1]["response"]["structuredContent"]["outbound_protection"] = {"status": "refused"}
+        items[0]["response"]["structuredContent"]["outbound_protection"] = protection("partial")
+        items[1]["response"]["structuredContent"]["outbound_protection"] = protection("refused")
         report = bench["score"](capture(items).replace(b"synthetic", b"live"))
         self.assertFalse(report["capture_complete"])
         live = report["nonhistorical"]
@@ -301,6 +317,9 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual((live["planned"], live["captured"], live["partial_responses"]), (120, 120, 1))
         self.assertEqual(live["success_rate"], 119 / 120)
         self.assertEqual(live["nonpartial_success_rate"], 118 / 120)
+        gateway_success = report["calibration"]["checks"]["gateway_success"]
+        self.assertEqual(gateway_success["observed"], 118 / 120)
+        self.assertFalse(gateway_success["within_proposal"])
         self.assertEqual(live["nonpartial_zero_rate"], 1)
         self.assertEqual(live["zero_rate_among_successes"], 118 / 119)
         self.assertFalse(bench["score"](capture(items[:-1]))["nonhistorical"]["capture_complete"])
@@ -309,6 +328,19 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(invalid["statuses"]["invalid_response"], 1)
         self.assertEqual(invalid["successful"], 0)
         self.assertIsNone(invalid["zero_rate_among_successes"])
+
+    def test_missing_or_contradictory_protection_is_not_success(self):
+        item = attempt("general-zh-01", rows[0]["expected"])
+        payload = item["response"]["structuredContent"]
+        payload.pop("outbound_protection")
+        report = bench["score"](capture([item]))
+        self.assertEqual(report["overall"]["statuses"]["invalid_response"], 1)
+        payload["outbound_protection"] = protection()
+        report = bench["score"](capture([item]))
+        self.assertEqual(report["overall"]["statuses"]["returned"], 1)
+        payload["outbound_protection"]["engines"] = [protection("partial")["engines"][0]]
+        self.assertEqual(bench["score"](capture([item]))["overall"]["statuses"],
+                         {"invalid_response": 1, "not_run": 149})
 
     def test_strict_leaks_cannot_promote_or_match_a_result(self):
         label = next(row for row in rows if row["category"] == "strict_day")

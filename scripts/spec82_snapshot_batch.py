@@ -31,11 +31,23 @@ def read_policy(path, catalog, *, origin=None, catalog_sha256=None):
         if key in data and (value is None or data[key] != value):
             raise ValueError("source policy binding mismatch")
     catalog_routes = {row["route"] for row in catalog}
+    def valid_route_key(route):
+        if not isinstance(route, str):
+            return False
+        if route.startswith("/"):
+            return not (route.startswith("//") or any(char in route for char in "?#\\\r\n"))
+        try:
+            parsed = urlsplit(route)
+            return (parsed.scheme == "https" and bool(parsed.hostname)
+                    and not parsed.username and not parsed.password
+                    and parsed.query == "" and parsed.fragment == ""
+                    and parsed.port in {None, 443} and parsed.path.startswith("/"))
+        except ValueError:
+            return False
+
     if (type(data.get("version")) is not int or data["version"] != 1
             or not isinstance(routes, dict) or not routes
-            or any(not isinstance(route, str) or not route.startswith("/")
-                   or route.startswith("//") or any(char in route for char in "?#\\\r\n")
-                   for route in routes)
+            or any(not valid_route_key(route) for route in routes)
             or routes.keys() - catalog_routes
             or any(not isinstance(entry, dict) for entry in routes.values())):
         raise ValueError("invalid snapshot source policy")

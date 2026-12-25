@@ -56,6 +56,10 @@ Two fresh Linux staging directories produced the same artifact `34d3d6397b030ce7
 
 The projected artifact was copied to that digest path on the target and its manifest installed read-only at the artifact root. The manifest SHA matched the projection. WAG UID 1000 and SearXNG UID 999 each validated it successfully. The read-only `check-admission` command returned `available` for the candidate manifest. A separate isolated native SearXNG load using the existing settings also verified the manifest and recomputed the same config digest. The active overlay, gateway environment, and running services still point to the prior approved artifact.
 
+## Embedded uWSGI check
+
+The candidate was also started as a separate uWSGI process under the SearXNG account in an isolated network namespace. It loaded the candidate `site-packages` path and a temporary copy of the current SearXNG settings with only the artifact-manifest path changed to the candidate manifest. Embedded Python reported 3.12.3, the local `/healthz` returned HTTP 200, and the process and temporary settings were removed after the check. The five production service states remained active. No provider or external network request was possible in the isolated namespace. The installed uWSGI service configuration and active settings remain unchanged.
+
 Run from WAG with an independently reviewed baseline directory, the pinned wheel and a new output path. The builder only reads the baseline manifest and its named dependency wheels.
 
 ```sh

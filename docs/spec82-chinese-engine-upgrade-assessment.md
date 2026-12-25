@@ -1,8 +1,8 @@
 # SearXNG 版本与中文引擎评估
 
-[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-21
+[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-25
 
-当前交付分支 `wag-production` 的固定基线仍为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。本文记录 2026-12-20 发布的最新官方镜像身份，并复核它相对 12 月 19 日候选的差异。结论保持为不升级、不启用新引擎。本文是来源、配置和运行时身份评估，不是生产部署或真实出口验收。
+上游固定基线为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。2026-12-25 核对时，用户 fork 的 [wag-production](https://github.com/williamxhero/searxng/commit/d3b52a0d4d80b81e9545dcafc8e4a1c0c381d6d6) 在该基线上另有 107 个提交。最新官方候选为 `2026.12.23-83df62b08`，原生保护工件仍绑定 Python 3.12，不能直接替换。本次未升级或改变引擎准入。
 
 ## 2026-12-21 最新镜像复核
 
@@ -23,7 +23,11 @@
 
 ## 2026-12-25 最新镜像复核
 
-只读核对 GHCR `latest` 元数据后，当前 Linux amd64 候选为 `2026.12.23-83df62b08`。本次没有拉取镜像或启动容器，Python ABI 记录沿用前次已核验的同一基础镜像证据，未在本轮重新读取。
+初次复核仅查询 GHCR `latest` 元数据。后续按下表的 Linux amd64 摘要拉取官方镜像，在禁网只读容器中通过镜像自带虚拟环境复核，未启动搜索服务。
+
+实测 Python `3.14.8`，ABI 为 `cpython-314-x86_64-linux-gnu`。逐个计算 Git blob ID 后，`searx/` 下 362 个上游 Python 文件和 `settings.yml` 全部与固定源码树匹配。镜像另有构建生成的 `version_frozen.py`，其 Docker 标签与 OCI 标签一致。此范围未覆盖所有系统依赖或生产运行时。
+
+在仓库根目录用 PowerShell 7 运行 [核对脚本](../reports/spec82-upstream-20261225/verify.ps1) 可复算[回执](../reports/spec82-upstream-20261225/receipt.json)。主机通过 GitHub CLI 读取固定源码树，通过 Docker 获取指定镜像。回执中 `inventory_sha256` 覆盖以相对路径为键、文件 SHA-256 为值的排序紧凑 JSON。生成的版本文件单独计摘要。19 个受检引擎配置均默认禁用，其中 ChinaSo news 另标记为 inactive。实际部署的 overlay 和持久准入状态须独立核对。
 
 | 可复验身份 | 2026-12-25 核对值 |
 | --- | --- |
@@ -38,7 +42,7 @@
 
 固定到新 revision 的官方 `searx/settings.yml` 静态核对显示，百度网页/图片/开发分类、搜狗网页/图片/视频/微信、360 网页/视频和 Quark 网页/图片均为 `disabled: true`；ChinaSo news 同时为 `disabled: true` 和 `inactive: true`。因此新镜像不改变中文引擎准入结论。没有执行搜索请求、真实出口采样或付费 API 请求，也没有升级生产。
 
-本轮未重新检查镜像内 Python/ABI，不能据基础镜像 digest 相同便将旧 ABI 核验表述为本轮复验。生产时间线更正见 [交接记录](HANDOFF.md)。先是 `runtime-15etar2n` 遇到锁忙，恢复签发编号 4，交易回滚。之后一次维护拒绝，未签发新编号。再后来 `runtime-2ly9x62y` 使用编号 4 恢复并提交。12 月 24 日 18:41 UTC 核对时，当前发布为 `runtime-g0mo4rjp`，网关和搜索服务运行中，公共就绪状态仍为降级。该发布提交后的准入检查参数抄错了一位清单摘要，验证在打开账本前即会失败。独立工件校验通过不能证明真实引擎质量达标。
+生产时间线更正见 [交接记录](HANDOFF.md)。先是 `runtime-15etar2n` 遇到锁忙，恢复签发编号 4，交易回滚。之后一次维护拒绝，未签发新编号。再后来 `runtime-2ly9x62y` 使用编号 4 恢复并提交。12 月 24 日 18:41 UTC 核对时，当前发布为 `runtime-g0mo4rjp`，网关和搜索服务运行中，公共就绪状态仍为降级。该发布提交后的准入检查参数抄错了一位清单摘要，验证在打开账本前即会失败。独立工件校验通过不能证明真实引擎质量达标。
 
 ## 上游候选
 

@@ -293,10 +293,14 @@ def score_pages(pages, node, target_hosts, provenance):
 
 
 def instant(value):
-    if not isinstance(value, str):
+    # fromisoformat accepts arbitrary date/time separators and normalizes
+    # overflowing offset minutes. Neither is valid publisher or capture evidence.
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?"
+            r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])", value):
         return None
     try:
-        parsed = datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value.upper())
         return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
     except (ValueError, OverflowError):
         return None

@@ -407,6 +407,18 @@ class DateBenchmarkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             score(args, dict(attempt, arguments=dict(args, time_window_strict=1)))
 
+    def test_strict_verification_rejects_normalized_invalid_timestamps(self):
+        benchmark = runpy.run_path(str(SCRIPT))
+        now = benchmark["instant"]("2026-10-13T04:00:00Z")
+        for stamp in ("2026-10-13T03:00:00+00:60", "2026-10-13X03:00:00Z",
+                      "2026-10-13T03:00:00+00:00:30", "2026-10-13T03:00.5Z"):
+            with self.subTest(stamp=stamp):
+                self.assertIsNone(benchmark["instant"](stamp))
+                row = publisher_result(published_at=stamp, precision="instant")
+                self.assertFalse(benchmark["verified_result"](row, "calendar_today", now))
+        for stamp in ("2026-10-13T12:00+0800", "2026-10-13 12:00:00+08:00", "2026-10-13t04:00:00z"):
+            self.assertEqual(benchmark["instant"](stamp), now)
+
     def test_instant_requires_utc_publication_day_even_across_beijing_midnight(self):
         benchmark = runpy.run_path(str(SCRIPT))
         now = benchmark["instant"]("2026-10-13T01:00:00+08:00")

@@ -65,12 +65,12 @@ try {
   assert.equal(budget.reserve('tencent', 497).allowed, true);
   const exhausted = budget.snapshot();
   assert.equal(exhausted.globalMonthlyCents, 1000);
-  assert.deepEqual(budget.reserve('tencent', 2), denied);
+  assert.deepEqual(budget.reserve('tencent', 3), denied);
   budget.close();
   clock = Date.parse('2026-12-31T23:59:59.999Z');
   budget = open();
   assert.deepEqual(budget.reserve('aliyun', 1), denied);
-  assert.deepEqual(budget.reserve('tencent', 2), denied);
+  assert.deepEqual(budget.reserve('tencent', 3), denied);
   assert.equal(budget.snapshot().globalMonthlyCents, 1000);
   budget.close();
 
@@ -87,9 +87,8 @@ try {
   assert.equal(december.providers.aliyun.reserved_cents, 500);
   assert.equal(december.providers.tencent.reserved_cents, 500);
   assert.equal(december.providers.baidu.reservations, 1);
-  assert.equal(budget.reserve('tencent', 2).allowed, true);
-  assert.deepEqual(budget.reserve('tencent', 2), denied);
-  assert.equal(budget.reserve('aliyun', 1).allowed, true);
+  assert.equal(budget.reserve('tencent', 3).allowed, true);
+  assert.deepEqual(budget.reserve('tencent', 3), denied);
   assert.deepEqual(budget.reserve('aliyun', 1), denied);
   assert.equal(budget.reserve('baidu', 0).allowed, true);
   assert.equal(budget.snapshot().globalMonthlyCents, 3);

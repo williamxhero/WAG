@@ -4,7 +4,7 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
-The current branch is at commit 686246469ed498444d249759b1165537cf06ad08. Since the prior handoff,
+The current branch is at commit 0dd0a344d4cbffbbf83b23be9187e8ac7e131b72. Since the prior handoff,
 the RSSHub one-shot probe rejects disabled and proxy-only direct selections, the strict-day scorer rejects malformed
 timestamps and excludes partial-protection responses from verified-query credit while retaining their non-verified
 leaks, and the gateway scorer binds each capture set to one protection artifact, registry and config identity. The

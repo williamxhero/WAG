@@ -1,38 +1,16 @@
-# WAG operator handoff — current owner-account reconciliation (2026-12-22)
+# WAG operator handoff — current owner-account reconciliation (2026-12-25)
 
 This section is the current handoff for the active delivery goal. The historical 2026-11-19 snapshot follows unchanged below for provenance.
 
-## Corrected production chronology — 2026-12-25
+## Current production and delivery state — 2026-12-25
 
-### Latest controlled probe and stopped-sender check (2026-12-25)
+The latest controlled Yandex q002 direct/proxy parser probe used the `ec7caa...` artifact matching the active SearXNG artifact at collection time. Both arms returned 10 parsed results. This was an isolated parser probe, not an active WAG/SearXNG search, and is excluded from production supply and P0 quality scoring. It provides no publisher-page or strict-day evidence. The scorer correctly rejects combining q001 from a different artifact.
 
-The authorized Yandex q002 direct/proxy parser route probe used the `ec7caa...` artifact that matched the active SearXNG artifact at collection time. Both parser arms returned 10 results, with two reservations and zero unknown attempts. Its sanitized report is recorded in `reports/spec82-p0-baseline-20261225/yandex-q002-live.json`. The isolated parser process did not send searches through SearXNG or the WAG gateway, so this is not active-service supply or P0 quality evidence. The baseline scorer accepts q002 individually and reports no strict-day or publisher-page proof. Combining it with q001 is rejected because q001 is from a different artifact.
+After an authorized `terminated-sender` recovery returned recovery ID 6 for one unfinished dispatch, WAG, SearXNG, Crawl4AI, Playwright, the egress proxy and WAG health/cleanup timers were restarted through the committed startup order. Core readiness passed. Public connectivity remains degraded and SearXNG search/egress evidence remains `not_checked`. The first active gateway capture was refused as `unfinished_attempt` and was not retried. A later capture was partial: Bing was refused by cooldown with zero reservations; Yandex recorded one connection attempt, one HTTP attempt, two ledger reservations and `runtime_error`. That capture was retained as pending/stopped and was not retried. Full sanitized evidence is in [the recovery report](../reports/spec103-recovery-20261225/README.md).
 
-The local frozen gateway benchmark plan regenerates 150 queries from the pinned golden (`a3b082c2...`), with 105 Chinese-language queries and 30 strict-day queries. This confirms the plan input only. No full MCP capture was available, so #132's 150-query quality evaluation remains open. PR #385 is draft/open at `b815008fc91630a467f53997fd156f2597a2e4af`. Its RSSHub offline and SPEC103 installed native checks passed; the reliability `test` job is still running. These CI checks do not satisfy the outstanding live acceptance gates.
+A read-only native admission check using the SearXNG manifest path and matching manifest digest returned `admission=available` with the approved artifact, config and registry digests. A subsequent read-only snapshot returned the matching descriptor but no `public_snapshot`, so public ledger evidence remains unknown. No provider query, retry, ledger edit or settings change followed. Do not start live sampling while that evidence is unknown.
 
-Following the owner's explicit maintenance authorization, all discovered WAG and SearXNG sender units and timers were stopped. The installed audited `terminated-sender` command returned `no_unfinished_attempt` and issued no recovery ID. A later separately invoked authorized maintenance check returned the same result, also without a recovery ID or ledger mutation. The sender units remain stopped. Do not restart them or attempt another recovery without new qualifying native evidence and an authorized release procedure. This is a protected refusal, not a public-readiness result.
-
-A subsequent read-only native `check-admission` against the same pinned manifest returned `admission=available` and the expected artifact, config and registry digests. It performed no search and issued no recovery receipt. This does not verify public readiness or authorize a sender restart; the stopped service state remains in effect.
-
-The latest read-only native `snapshot` call against that same root and manifest again returned only `enabled` plus the matching descriptor and digests, with no `public_snapshot`. Admission availability therefore does not establish ledger cleanliness or supply the missing recovery evidence. No recovery command or sender action followed this snapshot.
-
-PR #385 head `2955a4615feb02b071aadde3b69aa320442a5bf3` completed GitHub reliability run `51722905358` successfully, including the full `test` job and `SPEC103 installed native acceptance`. RSSHub offline deployment run `51722905398` also passed on the same head. These are exact-head engineering receipts only. They do not change the stopped production state or close the live supply, quality, date, or readiness gates.
-
-The follow-up documentation head `9661812aae55e67cea958e66783b6e26bbde399d` completed reliability run [`51724258153`](https://github.com/williamxhero/WAG/actions/runs/51724258153) successfully. Both `test` and `SPEC103 installed native acceptance` passed. RSSHub offline deployment run `51724258164` also passed on this head. The recorded artifact digests are `14f480008b6952c28d2178712327061444f6c921fe0ac6ad0277327234ffcc25` for sanitized offline release evidence and `faed770eb4f94348566e4bb193467c9be3a49dd910a2f1c6e32e7b899b033758` for installed native evidence. This remains engineering evidence only and does not change production sender state or the remaining live acceptance frontier.
-
-## Target recovery recheck correction (2026-12-25)
-
-The target WAG, SearXNG, egress proxy, Crawl4AI, Playwright, and healthcheck timer units were observed inactive, with the WAG/SearXNG protection hold drop-ins still installed. A first read-only snapshot omitted the required reviewed manifest SHA-256 and returned `provenance_error`; this was an invocation error. Repeating the snapshot with manifest SHA-256 `0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65` returned the matching artifact/config/registry descriptor. `check-admission` returned `available`.
-
-The authorized root `terminated-sender` maintenance command then verified the sender hold but returned `no_unfinished_attempt`. This invocation used manifest SHA-256 `0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65`; the earlier `provenance_error` was caused by omitting that required argument. It created no recovery ID and made no ledger recovery change. An older GitHub issue comment records a distinct maintenance attempt that returned `evidence_unknown`; that earlier result remains historical evidence and was not overwritten by this later `no_unfinished_attempt` response. No provider request was made and the stopped services were left stopped. This does not authorize release resume or public sampling; the release coordinator must first produce a valid current transaction bound to the approved protection manifest, and any later live step must use that coordinated flow.
-
-At 2026-12-24 18:41:30 UTC the target pointed to committed `runtime-g0mo4rjp` with no pending release. Gateway and SearXNG were active, as were the proxy, Crawl4AI, Playwright and both timers. The healthcheck oneshot failed and public readiness was degraded. The stopped-sender observations below predate the successful resume and do not describe the current release.
-
-The restored `runtime-15etar2n` used receipt 3. After its single lock-busy send, recovery issued receipt 4. A later maintenance refusal issued no new receipt. Missing public evidence alone did not establish an unfinished attempt. The subsequent guarded resume of `runtime-2ly9x62y` used receipt 4 and committed. No replacement receipt is required for that completed resume.
-
-The recorded post-commit invocation for `runtime-g0mo4rjp` supplied a mistyped manifest pin (substring `4b70c8c7` instead of `4b70f8c7`). This fails the adapter's raw byte digest check before package import or store access. The isolated installed loader and native contract validator under UID 1000 accepted the correct pinned manifest, Python 3.12, 205 files and 44 wheel/distribution bindings without opening the store. This establishes artifact integrity only. Use `scripts/release.py check-admission TRANSACTION` for a separately authorized current-release check. It verifies retained provenance, live manifest, gateway binding and installed inventory before invoking the installed helper once.
-
-The corrected coordinator check ran from WAG `1b75bc064` code included in `e7a03ab45` against the installed helper for release `a38abc571b5e4068abdc3fcf91816934`. It returned `admission=available`, `public_readiness=degraded`. The [separate q008 batch](../reports/spec82-p0-ec7caa-20261224/README.md) then succeeded on both Yandex routes. The updated coordinator and probe were run separately from the installed release. Neither is deployed as a persistent change.
+PR #385 is open and draft at `25acc60bdb8b891792a4f4d563b006e69fd01476`, based on WAG main `790062e004367a7ce83b7232e83594ea78f64a94`. Its RSSHub offline run `51747133373`, Reliability run `51747133376` (including the full `test` job), and installed SPEC103 native acceptance all completed successfully. Merge state is `CLEAN`. These exact-head engineering checks do not close the live supply, 150-query P0 quality, strict-day, publisher-date, RSSHub first-sample or public-readiness gates.
 
 ## Historical production reconciliation — 2026-12-24
 
@@ -80,7 +58,9 @@ Release `runtime-_650i4gb` (ID `134dde4cfef84383894711c7a1d4908c`) committed rev
 
 A single authorized fixed-corpus Yandex direct/proxy pair invocation used q008 after release commit. The deployed route-probe CLI referenced its corpus under reports/, which the release coordinator intentionally excludes. corpus_pair failed before native worker creation, ledger access, reservation, or transport startup, so the invocation sent zero requests. The generic input_or_storage_error report was not saved to the requested file. The corpus is now duplicated under eval/ and included as a required release artifact with an installed-path offline test. The failed invocation remains excluded from scoring. It was not retried before exact-head CI and controlled deployment of the fix. Details are in [the report-side note](../reports/spec82-p0-baseline-20261224/yandex-q008-operator-note.md).
 
-## Current authoritative state
+## Historical target observations and supporting receipts
+
+The target and artifact observations in the dated bullets below are historical snapshots, primarily from 2026-12-22 and 2026-12-23. They are superseded by the current production state at the top of this file. Keep their original receipts for provenance and do not use the older `9878d9b...` artifact or stopped-service statements as current state.
 
 ## RSSHub isolated offline image verification — 2026-12-25
 
@@ -110,14 +90,14 @@ A single authorized fixed-corpus Yandex direct/proxy pair invocation used q008 a
 - PR #357 (`3722453b4`) adds a bounded fallback classification for readiness attempts that time out or emit no machine-readable diagnostic, and persists the sanitized observation before retry or automatic rollback. The change does not relax core readiness, native admission, sender hold or production promotion gates. Merged-main CI run `51011854029` passed both `test` and `SPEC103 installed native acceptance`.
 - PR #360 (556bfae4985d6bad48d8c94439833d1737dc38ad) adds a protected-activation preflight requiring coordinated native settings before any service mutation. Its merged-main CI run 51028713622 passed both 	est and SPEC103 installed native acceptance; production hold and rollback semantics remain unchanged.
 
-## Exact current-head regression receipt (2026-12-23)
+## Exact-main regression receipt (2026-12-23)
 
 The exact current WAG main `0cd9518f8262ec83755019f2eed78006a3905b33` was exported to a Linux-native checkout with Node `v24.19.0` and locked gateway dependencies. The complete gateway suite reported `722 tests, 721 passed, 0 failed, 1 skipped`, with the existing opt-in live GDELT sample as the only skip. The exact-head `python3.12 scripts/deploy.test.py` run reported `67 tests` and `OK`. Focused protection, route-probe, P0, date, subscription, wheel and launcher suites also passed, with the route-probe suite retaining its existing one skip.
 
 These are engineering and offline/loopback receipts. The target remains held. Its production settings do not currently bind `wag_protection`, all four registry entries retain `live_hold=true`, and no provider/live request or sender activation was performed during this verification.
 ## Remaining acceptance frontier
 
-Production migration, recovery, sender-stop, compatible rollback, live provider supply, real native positive lifecycle, provider quality, strict-date coverage and final production readiness remain incomplete. Offline tests, CI, artifact installation and read-only observations must not be promoted to those claims.
+The 2026-12-25 controlled recovery and restart established core readiness and current native admission. Public connectivity remains degraded, and the native snapshot did not provide `public_snapshot`. One gateway capture was refused as `unfinished_attempt`; a later capture recorded Bing `cooldown` and Yandex `runtime_error` and was not retried. Compatible rollback remains unverified by this latest production sequence. Live provider supply, the 150-query P0 quality gate, publisher-page strict-date coverage, the RSSHub first approved sample and final public readiness remain incomplete. Offline tests, CI, artifact installation and read-only admission must not be promoted to those claims.
 
 The specified temporary handoff file `C:/Users/will/AppData/Local/Temp/wag159-164-handoff.md` was not present. This checked-in handoff is the current durable replacement and keeps the historical snapshot below.
 

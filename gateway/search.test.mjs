@@ -72,6 +72,28 @@ test('protected partial results never trigger empty retry, provider completion o
   assert.deepEqual({ searches, providers, gdelt }, { searches: 5, providers: 0, gdelt: 0 });
 });
 
+test('native challenge and rate refusals keep usable hits but stop strict page reads', async () => {
+  for (const entry of [{ status: 'admitted', outcome: 'captcha' }, { status: 'admitted', outcome: 'rate_limited' },
+    { status: 'admitted', outcome: 'challenge_unknown' }, { status: 'refused', reason: 'engine_rate' },
+    { status: 'refused', reason: 'lock_busy' }]) {
+    const partial = nativeStatus('partial', [{ status: 'admitted', outcome: 'ok', result_count: 1 },
+      { ...entry, engine: 'yandex' }]);
+    let reads = 0;
+    const options = { baseUrl: 'http://searxng.test', evidencePolicy: 'spec82_page_only',
+      input: { query: 'report', time_range: 'day' },
+      fetchImpl: async () => Response.json({ results: [{ title: 'report', url: 'https://example.org/report',
+        content: 'report', engine: 'bing' }], outbound_protection: partial }),
+      verifyPage: async () => { reads++; },
+    };
+    const hit = await searchSearxng(options);
+    assert.equal(hit.results.length, 1);
+    assert.equal(hit.retryable, false);
+    await assert.rejects(searchSearxng({ ...options, timeWindowStrict: true }),
+      { kind: 'outbound_protection_refused', retryable: false });
+    assert.equal(reads, 0);
+  }
+});
+
 test('required native identity rejects missing, malformed or drifted replies before fallback', async () => {
   for (const outbound_protection of [undefined, { ...nativeStatus('complete', []), version: 1 },
     { ...nativeStatus('complete', []), artifact_digest: 'e'.repeat(64) }]) {

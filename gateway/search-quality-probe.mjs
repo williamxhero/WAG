@@ -88,6 +88,8 @@ export function buildSearchEvidenceRecord({ traceId, params, response }) {
     provider_attempts: response?.provider_attempts?.map(({ provider, status }) => ({ provider, status })) ?? null,
     outbound_protection: response?.outbound_protection ?? null,
     error_kind: response?.error?.kind ?? null,
+    ...(response?.degraded === true ? { degraded: true } : {}),
+    ...(response?.retryable === false ? { retryable: false } : {}),
     results: (Array.isArray(response?.results) ? response.results : []).map(projectResult),
   };
 }
@@ -223,7 +225,7 @@ export async function runSearchBatch(queries, call) {
     const row = buildSearchEvidenceRecord({ params, response });
     searches.push({ ...row, started_at, elapsed_ms: Math.round(performance.now() - start) });
     const protection = row.outbound_protection;
-    if (response.error || !row.query_echo_ok || response.retryable === false || response.http_status === 429 ||
+    if (response.error || !row.query_echo_ok || row.degraded || row.retryable === false || response.http_status === 429 ||
         (protection && protection.status !== 'complete') ||
         row.failure_classes.captcha || row.failure_classes.rate_limited ||
         row.provider_attempts?.some(item => item.status === 'rate_limited')) {

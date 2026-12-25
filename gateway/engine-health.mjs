@@ -25,7 +25,7 @@ export const FAILURE_CLASSES = ['captcha', 'timeout', 'rate_limited', 'upstream_
 // the more specific classes are checked before the generic ones.
 const CAPTCHA = /验证码|captcha/i;
 const TIMEOUT = /超时|timed?\s*out|timeout/i;
-const RATE_LIMITED = /频繁|too many requests|rate[\s_-]?limit/i;
+const RATE_LIMITED = /频繁|限流|too many requests|rate[\s_-]?limit|^429$|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?)[:\s=]+429\b/i;
 const UPSTREAM_ERROR = /服务器\s*API\s*错误|(?:server|upstream)[\s_-]*(?:api[\s_-]*)?error|bad gateway|service unavailable/i;
 const CRASH = /崩溃|crash|panic/i;
 const FORBIDDEN = /拒绝访问|forbidden|access denied|blocked/i;
@@ -36,8 +36,8 @@ export function classifyFailureReason(raw) {
   const text = String(raw ?? '').trim();
   if (!text) return 'unknown';
   if (CAPTCHA.test(text)) return 'captcha';
-  if (TIMEOUT.test(text)) return 'timeout';
   if (RATE_LIMITED.test(text)) return 'rate_limited';
+  if (TIMEOUT.test(text)) return 'timeout';
   if (UPSTREAM_ERROR.test(text)) return 'upstream_error';
   if (CRASH.test(text)) return 'crash';
   if (FORBIDDEN.test(text)) return 'forbidden';

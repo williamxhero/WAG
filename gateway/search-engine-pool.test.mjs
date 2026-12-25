@@ -173,6 +173,40 @@ test('an engine that just failed is not asked again inside its cooldown, and the
   assert.deepEqual(third.result.engine_pool.engines, ['quark', 'yandex']);
 });
 
+test('a legacy challenge or rate limit stops retries and external fallback even without a pool', async () => {
+  for (const [reason, kind] of [['暂停服务: 验证码', 'captcha'], ['HTTP 429', 'rate_limited'],
+    ['请求过于频繁', 'rate_limited'], ['rate limited: timeout', 'rate_limited']]) {
+    const { result, requests } = await searchFixture([
+      { results: [], unresponsive_engines: [['bing', reason]] },
+    ], {
+      input: { query: 'report', time_range: 'day' }, enginePools: EMPTY_POOLS,
+      providerRouting: { active: true, search: () => assert.fail('unexpected fallback') },
+    });
+    assert.equal(requests.length, 1);
+    assert.equal(result.time_range_applied, true);
+    assert.equal(result.retryable, false);
+    assert.equal(result.degraded, true);
+    assert.deepEqual(result.failure_classes, { [kind]: 1 });
+  }
+});
+
+test('a challenge on the relaxed attempt stops discovery, provider dispatch and page reads', async () => {
+  for (const evidencePolicy of ['spec78_legacy', 'spec82_page_only']) {
+    let external = 0;
+    const unexpected = () => { external++; throw Error('unexpected network'); };
+    const { result, requests } = await searchFixture([{ results: [] },
+      { ...ONE_RESULT, unresponsive_engines: [['bing', 'captcha']] }], {
+      input: { query: 'One', news_mode: 'verified', news_source: 'hybrid' }, evidencePolicy,
+      enginePools: { news: ['bing', 'yandex'] }, verifyPage: unexpected, discoverGdelt: unexpected,
+      providerRouting: { active: true, search: unexpected },
+    });
+    assert.equal(requests.length, 2);
+    assert.equal(external, 0);
+    assert.equal(result.retryable, false);
+    assert.deepEqual(result.results, []);
+  }
+});
+
 test('an empty response cools timed-out engines before the relaxed retry', async () => {
   const { result, requests } = await searchFixture([
     { results: [], unresponsive_engines: [['quark', '超时']] },

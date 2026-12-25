@@ -87,11 +87,11 @@ curl --fail -H "Authorization: Bearer $GATEWAY_TOKEN" \
   "http://$GATEWAY_HOST:$GATEWAY_PORT/healthz"
 ```
 
-`/healthz` 只表示网关进程已响应，不触发依赖探测；`/readyz` 会检查 SearXNG 搜索能力、Crawl4AI 已初始化生命周期、Playwright 和统一公网出口。每个探测默认最多 10 秒（包括响应体），可通过 `GATEWAY_PROBE_TIMEOUT_MS` 配置正安全整数毫秒值；结果缓存 10 秒，进行中的检查合并复用；诊断响应体限制为 64 KiB，错误与引擎详情会脱敏。两个网关接口都需要 Bearer Token；Crawl4AI 的 `/readyz` 使用 `CRAWL4AI_TOKEN`，不执行实际抓取。
+`/healthz` 只检查网关进程是否响应。`/readyz` 检查 SearXNG 本地配置与保护状态、Crawl4AI 初始化状态和 Playwright。两个网关接口都需要 Bearer Token。Crawl4AI 的 `/readyz` 使用 `CRAWL4AI_TOKEN`，不抓取网页。单次探测默认最多 10 秒，包括响应体。可通过 `GATEWAY_PROBE_TIMEOUT_MS` 配置正安全整数毫秒值。并发检查合并，缓存默认 10 秒，且不能延长有效公共证据的寿命。
 
-SearXNG 返回有效标准化结果即可证明搜索能力，但不能将已报告失败引擎的结果作为证据。零命中也可以健康：响应必须包含合法的 `results: []` 和 `unresponsive_engines` 数组，且同一响应的 `Server-Timing` 中至少有一个未被报告失败的引擎完成记录（`total_<index>_<engine>;dur=<非负毫秒数>`）。SearXNG 在引擎成功完成搜索时才添加该记录，零命中也会记录；聚合 `total` / `render` 或仅 `load` 记录不算证据。空/非法响应、全部引擎失败以及无法证明引擎完成的空结果仍不健康，不把“没有失败列表”当作成功。若中间代理移除了 `Server-Timing`，零命中会保守地报告不健康；无需修改引擎集合或额外请求 `/config`。
+公共搜索和出口状态只读取已有的受保护发布检查记录。网关核对工件、注册表和配置身份。证据有效期为 60 秒，计算时扣除本次检查耗时。搜索通过要求至少一条结果、至少两个响应引擎、完整保护状态及有效质量证据摘要。真实零命中保留 `result_count: 0`，搜索状态为 `degraded`。没有可用证据时查看 `public_unknown` 与 `lookup_reason`。原生层未返回证据时，`evidence_unknown` 无法区分从未检查和此前证据已失效。定时器每 5 分钟运行一次，不会发起搜索、测试公共出口或续期。
 
-就绪响应保留 `ok` 与 `dependencies`，并添加 `core_ok`、`public_connectivity_ok`、`status`（`passed` / `degraded` / `failed`）。核心能力失败返回 503；仅搜索或公网出口失败也返回 503，但分类为公网连通性退化。`healthcheck.sh --core-only` 只根据核心能力决定部署回滚，行为不变。完整健康检查的 `public-search` 使用上述同一完成证据：合法零命中且至少一个未失败引擎完成时输出 `ok: true`、`status: degraded`、`result_count: 0`、`responsive_engine_count` 及脱敏的 `unresponsive_engines`；仅这种搜索结果退化不改变完整运行的退出码（其他层健康时为 0），因为不保证第三方引擎可用性。SearXNG 不可达、非 200、非法响应、全部引擎失败或零命中缺少完成证据仍返回非零；其他就绪/出口/命令失败的既有退出策略不变，并保留脱敏的 curl / 后端错误分类。整个脚本默认最多 45 秒，可通过 `WAG_HEALTHCHECK_TIMEOUT_SECONDS` 配置 1–60 的整数秒值，另有最多 2 秒的终止宽限。systemd 的 `EnvironmentFile` 在启动前加载此配置；直接运行脚本时需先导出该变量，仅在脚本内部 source 的 env 文件中设置不会改变已启动的外层期限。实际抓取能力由发布验收验证，而非反复运行的存活探针。
+只有 `core_ok` 和 `public_connectivity_ok` 同时为真时，`/readyz` 返回 HTTP 200 和 `passed`。核心失败返回 503 和 `failed`。仅公共连接未通过时返回 503 和 `degraded`。健康脚本逐个检查四个本地服务，任一停机即失败。其他检查正常且就绪响应有效时，`healthcheck.sh --core-only` 允许公共降级，完整检查仍以非零状态退出。整个脚本默认最多 45 秒，可通过 `WAG_HEALTHCHECK_TIMEOUT_SECONDS` 配置 1–60 的整数秒值，另有最多 2 秒的终止宽限。systemd 的 `EnvironmentFile` 在启动前加载此配置；直接运行脚本时需先导出该变量，仅在脚本内部 source 的 env 文件中设置不会改变已启动的外层期限。实际抓取能力由发布验收验证，而非反复运行的存活探针。
 
 健康检查的 `/readyz` curl 期限自动取 `ceil(GATEWAY_PROBE_TIMEOUT_MS / 1000) + 2` 秒（默认 12 秒），外层单请求 `timeout` 再加 1 秒（默认 13 秒）。其他 HTTP 检查仍最多 8 秒，单请求 wrapper 再加 1 秒；请求期限还受整个脚本的剩余预算约束，预留 3 秒用于 wrapper、强制终止及诊断。若此前层已耗时，或配置的就绪预算过大，无法在剩余预算内保留完整探测与余量，`gateway-ready` 明确返回 `invalid_deadline`，而不是静默缩短就绪期限。`--core-only` 仍调用同一 `/readyz` 并等待其分类，不新增探测、重试或固定等待；有效响应的公网退化不影响核心部署门禁，真正不响应仍返回超时分类。
 
@@ -159,6 +159,8 @@ SearXNG 返回有效标准化结果即可证明搜索能力，但不能将已报
 **来源分级** 在 `spec82_page_only` 下可在 `gateway.env` 中配置 `WAG_SEARCH_SOURCE_TIERS=official.example:T1,platform.example:T4`。示例仅用于说明语法。默认不配置，部署时只填写已审核、适合整站分级的小写主机名，逗号之间不加空格。网关只匹配 HTTPS 默认端口的完整主机名，已核验重定向使用最终 URL，未登记主机保持中性。T1 至 T5 分别将 RRF 分数乘以 1.10、1.05、1、0.95、0.85，沿用本地索引的初始权重。命中时返回 `spec82_evidence.source_tier`。分级不参与日期核验或过滤，也不会启用任何订阅。发布流程核对分级表摘要，激活后更改分级会阻止提交。
 
 **转载与时效** 在 `spec82_page_only` 严格搜索中，网关对本次读到且有可信发布日期的单篇文章比较标题与正文指纹。匹配的转载簇只保留已知发布日期最早的页面，再检查它是否符合时间窗口。近期转载不能使已过期的原文重新入窗。代表页标记 `cluster_representative: true`，`spec82_evidence.reprint_count` 只统计本次识别出的其他页面。搜索摘要、未读页面、多文章列表不会用来推断原发日期。
+
+SearXNG 旧版响应即使返回 HTTP 200，也可能在 `unresponsive_engines` 中报告验证码或限流。网关此时停止重试和补充召回，保留普通查询已有的可用结果，返回 `degraded: true`、`retryable: false`。受保护的原生响应遇到验证码、限流、锁忙或暂停时也停止后续网页读取。严格模式无法取得可用页面证据时不会将普通结果标为已验证。
 
 **时间范围：**公开 `time_range` 接受 `day`、`week`、`month`、`year`。其中 `week` 是滚动 7×24 小时，而非自然周；WAG 在搜索响应时按现有时间证据策略复核该窗口。传统严格模式逐条标记时间证据，仍可能返回窗外或无法核实的结果。启用 `spec82_page_only` 的严格周查询仅返回经发布者页面证明在窗内的结果。搭配 `news_mode: "verified"` 时，`week` 用于发现候选，新闻核验仍按独立的 `news_window`（默认滚动 24 小时）执行。当前本地索引专用路径只承接严格日查询；week 使用部署配置的 SearXNG/provider 搜索路径，具体供给取决于相应后端与引擎。Google 的 `tbs` URL 参数不是 WAG 参数，不应拼入 MCP 参数。上游过滤仍是发现提示，受后端/引擎能力限制。非严格模式（未设置 `time_window_strict: true`）在首次空结果时可重试并移除时间过滤；设置 `time_window_strict: true` 且指定 `time_range` 时不会因空结果放宽该过滤，但这仍不是所有结果都有窗内发布时间证据的保证。查看 `time_range_applied`、`time_range_enforced`、`time_range_note` 及逐项 `time_range_status` 等既有诊断；移除时间过滤的重试会报告未应用、结果未证明在窗内。上游发现提示、摘要或 `time_range` 本身都不能证明发布者日期，`retrieved_at` 也不是发布时间；严格/非严格行为和既有时间证据规则不因查询写法而改变。
 

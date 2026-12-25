@@ -332,7 +332,7 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
     { outbound_protection: { status: 'partial' } },
     { unresponsive_engines: [['bing', '暂停服务: 验证码']] },
     { provider_attempts: [{ provider: 'baidu', status: 'rate_limited', secret: 'private' }] },
-    { http_status: 429 }, { retryable: false }, null,
+    { http_status: 429 }, { retryable: false }, { degraded: true }, null,
   ]) {
     let calls = 0;
     const batch = await runSearchBatch([{ query: 'a' }, { query: 'b' }], async () => {

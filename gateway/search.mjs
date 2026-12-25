@@ -450,7 +450,14 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // Strict opt-in: when a caller pins a time window and asks for strict handling, an empty first
   // response is a real answer about that window — the filter is never silently dropped to retry.
   const mayRelax = !release && !(strictWindow && requestedTimeRange);
-  const retryEmpty = emptyFirst && mayRelax && protection?.status !== 'partial';
+  // Legacy replies can report an engine challenge inside an HTTP 200. Never
+  // hide that signal behind an empty-result retry or a provider fallback.
+  function stopLegacyRecall() {
+    if (protection) return false;
+    const classes = failureClasses(body.unresponsive_engines);
+    return Boolean(classes.captcha || classes.rate_limited);
+  }
+  const retryEmpty = emptyFirst && mayRelax && protection?.status !== 'partial' && !stopLegacyRecall();
   // Recheck only the original engines. Relaxing time must never broaden the pool.
   const retryEngines = retryEmpty && poolSelection
     ? poolSelection.engines.filter(engine => !engineHealth.shouldSkip(engine, healthNow()))
@@ -471,6 +478,10 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const filterEnabled = qualityFilter === undefined ? qualityFilterDefault() : Boolean(qualityFilter);
   const { results: filteredResults, filtered } = filterLowQualityResults(normalized, { enabled: filterEnabled });
   const partial = protection?.status === 'partial';
+  const stopped = stopLegacyRecall() || Boolean(protection?.engines.some(entry =>
+    ['captcha', 'rate_limited', 'challenge_unknown'].includes(entry.outcome)
+    || ['engine_rate', 'domestic_rate', 'lock_busy', 'operator_hold', 'cooldown'].includes(entry.reason)));
+  const candidateOnly = partial || stopped;
   if (partial && filteredResults.length === 0) throw protectionRefusal(protectionReason(protection), protection);
 
   // Temporal honesty: when the caller pinned a time window we must say whether the results can be
@@ -522,7 +533,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     const verifiedNow = typeof now === 'function' ? now() : now;
     const window = resolveNewsWindow({ window: verifiedParams.news_window, now: verifiedNow });
     const checkedAt = new Date(verifiedNow).toISOString();
-    const gdeltWired = !partial && typeof discoverGdelt === 'function';
+    const gdeltWired = !candidateOnly && typeof discoverGdelt === 'function';
     const sourceFailures = newsSourceFailures(verifiedParams.news_source, { gdeltWired });
     // `news_render=auto` asks for the crawler (Crawl4AI) render path. Stage C has no wired auto read
     // path, and answering from a lightweight fetch while echoing `auto` would misreport how the page
@@ -530,7 +541,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     // source failure instead of a silently downgraded render.
     const renderUnsupported = verifiedParams.news_render === 'auto';
     if (renderUnsupported) sourceFailures.push({ source: 'render', code: 'render_auto_unsupported', retryable: false });
-    const verifyAvailable = typeof verifyPage === 'function';
+    const verifyAvailable = !stopped && typeof verifyPage === 'function';
     if (!verifyAvailable) sourceFailures.push({ source: 'read', code: 'verify_unavailable', retryable: false });
 
     // Candidate recall. `searxng` reads the ranked recall set; `gdelt`/`hybrid` additionally run a
@@ -608,10 +619,10 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const cooldownSnapshot = enginePoolField ? engineHealth.snapshot(healthNow()) : null;
 
   let routeCandidates = ranked ?? filteredResults;
-  let routeReader = verifyPage;
+  let routeReader = stopped ? undefined : verifyPage;
   let routeSourceFailures = [];
   if (pageOnly && verifiedParams) {
-    const gdeltWired = !partial && typeof discoverGdelt === 'function';
+    const gdeltWired = !candidateOnly && typeof discoverGdelt === 'function';
     routeSourceFailures = newsSourceFailures(verifiedParams.news_source, { gdeltWired });
     if (!newsReadSourceReady(verifiedParams.news_source, { gdeltWired })) routeReader = undefined;
     if (!release && ['gdelt', 'hybrid'].includes(verifiedParams.news_source) && gdeltWired) {
@@ -624,12 +635,12 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     }
   }
   // A protected partial may verify pages from the original recall without dispatching providers.
-  const routed = strictPageEvidence || !partial && (pageOnly || !release && providerRouting?.active)
-    ? await ((partial || release ? null : providerRouting) ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
+  const routed = strictPageEvidence || !candidateOnly && (pageOnly || !release && providerRouting?.active)
+    ? await ((candidateOnly || release ? null : providerRouting) ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
         results: pageOnly ? routeCandidates : verifiedResults,
-        signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: strictPageEvidence, candidateOnly: partial })
+        signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: strictPageEvidence, candidateOnly })
     : null;
-  if (partial && pageOnly && !strictPageEvidence) {
+  if (candidateOnly && pageOnly && !strictPageEvidence) {
     const checkedAt = new Date(now()).toISOString();
     const window = resolveNewsWindow({ window: verifiedParams?.news_window, now: Date.parse(checkedAt) });
     verifiedResults = verifiedResults.map(item => {
@@ -665,8 +676,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     filtered_reasons: countReasons(filtered),
     ...temporalFields,
     ...(protection ? { outbound_protection: protection, retryable: protection.retryable } : {}),
-    ...(partial ? { degraded: true } : {}),
-    ...(partial && evidencePolicy === 'spec82_page_only' ? { evidence_policy: evidencePolicy } : {}),
+    ...(candidateOnly ? { degraded: true, retryable: false } : {}),
+    ...(candidateOnly && pageOnly ? { evidence_policy: evidencePolicy } : {}),
     ...(enginePoolField ? { engine_pool: enginePoolField } : {}),
     ...(newsEnabled
       ? {

@@ -35,6 +35,10 @@ test('classifyFailureReason is stable for empty, unknown and English fixture rea
   assert.equal(classifyFailureReason(undefined), 'unknown');
   assert.equal(classifyFailureReason('some brand new failure'), 'unknown');
   assert.equal(classifyFailureReason('timeout'), 'timeout');
+  assert.equal(classifyFailureReason('timeout after 429 ms'), 'timeout');
+  for (const reason of ['429', 'HTTP/1.1 429', 'status code: 429', '请求限流']) {
+    assert.equal(classifyFailureReason(reason), 'rate_limited');
+  }
   assert.equal(classifyFailureReason('captcha'), 'captcha');
   assert.equal(classifyFailureReason('blocked'), 'forbidden');
 });

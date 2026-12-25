@@ -24,7 +24,8 @@ export function latestSnapshotText(outputs) {
 export function noProtectionRetry(value, seen = new Set()) {
   if (!value || typeof value !== 'object' || seen.has(value)) return false;
   seen.add(value);
-  return value.kind === 'outbound_protection_refused' || value.retryable === false
+  return value.kind === 'outbound_protection_refused' || value.retryable === false || value.degraded === true
+    || value.outbound_protection?.status === 'partial'
     || value.outbound_protection?.retryable === false
     || [value.error, value.cause, value.payload, value.outcome].some(item => noProtectionRetry(item, seen));
 }

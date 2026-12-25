@@ -124,7 +124,17 @@ if [[ "$logical_host" == *:* && "$logical_host" != \[*\] ]]; then logical_host="
 gateway_url="http://$probe_host:$GATEWAY_PORT"
 gateway_host_header="Host: $logical_host:$GATEWAY_PORT"
 
-check_command process systemctl is-active --quiet web-access-egress-proxy.service web-access-crawl4ai.service web-access-playwright.service web-access-gateway.service
+# A multi-unit is-active succeeds if *any* unit is active. Require each
+# service under the same shared command deadline and emit one process result.
+check_command process bash -c '
+  for unit; do
+    systemctl is-active --quiet "$unit" || {
+      status=$?
+      printf "Service check failed for %s\n" "$unit" >&2
+      exit "$status"
+    }
+  done
+' healthcheck web-access-egress-proxy.service web-access-crawl4ai.service web-access-playwright.service web-access-gateway.service
 check_http gateway http --noproxy '*' -H "$gateway_host_header" -H "Authorization: Bearer $GATEWAY_TOKEN" "$gateway_url/healthz"
 check_http crawl4ai http --noproxy '*' http://127.0.0.1:11235/healthz
 check_http playwright playwright --noproxy '*' -H 'Host: localhost:8931' http://127.0.0.1:8931/mcp

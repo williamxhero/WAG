@@ -70,6 +70,12 @@ def validate_readiness(data):
                 raise ValueError("inconsistent public dependency status")
             if item.get("public_unknown", False) is not (item["status"] in ("unknown", "not_checked")):
                 raise ValueError("inconsistent public uncertainty")
+            if "lookup_reason" in item and (not item.get("public_unknown") or any(
+                    item.get(key) is not None for key in ("reason", "result_count", "responsive_engine_count"))):
+                raise ValueError("local lookup failure cannot attest a provider outcome")
+            if item["name"] == "egress_proxy" and (item["status"] == "refused" or any(
+                    key in item for key in ("result_count", "responsive_engine_count"))):
+                raise ValueError("invalid egress evidence")
             if item["ok"] and item.get("reason") is not None:
                 raise ValueError("passed public dependency has a failure reason")
             if item["name"] == "searxng_search":

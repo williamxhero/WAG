@@ -25,12 +25,24 @@ function readinessBody(mode = 'healthy') {
     Object.assign(body, { ok: false, core_ok: false, status: 'failed' });
     Object.assign(crawler, { ok: false, error: { kind: 'crawler_uninitialized', message: 'crawler starting' } });
   }
-  if (['public', 'zero-hit'].includes(mode)) {
+  if (['public', 'zero-hit', 'expired', 'expired-counts', 'expired-reason'].includes(mode)) {
     Object.assign(body, { ok: false, public_connectivity_ok: false, status: 'degraded' });
     Object.assign(search, mode === 'zero-hit'
       ? { ok: false, status: 'degraded', reason: 'empty', result_count: 0, responsive_engine_count: 1 }
       : { ok: false, status: 'unknown', public_unknown: true });
   }
+  if (mode.startsWith('expired')) {
+    for (const dependency of body.dependencies.slice(3)) {
+      Object.assign(dependency, { ok: false, public_unknown: true, status: 'unknown', lookup_reason: 'evidence_expired' });
+    }
+    if (mode !== 'expired-counts') {
+      delete search.result_count;
+      delete search.responsive_engine_count;
+    }
+    if (mode === 'expired-reason') search.reason = 'empty';
+  }
+  if (mode === 'passed-lookup') search.lookup_reason = 'lock_busy';
+  if (mode === 'egress-counts') body.dependencies[4].result_count = 3;
   if (mode === 'bad-status') body.status = 'failed';
   if (mode === 'missing-status') delete body.status;
   if (mode === 'missing-egress') body.dependencies.pop();
@@ -54,7 +66,15 @@ async function fixture(t, { gatewayEnv, realGateway = false, search = {} } = {})
   await writeFile(path.join(root, 'scripts/healthcheck.sh'), source);
   await copyFile(path.join(scripts, 'healthcheck-diagnostics.py'), path.join(root, 'scripts/healthcheck-diagnostics.py')).catch(error => { if (error.code !== 'ENOENT') throw error; });
   await writeFile(path.join(root, 'secrets/gateway.env'), gatewayEnv ?? `GATEWAY_HOST=fixture.test\nGATEWAY_PORT=8930\nGATEWAY_TOKEN=${gatewayToken}\nCRAWL4AI_TOKEN=${crawlerToken}\nOTHER_API_KEY=offline-other-secret\n`);
-  await writeFile(path.join(root, 'bin/systemctl'), `#!/usr/bin/env bash\nif [[ "$FIXTURE_MODE" == hang ]]; then exec sleep 30; fi\nif [[ "$1" == show ]]; then printf '0\\n'; fi\n`);
+  await writeFile(path.join(root, 'bin/systemctl'), `#!/usr/bin/env bash
+if [[ "$FIXTURE_MODE" == hang ]]; then exec sleep 30; fi
+if [[ "$1" == show ]]; then printf '0\\n'; exit 0; fi
+[[ "$1" == is-active && "$2" == --quiet ]] || exit 1
+shift 2
+# Like systemctl, succeed when any requested unit is active.
+for unit; do [[ "$unit" == "$FIXTURE_MODE" ]] || exit 0; done
+exit 3
+`);
   await writeFile(path.join(root, 'bin/timeout'), `#!/usr/bin/env bash
 if [[ "$1" == --foreground ]]; then printf '%s\\n' "$4" >> "$WAG_ROOT/request-wrappers"; fi
 exec /usr/bin/timeout "$@"
@@ -85,7 +105,7 @@ case "$url" in
   */readyz)
     body="$FIXTURE_READY_BODY"
     case "$FIXTURE_MODE" in
-      public|core|zero-hit) status=503;;
+      public|core|zero-hit|expired*) status=503;;
       malformed) body='<html>invalid readiness</html>';;
     esac;;
   */search*) body='{"results":[{"url":"https://example.com/","title":"Example","content":"Example"}]}'
@@ -222,6 +242,21 @@ test('shell readiness beyond its client budget or never answering remains a curl
   }
 });
 
+test('shell rejects each inactive service even when all peers are active', async t => {
+  for (const service of ['egress-proxy', 'crawl4ai', 'playwright', 'gateway']) {
+    const unit = 'web-access-' + service + '.service';
+    const run = await fixture(t);
+    const result = await run(unit, service === 'gateway' ? [] : ['--core-only']);
+    assert.equal(result.code, 1, unit);
+    assert.equal(result.requests.length, 0);
+    assert.equal(result.lines.length, 1);
+    const [failure] = result.lines;
+    assert.equal(failure.layer, 'process');
+    assert.equal(failure.exit_code, 3);
+    assert.ok(failure.error.message.includes(unit));
+  }
+});
+
 test('shell core-only still gates promptly without additional public checks or waits', async t => {
   const run = await delayedGateway(t, { delayMs: 0 });
   const started = performance.now();
@@ -318,7 +353,8 @@ test('shell preserves healthy core versus degraded public deployment outcomes', 
 test('shell rejects contradictory readiness and retains real zero-hit diagnostics', async t => {
   const run = await fixture(t);
   for (const mode of ['bad-status', 'bad-core', 'bad-public', 'bad-pass', 'missing-status', 'missing-egress',
-    'duplicate', 'no-evidence', 'zero-pass', 'single-pass', 'failed-pass', 'missing-public-status']) {
+    'duplicate', 'no-evidence', 'zero-pass', 'single-pass', 'failed-pass', 'missing-public-status',
+    'expired-counts', 'expired-reason', 'passed-lookup', 'egress-counts']) {
     const result = await run(mode, mode === 'bad-public' ? [] : ['--core-only']);
     assert.equal(result.code, 1);
     assert.equal(result.lines.find(line => line.layer === 'gateway-ready').error.kind, 'dependency_invalid_data');
@@ -329,6 +365,14 @@ test('shell rejects contradictory readiness and retains real zero-hit diagnostic
   assert.equal(search.reason, 'empty');
   assert.equal(search.result_count, 0);
   assert.equal(search.responsive_engine_count, 1);
+  for (const args of [[], ['--core-only']]) {
+    const expired = await run('expired', args);
+    assert.equal(expired.code, args.length ? 0 : 1);
+    const ready = expired.lines.find(line => line.layer === 'gateway-ready');
+    assert.equal(ready.core_ok, true);
+    assert.equal(ready.public_connectivity_ok, false);
+    assert.deepEqual(ready.dependencies.slice(3).map(item => item.lookup_reason), ['evidence_expired', 'evidence_expired']);
+  }
 });
 
 test('shell full and core healthchecks consume readiness without direct public requests', async t => {

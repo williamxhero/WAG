@@ -2,6 +2,10 @@
 
 The protection artifact and its approved, nonsecret manifest live outside WAG release trees. The manifest binds the installed SearXNG wheel, dependencies, interpreter, registry, configuration, canonical ledger and allowed writers. The same artifact serves SearXNG, the WAG adapter and the probe.
 
+## Read public readiness without sending a search
+
+When `core_ok` is true and public connectivity is unknown, inspect `lookup_reason` on the search and egress dependencies. A lock refusal such as `lock_busy` concerns the local read. The installed adapter can withhold a missing, incomplete or stale record as `evidence_unknown`. Only a matching snapshot whose age reaches the 60-second limit during evaluation yields `evidence_expired`. Neither value establishes a provider failure. Expired counts and provider reasons are discarded. Readiness polling does not refresh public evidence or authorize another release check.
+
 ## Migrate an existing ledger
 
 1. Use the approved maintenance window and record the artifact, manifest file digest, actual service UIDs, approved shared group, and rollback decision. Confirm the manifest names the current canonical root and exact installed Python. The maintenance CLI uses the interpreter invocation whose path matches the installed wheel launchers.

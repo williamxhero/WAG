@@ -101,6 +101,10 @@ def dependencies(items):
                 detail[key] = sanitize(item[key])
         if isinstance(item.get("reason"), str) and re.fullmatch(r"[a-z][a-z_]{0,47}", item["reason"]):
             detail["reason"] = sanitize(item["reason"])
+        if item.get("public_unknown") is True and item.get("lookup_reason") in (
+                "evidence_expired", "lock_busy", "operator_hold", "evidence_unknown", "cooldown",
+                "engine_rate", "domestic_rate", "clock_error", "unfinished_attempt", "deadline_exceeded"):
+            detail["lookup_reason"] = item["lookup_reason"]
         if isinstance(item.get("error"), dict):
             detail["error"] = {key: sanitize(item["error"][key]) for key in ("kind", "message", "code", "http_status", "reason") if key in item["error"]}
         if "unresponsive_engines" in item:

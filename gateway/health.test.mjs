@@ -348,6 +348,19 @@ test('protected readiness waits for native admission before opening the same led
   assert.equal(counts.search, 0);
 });
 
+test('a withheld native snapshot does not establish expiry or a failed search', async t => {
+  const { read, counts } = await readinessFixture(t, { protectionConfigured: true, state: { config: protectedConfig } });
+  const result = await read();
+  assert.equal(result.core_ok, true);
+  for (const item of result.dependencies.slice(3)) {
+    assert.equal(item.lookup_reason, 'evidence_unknown');
+    assert.equal(item.status, 'not_checked');
+    assert.equal(item.public_unknown, true);
+    assert.ok(!('reason' in item));
+  }
+  assert.equal(counts.search, 0);
+});
+
 test('a timed-out native config never starts a late snapshot', async t => {
   const { read, counts } = await readinessFixture(t, { protectionConfigured: true,
     config: { probeTimeoutMs: 100 }, state: { configHang: true } });
@@ -379,6 +392,8 @@ test('readiness maps existing evidence and drops cached passes at evidence expir
   assert.equal(expired.core_ok, true);
   assert.equal(expired.ok, false);
   assert.deepEqual(expired.dependencies.slice(3).map(({ status }) => status), ['unknown', 'unknown']);
+  assert.ok(expired.dependencies.slice(3).every(item => item.lookup_reason === 'evidence_expired'));
+  assert.ok(matched.dependencies.slice(3).every(item => !('lookup_reason' in item)));
   assert.equal(counts.snapshot, 2);
 });
 
@@ -481,6 +496,7 @@ test('a protected config needs a working adapter but a locked ledger leaves core
   assert.equal(busy.core_ok, true);
   assert.equal(busy.status, 'degraded');
   assert.ok(busy.dependencies.slice(3).every(item => item.public_unknown));
+  assert.ok(busy.dependencies.slice(3).every(item => item.lookup_reason === 'lock_busy' && !('reason' in item)));
 });
 
 test('readiness reports a disconnected SearXNG as unhealthy within the configurable deadline', async t => {

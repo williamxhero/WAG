@@ -687,9 +687,11 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
             deps = {item["name"]: item for item in ready["dependencies"]}
             search, egress = deps["searxng_search"], deps["egress_proxy"]
             if phase == "expired":
-                if (any(item.get("public_unknown") is not True for item in (search, egress))
+                # Native A withholds the record entirely after 60 seconds.
+                if (any(item.get("public_unknown") is not True or item.get("lookup_reason") != "evidence_unknown"
+                        for item in (search, egress))
                         or "result_count" in search or "responsive_engine_count" in search):
-                    raise RuntimeError("expired release retained public results")
+                    raise RuntimeError("expired release did not report missing evidence without public results")
             elif (search["status"] != "passed" or search["result_count"] != 2 or search["responsive_engine_count"] != 2
                   or egress["status"] != ("passed" if passed else "not_checked")
                   or egress.get("public_unknown", False) is not (not passed)):

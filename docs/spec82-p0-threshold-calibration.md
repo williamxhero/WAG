@@ -1,8 +1,21 @@
 # SPEC82 P0 基线与阈值校准依据
 
-[WAG #132](https://github.com/williamxhero/WAG/issues/132) · 2026-12-05
+[WAG #132](https://github.com/williamxhero/WAG/issues/132) · 2026-12-25
 
-现有证据适合复核历史引擎池实验。150 条 golden set、直连与代理的受保护对照、阈值校准仍待实测。
+## 12 月 24 日受保护出口对照
+
+12 月 25 日用 `scripts/spec82-p0-baseline-score.py --batch` 分别复算两个目录的 `*-q*.json`，结果与各自保存的汇总一致。表中分数为非空次数除以确认尝试次数，P95 为全部有计时的尝试，按毫秒取整。
+
+| 原生工件与报告 | 引擎 | 直连非空 | 代理非空 | 直连 / 代理 P95（毫秒） |
+| --- | --- | ---: | ---: | ---: |
+| [138dd9](../reports/spec82-p0-baseline-20261224/README.md) | Yandex | 5/5 | 5/5 | 2524 / 2970 |
+| 138dd9 | ChinaSo News | 4/4 | 4/4 | 456 / 363 |
+| 138dd9 | Bing | 0/1 | 0/1 | 251 / 210 |
+| [ec7caa](../reports/spec82-p0-ec7caa-20261224/README.md) | Yandex | 2/2 | 2/2 | 2024 / 1913 |
+| ec7caa | ChinaSo News | 1/1 | 1/1 | 295 / 240 |
+| ec7caa | Bing | 0/1 | 未尝试 | 228 / — |
+
+首批 12 对中，Yandex 和 ChinaSo News 各有一对受限流保护，未计入实际尝试。第二批 4 对中，Bing q008 直连拒绝重定向后停止，未执行代理请求。不同工件的样本保持分开。两批都属于 #128 的 50 题设计，不能代替 150 题网关评测、严格日期验证或生产阈值校准。
 
 ## 历史基线复核
 

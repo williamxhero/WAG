@@ -19,6 +19,10 @@ export function verifiedPublisherPage(row) {
       || (Object.hasOwn(row, 'time_range_status') && row.time_range_status !== 'within')
       || (Object.hasOwn(row, 'final_url') && row.final_url !== row.url)
       || (Object.hasOwn(row, 'source') && row.source?.url !== row.url)) return null;
+  // Agreement alone cannot validate an impossible civil date or a mismatched UTC day.
+  const publication = normalizePagePublicationDate(proof.precision === 'day' ? proof.published_on : proof.published_at);
+  if (publication?.precision !== proof.precision || publication.on !== proof.published_on
+      || (proof.precision === 'day' && proof.published_at != null)) return null;
   const news = row.news_evidence;
   if (Object.hasOwn(row, 'news_evidence') && (!consistentProof(news, row)
       || news.verified_eligible !== true || news.source_kind !== 'page_publisher'

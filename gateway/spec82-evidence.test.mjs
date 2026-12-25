@@ -79,6 +79,14 @@ test('publisher audit excludes contradictory diagnostics and limits URL normaliz
   const audit = overrides => verifiedHostAudit({ evidence_policy: row.policy,
     results: [{ ...row, ...overrides }] }, Date.parse(CLOCK)).verified_sources.hosts;
   assert.deepEqual(audit({}), ['news.example.org']);
+  const withDates = fields => audit({ ...fields, spec82_evidence: { ...proof, ...fields },
+    news_evidence: { ...news, ...fields } });
+  assert.deepEqual(withDates({ published_on: '2026-02-29' }), []);
+  assert.deepEqual(withDates({ published_at: '2026-10-13T01:00:00Z' }), []);
+  const instant = { precision: 'instant', published_at: '2026-10-13T01:00:00+08:00' };
+  assert.deepEqual(withDates(instant), []);
+  assert.deepEqual(withDates({ ...instant, published_on: '2026-10-12' }), ['news.example.org']);
+  assert.deepEqual(withDates({ ...instant, published_at: '2026-10-13T01:00:00' }), []);
   for (const bad of [{ final_url: url + '/other' }, { source: { url: url + '/other' } },
     { time_range_status: 'outside' }, { spec82_evidence: { ...proof, reason: 'conflicting_evidence' } },
     { spec82_evidence: { ...proof, conflicts: [{}] } }, { news_evidence: { ...news, conflicts: null } },

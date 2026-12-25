@@ -892,7 +892,7 @@ dns.lookup = (host, options) => {
             "node_sha256": digest(Path(node).resolve())}
 
 
-def run(fork, template_path, scratch, *, lifecycle=False):
+def run(fork, template_path, scratch, *, lifecycle=False, proxy_observer=False):
     import yaml
     from wag_protection import contract
 
@@ -930,6 +930,17 @@ def run(fork, template_path, scratch, *, lifecycle=False):
         return manifest
 
     native.fixture_manifest = installed_manifest
+    if proxy_observer:
+        import unittest
+
+        suite = unittest.TestSuite(native.ProtectedTransportTest(name) for name in (
+            "test_native_proxy_reservations_with_dispatch_observer",
+            "test_reservation_notification_rejects_child_task_and_foreign_thread",
+        ))
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        if not result.wasSuccessful() or result.skipped or result.testsRun != 2:
+            raise RuntimeError("installed proxy dispatch checks incomplete")
+        return {"tests": result.testsRun, "skips": len(result.skipped)}
     fixture = native.ProtectedTransportTest()
     try:
         fixture.setUp()
@@ -954,7 +965,9 @@ def run(fork, template_path, scratch, *, lifecycle=False):
 
 if __name__ == "__main__":
     require_loopback()
-    if sys.argv[1] == "--lifecycle":
+    if sys.argv[1] == "--proxy-observer":
+        print(json.dumps(run(*(Path(argument) for argument in sys.argv[2:]), proxy_observer=True)))
+    elif sys.argv[1] == "--lifecycle":
         print(json.dumps(run(*(Path(argument) for argument in sys.argv[2:]), lifecycle=True)))
     elif sys.argv[1] == "--serve-backend":
         serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))

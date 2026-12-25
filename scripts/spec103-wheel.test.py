@@ -23,6 +23,7 @@ class ReceiptTests(unittest.TestCase):
         expired = dict(ready, full_exit=1, http_status=503, search_status="not_checked", egress_status="not_checked")
         native = dict(schema="wag.spec103.native-ci.v1", scope="offline-only", fork_tree="tree",
                       verified_wheel_files=10, parser_tests=1, parser_skips=0, positive_arms=2,
+                      proxy_observer=dict(tests=2, skips=0),
                       connection_attempts=2, http_headers=3, ledger_rows=3, release_egress="passed",
                       release_egress_connects=1, release_egress_heads=1,
                       release_mcp=dict(status="passed", backend_searches=1, sealed_results=2, ledger_rows=2,
@@ -54,6 +55,8 @@ class ReceiptTests(unittest.TestCase):
         verify_pair()
         for target, key, value in (
                 (native, "parser_tests", True), (native, "parser_skips", 1), (native, "positive_arms", 0),
+                (native, "proxy_observer", None), (native["proxy_observer"], "tests", 1),
+                (native["proxy_observer"], "skips", 1),
                 (native, "release_mcp", None), (native["release_mcp"], "replay_transactions", 1),
                 (native["release_lifecycle"], "quality_checks", ["has-results"]),
                 (expired, "http_status", 200), (ready, "backend_searches", 1),

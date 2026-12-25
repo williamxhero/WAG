@@ -1,4 +1,4 @@
-param([ValidateSet('2026.12.23-83df62b08','2026.12.25-06c57d66c')][string]$Tag='2026.12.23-83df62b08')
+param([ValidateSet('2026.12.23-83df62b08','2026.12.25-06c57d66c','2026.12.25-9d6818d9a')][string]$Tag='2026.12.23-83df62b08')
 # Requires PowerShell 7, gh and Docker. No service startup, host mount or container network.
 $ErrorActionPreference = 'Stop'
 $img='ghcr.io/searxng/searxng@sha256:1fa5cf15cee68f62cfd89b1a778e16f9177a02e39d5fc7c7674a311b2377688d'
@@ -6,6 +6,10 @@ $revision='83df62b08fba75f8bc54de31e44a105291cbd125'
 if ($Tag -eq '2026.12.25-06c57d66c') {
     $img='ghcr.io/searxng/searxng@sha256:bf34fbca1118392f2385bfb4cacb4f0e429521fc5497cf7eb211105abf047c1a'
     $revision='06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc'
+}
+if ($Tag -eq '2026.12.25-9d6818d9a') {
+    $img='ghcr.io/searxng/searxng@sha256:6a6f5cfa74aec62bf28a6d5a32464f40f21b2510794c84a80358739f499c5958'
+    $revision='9d6818d9a54aaea9a11f0f47c67cc3e2574aa02e'
 }
 $tree=gh api "repos/searxng/searxng/git/trees/${revision}?recursive=1" | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $tree.truncated -or $tree.sha -ne $revision) {throw 'no complete source tree'}

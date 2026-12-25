@@ -1,6 +1,14 @@
 # SearXNG 版本与中文引擎评估
 
-[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-25
+[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-26
+
+## 2026-12-26 官方候选复核
+
+GHCR `latest` 指向 `2026.12.25-9d6818d9a`。上游 GitHub Releases 的 latest 接口返回 404，因此这里只记录镜像候选。与上一候选 [06c57d66c 的源码差异](https://github.com/searxng/searxng/compare/06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc...9d6818d9a54aaea9a11f0f47c67cc3e2574aa02e) 仅有一次提交，修改了天气引擎 `searx/engines/wttr.py` 的天气代码映射。
+
+在断网、只读容器内运行 [verify.ps1](../reports/spec82-upstream-20261225/verify.ps1) 的 `-Tag 2026.12.25-9d6818d9a` 核验。[回执](../reports/spec82-upstream-20261225/receipt-9d6818d9a.json) 记录了固定的 Linux amd64 镜像和源码提交。362 个 Python 文件及 settings 与源码匹配。所查 19 个引擎条目均默认禁用，仅 ChinaSo news 还标记为 inactive。镜像使用 Python 3.14.8，现有保护工件依赖 Python 3.12。生产未升级，引擎准入未变。
+
+## 2026-12-25 基线
 
 上游固定基线为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。2026-12-25 核对时，用户 fork 的 [wag-production](https://github.com/williamxhero/searxng-ex/commit/2cb32065262d6dbbe32ac93ef7195842abcc8bb5) 在该基线上另有 109 个提交。随后 GHCR `latest` 更新为官方候选 `2026.12.25-06c57d66c`，完整源码提交为 `06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc`。原生保护工件仍绑定 Python 3.12，不能直接替换。本次未升级或改变引擎准入。
 

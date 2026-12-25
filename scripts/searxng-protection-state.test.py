@@ -60,7 +60,8 @@ class ProtectionStateCli(unittest.TestCase):
         }), encoding='utf-8')
         approved = self.manifest.read_bytes()
         digest = hashlib.sha256(approved).hexdigest()
-        for command in [('snapshot',), ('check-admission',), ('consume-release-ingress', '--release-id', 'a' * 32)]:
+        for command in [('snapshot',), ('check-admission',), ('consume-release-ingress', '--release-id', 'a' * 32),
+                        ('reconcile-release-claim', '--release-id', 'a' * 32)]:
             self.manifest.write_bytes(approved)
             for extra in [(), ('--manifest-digest', 'bad'), ('--manifest-digest', '0' * 64)]:
                 self.expect(self.invoke(*command, *extra, root=root, manifest=self.manifest), 1,
@@ -137,6 +138,8 @@ class Store:
     def consume_release_ingress(self, release, artifact, config):
         return (release, artifact, config) == ('d' * 32, 'a' * 64, 'b' * 64)
     def reconcile_release_claim(self, release, artifact, config):
+        import os
+        assert self.readonly and (artifact, config) == ('a' * 64, 'b' * 64)
         class ReleaseClaimInspection:
             release_id = release
             state = 'unknown'
@@ -144,8 +147,14 @@ class Store:
             evidence_state = 'absent'
             boot_matches = True
             age_s = None
-        return ReleaseClaimInspection()
-def open_store(*args, **kwargs): return Store()
+        result = ReleaseClaimInspection()
+        import json
+        vars(result).update(json.loads(os.environ.get('TEST_CLAIM', '{}')))
+        return result
+def open_store(*args, readonly, **kwargs):
+    store = Store()
+    store.readonly = readonly
+    return store
 """, encoding='utf-8')
         fields = {'artifact_digest': 'a' * 64, 'config_digest': 'b' * 64, 'registry_digest': 'c' * 64}
         self.manifest.write_text(json.dumps({
@@ -166,6 +175,20 @@ def open_store(*args, **kwargs): return Store()
             'release_claim': {'release_id': 'd' * 32, 'state': 'unknown', 'ingress_used': True,
                               'evidence_state': 'absent', 'boot_matches': True, 'age_s': None},
         })
+
+        def inspect(**fields):
+            return self.invoke('reconcile-release-claim', '--release-id', 'd' * 32,
+                               manifest=self.manifest, synthetic=True,
+                               env={**os.environ, 'TEST_CLAIM': json.dumps(fields)})
+
+        complete = dict(state='complete', age_s=60, evidence_state='valid')
+        self.assertEqual(json.loads(inspect(**complete).stdout)['release_claim']['age_s'], 60)
+        for change in [dict(state='unknown'), dict(ingress_used=False), dict(boot_matches=False),
+                       dict(age_s=None), dict(age_s=True), dict(age_s=60.01), dict(age_s=-1),
+                       dict(age_s=float('nan')), dict(age_s=10**400), dict(release_id='e' * 32),
+                       dict(state=[]), dict(evidence_state={})]:
+            with self.subTest(change=change):
+                self.expect(inspect(**(complete | change)), 1, {'error': True, 'reason': 'invalid_response'})
 
     def test_reconciliation_requires_the_new_canonical_method(self):
         package = self.root / 'wag_protection'

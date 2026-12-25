@@ -238,12 +238,18 @@ def execute(args):
         if type(value).__name__ != 'ReleaseClaimInspection' or any(not hasattr(value, field) for field in fields):
             raise AdapterError('invalid_response')
         claim = {field: getattr(value, field) for field in fields}
-        if (claim['release_id'] != args.release_id or claim['state'] not in CLAIM_STATES
-                or type(claim['ingress_used']) is not bool or claim['evidence_state'] not in EVIDENCE_STATES
-                or type(claim['boot_matches']) is not bool
-                or (claim['age_s'] is not None and (type(claim['age_s']) is bool
-                    or not isinstance(claim['age_s'], (int, float)) or not math.isfinite(claim['age_s'])
-                    or claim['age_s'] < 0))):
+        age, state, evidence = claim['age_s'], claim['state'], claim['evidence_state']
+        if (claim['release_id'] != args.release_id or type(state) is not str or state not in CLAIM_STATES
+                or type(evidence) is not str or evidence not in EVIDENCE_STATES
+                or type(claim['ingress_used']) is not bool or type(claim['boot_matches']) is not bool
+                or (age is not None and (type(age) not in (int, float) or age < 0
+                    or age > sys.float_info.max or not math.isfinite(age) or not claim['boot_matches']))):
+            raise AdapterError('invalid_response')
+        # A sets ingress during the unknown phase and finishes atomically.
+        if ((state == 'claimed' and claim['ingress_used'])
+                or (state != 'complete' and (age is not None or evidence != 'absent'))
+                or (state == 'complete' and not claim['ingress_used'])
+                or (evidence == 'valid' and (age is None or age > 60))):
             raise AdapterError('invalid_response')
         return {**result, 'release_claim': claim}
     value = handle.public_snapshot(artifact, config)

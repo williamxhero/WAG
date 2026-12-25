@@ -46,4 +46,21 @@ On the installed revision's source (`d3b52a0d`), a loopback Bing fixture using n
 - Source tree `11fec7f0c10e9f27663405eb4a52820e119f6c96`
 - CI wheel SHA-256 `c2b4cb51dad64a658999bafebba4271af3f441bd7908da9bdaa3ea770ab36d88`
 
-WAG pins this build for installed-package CI. The production overlay still points to the earlier approved artifact. No live request, registry amendment, deployment or production acceptance is implied by these offline results.
+WAG head `66cf43a31` passed [installed and main CI](https://github.com/williamxhero/WAG/actions/runs/51764453375) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/51764453337) with this build.
+
+## Self-contained launchers
+
+[Downstream PR #29](https://github.com/williamxhero/searxng-ex/pull/29) passed [six candidate checks](https://github.com/williamxhero/searxng-ex/actions/runs/51765376535). Its merged tree matches the candidate. The new CI pin uses merged commit `2cb32065262d6dbbe32ac93ef7195842abcc8bb5`, tree `b1e733efb472d3fa07cce2b54b77b82c595f926b`, wheel SHA-256 `6bb22beb051e83a01beef7fd309bfdcfa0349586318b0cc6efe52f9d82371822`.
+
+Two fresh Linux staging directories produced the same artifact `34d3d6397b030ce722ed4712f36a260f14ff696213d4ccebfd97b8a30e40dedd` and projected target manifest SHA-256 `a51dcea41dfa78eb234601d0a4f54c1dbd213bd05b95a321acd0ac670cca0a79`. The local manifests differ in absolute module root. The gateway import policy loaded httpx using pinned RECORD evidence. Removing one launcher from the approved inventory caused validation to fail even after recomputing the projection.
+
+Run from WAG with an independently reviewed baseline directory, the pinned wheel and a new output path. The builder only reads the baseline manifest and its named dependency wheels.
+
+```sh
+/usr/bin/python3.12 -I -S -B scripts/spec103-stage-bundle.py "$baseline" \
+  0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65 \
+  config/searxng/native-ci-artifact.json "$wheel" "$output"
+/usr/bin/python3.12 -I -S -B scripts/spec103-stage-bundle.test.py "$output"
+```
+
+The production overlay still points to the earlier approved artifact. The projected manifest requires independent validation at its destination. No live request, registry amendment, deployment or production acceptance is implied by these offline results.

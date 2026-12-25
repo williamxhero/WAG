@@ -29,7 +29,11 @@
 
 生产机监听直连主机名时，可在同一受控 shell 中设置 `GATEWAY_EVAL_URL=http://yosef-server:8930/mcp`。采样工具只接受 `http`、`/mcp`、8930 端口及 `localhost`、`127.0.0.1`、`yosef-server`，拒绝凭据、查询参数、其他路由和未知主机。该变量不能扩大采样范围或绕过保护层。
 
-每题保留独占意图文件和同名 JSON 回执。若留下 `pending-or-stopped.json`，停止整批并核对账本与回执，不得换目录重发。用 `python scripts/spec82-gateway-benchmark.py --captures PRIVATE_DIR/general-zh-01.json PRIVATE_DIR/news-zh-01.json` 合并指定回执。多文件报告保留各文件摘要和规范化合并摘要。禁止合并不同模式，线上模式最多覆盖 120 题。30 道历史题需单独在固定时钟下回放，全量分母始终保留未测项。
+每题保留独占意图文件和同名 JSON 回执。若留下 `pending-or-stopped.json`，停止整批并核对账本与回执，不得换目录重发。
+
+在原目录运行 `python scripts/spec82-gateway-benchmark.py --inspect-stopped PRIVATE_DIR`。命令只读检查停批标记、意图文件和单题回执是否匹配冻结计划。缺失意图、缺失回执和空文件分别返回 `missing_intent`、`missing_record` 和 `empty_record`。不一致或损坏的文件会导致命令失败。`recorded` 仅表示读到了匹配的回执，具体结果见 `status` 和 `protection`。连接失败不能证明后端零发送。所有结果均保留停批标记，仍需独立核对原生账本。示例见[停批核对记录](HANDOFF.md#stopped-gateway-batches)。
+
+用 `python scripts/spec82-gateway-benchmark.py --captures PRIVATE_DIR/general-zh-01.json PRIVATE_DIR/news-zh-01.json` 合并指定回执。多文件报告保留各文件摘要和规范化合并摘要。禁止合并不同模式，线上模式最多覆盖 120 题。30 道历史题需单独在固定时钟下回放，全量分母始终保留未测项。
 
 用 `python scripts/spec82-gateway-benchmark.py --captures captures.json` 对私有回执评分。回执的 `mode` 为 `live`、`replay` 或 `synthetic`，`plan_sha256` 为上述计划摘要，`attempts` 为逐条记录。每条保留原 `id`、原 `arguments`、客户端耗时 `elapsed_ms` 和完整 MCP `response`。若未收到响应则用 `failure` 记录 `connection`、`timeout`、`refused`、`upstream_error` 或 `invalid_response`。同一批次禁止重复 ID。历史日期的 `reference_clock` 只用于核验响应时钟，不能作为工具参数发送。回放和线上回执分别统计。
 

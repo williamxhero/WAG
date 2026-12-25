@@ -53,6 +53,63 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_stopped_batch_binds_intent_and_redacts_refusal_without_unlocking(self):
+        key = "general-zh-04"
+        item = attempt(key, [])
+        item["response"].update(isError=True, content=[{"text": "private message"}])
+        item["response"]["structuredContent"].update(
+            error={"kind": "outbound_protection_refused"}, outbound_protection=protection("partial"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "pending-or-stopped.json"
+            marker.write_bytes(bench["encode"](dict(id=key, mode="synthetic", plan_sha256=pin)))
+            intent = root / (key + ".intent")
+            intent.write_bytes(marker.read_bytes())
+            record = root / (key + ".json")
+            record.write_bytes(capture([item]))
+            before = {p: p.read_bytes() for p in root.iterdir()}
+            raw = subprocess.check_output([sys.executable, SCRIPT, "--inspect-stopped", root])
+            report = json.loads(raw)
+            self.assertTrue(report["stopped"])
+            self.assertEqual((report["status"], report["protection"]), ("refused", "partial"))
+            self.assertEqual(report["engines"][0]["outcome"], "runtime_error")
+            self.assertEqual(report["record_sha256"], hashlib.sha256(before[record]).hexdigest())
+            self.assertNotIn(b"private message", raw)
+            self.assertNotIn(b"fixture", raw)
+            self.assertNotIn(item["arguments"]["query"].encode(), raw)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.iterdir()})
+
+    def test_stopped_batch_preserves_interruption_and_rejects_unrelated_receipts(self):
+        inspect = bench["inspect_stopped"]
+        key = "general-zh-03"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "pending-or-stopped.json"
+            marker.write_bytes(bench["encode"](dict(id=key, mode="synthetic", plan_sha256=pin)))
+            self.assertEqual(inspect(root)["receipt"], "missing_intent")
+            intent = root / (key + ".intent")
+            intent.write_bytes(marker.read_bytes())
+            self.assertEqual(inspect(root)["receipt"], "missing_record")
+            record = root / (key + ".json")
+            record.touch()
+            self.assertEqual(inspect(root)["receipt"], "empty_record")
+            failed = dict(queries[key], failure="connection", elapsed_ms=19)
+            record.write_bytes(capture([failed]))
+            self.assertEqual(inspect(root)["status"], "connection")
+            self.assertIsNone(inspect(root)["protection_identity"])
+            for data in (capture([failed, failed]), capture([dict(failed, id="general-zh-02")]),
+                         capture([failed], "0" * 64), capture([failed]).replace(b"synthetic", b"live"),
+                         capture([dict(failed, arguments={})]), b'{"mode":1,"mode":2}'):
+                record.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    inspect(root)
+            intent.write_bytes(b"{}")
+            with self.assertRaises(ValueError):
+                inspect(root)
+            marker.write_bytes(bench["encode"](dict(id="../escape", mode="live", plan_sha256=pin)))
+            with self.assertRaises(ValueError):
+                inspect(root)
+
     def test_calibration_keeps_coverage_modes_and_review_requirements_separate(self):
         items = [attempt(row["id"], row["expected"] if row["category"] != "strict_day" else [], 8000)
                  for row in rows]

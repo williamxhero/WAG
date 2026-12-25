@@ -4,6 +4,8 @@ from collections import Counter
 import hashlib
 import json
 import math
+import os
+import stat
 from pathlib import Path
 import runpy
 import re
@@ -386,6 +388,57 @@ def calibration(report, quality):
             "requires_separate_evidence": ["date_extraction_accuracy", "monthly_cost"]}
 
 
+def inspect_stopped(directory):
+    """Check one stopped batch in place. Never grant permission to resume."""
+    if not stat.S_ISDIR(directory.lstat().st_mode):
+        raise ValueError("invalid batch directory")
+
+    def read(name, limit):
+        path = directory / name
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+            raise ValueError("invalid batch file")
+        with open(path, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NOFOLLOW", 0))) as stream:
+            raw = stream.read(limit + 1)
+            if len(raw) != info.st_size or not os.path.samestat(info, os.fstat(stream.fileno())):
+                raise ValueError("changed batch file")
+            return raw
+
+    marker = read("pending-or-stopped.json", 1024)
+    intent = json.loads(marker, object_pairs_hook=unique_fields)
+    plan = make_plan(labels())
+    key = intent["id"]
+    planned = next((q for q in plan["queries"] if q["id"] == key and "reference_clock" not in q), None)
+    if (not planned or intent["mode"] not in ("live", "synthetic")
+            or intent != {"plan_sha256": digest(encode(plan)), "mode": intent["mode"], "id": key}):
+        raise ValueError("invalid batch marker")
+    report = {"schema": "wag.spec82.stopped-batch.v1", **intent, "stopped": True,
+              "marker_sha256": digest(marker), "receipt": "missing_intent"}
+    try:
+        if read(key + ".intent", 1024) != marker:
+            raise ValueError("mismatched intent")
+        report["receipt"] = "missing_record"
+        raw = read(key + ".json", 4 * 1024 * 1024)
+    except FileNotFoundError:
+        return report
+    report["record_sha256"] = digest(raw)
+    if not raw:
+        return dict(report, receipt="empty_record")
+    batch = json.loads(raw, object_pairs_hook=unique_fields)
+    if (batch["mode"] != intent["mode"] or len(batch["attempts"]) != 1
+            or batch["attempts"][0]["id"] != key):
+        raise ValueError("mismatched receipt")
+    scored = score(raw)
+    outcome = next(row for row in scored["outcomes"] if row["id"] == key)
+    report.update(receipt="recorded", status=outcome["status"], elapsed_ms=outcome["elapsed_ms"],
+                  protection=outcome["protection"], protection_identity=scored["protection_identity"])
+    if outcome["protection"] is not None:
+        engines = batch["attempts"][0]["response"]["structuredContent"]["outbound_protection"]["engines"]
+        report["engines"] = [{k: entry[k] for k in ("status", "reason", "outcome", "reservations",
+                                                    "connection_attempts", "http_attempts")} for entry in engines]
+    return report
+
+
 def score(raw, *more, template=False, review=None, local_replay=None):
     rows = labels()
     plan = make_plan(rows)
@@ -571,6 +624,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--inspect-stopped", type=Path, help="Audit a private stopped batch without resuming it.")
     mode.add_argument("--captures", type=Path, nargs="+")
     parser.add_argument("--local-replay", type=Path, help="Rescore a separate historical archive beside live captures.")
     judgement = parser.add_mutually_exclusive_group()
@@ -579,11 +633,14 @@ if __name__ == "__main__":
     judgement.add_argument("--baseline-captures", type=Path, nargs="+",
                            help="Compare candidate captures with the same golden plan in a separate run.")
     args = parser.parse_args()
-    if args.local_replay and (args.plan or args.baseline_captures):
+    if args.local_replay and (not args.captures or args.baseline_captures):
         parser.error("local replay requires a live score report")
-    if args.plan and (args.review_template or args.review or args.baseline_captures):
+    if not args.captures and (args.review_template or args.review or args.baseline_captures):
         parser.error("review and comparison require captures")
     try:
+        if args.inspect_stopped:
+            sys.stdout.buffer.write(encode(inspect_stopped(args.inspect_stopped)))
+            sys.exit(0)
         result = make_plan(labels()) if args.plan else score(
             *(p.read_bytes() for p in args.captures), template=args.review_template,
             review=args.review.read_bytes() if args.review else None, local_replay=args.local_replay)

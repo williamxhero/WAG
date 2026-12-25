@@ -60,6 +60,27 @@ byte-for-byte identical. The two historical production claims remain unresolved.
 An absent public snapshot alone cannot identify the cause. Even a completed
 release refusal becomes stale after the 60-second freshness window.
 
+## Stopped gateway batches
+
+On 2026-12-26, offline inspection on the target matched five live-mode stop
+markers to their intent files, frozen plan and single-query receipts. The
+receipt SHA-256 prefixes distinguish the two records for the same query.
+
+| Query | Receipt prefix | Client ms | Result | Native summary |
+| --- | --- | ---: | --- | --- |
+| general-zh-01 | `46a78d20bf42` | 28 | connection | unavailable |
+| general-zh-01 | `ce6c41ce8e64` | 3718 | refused | unfinished_attempt, deadline_exceeded |
+| general-zh-02 | `865e2efe95f4` | 2032 | refused | partial, cooldown and runtime_error |
+| general-zh-03 | `3440cee51d1c` | 19 | connection | unavailable |
+| general-zh-04 | `b386a795c88d` | 1984 | refused | partial, cooldown and runtime_error |
+
+All three native summaries matched artifact `ec7caa06…`, config `a3c74f67…`
+and registry `70cee163…`. They reported one, two and two reservations respectively.
+Connection failures have no reservation evidence. Keep both first-query records
+separate. No successful supply was observed. These are capture receipts only.
+They cannot resolve historical release claims or establish current ledger state.
+All five markers remain in place. No request was replayed.
+
 ## Current production and delivery state — 2026-12-25
 
 The latest controlled Yandex q002 direct/proxy parser probe used the `ec7caa...` artifact matching the active SearXNG artifact at collection time. Both arms returned 10 parsed results. This was an isolated parser probe, not an active WAG/SearXNG search, and is excluded from production supply and P0 quality scoring. It provides no publisher-page or strict-day evidence. The scorer correctly rejects combining q001 from a different artifact.

@@ -296,6 +296,14 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["outcomes"][0]["verified"], 1)
         self.assertFalse(report["thresholds_met"])
         del payload["outbound_protection"]
+        for key, value in (("degraded", True), ("retryable", False)):
+            payload[key] = value
+            report = score(complete)
+            self.assertEqual(report["outcomes"][0]["status"], "degraded")
+            self.assertEqual(report["outcomes"][0]["verified"], 1)
+            self.assertEqual(report["verified_query_rate"], 0.6)
+            self.assertFalse(report["thresholds_met"])
+            del payload[key]
         payload["results"] = [verified, {**verified, "spec82_evidence": {"status": "claimed", "evidence_level": "E4"}}]
         report = score(complete)
         self.assertEqual(report["verified_query_rate"], 0.8)

@@ -429,6 +429,16 @@ def verified_result(row, window, evaluated_at, normalized=None, levels=None):
     )
 
 
+def delivery_status(payload, partial):
+    if not partial and (payload.get("degraded") is True or payload.get("retryable") is False):
+        return "degraded"
+    return "returned" if payload["results"] else "empty"
+
+
+def earns_verified_credit(row):
+    return row["status"] == "returned" and row.get("protection") != "partial"
+
+
 def score_attempt(arguments, attempt, reference=None):
     if attempt is None:
         return "not_run", 0, 0, 0
@@ -600,17 +610,19 @@ def score_strict_queries(plan, captures, golden=None):
         if local and status not in ("returned", "empty", "not_run"):
             raise ValueError("failed local replay")
         outcome = {"id": row["id"], "status": status, "verified": verified, "nonverified": nonverified}
-        if status == "returned":
+        if status in ("returned", "empty"):
             payload = attempts[row["id"]]["response"]["structuredContent"]
-            outcome["diagnostics"] = result_diagnostics(payload["results"])
+            if status == "returned":
+                outcome["diagnostics"] = result_diagnostics(payload["results"])
             if payload.get("outbound_protection", {}).get("status") == "partial":
                 outcome["protection"] = "partial"
+            outcome["status"] = delivery_status(payload, outcome.get("protection") == "partial")
         if golden_digest:
             outcome["verified_expected"] = expected
         outcomes.append(outcome)
     count = len(outcomes)
     # Preserve per-result diagnostics and all leaks, but only credit complete responses.
-    with_verified = sum(row["verified"] > 0 for row in outcomes if row.get("protection") != "partial")
+    with_verified = sum(row["verified"] > 0 for row in outcomes if earns_verified_credit(row))
     nonverified = sum(row["nonverified"] for row in outcomes)
     complete = all(row["status"] != "not_run" for row in outcomes)
     result = {
@@ -626,7 +638,7 @@ def score_strict_queries(plan, captures, golden=None):
         "outcomes": outcomes,
     }
     if golden_digest:
-        expected_queries = sum(row["verified_expected"] > 0 for row in outcomes if row.get("protection") != "partial")
+        expected_queries = sum(row["verified_expected"] > 0 for row in outcomes if earns_verified_credit(row))
         result.update(golden_sha256=golden_digest, queries_with_verified_expected=expected_queries,
                       verified_expected_query_rate=expected_queries / count)
     if local:

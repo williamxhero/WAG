@@ -429,6 +429,12 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(partial["strict_day"]["verified_query_rate"], 0)
         self.assertEqual(partial["strict_day"]["nonverified_results"], 1)
         payload["outbound_protection"] = protection()
+        payload.update(degraded=True, retryable=False)
+        degraded = bench["score"](capture([item]))
+        evidence = next(r for r in degraded["outcomes"] if r["id"] == label["id"])
+        self.assertEqual((evidence["status"], evidence["verified"]), ("degraded", 1))
+        self.assertEqual(degraded["strict_day"], {"verified_query_rate": 0, "nonverified_results": 1})
+        del payload["degraded"], payload["retryable"]
         self.assertEqual(next(r for r in result["outcomes"] if r["id"] == label["id"])["first_expected_rank_at_10"], 2)
         self.assertEqual(result["strict_day"], {"verified_query_rate": 1 / 30, "nonverified_results": 1})
         self.assertEqual(result["categories"]["strict_day"]["first_expected_rate"], 0)

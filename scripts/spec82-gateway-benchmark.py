@@ -225,9 +225,7 @@ def evaluate(row, planned, attempt, require_protection=True):
         outcome["diagnostics"] = DATES["result_diagnostics"](results)
     if "provider_attempts" in payload:
         outcome["provider_outcomes"] = provider_outcomes(payload, results, ranked, expected, flags)
-    status = "returned" if results else "empty"
-    if outcome["protection"] != "partial" and (payload.get("degraded") is True or payload.get("retryable") is False):
-        status = "degraded"
+    status = DATES["delivery_status"](payload, outcome["protection"] == "partial")
     outcome.update(status=status, result_count=len(results),
                    distinct_hosts=len(hosts), first_expected=bool(ranked and ranked[0] in expected),
                    first_expected_rank_at_10=next((i for i, url in enumerate(ranked, 1) if url in expected), None),
@@ -491,7 +489,7 @@ def score(raw, *more, template=False, review=None, local_replay=None):
                                              and r["language"] == "zh"]) for category in ("general", "news")},
             "wechat": summarize(wechat),
             "strict_day": {"verified_query_rate": sum(r["verified"] > 0 for r in strict
-                                                       if r["protection"] != "partial") / len(strict),
+                                                       if DATES["earns_verified_credit"](r)) / len(strict),
                            "nonverified_results": sum(r["nonverified"] for r in strict)},
             "unmeasured": ["independent_publishers", "reprint_clusters", "date_extraction_accuracy",
                            "monthly_cost", "human_first_result_relevance"], "outcomes": outcomes}

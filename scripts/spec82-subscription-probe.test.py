@@ -649,7 +649,7 @@ class ProbeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     http.fetch(f"http://synthetic.example/{path}", "page", f"page:{index}")
                 self.assertEqual(len(received), index + 1)
-                self.assertNotIn("SECRET", http.journal.path.read_text())
+                self.assertNotIn("SECRET", http.journal.path.read_text(encoding="utf-8"))
         for address in ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:8.8.8.8", "2002:0808:0808::1", "224.0.0.1", "100.64.0.1"]:
             self.assertFalse(probe.public_address(address), address)
 
@@ -744,7 +744,7 @@ class ProbeTests(unittest.TestCase):
                     http = self.http(journal, port, policy={**probe.POLICY, 'max_bytes': 100, 'timeout': 0.15})
                     with self.assertRaisesRegex(ValueError, cause):
                         http.fetch('http://synthetic.example/' + path, 'page', 'page:' + path)
-                    self.assertNotIn('SECRET-BODY', journal.path.read_text())
+                    self.assertNotIn('SECRET-BODY', journal.path.read_text(encoding="utf-8"))
                     self.assertEqual(sum(e['type'] == 'request' for e in journal.events), 1)
                     self.assertEqual(sum(e['type'] == 'response' for e in journal.events), 1)
                     before = len(received)
@@ -766,7 +766,7 @@ class ProbeTests(unittest.TestCase):
         binding, path = journal.events[0]['binding'], journal.path
         journal.close()
         event = {'type': 'response', 'request_id': 'never_sent', 'cause': 'timeout'}
-        previous = json.loads(path.read_text().splitlines()[-1])['hash']
+        previous = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])['hash']
         payload = {'seq': 2, 'previous': previous, 'event': event}
         with path.open('ab') as stored:
             stored.write(probe.canonical({**payload, 'hash': probe.digest(probe.canonical(payload))}) + b'\n')
@@ -921,7 +921,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(len(feed_requests), 1)
             self.assertEqual([row['path'] for row in publisher_requests], ['/valid', '/unrelated', '/redirect'])
             self.assertNotIn('outside.example', dns)
-            self.assertNotIn('UNRELATED-MARKER', journal.path.read_text())
+            self.assertNotIn('UNRELATED-MARKER', journal.path.read_text(encoding="utf-8"))
             self.assertEqual(len(list(snapshots.paths.glob('*.html'))), 1)
             output = snapshots.export(journal.events, article)
             manifest = self.directory / output['manifest']
@@ -971,7 +971,7 @@ class ProbeTests(unittest.TestCase):
                 measured = probe.run_probe([source], coverage, client, coverage_routes=routes)
             self.assertEqual(measured["sources"], report["sources"])
             self.assertNotIn("outside.example", dns)
-            self.assertNotIn("UNRELATED-MARKER", coverage.path.read_text())
+            self.assertNotIn("UNRELATED-MARKER", coverage.path.read_text(encoding="utf-8"))
             self.assertFalse((self.directory / "coverage-snapshots").exists())
             self.assertEqual([row["path"] for row in publisher_requests], ["/valid", "/unrelated", "/redirect"] * 2)
 
@@ -1001,7 +1001,7 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual(len(received), 1, 'crash/resume cannot send any already-attempted or stopped-origin request')
                 self.assertEqual(report['sources'][0]['cause'], 'interrupted_attempt')
                 self.assertTrue(all(row['cause'] == 'host_stopped' for row in report['sources'][1:]))
-            self.assertNotIn('SECRET-BODY', path.read_text())
+            self.assertNotIn('SECRET-BODY', path.read_text(encoding="utf-8"))
 
     def test_rate_hop_total_request_caps_and_invalid_policy_fail_closed(self):
         def respond(handler):
@@ -1085,7 +1085,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual([r["path"] for r in requests], [row["route"]])
         report = json.loads(result.stdout)
         self.assertEqual(report["sample_denominator"], 3)
-        self.assertIn("unsafe_feed_redirect", path.read_text())
+        self.assertIn("unsafe_feed_redirect", path.read_text(encoding="utf-8"))
         self.assertNotIn("snapshot_batch", report)
         self.assertFalse((self.directory / "coverage-snapshots").exists())
         replay = subprocess.run([*command, "aggregate", *selected], capture_output=True, check=True, timeout=20)
@@ -1122,7 +1122,7 @@ class ProbeTests(unittest.TestCase):
                 journal.append({'type': 'attempt', 'id': 'feed:0', 'kind': 'feed', 'url': 'http://127.0.0.1:18081/r'})
         with self.assertRaises(ValueError):
             journal.append({'type': 'attempt', 'id': 'feed:1', 'kind': 'feed', 'url': 'http://127.0.0.1:18081/next'})
-        self.assertNotIn('SECRET-SYNTHETIC', journal.path.read_text())
+        self.assertNotIn('SECRET-SYNTHETIC', journal.path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

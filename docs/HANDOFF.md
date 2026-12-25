@@ -33,6 +33,33 @@ The fixed-path Linux-native gateway and proxy regression completed 842 tests wit
 
 The current Windows checkout also passed the open-ticket focused Node suite with Node 24.19.0. It completed 157 tests with 151 passed, 0 failed and 6 explicit environment skips across engine health, engine pools, strict time windows, evidence metadata, outbound protection, release replay and SPEC82 evidence/RRF. This remains offline engineering evidence and does not replace the missing production supply or public snapshot.
 
+## Read-only release-claim reconciliation adapter — 2026-12-26
+
+WAG commit `ad61fba42` adds the read-only `reconcile-release-claim` command to
+`scripts/searxng-protection-state.py`. It validates the release identifier and
+the native `ReleaseClaimInspection` shape, then returns only the claim state,
+ingress flag, evidence state, boot binding and bounded age. The command opens
+the native store read-only and never consumes ingress, writes the ledger,
+admits a request or starts a sender. Older A artifacts without the canonical
+method fail closed with `invalid_response`.
+
+WAG [#385](https://github.com/williamxhero/WAG/pull/385) revision
+`30c95cd828659db80ffcd45013731af897921e62` rejects contradictory claim fields.
+Linux passed all 15 adapter tests. Windows passed 13 with two POSIX skips.
+The Linux-only deployment suite failed when invoked on Windows, including missing
+`fcntl` and incompatible shell paths. Use Linux CI for deployment results.
+
+Downstream SearXNG PR [#30](https://github.com/williamxhero/searxng-ex/pull/30)
+is at commit `c9975d73d8b430fa1a2df167d65486cf5747f18b`. Its integration
+run [51859117837](https://github.com/williamxhero/searxng-ex/actions/runs/51859117837)
+passed all six jobs. The separate [AI Policy workflow](https://github.com/williamxhero/searxng-ex/actions/runs/51859117787)
+reported `startup_failure`. On Linux the isolated WAG CLI loaded this fork's
+synthetic manifest and inspected an interrupted release. It returned `unknown`,
+`ingress_used=true` and `evidence_state=absent`. The temporary ledger remained
+byte-for-byte identical. The two historical production claims remain unresolved.
+An absent public snapshot alone cannot identify the cause. Even a completed
+release refusal becomes stale after the 60-second freshness window.
+
 ## Current production and delivery state — 2026-12-25
 
 The latest controlled Yandex q002 direct/proxy parser probe used the `ec7caa...` artifact matching the active SearXNG artifact at collection time. Both arms returned 10 parsed results. This was an isolated parser probe, not an active WAG/SearXNG search, and is excluded from production supply and P0 quality scoring. It provides no publisher-page or strict-day evidence. The scorer correctly rejects combining q001 from a different artifact.

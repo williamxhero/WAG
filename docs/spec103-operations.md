@@ -6,6 +6,26 @@ The protection artifact and its approved, nonsecret manifest live outside WAG re
 
 When `core_ok` is true and public connectivity is unknown, inspect `lookup_reason` on the search and egress dependencies. A lock refusal such as `lock_busy` concerns the local read. The installed adapter can withhold a missing, incomplete or stale record as `evidence_unknown`. Only a matching snapshot whose age reaches the 60-second limit during evaluation yields `evidence_expired`. Neither value establishes a provider failure. Expired counts and provider reasons are discarded. Readiness polling does not refresh public evidence or authorize another release check.
 
+## Inspect one release claim without changing the ledger
+
+When an owner audit needs to distinguish an unknown claim from a clean record,
+use the installed adapter with the exact release, manifest and manifest digest.
+The command is read-only and requires the canonical A method
+`reconcile_release_claim`. It reports the claim state, ingress consumption,
+evidence state, boot binding and bounded age. It does not consume ingress,
+start a sender, refresh evidence or edit SQLite. An older A artifact that lacks
+the method returns `invalid_response` and must not be treated as reconciled.
+
+```sh
+"$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-protection-state.py" \
+    reconcile-release-claim --root /var/lib/wag-route-probe \
+    --manifest "$APPROVED_MANIFEST" --manifest-digest "$APPROVED_MANIFEST_SHA256" \
+    --release-id "$RELEASE_ID"
+```
+
+Keep the senders in their current guarded state while reviewing the result.
+This read does not authorize a retry, recovery, release or sampling window.
+
 ## Migrate an existing ledger
 
 1. Use the approved maintenance window and record the artifact, manifest file digest, actual service UIDs, approved shared group, and rollback decision. Confirm the manifest names the current canonical root and exact installed Python. The maintenance CLI uses the interpreter invocation whose path matches the installed wheel launchers.

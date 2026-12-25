@@ -196,6 +196,54 @@ class ReleaseCheckTests(unittest.TestCase):
                         except (ProcessLookupError, ChildProcessError):
                             pass
 
+    def test_empty_pool_zero_dispatch_requires_matching_release_and_explicit_refusal(self):
+        release_id = "f" * 32
+
+        class Fixture(BaseHTTPRequestHandler):
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if "id" not in message:
+                    self.send_response(202)
+                    self.end_headers()
+                    return
+                if message["method"] == "initialize":
+                    result = {"protocolVersion": message["params"]["protocolVersion"],
+                              "capabilities": {"tools": {}}, "serverInfo": {"name": "fixture", "version": "1"}}
+                else:
+                    self.server.calls.append(message["method"])
+                    result = {"content": [], "isError": True, "structuredContent": self.server.error}
+                data = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                for change in ({}, {"release_id": "b" * 32}, {"retryable": True}, {"backend_transactions": 1}):
+                    with self.subTest(change=change):
+                        server.calls = []
+                        server.error = {"error": {"kind": "search_engine_pool_empty"}, "retryable": False,
+                                        "release_id": release_id, "backend_transactions": 0, **change}
+                        result = subprocess.run(["node", str(CHECK.parent.parent / "gateway/release-search-once.mjs")],
+                            input=json.dumps({"endpoint": f"http://127.0.0.1:{server.server_port}/mcp",
+                                "releaseId": release_id, "budgetMs": 3000, "manifestProof": "a" * 64,
+                                "search": {"query": "fixture", "expected_domain": "example.invalid"}}),
+                            capture_output=True, text=True, timeout=6,
+                            env={**os.environ, "GATEWAY_TOKEN": "synthetic-native-mcp-acceptance-token"})
+                        self.assertEqual(server.calls, ["tools/call"])
+                        self.assertEqual(result.returncode, 1 if change else 0, result.stderr)
+                        self.assertEqual(result.stdout, "" if change else '{"backend_transactions":0}')
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_mcp_process_reports_deadline_separately_from_http_failure(self):
         release_response = Event()
         request_received = Event()

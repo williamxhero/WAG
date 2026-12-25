@@ -48,7 +48,7 @@ async function run({ endpoint, releaseId, manifestProof, expected, budgetMs, sea
       undefined, { signal });
     signal.throwIfAborted();
     const payload = result.structuredContent;
-    if (result.isError === true && payload?.error?.kind === 'outbound_protection_refused'
+    if (result.isError === true && ['outbound_protection_refused', 'search_engine_pool_empty'].includes(payload?.error?.kind)
         && payload.retryable === false && payload.release_id === releaseId && payload.backend_transactions === 0) {
       return { backend_transactions: 0 };
     }

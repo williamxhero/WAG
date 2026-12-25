@@ -35,3 +35,15 @@ The active manifest identifies fork commit `d3b52a0d4d80b81e9545dcafc8e4a1c0c381
 | `searx/search/processors/online.py` | `3a9b135c25e6fd445454ee6ca945fefe0e55a3277d485d0a2bd2fda57b4e2d8a` |
 
 In this revision, `_execute_engine` in `ledger.py` maps a caught `ProtectionError('capability_refused')` to `runtime_error`. Multiple checks can emit that refusal. The retained Yandex outcome cannot identify the exact check. The comparison covers these three files only. All seven units were active on recheck and core-only health still reported both public checks as `not_checked`. No search was sent.
+
+## Native proxy regression and merged fork build
+
+On the installed revision's source (`d3b52a0d`), a loopback Bing fixture using native search and a CONNECT proxy reproduced `runtime_error` after two reservations, one connection and one HTTP attempt. The dispatch observer rejected the second accounting notification from the bound event-loop task after the origin reservation committed. The fixture exercises the shared transport. It does not identify the exact exception in the historical live Yandex request.
+
+[Downstream PR #28](https://github.com/williamxhero/searxng-ex/pull/28) permits that notification only for the active dispatch's own bound task. Completion publication remains worker-only. The regression verifies both completed rows, one connection and two HTTP attempts. A separate test rejects a child task and a foreign thread. The [merged protection job](https://github.com/williamxhero/searxng-ex/actions/runs/51764092688/job/160025825240) recorded 216 tests, two native positive headers and zero unexpected skips.
+
+- Fork commit `ec767dc167b41c5a336c746896ce051b28c8c242`
+- Source tree `11fec7f0c10e9f27663405eb4a52820e119f6c96`
+- CI wheel SHA-256 `c2b4cb51dad64a658999bafebba4271af3f441bd7908da9bdaa3ea770ab36d88`
+
+WAG pins this build for installed-package CI. The production overlay still points to the earlier approved artifact. No live request, registry amendment, deployment or production acceptance is implied by these offline results.

@@ -464,6 +464,33 @@ with `in_targets=false` in each ranking. These comparisons describe a fixed
 query set and cannot establish monthly popularity. They leave the target
 list and subscription registry unchanged.
 
+### Prepare one date review across overlapping batches
+
+When starting a new review, freeze the host list and the full set of original
+batches before labelling. Keep snapshots beside their batch files. In a private
+directory, generate a single blank template and fill in only `samples[].expected`
+after reading each selected snapshot. Match `batch_sha256` to the original batch
+to resolve relative snapshot names. Use the same inputs again for scoring.
+
+```sh
+umask 077
+set -- --pool-batch first/run.batch.json --pool-batch second/run.batch.json \
+  --target-hosts common-hosts.json
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" "$@" > pooled.labels.json
+# Complete the independent review before running the following command.
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" "$@" pooled.labels.json
+```
+
+The tool validates all snapshots and selects the earliest capture of each
+canonical page before running the extractor. It keeps pages outside the target
+list. The template shows `coverage_before_review`, including missing hosts,
+distinct HTML digests and WeChat article counts. These are candidate counts.
+Use the scored dated-host and article counts for the actual review. Scoring
+rebuilds the selection and rejects changes to the target file, batch set,
+sample order or metadata. Keep the template private because it includes URLs.
+
+### Combine existing independent reviews
+
 To evaluate several independently reviewed runs together, keep each batch beside its labels and snapshots. Supply one pair per run.
 
 ```sh

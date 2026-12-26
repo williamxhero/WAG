@@ -236,6 +236,59 @@ class DateBenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest"):
             bench["score_batches"]([early, late], "node")
 
+    def test_pooled_review_freezes_targets_and_deduplicates_before_labelling(self):
+        hosts = self.directory / "targets.json"
+        targets = ["publisher.example"] + [f"h{i}.example" for i in range(49)]
+        hosts.write_text(json.dumps(targets))
+        batches = []
+        for index, hour in enumerate(("05", "03")):
+            folder = self.directory / str(index)
+            folder.mkdir()
+            documents = []
+            for host in (["publisher.example", "mp.weixin.qq.com"] if not index else ["publisher.example"]):
+                url = f"https://{host}/s/article"
+                body = b'<meta name="pubdate" content="2026-10-13">' if not index else b"<p>no date</p>"
+                (folder / "page.html").write_bytes(body)
+                documents.append(dict(canonical_url=url, page_url=url, snapshot="page.html",
+                                      retrieved_at=f"2026-10-13T{hour}:00:00Z", sha256=hashlib.sha256(body).hexdigest(),
+                                      document_id=hashlib.sha256(url.encode()).hexdigest()))
+            batch = folder / "run.batch.json"
+            batch.write_text(json.dumps(dict(version=1, documents=documents)))
+            batches.append(batch)
+        base = [sys.executable, "-B", SCRIPT, "--target-hosts", hosts]
+        command = [*base, "--pool-batch", batches[0], "--pool-batch", batches[1]]
+        template = json.loads(subprocess.check_output(command, timeout=30))
+        self.assertEqual(template, json.loads(subprocess.check_output(
+            [*base, "--pool-batch", batches[1], "--pool-batch", batches[0]], timeout=30)))
+        coverage = template["coverage_before_review"]
+        self.assertEqual((coverage["pages"], coverage["wechat_articles"], len(coverage["missing_targets"])),
+                         (2, 1, 49))
+        self.assertEqual(template["repeat_captures"], 1)
+        self.assertNotIn("no date", str(template))
+        labels = self.directory / "review.json"
+        for row in template["samples"]:
+            self.assertIsNone(row["expected"]["status"])
+            row["expected"] = {"status": "verified", "publication": {
+                "published_on": "2026-10-13", "published_at": None, "precision": "day"}}
+        labels.write_text(json.dumps(template))
+        report = json.loads(subprocess.check_output([*command, labels], timeout=30))
+        self.assertEqual((report["reviewed_pages"], report["dates_correct"]), (2, 1))
+        self.assertEqual(report["coverage"]["wechat_dates_correct"], 1)
+        self.assertEqual(report["coverage"]["by_host"]["publisher.example"]["correct"], 0)
+        def reject(*args):
+            result = subprocess.run(args, capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+        reject(sys.executable, SCRIPT, labels)
+        reject(*base, "--pool-batch", batches[0], labels)
+        reject(*command, "--pool-batch", batches[0])
+        hosts.write_text(json.dumps(list(reversed(targets))))
+        reject(*command, labels)
+        hosts.write_text(json.dumps(targets))
+        template["samples"].pop()
+        labels.write_text(json.dumps(template))
+        reject(*command, labels)
+
     def test_invalid_human_labels_are_rejected_before_extraction(self):
         validate = runpy.run_path(str(SCRIPT))["validate_label"]
         for day, stamp, precision in [("2026-02-29", None, "day"), ("2026-13", None, "month"),

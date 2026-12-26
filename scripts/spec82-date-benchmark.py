@@ -177,6 +177,8 @@ def reviewed_samples(manifest, batch):
     manifest_bytes = manifest.read_bytes()
     labels = json.loads(manifest_bytes, object_pairs_hook=unique_fields)
     samples = labels["samples"]
+    if "batches" in labels or any("batch_sha256" in sample for sample in samples):
+        raise ValueError("pooled labels require the original batch set")
     if batch or "batch_sha256" in labels:
         if not batch or batch.parent != manifest.parent:
             raise ValueError("supply original batch beside labels")
@@ -201,19 +203,16 @@ def score(manifest, node, batch=None, target_hosts=None):
     return score_pages([(manifest.parent, sample, None) for sample in samples], node, target_hosts, provenance)
 
 
-def score_batches(pairs, node, target_hosts=None):
-    # Subscription runs often overlap. Keep the earliest capture independently of
-    # input order and of the extractor's verdict. Every occurrence must be labelled.
+def select_pages(inputs):
+    """Choose the earliest capture before extraction, independent of input order."""
     pages = {}
     receipts = {}
     reviews = {}
-    for batch, manifest in pairs:
-        manifest = manifest.resolve()
-        samples, receipt = reviewed_samples(manifest, batch.resolve())
+    for directory, samples, receipt in inputs:
         digest = receipt["batch_sha256"]
         if digest in receipts:
             raise ValueError("duplicate batch")
-        receipts[digest] = {**receipt, "reviewed": len(samples), "selected": 0}
+        receipts[digest] = {**receipt, "captured": len(samples), "selected": 0}
         for sample in samples:
             key = sample["id"]
             stamp = instant(sample["retrieved_at"])
@@ -222,15 +221,69 @@ def score_batches(pairs, node, target_hosts=None):
                 raise ValueError("conflicting reviews at the same capture time")
             prior = pages.get(key)
             if not prior or (stamp, digest) < (instant(prior[1]["retrieved_at"]), prior[2]):
-                pages[key] = (manifest.parent, sample, digest)
+                pages[key] = (directory, sample, digest)
     if not pages:
         raise ValueError("no reviewed snapshots")
     for _, _, digest in pages.values():
         receipts[digest]["selected"] += 1
-    return score_pages([pages[key] for key in sorted(pages)], node, target_hosts, {
+    return [pages[key] for key in sorted(pages)], {
         "batches": [receipts[key] for key in sorted(receipts)],
-        "repeat_captures": sum(item["reviewed"] for item in receipts.values()) - len(pages),
-    })
+        "repeat_captures": sum(item["captured"] for item in receipts.values()) - len(pages),
+    }
+
+
+def score_batches(pairs, node, target_hosts=None):
+    pages, provenance = select_pages((manifest.resolve().parent, *reviewed_samples(manifest.resolve(), batch.resolve()))
+                                     for batch, manifest in pairs)
+    for receipt in provenance["batches"]:
+        receipt["reviewed"] = receipt.pop("captured")
+    return score_pages(pages, node, target_hosts, provenance)
+
+
+def page_scope(url):
+    page = urlsplit(url)
+    host = page.hostname.lower().rstrip(".").removeprefix("www.")
+    wechat = (page.scheme == "https" and page.netloc == "mp.weixin.qq.com"
+              and bool(re.fullmatch(r"/s/[A-Za-z0-9_-]+", page.path)))
+    return host, wechat
+
+
+def pool_batches(batches, target_hosts, manifest=None, node=None):
+    def inputs():
+        for path in batches:
+            batch = path.resolve()
+            template = label_template(batch)
+            yield batch.parent, template["samples"], {"batch_sha256": template["batch_sha256"]}
+
+    pages, provenance = select_pages(inputs())
+    targets, audit = read_target_hosts(target_hosts)
+    scopes = [page_scope(sample["url"]) for _, sample, _ in pages]
+    hosts = Counter(host for host, _ in scopes)
+    template = {"schema": "wag.spec82.date-review.v1", **provenance, **audit,
+                "coverage_before_review": {
+                    "pages": len(pages), "pages_short_of_200": max(0, 200 - len(pages)),
+                    "unique_snapshots": len({sample["sha256"] for _, sample, _ in pages}),
+                    "wechat_articles": sum(article for _, article in scopes),
+                    "target_pages": {host: hosts[host] for host in sorted(targets)},
+                    "missing_targets": sorted(targets - hosts.keys())},
+                "samples": [dict(sample, batch_sha256=digest) for _, sample, digest in pages]}
+    if manifest is None:
+        return template
+    raw = manifest.read_bytes()
+    labels = json.loads(raw, object_pairs_hook=unique_fields)
+    expected = [sample["expected"] for sample in labels["samples"]]
+    labels["samples"] = [dict(sample, expected={"status": None, "publication": None})
+                         for sample in labels["samples"]]
+    if json.dumps(labels, sort_keys=True, allow_nan=False) != json.dumps(template, sort_keys=True):
+        raise ValueError("review changed the frozen snapshot selection")
+    for (_, sample, _), verdict in zip(pages, expected, strict=True):
+        sample["expected"] = verdict
+        validate_label(sample)
+    report = score_pages(pages, node, target_hosts, {
+        **provenance, "manifest_sha256": hashlib.sha256(raw).hexdigest(), "reviewed_pages": len(pages)})
+    if report["coverage"]["target_hosts_sha256"] != audit["target_hosts_sha256"]:
+        raise ValueError("target list changed while scoring")
+    return report
 
 
 def score_pages(pages, node, target_hosts, provenance):
@@ -246,8 +299,7 @@ def score_pages(pages, node, target_hosts, provenance):
         if result["evidence_url"] in evidence_urls:
             raise ValueError("duplicate normalized page URL")
         evidence_urls.add(result["evidence_url"])
-        page_url = urlsplit(result["evidence_url"])
-        host = page_url.hostname.lower().rstrip(".").removeprefix("www.")
+        host, wechat = page_scope(result["evidence_url"])
         stats = hosts.setdefault(host, {"pages": 0, "dated": 0, "correct": 0})
         stats["pages"] += 1
         bodies.setdefault(sample["sha256"], []).append((sample["id"], expected["publication"]))
@@ -262,8 +314,7 @@ def score_pages(pages, node, target_hosts, provenance):
             stats["dated"] += 1
             stats["correct"] += int(date_match)
             # Match the publisher byline scope before grouping www aliases for host coverage.
-            if (page_url.scheme == "https" and page_url.netloc == "mp.weixin.qq.com"
-                    and re.fullmatch(r"/s/[A-Za-z0-9_-]+", page_url.path)):
+            if wechat:
                 wechat_articles += 1
                 wechat_correct += int(date_match)
         outcomes.append({
@@ -707,6 +758,8 @@ def main():
     parser.add_argument("manifest", nargs="?", type=Path,
                         help="JSON with a samples array and relative HTML snapshot paths.")
     parser.add_argument("--batch", type=Path, help="Prepare blank labels or validate labels against the original snapshot batch.")
+    parser.add_argument("--pool-batch", type=Path, action="append", metavar="BATCH",
+                        help="Repeat with --target-hosts to prepare or score one review per canonical page.")
     parser.add_argument("--reviewed-batch", nargs=2, metavar=("BATCH", "LABELS"), type=Path, action="append",
                         help="Repeat to score the earliest reviewed capture of each page across batches.")
     parser.add_argument("--target-hosts", type=Path, help="Frozen array of 50 hostnames or monthly date-targets report.")
@@ -714,11 +767,12 @@ def main():
     parser.add_argument("--strict-captures", type=Path, help="Saved MCP envelopes for the frozen strict plan.")
     parser.add_argument("--strict-golden", type=Path, help="Golden file for strict-day reference clocks and expected publisher matches.")
     args = parser.parse_args()
-    prepare = args.batch and not args.manifest
+    prepare = (args.batch or args.pool_batch) and not args.manifest
     scoring = args.manifest or args.reviewed_batch
     if (bool(args.strict_plan) != bool(args.strict_captures) or not (scoring or args.strict_plan or prepare)
             or (args.reviewed_batch and (args.batch or args.manifest))
-            or (prepare and args.strict_plan) or (args.target_hosts and not scoring)
+            or (args.pool_batch and (args.batch or args.reviewed_batch or not args.target_hosts))
+            or (prepare and args.strict_plan) or (args.target_hosts and not scoring and not args.pool_batch)
             or (args.strict_golden and not args.strict_plan)):
         parser.error("supply a page manifest, both strict query files, or both inputs")
     node = shutil.which(NODE) if scoring else None
@@ -726,8 +780,10 @@ def main():
         parser.exit(1, "Node is required to run the existing SPEC82 evidence bridge.\n")
     try:
         batch = args.batch.resolve() if args.batch else None
-        result = label_template(batch) if prepare else {}
-        if args.manifest:
+        result = label_template(batch) if batch and prepare else {}
+        if args.pool_batch:
+            result = pool_batches(args.pool_batch, args.target_hosts, args.manifest, node)
+        elif args.manifest:
             result = score(args.manifest.resolve(), node, batch, args.target_hosts)
         if args.reviewed_batch:
             result = score_batches(args.reviewed_batch, node, args.target_hosts)

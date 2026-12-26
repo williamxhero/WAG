@@ -183,7 +183,12 @@ def open_store(*args, readonly, **kwargs):
 
         complete = dict(state='complete', age_s=60, evidence_state='valid')
         self.assertEqual(json.loads(inspect(**complete).stdout)['release_claim']['age_s'], 60)
+        for stale in (dict(age_s=60.01), dict(age_s=None, boot_matches=False)):
+            result = inspect(**(complete | stale | dict(evidence_state='stale')))
+            self.assertEqual(json.loads(result.stdout)['release_claim']['evidence_state'], 'stale')
         for change in [dict(state='unknown'), dict(ingress_used=False), dict(boot_matches=False),
+                       dict(evidence_state='stale'), dict(evidence_state='absent'),
+                       dict(evidence_state='stale', age_s=None), dict(evidence_state='invalid', age_s=None),
                        dict(age_s=None), dict(age_s=True), dict(age_s=60.01), dict(age_s=-1),
                        dict(age_s=float('nan')), dict(age_s=10**400), dict(release_id='e' * 32),
                        dict(state=[]), dict(evidence_state={})]:

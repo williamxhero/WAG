@@ -248,8 +248,10 @@ def execute(args):
         # A sets ingress during the unknown phase and finishes atomically.
         if ((state == 'claimed' and claim['ingress_used'])
                 or (state != 'complete' and (age is not None or evidence != 'absent'))
-                or (state == 'complete' and not claim['ingress_used'])
-                or (evidence == 'valid' and (age is None or age > 60))):
+                or (state == 'complete' and (not claim['ingress_used'] or evidence == 'absent'
+                    or claim['boot_matches'] != (age is not None)))
+                or (evidence == 'valid' and (age is None or age > 60))
+                or (evidence == 'stale' and age is not None and age <= 60)):
             raise AdapterError('invalid_response')
         return {**result, 'release_claim': claim}
     value = handle.public_snapshot(artifact, config)

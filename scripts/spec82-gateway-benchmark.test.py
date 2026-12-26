@@ -515,6 +515,32 @@ class GatewayBenchmarkTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertIsNone(bench["protection_status"]({"outbound_protection": summary}))
 
+    def test_same_url_different_verified_dates_do_not_transfer_provider_credit(self):
+        label = next(row for row in rows if row["id"] == "strict_day-zh-01")
+        target = label["expected"][0]
+        publisher = runpy.run_path(str(SCRIPT.with_name("spec82-date-benchmark.test.py")))["publisher_result"]
+        # Both instants fall on Nov 16 in UTC+8. Only one matches the golden UTC publication day.
+        results = []
+        for provider, stamp in (("baidu", "2026-11-15T17:00:00Z"), ("aliyun", "2026-11-16T01:00:00Z")):
+            row = publisher(published_at=stamp, published_on=stamp[:10], precision="instant")
+            row.update(url=target["url"], providers=[provider])
+            for key in ("news_evidence", "spec82_evidence"):
+                row[key]["evidence_url"] = target["url"]
+            results.append(row)
+        item = attempt(label["id"], results)
+        payload = item["response"]["structuredContent"]
+        payload.update(time_range="day", time_range_applied=True, time_window_strict=True,
+                       evidence_policy="spec82_page_only",
+                       news_verification={"window": label["window"], "evaluated_at": label["reference_clock"]},
+                       provider_attempts=[{"provider": name, "status": "success"} for name in ("baidu", "aliyun")])
+        for order in (results, results[::-1]):
+            payload["results"] = order
+            summary = bench["score"](capture([item]))["official_api"]["providers"]
+            self.assertEqual(summary["baidu"]["queries_with_url_at_10"], 1)
+            self.assertEqual(summary["baidu"]["queries_with_expected_at_10"], 0)
+            self.assertEqual(summary["aliyun"]["queries_with_expected_at_10"], 1)
+            self.assertEqual(summary["aliyun"]["queries_with_exclusive_expected_at_10"], 1)
+
     def test_strict_leaks_cannot_promote_or_match_a_result(self):
         label = next(row for row in rows if row["category"] == "strict_day")
         target = label["expected"][0]

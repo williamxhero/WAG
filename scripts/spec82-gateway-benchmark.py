@@ -56,7 +56,8 @@ def provider_outcomes(payload, results, ranked, expected, flags):
     # Route decisions include skipped and cached attempts. Never infer billed calls.
     statuses = DATES["provider_statuses"](payload)
     attribution = {}
-    for result, valid in zip(results[:10], flags):
+    matched = {}
+    for result, valid, ranked_url in zip(results[:10], flags[:10], ranked, strict=True):
         if not valid:
             continue
         names = result.get("providers")
@@ -66,12 +67,14 @@ def provider_outcomes(payload, results, ranked, expected, flags):
         if any(statuses.get(name) not in ("success", "cache_hit") for name in names if name in PROVIDERS):
             raise ValueError("unmatched provider result")
         attribution.setdefault(result["url"], set()).update(names)
-    expected = expected.intersection(ranked)
+        # In strict mode ranked_url is None when this particular publication
+        # day misses the label, even if another row matches the same URL.
+        if ranked_url in expected:
+            matched.setdefault(ranked_url, set()).update(names)
     return {name: {"status": status,
                    "urls_at_10": sum(name in sources for sources in attribution.values()),
-                   "expected_at_10": sum(name in sources for url, sources in attribution.items() if url in expected),
-                   "exclusive_expected_at_10": sum(sources == {name} for url, sources in attribution.items()
-                                                   if url in expected)}
+                   "expected_at_10": sum(name in sources for sources in matched.values()),
+                   "exclusive_expected_at_10": sum(sources == {name} for sources in matched.values())}
             for name, status in statuses.items()}
 
 

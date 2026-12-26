@@ -2,7 +2,32 @@
 
 This section is the current handoff for the active delivery goal. The historical 2026-11-19 snapshot follows unchanged below for provenance.
 
-## Current local continuation evidence — 2026-12-26
+## Current local continuation evidence — 2026-12-27
+
+### Read-only target recheck — 2026-12-27
+
+The target still reports `runtime-uy8w6ndi` in `.release-current`, with no
+`.release-pending`. SearXNG, WAG, egress proxy, Crawl4AI, Playwright, and both
+timers report active; `web-access-healthcheck.service` reports failed.
+
+Using the deployed Python 3.12 CLI and the SearXNG-side manifest with its
+matching SHA-256 `0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65`,
+read-only `check-admission` returned `available` for artifact
+`ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c`, config
+`a3c74f673a20630d1ab7ea1f62ff82d22fc20eef8f9259620fdb3d2ddf1f0cc1`, and
+registry `70cee163a44e8605db16e1fc1c7b7fb7fe7fdbd675100e27f58abdf2d3fef03d`.
+The immediately following read-only `snapshot` returned the same descriptor but
+omitted `public_snapshot`. The deployed CLI advertises only `snapshot`,
+`check-admission`, and `consume-release-ingress`; it does not include the
+branch's `reconcile-release-claim` command. No release claim, recovery, ledger
+write, provider request, or service action was performed. The stopped capture
+batches remain unreconciled and live sampling remains stopped.
+
+The installed helper SHA-256 is
+`b2866bb5f90f5b569d791340098cee9bcba8d8617435769f35aee5d92de2a08a`; it differs
+from the local branch helper. Exact-head engineering receipts for PR #385 at
+`cc7a059c23a6ff2d3edbf1613b3b5e40a9aff508` remain green, but that branch has not
+been deployed to the target.
 
 ### Exact-head CI completion — 2026-12-26 16:38 UTC
 

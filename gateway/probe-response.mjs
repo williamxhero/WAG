@@ -9,7 +9,7 @@ export function invalidStatus(response) {
 }
 
 const stopReasons = new Set(['outbound_protection_refused', 'rate_limited', 'upstream_rate_limited',
-  'token_rate_limit', 'captcha', 'lock_busy', 'challenge_unknown']);
+  'token_rate_limit', 'captcha', 'access_denied', 'lock_busy', 'challenge_unknown']);
 
 export function stopSignal(raw) {
   return raw?.retryable === false || invalidStatus(raw) || (raw?.http_status ?? raw?.status) === 429 ||

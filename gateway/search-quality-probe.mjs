@@ -237,7 +237,7 @@ export async function runSearchBatch(queries, call) {
     }
     searches.push({ ...row, started_at, finished_at, elapsed_ms });
     if (response.error || row.error_kind || !row.query_echo_ok || row.degraded || stopSignal(response) ||
-        row.failure_classes.captcha || row.failure_classes.rate_limited ||
+        row.failure_classes.captcha || row.failure_classes.access_denied || row.failure_classes.rate_limited ||
         stopsProviderBatch(row.provider_attempts)) {
       return { searches, stopped: true, untested: queries.length - searches.length };
     }

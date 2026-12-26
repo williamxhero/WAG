@@ -519,13 +519,16 @@ def provider_statuses(payload):
 ENGINE_LIMIT = re.compile(
     r"频繁|限流|too many requests|rate[\s_-]?limit|^429$|"
     r"\b(?:http(?:/\d(?:\.\d)?)?|status(?: code)?)[:\s=]+429\b", re.I | re.ASCII)
+ENGINE_FORBIDDEN = re.compile(r"拒绝访问|forbidden|access denied|blocked", re.I | re.ASCII)
 
 
 def engine_stops(payload):
     counts = payload.get("failure_classes") or {}
-    stops = {key for key in ("captcha", "rate_limited") if isinstance(counts, dict) and counts.get(key)}
+    stops = {key for key in ("captcha", "access_denied", "rate_limited")
+             if isinstance(counts, dict) and counts.get(key)}
     reason = payload.get("reason")
-    if reason in ("captcha", "rate_limited", "challenge_unknown", "outbound_protection_refused", "lock_busy"):
+    if reason in ("captcha", "access_denied", "rate_limited", "challenge_unknown",
+                  "outbound_protection_refused", "lock_busy"):
         stops.add(reason)
     elif reason in ("upstream_rate_limited", "token_rate_limit"):
         stops.add("rate_limited")
@@ -538,6 +541,8 @@ def engine_stops(payload):
             stops.add("captcha")
         elif ENGINE_LIMIT.search(text):
             stops.add("rate_limited")
+        elif ENGINE_FORBIDDEN.search(text):
+            stops.add("access_denied")
     return sorted(stops)
 
 

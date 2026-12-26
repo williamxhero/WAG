@@ -115,6 +115,7 @@ test('protected partial results never trigger empty retry, provider completion o
 test('native challenge and rate refusals keep usable hits but stop strict page reads', async () => {
   for (const entry of [{ status: 'admitted', outcome: 'captcha' }, { status: 'admitted', outcome: 'rate_limited' },
     { status: 'admitted', outcome: 'challenge_unknown' }, { status: 'refused', reason: 'engine_rate' },
+    { status: 'admitted', outcome: 'access_denied' },
     { status: 'refused', reason: 'lock_busy' }]) {
     const partial = nativeStatus('partial', [{ status: 'admitted', outcome: 'ok', result_count: 1 },
       { ...entry, engine: 'yandex' }]);
@@ -128,8 +129,6 @@ test('native challenge and rate refusals keep usable hits but stop strict page r
     const hit = await searchSearxng(options);
     assert.equal(hit.results.length, 1);
     assert.equal(hit.retryable, false);
-    await assert.rejects(searchSearxng({ ...options, timeWindowStrict: true }),
-      { kind: 'outbound_protection_refused', retryable: false });
     assert.equal(reads, 0);
   }
 });

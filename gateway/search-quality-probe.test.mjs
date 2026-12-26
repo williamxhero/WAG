@@ -357,6 +357,7 @@ test('markdown reads require a body and consistent optional success statuses', (
 
 test('a limited read stops all following candidates and leaves them unread', async () => {
   for (const raw of [{ http_status: 429 }, { error: { kind: 'lock_busy' } }, { blocked_reason: 'captcha' },
+    { error: { kind: 'access_denied' } }, { blocked_reason: 'access_denied' },
     { markdown: 'body', http_status: 200, status: 429 }, { blocked_reason: 'lock_busy' },
     { blocked_reason: 'upstream_rate_limited' }, { render_fallback: { http_status: 429 }, http_status: 502 },
     { markdown: 'body', outbound_protection: { status: 'refused' } }]) {
@@ -422,6 +423,18 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
     assert.ok(batch.searches[0].elapsed_ms >= 0);
     assert.ok(!JSON.stringify(batch).includes('private'));
   }
+});
+
+test('access denied stops a supply batch after the current response', async () => {
+  let calls = 0;
+  const result = await runSearchBatch([{ query: 'first' }, { query: 'second' }], async () => {
+      calls++;
+      return { query: 'first', results: [{ title: 'x', url: 'https://example.org/x' }],
+        failure_classes: { access_denied: 1 }, http_status: 200 };
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.stopped, true);
+  assert.equal(result.untested, 1);
 });
 
 test('cooldown audit uses the selected pool and native attempts, excluding new post-search failures', () => {

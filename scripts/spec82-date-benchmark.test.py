@@ -413,6 +413,21 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(stopped["latency"]["verified_timed"], 23)
         self.assertNotIn("private", str(stopped))
         del first["failure_classes"], first["unresponsive_engines"]
+        first["reason"] = "access_denied"
+        stopped = score(encode(items))
+        self.assertFalse(stopped["thresholds_met"])
+        self.assertEqual(stopped["queries_with_verified"], 23)
+        del first["reason"]
+        first["failure_classes"] = {"access_denied": 1}
+        stopped = score(encode(items))
+        self.assertFalse(stopped["thresholds_met"])
+        self.assertEqual(stopped["queries_with_verified"], 23)
+        del first["failure_classes"]
+        first["unresponsive_engines"] = [["private", "Access denied"]]
+        stopped = score(encode(items))
+        self.assertFalse(stopped["thresholds_met"])
+        self.assertEqual(stopped["queries_with_verified"], 23)
+        del first["unresponsive_engines"]
         items[-2]["elapsed_ms"] += 1
         self.assertFalse(score(encode(items))["latency"]["within_proposal"])
         for records in ((encode(items), encode(items[:1])), (encode(items[:1]), encode(items[1:], "synthetic"))):
@@ -503,7 +518,7 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["outcomes"][0]["verified"], 1)
         self.assertFalse(report["thresholds_met"])
         del payload["outbound_protection"]
-        for key, value in (("degraded", True), ("retryable", False)):
+        for key, value in (("degraded", True), ("retryable", False), ("reason", "access_denied")):
             payload[key] = value
             report = score(complete)
             self.assertEqual(report["outcomes"][0]["status"], "degraded")

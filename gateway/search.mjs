@@ -485,7 +485,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const { results: filteredResults, filtered } = filterLowQualityResults(normalized, { enabled: filterEnabled });
   const partial = protection?.status === 'partial';
   const stopped = stopLegacyRecall() || Boolean(protection?.engines.some(entry =>
-    ['captcha', 'rate_limited', 'challenge_unknown'].includes(entry.outcome)
+    ['captcha', 'access_denied', 'rate_limited', 'challenge_unknown'].includes(entry.outcome)
     || ['engine_rate', 'domestic_rate', 'lock_busy', 'operator_hold', 'cooldown'].includes(entry.reason)));
   const candidateOnly = partial || stopped;
   if (partial && filteredResults.length === 0) throw protectionRefusal(protectionReason(protection), protection);

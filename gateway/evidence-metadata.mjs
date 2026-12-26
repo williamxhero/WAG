@@ -311,18 +311,35 @@ function declaredConflicts(candidates, allowMatchingDay) {
 // Opt-in only: do not let clocks or dates in peripheral page regions become article evidence.
 function removePublicationNoise(document, byline) {
   for (const node of document.querySelectorAll('aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template')) node.remove();
+  for (const node of document.querySelectorAll('[style]')) {
+    if (/^none$/i.test(node.style?.display) || /^(hidden|collapse)$/i.test(node.style?.visibility)) node.remove();
+  }
   for (const node of document.querySelectorAll('[class], [id], [role]')) {
     const hook = `${node.id} ${node.className} ${node.getAttribute('role') ?? ''}`;
     if (/sidebar|comment|recommend|related|today|侧栏|评论|推荐|今日/i.test(hook)) node.remove();
   }
   for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-    if (!/今日|今天|相关推荐|评论/.test(heading.textContent)) continue;
-    const region = heading.closest('section, aside, div');
-    // Article headlines can contain these words. A scoped byline in the same header
-    // distinguishes that headline from a section heading such as 今日栏目.
+    if (!heading.isConnected || !/今日|今天|相关推荐|评论/.test(heading.textContent)) continue;
+    const region = heading.closest('section, div, article, main');
+    // Keep topical headlines while excluding standalone widget titles.
     if (heading.matches('h1') && byline && (region?.querySelector(byline.selector) ||
       (byline.publicationDaySelector && region?.querySelector(byline.publicationDaySelector)))) continue;
-    region?.remove();
+    const label = heading.textContent.replace(/\s+/g, '');
+    if (heading.matches('h1') && heading.closest('article, main')
+        && !/^(?:今日|今天|相关推荐|评论)(?:栏目|推荐|热点|热榜|要闻|新闻|头条|资讯|列表|区)?(?:[（(]\d+[）)])?$/.test(label)) continue;
+    // A flat article can contain multiple sections. Stop at a peer or
+    // higher-level heading and never discard an earlier publication line.
+    let start = heading;
+    while (start.parentElement.matches('header, div') && start.parentElement.closest('article, main, section')
+        && start.parentElement.childElementCount === 1
+        && start.parentElement.textContent.trim() === start.textContent.trim()) start = start.parentElement;
+    while (start.nextSibling) {
+      const next = start.nextSibling;
+      if (next.nodeName === 'MAIN' || (next.nodeName === 'ARTICLE' && !start.closest('article, main, section'))) break;
+      if (/^H[1-6]$/.test(next.nodeName) && next.nodeName <= heading.nodeName) break;
+      next.remove();
+    }
+    start.remove();
   }
 }
 
@@ -519,10 +536,6 @@ function visibleWechatByline(document, selector) {
   if (bodies.length !== 1 || headings.length !== 1 || !text(headings[0].textContent)
       || !(node.compareDocumentPosition(bodies[0]) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING)
       || !text(bodies[0].textContent) || node.childElementCount) return null;
-  for (let parent = node; parent; parent = parent.parentElement) {
-    if (parent.style.display.toLowerCase() === 'none'
-        || /^(hidden|collapse)$/i.test(parent.style.visibility)) return null;
-  }
   return node;
 }
 

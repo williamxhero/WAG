@@ -694,6 +694,14 @@ test('publication extraction ignores sidebar, footer, comments, recommendations 
     '<section id="comments"><div>2026-10-13 11:30+08:00 来源：合成来源</div></section>',
     '<section class="recommendations"><time itemprop="datePublished" datetime="2026-10-13T03:30Z"></time></section>',
     '<section><h2>今日栏目</h2><p>发布时间：2026年10月13日</p></section>',
+    '<h2>相关推荐</h2><p>发布时间：2026年10月13日</p>',
+    '<section><div><h2>相关推荐</h2></div><p>发布时间：2026年10月13日</p></section>',
+    '<section><h2>相关推荐</h2><article><p>发布时间：2026年10月13日</p></article></section>',
+    '<h2>评论</h2><h3>用户留言</h3><time itemprop="datePublished" datetime="2026-10-13T03:30Z"></time>',
+    '<h1>今日栏目</h1><p>发布时间：2026年10月13日</p>',
+    '<p style="display: none !important">发布时间：2026年10月13日</p>',
+    '<div style="visibility:hidden"><p>发布时间：2026年10月13日</p></div>',
+    '<p>发布时间：<span style="visibility:collapse">2026年10月13日</span></p>',
     '<div class="related"><p>发布日期：2026年10月13日</p></div>',
     '<div hidden><p>发布时间：2026年10月13日</p></div>',
     '<p>事件发生于2026年10月13日，本文没有发表日期。</p>',
@@ -703,6 +711,23 @@ test('publication extraction ignores sidebar, footer, comments, recommendations 
     const page = extract(`<article>${body}<p>合成正文</p></article>`);
     assert.equal(page.published_on, null, body);
   }
+});
+
+test('Chinese article dates survive topic headlines and adjacent recommendation sections', () => {
+  const date = '<p>发布时间：2026年10月13日</p>';
+  const noise = '<h2>相关推荐</h2><p>发布时间：2026年10月12日</p>';
+  for (const body of [
+    '<h1>今日发布新规</h1>' + date,
+    '<h1>专家评论今日政策</h1>' + date + noise,
+    date + noise,
+    noise + '<h2>正文</h2>' + date,
+  ]) {
+    const page = extract('<main><div><article>' + body + '</article></div></main>');
+    const evidence = evaluateSpec82Evidence(page, resolveNewsWindow({ now: CLOCK, window: 'calendar_today' }));
+    assert.equal(evidence.status, 'verified', body);
+    assert.equal(evidence.published_on, '2026-10-13');
+  }
+  assert.equal(extract('<h2>今日栏目</h2><article>' + date + '</article>').published_on, '2026-10-13');
 });
 
 test('Chinese publication labels retain civil-day precision across inline markup, opt-in only', () => {

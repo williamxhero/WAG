@@ -461,7 +461,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   function stopLegacyRecall() {
     if (protection) return false;
     const classes = failureClasses(body.unresponsive_engines);
-    return Boolean(classes.captcha || classes.rate_limited);
+    return Boolean(classes.captcha || classes.forbidden || classes.rate_limited);
   }
   const retryEmpty = emptyFirst && mayRelax && protection?.status !== 'partial' && !stopLegacyRecall();
   // Recheck only the original engines. Relaxing time must never broaden the pool.

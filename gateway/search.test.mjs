@@ -286,6 +286,25 @@ test('empty search retries once without time range and exposes unresponsive engi
   assert.equal(typeof result.stages_ms.search_retry_ms, 'number');
 });
 
+test('legacy access-denied diagnostics stop empty retries and mark the response degraded', async () => {
+  for (const reason of ['拒绝访问', 'Access denied']) {
+    let calls = 0;
+    const result = await searchSearxng({
+      baseUrl: 'http://searxng.test',
+      input: { query: 'gold', time_range: 'day' },
+      fetchImpl: async () => {
+        calls++;
+        return Response.json({ results: [], number_of_results: 0,
+          unresponsive_engines: [['engine', reason]] });
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.attempts, 1);
+    assert.equal(result.degraded, true);
+    assert.equal(result.retryable, false);
+  }
+});
+
 test('non-empty search does not retry and forwards unresponsive engines', async () => {
   let calls = 0;
   const result = await searchSearxng({

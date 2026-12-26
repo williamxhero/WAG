@@ -1,8 +1,16 @@
 # SearXNG 版本与中文引擎评估
 
-[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-21
+[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-26
 
-当前交付分支 `wag-production` 的固定基线仍为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。本文记录 2026-12-20 发布的最新官方镜像身份，并复核它相对 12 月 19 日候选的差异。结论保持为不升级、不启用新引擎。本文是来源、配置和运行时身份评估，不是生产部署或真实出口验收。
+## 2026-12-26 官方候选复核
+
+GHCR `latest` 指向 `2026.12.25-9d6818d9a`。上游 GitHub Releases 的 latest 接口返回 404，因此这里只记录镜像候选。与上一候选 [06c57d66c 的源码差异](https://github.com/searxng/searxng/compare/06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc...9d6818d9a54aaea9a11f0f47c67cc3e2574aa02e) 仅有一次提交，修改了天气引擎 `searx/engines/wttr.py` 的天气代码映射。
+
+在断网、只读容器内运行 [verify.ps1](../reports/spec82-upstream-20261225/verify.ps1) 的 `-Tag 2026.12.25-9d6818d9a` 核验。[回执](../reports/spec82-upstream-20261225/receipt-9d6818d9a.json) 记录了固定的 Linux amd64 镜像和源码提交。362 个 Python 文件及 settings 与源码匹配。所查 19 个引擎条目均默认禁用，仅 ChinaSo news 还标记为 inactive。镜像使用 Python 3.14.8，现有保护工件依赖 Python 3.12。生产未升级，引擎准入未变。
+
+## 2026-12-25 基线
+
+上游固定基线为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。2026-12-25 核对时，用户 fork 的 [wag-production](https://github.com/williamxhero/searxng-ex/commit/2cb32065262d6dbbe32ac93ef7195842abcc8bb5) 在该基线上另有 109 个提交。随后 GHCR `latest` 更新为官方候选 `2026.12.25-06c57d66c`，完整源码提交为 `06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc`。原生保护工件仍绑定 Python 3.12，不能直接替换。本次未升级或改变引擎准入。
 
 ## 2026-12-21 最新镜像复核
 
@@ -17,9 +25,40 @@
 | 配置标签 / amd64 manifest 创建时间 | `2026-12-20T16:08:32Z` / `2026-12-20T16:08:50Z` |
 | 容器 Python / ABI | `3.14.8` / `cpython-314-x86_64-linux-gnu` |
 
-相对上一节记录的 `d32e8c0b9d3457cb8fac222ab7696fe0dd1a7504`，上游 master 前进 2 个提交：新增 `parallelapi` 官方 API 引擎及其 inactive 配置，并修复 Keenable 结果中 description 缺失时的字段处理。`parallelapi` 需要 API key，随包配置为空且 inactive，不启用它，也不发起付费请求。百度、搜狗、搜狗微信、360 网页/视频、Quark 和 ChinaSo news 的源码相对 `d32e8c0b9` 未改变，配置仍停用，ChinaSo news 仍 inactive。该镜像更新不改变本报告对中文引擎的准入结论。
+相对下文 12 月 19 日构建的 `d32e8c0b9d3457cb8fac222ab7696fe0dd1a7504`，上游 master 前进 2 个提交：新增 `parallelapi` 官方 API 引擎及其 inactive 配置，并修复 Keenable 结果中 description 缺失时的字段处理。`parallelapi` 需要 API key，随包配置为空且 inactive，不启用它，也不发起付费请求。百度、搜狗、搜狗微信、360 网页/视频、Quark 和 ChinaSo news 的源码相对 `d32e8c0b9` 未改变，配置仍停用，ChinaSo news 仍 inactive。该镜像更新不改变本报告对中文引擎的准入结论。
 
 对固定基线的提交差为 277（前一候选为 275）。上一个候选已记录的 `network.py` debug 日志仍会打印抽取后的客户端 kwargs，可能包含自定义 `curl_options` 值。此次两个提交未改动该网络日志；任何升级或启用 debug 之前仍需确认不会记录秘密。此处没有确认现网正在泄露敏感值。
+
+## 2026-12-25 已拉取镜像复核（12 月 23 日构建）
+
+初次复核仅查询 GHCR `latest` 元数据。后续按下表的 Linux amd64 摘要拉取官方镜像，在禁网只读容器中通过镜像自带虚拟环境复核，未启动搜索服务。
+
+实测 Python `3.14.8`，ABI 为 `cpython-314-x86_64-linux-gnu`。逐个计算 Git blob ID 后，`searx/` 下 362 个上游 Python 文件和 `settings.yml` 全部与固定源码树匹配。镜像另有构建生成的 `version_frozen.py`，其 Docker 标签与 OCI 标签一致。此范围未覆盖所有系统依赖或生产运行时。
+
+在仓库根目录用 PowerShell 7 运行 [核对脚本](../reports/spec82-upstream-20261225/verify.ps1) 可复算[回执](../reports/spec82-upstream-20261225/receipt.json)。主机通过 GitHub CLI 读取固定源码树，通过 Docker 获取指定镜像。回执中 `inventory_sha256` 覆盖以相对路径为键、文件 SHA-256 为值的排序紧凑 JSON。生成的版本文件单独计摘要。19 个受检引擎配置均默认禁用，其中 ChinaSo news 另标记为 inactive。实际部署的 overlay 和持久准入状态须独立核对。
+
+| 可复验身份 | 2026-12-25 核对值 |
+| --- | --- |
+| 镜像标签 | `2026.12.23-83df62b08` |
+| 上游源码 SHA | `83df62b08fba75f8bc54de31e44a105291cbd125` |
+| Linux amd64 manifest SHA-256 | `1fa5cf15cee68f62cfd89b1a778e16f9177a02e39d5fc7c7674a311b2377688d` |
+| amd64 config SHA-256 | `a8264e0a0455cf162e0af7753a5dacc1c30037e52a5fd77f1c8a1ce526cb078e` |
+| config 标签 / amd64 manifest 创建时间 | `2026-12-23T11:14:15Z` / `2026-12-23T11:14:34.619858295Z` |
+| 基础镜像 digest | `sha256:557c207355e459c4517b80d94f5e40c672c3e5dc7ddcb7f9af3e8581c2d51a4e` |
+
+相较 12 月 20 日候选 `7338ddb4683a620c534c4803b7c29dc091949131`，上游前进 6 个提交。差异包括移除危险的 remote `command` 引擎、修复 Seznam 和 weather、校验 SQLite engine cache 名称，以及调整 Exa API search type。该六提交区间未修改本报告评估的百度、搜狗/微信、360、Quark 和 ChinaSo 引擎源码。当前固定基线仍落后 283 个提交。
+
+固定到新 revision 的官方 `searx/settings.yml` 静态核对显示，百度网页/图片/开发分类、搜狗网页/图片/视频/微信、360 网页/视频和 Quark 网页/图片均为 `disabled: true`；ChinaSo news 同时为 `disabled: true` 和 `inactive: true`。因此新镜像不改变中文引擎准入结论。没有执行搜索请求、真实出口采样或付费 API 请求，也没有升级生产。
+
+### 12 月 25 日稍后 GHCR latest 元数据复核
+
+Linux amd64 manifest 为 `sha256:bf34fbca1118392f2385bfb4cacb4f0e429521fc5497cf7eb211105abf047c1a`，config digest 为 `sha256:24f9434d3760f4bb154188be48eaad0a7e2a8460fbc45695ed43236fa65cf76e`。镜像标签写明 `2026.12.25-06c57d66c`，revision 为 `06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc`，amd64 manifest 创建于 `2026-12-25T07:44:44.533084583Z`。
+
+GitHub compare 显示 `83df62b08fba75f8bc54de31e44a105291cbd125` 到该 revision 前进两个提交，只涉及 `requirements-dev.txt`、`requirements.txt` 和 `searx/botdetection/http_sec_fetch.py`。本报告评估的中文引擎源码与 `settings.yml` 均未变化。新 amd64 manifest 的 base digest `sha256:557c207355e459c4517b80d94f5e40c672c3e5dc7ddcb7f9af3e8581c2d51a4e` 与前次已检查镜像相同。使用同目录下的 `verify.ps1 -Tag 2026.12.25-06c57d66c` 在禁网、只读、无挂载容器中独立复核。[新版回执](../reports/spec82-upstream-20261225/receipt-06c57d66c.json) 确认 Python `3.14.8` 和 `cpython-314-x86_64-linux-gnu`，362 个 Python 文件及 settings 与源码一致，生成的版本标签匹配。19 个引擎条目均默认禁用，其中仅 ChinaSo news 同时标记 inactive。
+
+这次更新没有改变生产版本或引擎准入。当前候选的保护工件和部署解释器仍绑定既有 Python 3.12 运行时。新镜像不能替代现有工件，也不构成升级或线上质量验收。
+
+生产时间线更正见 [交接记录](HANDOFF.md)。先前 `runtime-15etar2n` 遇到锁忙，恢复编号 4 对应的交易被回滚；其后 `runtime-2ly9x62y` 使用编号 4 恢复并提交。2026-12-25 对当前发布 `runtime-g0mo4rjp` 的只读准入最初返回 `unfinished_attempt`。按既有授权停止 WAG/SearXNG 发送方后，原生 `terminated_sender` 恢复签发编号 6，确认终止 1 个未完成发送，随后只读准入返回 `available`。重启后的一条新 gateway 查询仍触发保护拒绝：Bing 为 `cooldown`，Yandex 记录一次连接、一次 HTTP 尝试和 `runtime_error`，批次写入停止标记且没有重试。当前核心 readiness 为正常，公网状态为 degraded。脱敏细节见 [2026-12-25 受保护恢复报告](../reports/spec103-recovery-20261225/README.md)。这些状态和路由结果不能证明完整真实质量或严格日期门槛。
 
 ## 上游候选
 
@@ -57,7 +96,7 @@ SearXNG 采用滚动发布。2026-12-20 通过 GHCR `latest` 解析到 2026-12-1
 | [Quark](https://github.com/searxng/searxng/blob/d32e8c0b9d3457cb8fac222ab7696fe0dd1a7504/searx/engines/quark.py) | 通用类别声明 day/week/month/year 时间范围。源码说明短时间内约 9 次请求后可能触发 Alibaba X5SEC CAPTCHA，检测后暂停 900 秒。配置默认停用。 | 保持 operator hold，不因静态时间范围支持而启用。任何测试需明确授权的样本预算、路由和保护身份。 |
 | [ChinaSo news](https://github.com/searxng/searxng/blob/d32e8c0b9d3457cb8fac222ab7696fe0dd1a7504/searx/engines/chinaso.py) | 声明 day/week/month/year 时间范围，传 `stime` 和 `etime=now`；news 配置默认停用并标为 inactive。模块文档警告返回链接不是真实目标 URL，存在隐私风险。 | 继续禁用。时间范围能力不足以抵消链接隐私问题，需先解决官方所列问题及下游准入。 |
 
-当前镜像的随包[默认配置](https://github.com/searxng/searxng/blob/d32e8c0b9d3457cb8fac222ab7696fe0dd1a7504/searx/settings.yml)和上表所链的引擎源码均已固定到同一提交。
+12 月 19 日镜像的随包[默认配置](https://github.com/searxng/searxng/blob/d32e8c0b9d3457cb8fac222ab7696fe0dd1a7504/searx/settings.yml)和上表所链的引擎源码均已固定到同一提交。
 
 ## 升级验收
 

@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { listenHttp } from './fixtures/safe-listen.mjs';
 import { buildSearchParams, searchSearxng } from './search.mjs';
 import { extractPageEvidence } from './evidence-metadata.mjs';
+import { createEngineHealth } from './engine-health.mjs';
 
 const nativeDescriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
   registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
@@ -15,6 +16,45 @@ function nativeStatus(status, entries) {
       reservations: 0, connection_attempts: null, http_attempts: null, result_count: null, elapsed_s: null,
       deadline_exceeded: false, ...entry })) };
 }
+
+test('native timeout cools only the failed engine and an admitted empty probe clears its backoff', async () => {
+  let t = 0;
+  const engineHealth = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });
+  const selected = [];
+  const responses = [];
+  const search = () => searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query: 'report' }, now: () => t,
+    enginePools: { general: ['bing', 'yandex'] }, engineHealth,
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async url => {
+      selected.push(new URL(url).searchParams.get('engines'));
+      assert.ok(responses.length, 'unexpected retry');
+      return Response.json(responses.shift());
+    },
+  });
+  const ok = { engine: 'yandex', status: 'admitted', outcome: 'ok', result_count: 1 };
+  const hit = { title: 'report', url: 'https://example.org/report', engine: 'yandex' };
+  const timeout = { status: 'admitted', outcome: 'timeout', deadline_exceeded: true };
+  const partial = nativeStatus('partial', [ok, timeout, { ...timeout, category: 'general' }]);
+  responses.push({ results: [hit], outbound_protection: partial,
+    unresponsive_engines: [['yandex', 'timeout'], ['bing', 'sensitive detail timeout']] });
+  const first = await search();
+  assert.deepEqual(first.cooldown_engines, [{ engine: 'bing', reason: 'timeout', failure_class: 'timeout', until_ms: 10 }]);
+  assert.equal(first.retryable, false);
+  assert.equal(first.unresponsive_engines, undefined);
+  t = 9;
+  responses.push({ results: [hit], outbound_protection: nativeStatus('complete', [ok]) });
+  await search();
+  t = 10;
+  responses.push({ results: [hit], outbound_protection: nativeStatus('complete',
+    [ok, { status: 'admitted', outcome: 'empty', result_count: 0 }]) });
+  await search();
+  t = 11;
+  responses.push({ results: [], outbound_protection: nativeStatus('partial', [timeout]) });
+  await assert.rejects(search(), { kind: 'outbound_protection_refused', retryable: false });
+  assert.equal(engineHealth.snapshot(t).cooldown_engines[0].until_ms, 21);
+  assert.deepEqual(selected, ['bing,yandex', 'yandex', 'bing,yandex', 'bing,yandex']);
+});
 
 test('protected partial results never trigger empty retry, provider completion or GDELT', async () => {
   let searches = 0;
@@ -48,11 +88,14 @@ test('protected partial results never trigger empty retry, provider completion o
   assert.equal(data.degraded, true);
   assert.equal(data.evidence_policy, 'spec82_page_only');
   assert.equal(data.results[0].policy, 'spec82_page_only');
+  assert.equal(data.results[0].provider, 'searxng');
+  assert.equal(data.results[0].cluster_representative, false);
   assert.equal(data.time_range_enforced, false);
   assert.equal(data.results[0].time_range_status, 'unverified');
   assert.deepEqual(reads, []);
   const singleRead = await search([dated], { ...strictNews, news_max_reads: 1 });
   assert.equal(singleRead.results[0].url, dated.url);
+  assert.equal(singleRead.results[0].cluster_representative, false);
   assert.equal(singleRead.page_verification.read_attempts, 1);
   const verified = await search([dated, undated], { ...strictNews, news_max_reads: 2 });
   assert.deepEqual(verified.results.map(item => [item.url, item.state]), [[dated.url, 'verified']]);
@@ -67,6 +110,39 @@ test('protected partial results never trigger empty retry, provider completion o
   await assert.rejects(search([]), refusal);
   assert.deepEqual(reads.toSorted(), [dated.url, dated.url, undated.url, undated.url].toSorted());
   assert.deepEqual({ searches, providers, gdelt }, { searches: 5, providers: 0, gdelt: 0 });
+});
+
+test('native challenge and rate refusals keep usable hits but stop strict page reads', async () => {
+  for (const entry of [{ status: 'admitted', outcome: 'captcha' }, { status: 'admitted', outcome: 'rate_limited' },
+    { status: 'admitted', outcome: 'challenge_unknown' }, { status: 'refused', reason: 'engine_rate' },
+    { status: 'refused', reason: 'lock_busy' }]) {
+    const partial = nativeStatus('partial', [{ status: 'admitted', outcome: 'ok', result_count: 1 },
+      { ...entry, engine: 'yandex' }]);
+    let reads = 0;
+    const options = { baseUrl: 'http://searxng.test', evidencePolicy: 'spec82_page_only',
+      input: { query: 'report', time_range: 'day' },
+      fetchImpl: async () => Response.json({ results: [{ title: 'report', url: 'https://example.org/report',
+        content: 'report', engine: 'bing' }], outbound_protection: partial }),
+      verifyPage: async () => { reads++; },
+    };
+    const hit = await searchSearxng(options);
+    assert.equal(hit.results.length, 1);
+    assert.equal(hit.retryable, false);
+    await assert.rejects(searchSearxng({ ...options, timeWindowStrict: true }),
+      { kind: 'outbound_protection_refused', retryable: false });
+    assert.equal(reads, 0);
+  }
+});
+
+test('ambiguous native status cannot turn refusal into an empty retry', async () => {
+  const body = JSON.stringify({ results: [], outbound_protection: nativeStatus('complete', []) })
+    .replace('"status"', '"status":"refused","st\\u0061tus"');
+  let sends = 0;
+  await assert.rejects(searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'q' },
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async () => { sends++; return new Response(body); },
+  }), { kind: 'outbound_protection_refused', blockedReason: 'provenance_error', retryable: false });
+  assert.equal(sends, 1);
 });
 
 test('required native identity rejects missing, malformed or drifted replies before fallback', async () => {
@@ -152,6 +228,17 @@ test('strict pools fail closed when all configured engines reject the requested 
     && error.engine_pool.layer === 'strict'
     && error.engine_pool.rejected.join(',') === 'yandex');
   assert.equal(sends, 0);
+});
+
+test('release probes refuse provider intent before consuming ingress or sending recall', async () => {
+  const releaseId = 'e'.repeat(32);
+  for (const wechat_intent of [true, false]) {
+    await assert.rejects(searchSearxng({ baseUrl: 'http://searxng.test', releaseId,
+      input: { query: 'report', wechat_intent },
+      protectionState: { snapshot: () => assert.fail('unexpected snapshot'), consumeReleaseIngress: () => assert.fail('unexpected ingress') },
+      fetchImpl: () => assert.fail('unexpected recall'),
+    }), error => error.blockedReason === 'provenance_error' && error.unsentReleaseId === releaseId);
+  }
 });
 
 test('an empty strict pool refuses before release ingress and reports the unsent release ID', async () => {

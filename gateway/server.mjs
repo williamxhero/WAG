@@ -11,6 +11,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { JSDOM } from 'jsdom';
+import { publisherFingerprint } from './spec82-reprint-fusion.mjs';
 import TurndownService from 'turndown';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -21,7 +22,7 @@ import * as z from 'zod/v4';
 import { extractPageEvidence, prependPublishedEvidence, normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { searchSearxng } from './search.mjs';
 import { createSearchProviderRuntime } from './provider-routing.mjs';
-import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
+import { evaluateIndexedEvidence, verifiedHostAudit } from './spec82-evidence.mjs';
 import { boundScienceNetPlaceholder } from './spec82-page-identity.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 import { discoverGdeltCandidates, GDELT_ORIGIN } from './news-gdelt.mjs';
@@ -375,7 +376,7 @@ function trimText(text, maximum = 40000) { return text.length > maximum ? `${tex
 function textResult(value) {
   return { structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
 }
-function errorResult(traceId, error) {
+function errorResult(traceId, error, releaseId) {
   const payload = {
     trace_id: traceId,
     error: { kind: error.kind ?? 'request', message: String(error.message ?? error).slice(0, 500) },
@@ -386,7 +387,9 @@ function errorResult(traceId, error) {
     ...(error.blockedReason ? { blocked_reason: error.blockedReason } : {}),
     ...(error.kind === 'outbound_protection_refused' ? { retryable: false,
       ...(isReleaseId(error.unsentReleaseId) ? { release_id: error.unsentReleaseId, backend_transactions: 0 } : {}),
-      ...(error.protection ? { outbound_protection: error.protection } : {}) } : {}),
+      ...(error.protection ? { outbound_protection: error.protection,
+        ...(isReleaseId(releaseId) ? { release_id: releaseId, backend_transactions: 1 } : {})
+      } : {}) } : {}),
     ...(error.kind === 'search_engine_pool_empty' ? { retryable: false,
       ...(error.engine_pool ? { engine_pool: error.engine_pool } : {}),
       ...(isReleaseId(error.unsentReleaseId) ? { release_id: error.unsentReleaseId, backend_transactions: 0 } : {}) } : {}),
@@ -400,7 +403,7 @@ function errorResult(traceId, error) {
 function audit(tool, traceId, started, outcome, details = {}) {
   console.log(JSON.stringify({ trace_id: traceId, tool, duration_ms: Date.now() - started, outcome, ...details }));
 }
-async function executeTool(tool, traceId, operation, defaultHost = null) {
+async function executeTool(tool, traceId, operation, defaultHost = null, releaseId = null) {
   const started = Date.now();
   try {
     const result = await withSlot(requestSlots, operation);
@@ -409,11 +412,12 @@ async function executeTool(tool, traceId, operation, defaultHost = null) {
       target_host: value.source?.host ?? value.target_host ?? (value.url ? new URL(value.url).hostname : null) ?? defaultHost,
       http_status: value.http_status ?? null,
       stages_ms: value.telemetry?.stages_ms ?? {},
+      ...(tool === 'web_search' ? verifiedHostAudit(value) : {}),
     });
     return result;
   } catch (error) {
     audit(tool, traceId, started, 'error', { target_host: error.host ?? defaultHost, http_status: error.httpStatus ?? null, error_kind: error.kind ?? 'request', blocked_reason: error.blockedReason ?? null });
-    return errorResult(traceId, error);
+    return errorResult(traceId, error, releaseId);
   }
 }
 function detectCharset(htmlBuffer, contentType = '') {
@@ -488,7 +492,7 @@ function applyPagePolicy(page) {
     precision: conflict ? null : verdict.precision, policy: evidencePolicy, state: verdict.status,
     date_level: verdict.evidence_level, spec82_evidence: verdict };
 }
-function publisherEvidence(html, finalUrl, headers = {}) {
+function publisherEvidence(html, finalUrl, headers = {}, forSearch = false) {
   const page = extractPageEvidence(html, finalUrl, headers, new Date().toISOString(), { chinesePublicationDates: evidencePolicy === 'spec82_page_only' });
   if (evidencePolicy !== 'spec82_page_only') return page;
   // The shared extractor keeps dates, not the declaring Article's identity. Bind
@@ -526,13 +530,14 @@ function publisherEvidence(html, finalUrl, headers = {}) {
       valid = ['url', '@id', 'mainEntityOfPage'].every(key => !Object.hasOwn(entity, key) || identityMatches(entity[key]));
     }
   }
+  const fingerprint = forSearch && valid ? publisherFingerprint(document) : null;
   dom.window.close();
-  return applyPagePolicy({ ...page, publication_identity_validated: valid });
+  return applyPagePolicy({ ...page, publication_identity_validated: valid, ...(fingerprint ? { fingerprint } : {}) });
 }
-function evidenceFromRendered(rendered, finalUrl) {
+function evidenceFromRendered(rendered, finalUrl, forSearch = false) {
   const html = rendered?.result?.html;
   if (typeof html === 'string' && html && (evidencePolicy !== 'spec82_page_only' ||
-      (Number.isInteger(rendered.result.status_code) && rendered.result.status_code >= 200 && rendered.result.status_code < 300 && rendered.result.success !== false))) return publisherEvidence(html, finalUrl);
+      (Number.isInteger(rendered.result.status_code) && rendered.result.status_code >= 200 && rendered.result.status_code < 300 && rendered.result.success !== false))) return publisherEvidence(html, finalUrl, {}, forSearch);
   const retrievedAt = new Date().toISOString();
   return applyPagePolicy({
     published_at: null,
@@ -627,7 +632,7 @@ async function readPublisherPage(candidate, { signal, render = 'never' } = {}) {
     if (!fetched.contentType.toLowerCase().includes('html')) throw rejectError('publisher page is not HTML', 'unsupported_content_type');
     const decoded = decodePageBody(fetched.body, fetched.contentType);
     if (render !== 'auto' || evidencePolicy !== 'spec82_page_only' || lightExtract(decoded.text, fetched.finalUrl).markdown.length >= 700) {
-      return { ...publisherEvidence(decoded.text, fetched.finalUrl, fetched.headers), requested_url: candidate.url, final_url: fetched.finalUrl, redirect_validated: true };
+      return { ...publisherEvidence(decoded.text, fetched.finalUrl, fetched.headers, true), requested_url: candidate.url, final_url: fetched.finalUrl, redirect_validated: true };
     }
     renderUrl = fetched.finalUrl;
   }
@@ -636,7 +641,7 @@ async function readPublisherPage(candidate, { signal, render = 'never' } = {}) {
   const rendered = await callCrawl4ai(renderUrl, 'markdown', signal);
   const finalUrl = await validatedRenderedUrl(rendered, renderUrl, signal);
   if (Number.isInteger(rendered.result.status_code) && rendered.result.status_code >= 400) throw rejectError('publisher renderer did not recover', 'upstream_http_status');
-  return { ...evidenceFromRendered(rendered, finalUrl), requested_url: candidate.url, final_url: finalUrl, redirect_validated: true };
+  return { ...evidenceFromRendered(rendered, finalUrl, true), requested_url: candidate.url, final_url: finalUrl, redirect_validated: true };
 }
 function validateArtifactEncoding(value) {
   if (value == null || value === '') return null;
@@ -807,12 +812,12 @@ const sourceSchema = z.object({ url: z.string(), host: z.string(), canonical_url
 const newsEvidenceSchema = z.object({ status: z.enum(['verified', 'stale', 'unknown', 'read_failure', 'unread', 'irrelevant']), source_kind: z.string(), source: z.string().nullable(), verified_eligible: z.boolean(), published_at: z.string().nullable(), published_on: z.string().nullable(), precision: z.string().nullable(), evidence_url: z.string().nullable(), checked_at: z.string().nullable(), conflict_count: z.number().int() }).passthrough();
 const newsVerificationSchema = z.object({ mode: z.literal('verified'), source: z.string(), window: z.string(), window_timezone: z.string(), evaluated_at: z.string(), time_range_is_discovery_hint: z.literal(true), render: z.enum(['never', 'auto']), status: z.enum(['verified', 'partial', 'no_verified_result']), candidate_count: z.number().int(), read_attempts: z.number().int(), verified_count: z.number().int(), distinct_publishers: z.number().int(), min_sources: z.number().int(), stale_count: z.number().int(), unknown_count: z.number().int(), read_failure_count: z.number().int(), unread_count: z.number().int(), irrelevant_count: z.number().int(), read_failures: z.array(z.object({ url: z.string().nullable(), error_kind: z.string(), error_code: z.string().nullable() }).passthrough()), source_failures: z.array(z.object({ source: z.string(), code: z.string(), retryable: z.boolean() }).passthrough()) }).passthrough();
 const telemetrySchema = z.object({ first_valid_result_ms: z.number().optional(), stages_ms: z.record(z.string(), z.number()).optional() }).passthrough();
-const searchOutputSchema = z.object({ trace_id: z.string(), query: z.string(), number_of_results: z.number(), results: z.array(z.object({ title: z.string().nullable().optional(), url: z.string(), content: z.string(), engine: z.string().nullable().optional(), category: z.string().nullable().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string(), time_range_status: z.string().optional(), source: sourceSchema, temporal_evidence: z.array(temporalEvidenceSchema), news_evidence: newsEvidenceSchema.optional(), provider: z.string().optional(), providers: z.array(z.string()).optional(), requested_urls: z.array(z.string()).optional(), final_url: z.string().optional(), date_level: z.enum(['E1', 'E2', 'E3', 'E4', 'E5']).optional(), state: z.string().optional(), policy: z.string().optional(), spec82_evidence: z.record(z.string(), z.unknown()).optional() })), time_range: z.string().nullable().optional(), time_range_applied: z.boolean().optional(), time_range_enforced: z.boolean().optional(), time_range_note: z.string().nullable().optional(), time_window_strict: z.boolean().optional(), filtered_out: z.number().optional(), filtered_reasons: z.record(z.string(), z.number()).optional(), unresponsive_engines: z.unknown().optional(), engine_pool: z.object({ layer: z.string(), engines: z.array(z.string()), source: z.string() }).passthrough().optional(), failure_classes: z.record(z.string(), z.number()).optional(), cooldown_engines: z.array(z.object({ engine: z.string(), reason: z.string(), failure_class: z.string(), until_ms: z.number() }).passthrough()).optional(), news_mode: z.boolean().optional(), news_ranking: z.object({ applied: z.boolean(), total: z.number(), moved: z.number(), demoted: z.number(), promoted: z.number(), reasons: z.record(z.string(), z.number()) }).passthrough().optional(), news_verification: newsVerificationSchema.optional(), dedup: z.object({ raw_results: z.number(), unique_urls: z.number(), merged: z.number(), multi_source: z.number(), sources: z.array(z.object({ url: z.string(), engines: z.array(z.string()) })) }).passthrough().optional(), telemetry: telemetrySchema }).passthrough();
+const searchOutputSchema = z.object({ trace_id: z.string(), query: z.string(), number_of_results: z.number(), results: z.array(z.object({ title: z.string().nullable().optional(), url: z.string(), content: z.string(), engine: z.string().nullable().optional(), category: z.string().nullable().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string(), time_range_status: z.string().optional(), source: sourceSchema, temporal_evidence: z.array(temporalEvidenceSchema), news_evidence: newsEvidenceSchema.optional(), provider: z.string().optional(), providers: z.array(z.string()).optional(), cluster_representative: z.boolean().optional(), requested_urls: z.array(z.string()).optional(), final_url: z.string().optional(), date_level: z.enum(['E1', 'E2', 'E3', 'E4', 'E5']).optional(), state: z.string().optional(), policy: z.string().optional(), spec82_evidence: z.record(z.string(), z.unknown()).optional() })), time_range: z.string().nullable().optional(), time_range_applied: z.boolean().optional(), time_range_enforced: z.boolean().optional(), time_range_note: z.string().nullable().optional(), time_window_strict: z.boolean().optional(), filtered_out: z.number().optional(), filtered_reasons: z.record(z.string(), z.number()).optional(), unresponsive_engines: z.unknown().optional(), engine_pool: z.object({ layer: z.string(), engines: z.array(z.string()), source: z.string() }).passthrough().optional(), failure_classes: z.record(z.string(), z.number()).optional(), cooldown_engines: z.array(z.object({ engine: z.string(), reason: z.string(), failure_class: z.string(), until_ms: z.number() }).passthrough()).optional(), news_mode: z.boolean().optional(), news_ranking: z.object({ applied: z.boolean(), total: z.number(), moved: z.number(), demoted: z.number(), promoted: z.number(), reasons: z.record(z.string(), z.number()) }).passthrough().optional(), news_verification: newsVerificationSchema.optional(), dedup: z.object({ raw_results: z.number(), unique_urls: z.number(), merged: z.number(), multi_source: z.number(), sources: z.array(z.object({ url: z.string(), engines: z.array(z.string()) })) }).passthrough().optional(), telemetry: telemetrySchema }).passthrough();
 const readOutputSchema = z.object({ trace_id: z.string(), url: z.string().optional(), renderer: z.string().optional(), title: z.string().optional(), markdown: z.string().optional(), http_status: z.number().optional(), content_type: z.string().nullable().optional(), bytes: z.number().optional(), content_hash: z.string().optional(), charset: z.string().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), artifact: z.record(z.string(), z.unknown()).optional(), expires_after_days: z.number().optional(), blocked_reason: z.string().nullable().optional(), telemetry: telemetrySchema.optional() }).passthrough();
 const browserOutputSchema = z.object({ trace_id: z.string(), session_id: z.string().optional(), expires_in_seconds: z.number().optional(), url: z.string().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), outputs: z.array(z.record(z.string(), z.unknown())).optional(), closed: z.boolean().optional(), telemetry: telemetrySchema }).passthrough();
 function getServer(releaseContext) {
   const server = new McpServer({ name: 'web-access-gateway', version: '1.0.0' });
-  server.registerTool('web_search', { description: 'Search public web pages through the local SearXNG instance.', inputSchema: { query: z.string().min(1).max(500), categories: z.string().optional(), engines: z.string().optional(), language: z.string().optional(), time_range: z.enum(['day', 'week', 'month', 'year']).optional(), time_window_strict: z.boolean().optional(), news_mode: z.union([z.boolean(), z.literal('ranked'), z.literal('verified')]).optional(), news_source: z.enum(['searxng', 'feeds', 'gdelt', 'hybrid']).optional(), news_window: z.enum(['rolling_24h', 'calendar_today']).optional(), news_min_sources: z.number().int().min(1).max(4).optional(), news_max_reads: z.number().int().min(0).max(8).optional(), news_render: z.enum(['never', 'auto']).optional(), page: z.number().int().min(1).max(10).optional() }, outputSchema: searchOutputSchema }, async input => {
+  server.registerTool('web_search', { description: 'Search public web pages through the local SearXNG instance.', inputSchema: { query: z.string().min(1).max(500), categories: z.string().optional(), engines: z.string().optional(), language: z.string().optional(), time_range: z.enum(['day', 'week', 'month', 'year']).optional(), time_window_strict: z.boolean().optional(), wechat_intent: z.boolean().optional().describe('Also request WeChat official account results where enabled. Keywords still apply when false or omitted.'), news_mode: z.union([z.boolean(), z.literal('ranked'), z.literal('verified')]).optional(), news_source: z.enum(['searxng', 'feeds', 'gdelt', 'hybrid']).optional(), news_window: z.enum(['rolling_24h', 'calendar_today']).optional(), news_min_sources: z.number().int().min(1).max(4).optional(), news_max_reads: z.number().int().min(0).max(8).optional(), news_render: z.enum(['never', 'auto']).optional(), page: z.number().int().min(1).max(10).optional() }, outputSchema: searchOutputSchema }, async input => {
     const trace_id = crypto.randomUUID(); const started = Date.now();
     return executeTool('web_search', trace_id, async () => {
       if (releaseContext?.error) {
@@ -856,7 +861,7 @@ function getServer(releaseContext) {
           ? { unresponsive_engines: search.unresponsive_engines }
           : {}),
       });
-    }, new URL(cfg.searxUrl).hostname);
+    }, new URL(cfg.searxUrl).hostname, releaseContext?.id);
   });
   server.registerTool('web_read', { description: 'Read a public URL as clean Markdown. Uses lightweight extraction first and Crawl4AI rendering when needed.', inputSchema: { url: z.string().url(), render: z.enum(['auto', 'never', 'always']).default('auto'), output: z.enum(['markdown', 'screenshot', 'pdf']).default('markdown') }, outputSchema: readOutputSchema }, async input => {
     const trace_id = crypto.randomUUID(); const started = Date.now(); const stages_ms = {};
@@ -1086,7 +1091,7 @@ app.all('/mcp', (_req, res) => res.status(405).json({ error: 'method not allowed
 // Run under the actual service identity with the staged Python, FTS and Node
 // bridge before allowing a deployment health check to pass.
 if (localIndex) await localIndex({
-  input: { query: 'waglocalindexreadinessprobe' }, now: Date.now, signal: AbortSignal.timeout(10000),
+  input: { query: 'waglocalindexreadinessprobe繁體简体' }, now: Date.now, signal: AbortSignal.timeout(10000),
 });
 app.listen(cfg.port, cfg.bindHost, () => {
   if (cfg.allowAnonymous) console.warn('WARNING: GATEWAY_ALLOW_ANONYMOUS=1 — gateway is running WITHOUT authentication.');

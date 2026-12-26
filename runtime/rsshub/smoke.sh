@@ -24,6 +24,9 @@ config=sha256:8585f4b5448f1939f25f3adc834c33049e1dd2d8f761836884c3138f27c91780
 [[ "$image" == "$config" || "$image" == "${ref##*@}" ]]
 [[ "$actual" == "$image" ]]
 test "$state" = 'none 0 0 healthy'
+python3 -I -B catalog.py
+docker run --rm -i --pull never --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint node "$ref" --input-type=module - < policy-route.test.mjs
 dc exec -T offline node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import { chromium } from 'patchright';

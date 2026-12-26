@@ -86,16 +86,113 @@ provides no evidence of upstream availability, admission or publication-date acc
 
 ## Invocation and durable resume
 
+### Review a subset before contacting RSSHub
+
+Run the following from the repository root with a private [source policy](#private-snapshot-handoff-to-the-index). The preview reads local files only. It creates no journal, sends no requests and grants no approval.
+
+```sh
+python3 -B scripts/spec82-subscription-probe.py preview \
+  --origin http://127.0.0.1:18081 --coverage-policy "$PRIVATE/approved.json"
+```
+
+Review the selected routes, publisher hosts, source identities and any difference between catalog and publisher tiers. Use `--snapshot-policy` instead if HTML retention is part of the review. Each feed has three sample slots. The request cap covers probe traffic only. The preview leaves RSSHub upstream traffic unknown. Keep this output private.
+
+The preview's `offline_registry` shows the reference image, first matching
+pattern, alternative patterns and first-match feature warnings for each
+selected route. Check the actual deployment digest independently. An empty
+warnings list gives no assurance about access restrictions or browser use.
+Only the three policy routes have additional `handler_notes`. These notes
+describe synthetic tests in the pinned image.
+
+The selection digest includes this information. Generate a fresh preview
+before a new collection. Preserve existing journals with the version that
+created them. The offline RSSHub workflow checks all 91 paths against
+`scripts/spec82-rsshub-registry.json`. To review an image change, run
+`python3 -I -B runtime/rsshub/catalog.py --preview-registry` with the pinned
+image already present, compare the output with the tracked file, and rerun
+the handler checks before adopting any changes.
+
+To bind a later authorized run to the review, pass the returned `selection_sha256` as `--selection-sha256` alongside the same policy option and origin. The probe checks this value before opening the journal. The digest covers catalog and policy bytes, origin, retention choice, selected sources and probe limits. It does not replace `--operator-approved`. The same check is available on `aggregate`. A policy may pin `catalog_sha256` and `origin` directly. Duplicate JSON fields, conflicting pins or an explicit denial of route terms stop processing.
+
+### Limit article reads for the latest policy feed
+
+For one-shot coverage of `/gov/zhengce/zuixin`, the route entry in the private
+coverage policy can specify `"rsshub_article_limit": 3`. The preview binds
+`rsshub_queries` to the fixed value `sorted=false&limit=3` for this route.
+Review the new selection digest before collection. Keep the catalog route
+unchanged. The journal records the actual loopback request including the
+query. Other routes, limits, snapshot policies and scheduled runs reject this
+option. Omitting it preserves the original RSSHub behavior.
+
+The pinned handler fetches article bodies before it returns a feed. With
+eight synthetic links and a cold cache, the isolated handler test observes
+one index read and eight article reads both by default and with `limit=3`
+alone. The combined option selects the first three links in source order
+before fetching bodies. These three reads may run concurrently. With a
+same-origin script redirect followed by a relative JSON listing, the fixture
+observes 11, 11 and 6 requests respectively. These counts describe the
+fixtures only. The handler applies an eight-hour offset to the unzoned
+`firstpublishedtime` field. On HTTPS www.gov.cn policy content pages WAG
+keeps that field unzoned and checks it against other page declarations.
+The feed conversion cannot establish a rolling-window publication instant.
+Redirects,
+index JSON discovery, transport retries and WAG's separate publisher page
+checks can add requests. Keep `upstream_requests` unknown and verify rate
+limits, terms and upstream controls independently before admission.
+
+Do not extend this option to the other two government policy routes.
+Both handlers start with an HTTP index in the pinned image.
+
+| Route | Observed behavior in the isolated handler test |
+| --- | --- |
+| `/gov/zhengce/wenjian` | Requests 20 rows by default. With `limit=3`, it asks the index for three rows but reads every article returned. Three and eight returned rows produced four and nine requests respectively. |
+| `/gov/zhengce/zhengceku/bmwj` | Reads the index once for UTF-8 and twice for GBK. With `limit=3` the handler still returns all eight fixture links without fetching article bodies. |
+
+### Additional government routes
+
+The pinned image's [offline handler test](../runtime/rsshub/policy-route.test.mjs)
+also runs four news routes with synthetic responses and a cold cache. In each
+case the default request and `limit=3` produce the same reads. The preview
+includes these warnings in `offline_registry.routes[route].handler_notes`
+and binds them to the selection digest.
+
+| Route | Fixture | Reads and peak concurrent article loads |
+| --- | --- | --- |
+| `/gov/cn/news/yw` and `/gov/cn/news/bm` | 24 JSON entries each | Each reads one index and the first 20 articles, with three article loads in flight. |
+| `/gov/npc/c12435` | Eight HTML articles and one PDF | One HTTP index and eight articles, with three in flight. The PDF is an enclosure only. |
+| `/gov/moe/newest_file` | Eight documents and one live event | One index and eight documents, all eight in flight together. The handler uses the listing for the live event and has no article concurrency cap of its own. |
+
+These are handler calls with stubbed transports. Network retries, concurrent
+subscriptions on a shared host and separate WAG page checks require their own
+rate review. Keep a route disabled when upstream rate limits cannot be met.
+
+### Run and resume
+
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies
 are required. The evidence bridge never fetches. The default coverage probe discards HTML after evaluation.
 
 **Only use the following full-coverage example after approval of all 91 routes and
 publisher retrieval.** The CLI requires exactly 91 unique catalog routes. Passing a
 catalog does not select a subset, and the probe does not consult the disabled flags in
-`sources/feeds.yaml`. For partial approval use the [private snapshot policy](#private-snapshot-handoff-to-the-index)
-on both `run` and `aggregate` with the same full catalog. It filters to admitted routes
-and publisher hosts and retains private HTML on `run`. If that retention is not approved,
-do not run a partial batch.
+`sources/feeds.yaml`. For partial approval use the [source policy format](#private-snapshot-handoff-to-the-index)
+with the same full catalog on both `run` and `aggregate`. Select one mode.
+
+- `--coverage-policy FILE` limits collection to the admitted routes and HTTPS publisher hosts.
+  It discards HTML after evaluation. The private journal still includes URLs, hashes and date evidence.
+- `--snapshot-policy FILE` also retains HTML for private index ingestion. Use only with retention approval.
+
+For either policy, preview and collection reject the entire selection if a selected catalog
+route is marked `走代理`. If supplied, `enabled` must be the JSON boolean `true` and `proxy`
+must be `false`. Omit disabled or proxy-only routes from a direct sampling policy.
+Offline aggregation can still read historical journals with their original policy.
+In a full catalog run without a selection policy, the three proxy-only routes remain
+in the denominator. The probe records them as blocked with cause `proxy_required`
+and makes no feed or article requests for them.
+
+Both modes require a private POSIX journal directory and reject feed redirects before fetching a
+second route. Publisher redirects must remain on the admitted HTTPS host. The journal binds the mode
+and exact policy bytes. Reuse both on resume and aggregation. The operator approval and isolated
+upstream controls above still apply. The denominator is three publisher samples per selected route.
 
 Create an evidence directory **outside the checkout**. With a fixed, explicit UTC clock:
 
@@ -136,11 +233,50 @@ python scripts/spec82-subscription-probe.py aggregate \
 Do not point a new binary at an old journal and claim it resumed successfully.
 Failures emit fixed stderr tokens, never raw exceptions, response headers, credentials or HTML.
 
+### Reconcile the first sample across separate approvals
+
+Use `first-pass` on POSIX to combine disjoint one-shot selections from
+the same catalog, implementation, loopback origin and window type. Each
+batch takes its original journal, policy, observation clock and preview
+digest. Repeat either batch option as needed. Keep the original lock files
+beside the journals. This command reads the journals under their existing
+locks, performs no collection and does not open snapshot HTML.
+
+```sh
+python3 -B scripts/spec82-subscription-probe.py first-pass \
+  --origin http://127.0.0.1:18081 --window rolling_24h \
+  --coverage-batch "$PRIVATE/a.jsonl" "$PRIVATE/a-policy.json" "$NOW_A" "$SELECTION_A" \
+  --snapshot-batch "$PRIVATE/b.jsonl" "$PRIVATE/b-policy.json" "$NOW_B" "$SELECTION_B" \
+  > "$PRIVATE/first-pass.json"
+```
+
+The report keeps 91 sources and 273 sample slots. `unchecked_routes` lists
+routes with no feed result, including unselected routes. A recorded failure
+or block retains its cause. Compare these with the selected routes and
+journal chain heads in `batches`. The report rejects overlapping routes,
+duplicate source IDs, inconsistent publisher tiers and changed bindings.
+It cannot establish that the operator supplied every existing journal.
+
+The overall E1/E2 hit rate counts source slots. Two sources sharing a page
+can each earn a hit, while `observed_unique_pages` counts its final URL
+once across batches. Accuracy still requires independent labels. Keep the
+report private and retain the original evidence for review.
+
+Each source and the first-pass total include `short_sample_causes`. The
+counts measure missing slots, so one feed returning HTTP 429 contributes
+three `feed_http_429` slots. A blocked article contributes one
+`page_http_429` slot for each affected source. `feed_not_checked` means no
+feed outcome was recorded. `no_selected_link` counts slots left empty by
+link selection, while `sample_not_recorded` counts selected links without
+a sample record. `duplicate_final_url` counts repeated destinations within
+one source. Together these counts and `observed_source_samples` must cover
+all 273 slots. A missing record cannot establish whether a request was sent.
+
 ## Bounds and stop policy
 
 - Serial, concurrency 1. One logical feed attempt per route; no retry or alternate-address retry.
 - Feed must have actual RSS channel/items or namespaced Atom entries. HTML 200 is not a feed.
-- Select the first **three unique admissible publisher URLs in feed order**, deduplicating
+- The one-off probe selects the first **three unique admissible publisher URLs in feed order**, deduplicating
   repeated items. Invalid URLs are counted, not durably retained. Fewer admissible links remain short.
 - Global page cache avoids another fetch of a known page/final URL. Redirecting to an already
   requested URL fails closed rather than sending it again; it can leave a conservative short sample.
@@ -185,7 +321,20 @@ and the catalog denominator is **273**, including blocked, unknown and short sam
 page counts deduplicate final URLs. Verified counts represent source sample slots, not 273
 independent fetches. `raw_event_counts` exposes actual attempts, socket reservations, responses,
 feed/page results, sample references and stops. Without independent human labels, `accuracy`
-is always `null`; this is coverage only, never the SPEC's real-page accuracy exit metric.
+is always `null`. These counts measure coverage only.
+
+Each source reports `format`, `item_count`, `rejected_urls` and `pubdate_items`.
+The last field counts RSS entries containing a nonblank `pubDate` before link filtering,
+deduplication and sampling. Zero means an observed RSS feed had no such entries.
+Unavailable fields are `null`, including `pubdate_items` for Atom and sitemaps.
+Field presence does not establish a valid publication date.
+
+`page_date_hits` separates E1 and E2 publisher dates. `page_date_hit_rate` divides
+their sum by three. Dates must match the final page, have no conflicts and be no
+later than capture or evaluation. Instant dates use UTC and day-only dates use
+the Beijing calendar. Out-of-window dates and day-only dates may count as hits
+even when they cannot establish freshness. `verified_coverage` still requires
+the selected window to pass. Neither metric grants source admission.
 
 ## Private snapshot handoff to the index
 
@@ -220,19 +369,261 @@ Export to the approved private inbox. For a gateway index, pass the resulting `*
 
 The producer publishes the original manifest bytes to `current.json` only after the index has acknowledged the previous batch. The importer rechecks snapshot digests and independently evaluates publication evidence before committing the batch acknowledgment. Standalone offline experiments may omit `--gateway` on both commands.
 
+### Task Center polling for approved direct routes
+
+The optional Linux scheduler runs one tick through the same database and inbox locks as manual maintenance. No task is installed or enabled by default. Only use this mode after approving recurring feed and publisher requests, HTML retention, the isolated RSSHub instance, its upstream rate limits and cache settings, and the job account's private storage. Keep one dedicated inbox per job and use the existing `index.sqlite` and `publishers.json` layout. Do not run other collectors against the same sources concurrently.
+
+Start with a private copy of the reviewed snapshot policy above. Add the following fields to its root object.
+
+- Set `scheduled_snapshots_approved` to the JSON boolean `true` only after approval.
+- Set `origin` to the exact isolated loopback origin and `catalog_sha256` to the SHA-256 of the approved 91-row catalog bytes.
+- Within each approved route set `enabled` to `true`, `proxy` to `false` and `interval_minutes` to 10, 15, 30 or 120. Omit unapproved routes. The job rejects catalogs requiring proxy egress for a selected route.
+
+Configure Task Center to invoke the installed shell file with absolute paths, for example every ten minutes. The command below can make real outbound requests. It does not read the candidate YAML.
+
+```sh
+bash "$WAG_ROOT/scripts/spec82-index-maintenance.sh" --gateway --poll-approved \
+  "$PRIVATE/catalog.json" "$PRIVATE/scheduled-policy.json" http://127.0.0.1:18081 \
+  "$PRIVATE/inbox" "$PRIVATE/index/index.sqlite"
+```
+
+### Direct publisher RSS, Atom and sitemap discovery
+
+For approved publisher XML, use a separate private catalog and inbox with the same scheduled command. This mode does not contact RSSHub. Keep the loopback origin argument and policy value identical for the scheduler's configuration check. The one-shot 91-route probe still requires its original catalog. The following synthetic example illustrates the separate scheduled format.
+
+```json
+{
+  "kind": "publisher_xml",
+  "count": 2,
+  "rows": [
+    {"name":"City news","tier":"T1","group":"feed","route":"https://city.example/rss.xml","source_line":1,"note":""},
+    {"name":"City map","tier":"T1","group":"sitemap","route":"https://city.example/news.xml","source_line":2,"note":""}
+  ]
+}
+```
+
+Use 1–300 unique canonical HTTPS addresses with no query, fragment or credentials. Bind `catalog_sha256` to these exact bytes. Each admitted policy route uses the full address as its key. In addition to the scheduled settings above, repeat the address in `discovery_url` and the group in `discovery_format`. Match the registered host and tier. Set `robots_terms_approved` to true only after checking the discovery endpoint and article paths, applicable terms, storage permission and request rates. Give each route a distinct registered source ID. Exclude unapproved routes from the policy. A catalog entry alone never enables collection.
+
+The `feed` group accepts RSS or Atom. The `sitemap` group accepts an uncompressed standard sitemap 0.9 `urlset` within the 1 MiB response limit. Register individual maps explicitly. The collector does not traverse sitemap indexes or follow discovery redirects. It filters duplicate, cross-host and catalog discovery links before page sampling. A change to `lastmod` can trigger another observation. The date is excluded from publication evidence.
+
+### Scheduling and retention
+
+Each route becomes eligible on the first tick at least its interval after the previous batch completed. Ticks less than 60 seconds after completion do no network work. Every run retains the probe's three-link limit per feed, serial request budgets, publisher checks and durable subscription health. The scheduler reserves up to ten requests per route including article redirects. At the current 364-request limit it handles up to 36 routes per tick, prioritizing unpolled routes and then the oldest completion times. The receipt reports selected routes in `due` and the remainder in `deferred_routes`. Monitor deferrals when assessing actual refresh intervals.
+
+A successful tick saves the journal, private snapshots and batch, publishes to the managed inbox and records index acknowledgement. The report distinguishes the offered `handoff` from the current manifest when an earlier empty batch was already acknowledged. Review the journal for individual feed failures.
+
+The 90-day index retention rule does not remove the collector's private copies. For automatic cleanup of scheduled HTML and batch manifests, set the optional root policy field `spool_retention_days` to an integer from 1 through 90. Enable it only for batches approved for deletion after that interval. Each successful batch records its own expiry from completion in the health ledger. Changing the interval affects future batches. Removing the field pauses cleanup. Batches created while the option was off remain outside this mechanism.
+
+After cooldown and handoff checks, each tick checks up to 256 expired batches, even when no feeds are due. The job checks the index acknowledgement, journal lock, manifest and available HTML digests before removing a batch. An expired current handoff is replaced with an acknowledged empty manifest. The receipt reports `expired_batches`. A lock conflict, altered payload, unexpected file or missing health ledger stops the tick before network access. If an unlink was interrupted, the next tick checks remaining files again. Keep manual labels outside snapshot directories. Preserve journals, locks, registry snapshots and the health ledger separately for audit. No cleanup runs while the schedule is stopped or a pending poll requires reconciliation.
+
+Lock contention exits 75. A host stop, interrupted tick or failed handoff leaves `subscription-poll.json` pending. Later ticks refuse to send. Suspend the task and reconcile the private journal, upstream restriction and index acknowledgement before any operator-approved recovery. Preserve the original files. Changing the job directory or removing state to retry can duplicate requests.
+
+Scheduled collection uses up to three page slots per feed. It first revisits pages captured before their declared publication once that time arrives. Next come unseen links in feed order, changed feed dates, then unsuccessful attempts starting with the oldest. Only links still present in the feed are eligible. The health ledger tracks all admitted links for the 30-day inactivity check, including links that did not fit this tick. Discovery alone never marks a page as indexed.
+
+After the index acknowledges the batch, the job skips successfully exported pages with unchanged feed dates for seven days from the start of that poll. A changed policy or route cannot reuse that record. The ledger stores hashes of the route and URL binding and the feed dates. A feed date change can prompt a fresh page read but never establishes a verified date. The receipt counts skipped pages in `cached_pages` and eligible links beyond this tick's limit in `deferred_pages`. If a page changes without a feed date change, it becomes eligible again after expiry. Actual refresh depends on continued feed inclusion and available page slots.
+
+An unambiguous E1 or E2 future publication sets a numeric refresh time in the ledger, overriding the normal cache when due. Day-only declarations use midnight in Beijing. A new capture must supply its own evidence. An earlier capture cannot become verified simply because time has passed.
+
+After cooldown and handoff checks, a tick with no routes due still removes expired documents and their full-text entries from the existing index. The `not_due` receipt reports the count in `expired`. This cleanup makes no network requests.
+
 ## Score page dates and strict day queries
 
 Run `python scripts/spec82-date-benchmark.py <page-labels.json>` to compare annotated dates and states against hashed HTML snapshots. Use `--strict-plan <plan.json> --strict-captures <captures.json>` to score strict day separately or in the same invocation.
+
+For an admitted snapshot batch, run the following commands in the private spool with a restrictive umask. Choose a fresh labels filename. Between commands, review each saved page independently and fill in only `expected`. The template uses the capture instant and the UTC+8 calendar day. It leaves the status and publication blank and omits the article body.
+
+```sh
+umask 077
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" --batch run.batch.json > run.labels.json
+# Complete the labels before scoring.
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" --batch run.batch.json run.labels.json --target-hosts common-hosts.json
+```
+
+Scoring rechecks the batch digest, page identities, order, timestamps and HTML digests. Keep the original batch beside its labels. Freeze the optional host list independently as a JSON array of 50 distinct common hostnames. The report identifies targets without dated labels and records the list digest. The 200-page shortfall is a planning aid. The 95% indicator applies only to dated labels and cannot establish coverage or independent review.
+
+For a reproducible candidate list, use a closed UTC month that predates the
+evaluation. Keep the report private and review the host selection before
+collecting labels.
+
+```sh
+python3 -B "$WAG_ROOT/scripts/spec82-subscription-candidates.py" \
+  --date-targets --month "$CLOSED_MONTH" --audit "$PRIVATE/gateway.jsonl" \
+  > "$PRIVATE/common-hosts.json"
+```
+
+Pass the frozen report directly to `--target-hosts`. The ranking counts a
+verified publisher once per distinct successful SPEC82 search trace, including
+subscribed hosts. Ties use hostname order. Fewer than 50 distinct hosts or
+conflicting trace records stop generation. The scorer records the source
+month, audit digest, search count and frozen report digest.
+
+Verified results favour hosts the extractor already handles. Compare the
+ranking with independent usage data before freezing it. Keep an independently
+selected array when the audit underrepresents common sites. Sample WeChat
+articles separately if they fall outside the top 50.
+
+Cross-check a frozen list offline against the 84 nonhistorical Chinese
+queries. The first command uses only the pinned reference answers. They
+cover 36 distinct hosts. The second requires captures for all 120 live
+queries and adds a separate ranking of returned hosts regardless of date
+evidence. Keep both reports private.
+
+```sh
+python3 -B "$WAG_ROOT/scripts/spec82-gateway-benchmark.py" --plan \
+  --audit-date-targets "$PRIVATE/common-hosts.json" > "$PRIVATE/reference-hosts.json"
+python3 -B "$WAG_ROOT/scripts/spec82-gateway-benchmark.py" --captures "$PRIVATE"/live/*.json \
+  --audit-date-targets "$PRIVATE/common-hosts.json" > "$PRIVATE/live-hosts.json"
+```
+
+Each hostname counts once per query after merging www aliases. Empty
+successful responses count toward `usable`. Failed, partial and degraded
+responses count toward `excluded`. Review `unseen_targets` and entries
+with `in_targets=false` in each ranking. These comparisons describe a fixed
+query set and cannot establish monthly popularity. They leave the target
+list and subscription registry unchanged.
+
+### Prepare one date review across overlapping batches
+
+When starting a new review, freeze the host list and the full set of original
+batches before labelling. Keep snapshots beside their batch files. In a private
+directory, generate a single blank template and fill in only `samples[].expected`
+after reading each selected snapshot. Match `batch_sha256` to the original batch
+to resolve relative snapshot names. Use the same inputs again for scoring.
+
+```sh
+umask 077
+set -- --pool-batch first/run.batch.json --pool-batch second/run.batch.json \
+  --target-hosts common-hosts.json
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" "$@" > pooled.labels.json
+# Complete the independent review before running the following command.
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" "$@" pooled.labels.json
+```
+
+The tool validates all snapshots and selects the earliest capture of each
+canonical page before running the extractor. It keeps pages outside the target
+list. The template shows `coverage_before_review`, including missing hosts,
+distinct HTML digests and WeChat article counts. These are candidate counts.
+Use the scored dated-host and article counts for the actual review. Scoring
+rebuilds the selection and rejects changes to the target file, batch set,
+sample order or metadata. Keep the template private because it includes URLs.
+
+### Combine existing independent reviews
+
+To evaluate several independently reviewed runs together, keep each batch beside its labels and snapshots. Supply one pair per run.
+
+```sh
+python3 -B "$WAG_ROOT/scripts/spec82-date-benchmark.py" \
+  --reviewed-batch first/run.batch.json first/run.labels.json \
+  --reviewed-batch second/run.batch.json second/run.labels.json \
+  --target-hosts common-hosts.json
+```
+
+Every run is validated before scoring. Each canonical page contributes its earliest reviewed capture once, regardless of input order or extraction success. Repeated batches and conflicting snapshots or reviews at the same instant stop scoring. For identical ties the lowest batch digest wins. The report links each outcome to its batch, records both input digests and reviewed and selected counts per run, and reports the number of repeat captures. Accuracy and coverage use the combined set of selected pages.
+
+For a local index hit, both evidence records must identify the same original URL. The gateway's URL normalizer may remove tracking parameters from that URL to match the local source and result. A refusal, unfinished protection check or error contributes no verified hits. Any rows accompanying such a response count as unverified.
+
+Review `coverage.by_host` alongside the accuracy figure. It separates all pages, pages with an annotated publication date and correct extractions. Hostnames combine the www prefix and bare host. The report counts distinct HTML digests, hosts with dated samples and dated pages from mp.weixin.qq.com. Check repeated snapshots and compare the hosts against the intended 50 common domains before using the roughly 200-page set for acceptance. Host counts alone cannot establish popularity or publisher independence. Keep reports private because they include source hostnames.
+
+Check `coverage.wechat_dated_articles` and `coverage.wechat_dates_correct` for labelled HTTPS articles at
+`mp.weixin.qq.com/s/<id>` and their correct date extractions. Missed dates stay in the article denominator.
+The broader `wechat_dated_pages` host count also includes profiles and www aliases.
+
+Use YYYY-MM for month labels and YYYY-MM-DD for other publication dates. Instant labels also require a UTC timestamp with milliseconds, such as `2026-10-13T05:00:00.000Z`. For instants, use the UTC date of that timestamp in `published_on`. The UTC+8 boundary applies when deciding calendar window membership. An invalid label stops scoring the manifest.
+
+Before scoring, the evaluator checks that a manually assigned `verified` or `out_of_window` verdict agrees with both the observation time and the evaluation window. A rolling 24-hour verdict requires an instant. Day precision works only for the UTC+8 calendar window. A publication later than capture cannot support either verdict.
+
+Review `coverage.duplicate_snapshots` for sample IDs sharing byte-identical HTML. The report flags different publication labels, including a missing date on only some copies. Different observation windows may legitimately change a verdict. The evaluator keeps the original page denominator and reports `unique_dated_snapshots` separately so repeated content is visible.
 
 A page label may include `expected.reason` to check that the verdict has the specified reason. Use `conflicting_evidence` or `mismatched_evidence_url` with expected status `unknown`. Set the field to `null` to require an ordinary verdict without a fail-closed reason. The report gives reason matches their own denominator.
 
 Freeze the query plan before collecting responses. The plan contains a `queries` array. Each entry has a distinct `id` and the exact `web_search` `arguments`, including `query`, `time_range` set to `day`, `time_window_strict` set to `true`, `news_mode` set to `verified`, and an explicit `news_window`. Capture JSON supplies the SHA-256 of the plan bytes as `plan_sha256` and an `attempts` array. Each attempt repeats the query `id` and `arguments` and includes the returned MCP envelope in `response` or one transport `failure` code (`connection`, `timeout`, `refused`, `upstream_error`, `invalid_response`).
 
+Set `mode` to `live` on the capture file for a live strict-day run. The scorer checks the native protection summary against engine outcomes and binds the artifact, registry and configuration digests in `protection_identity`. Mixing identities stops scoring. A successful envelope with missing or inconsistent protection evidence earns no credit and all its rows count as unverified. Transport failures remain in the denominator without establishing an identity.
+
+The report preserves the capture mode. Older captures without a mode are labelled `unspecified`. Keep those scores, synthetic tests and replays separate from live measurements. The mode alone cannot attest how a run was conducted.
+
 The report counts every planned query, including refusals, empty results and missing captures. Coverage requires at least one returned publisher-verified result per qualifying query. The numerical gate requires a complete capture, at least 80% coverage, and zero non-verified results. The report contains counts and query IDs. Keep captures and independent annotations as evidence of how the queries were selected and run.
 
 Save the original result URL, publication fields, and both evidence records in each strict capture. The scorer requires those records to agree with the returned publisher URL and publication date. It checks that date against the response's recorded evaluation time and requested window. Result rows inside a tool error count as non-verified.
 
-For a frozen golden-set replay, add `--strict-golden eval/spec82-golden-v1.json` and include `golden_plan_sha256` in the frozen plan. Supply the same file bytes used to create the plan, including line endings. The scorer binds all strict-day query IDs, text, windows and evaluation times to that file. `queries_with_verified_expected` counts queries whose verified results match an annotated publisher URL and publication day. `queries_with_verified` still measures publisher date coverage for the original 80% gate.
+### Replay the 30 historical days offline
+
+Use an isolated archival copy of the pretokenized index (`index.sqlite` and `publishers.json`). Choose a new directory in a private workspace outside the checkout. The receipts contain article excerpts. Run from the repository root with Python 3.11+ and the gateway's Node dependencies installed.
+
+```sh
+python3 -B scripts/spec82-strict-replay.py --index "$ARCHIVE" --output "$PRIVATE/replay"
+python3 -B scripts/spec82-date-benchmark.py --strict-plan "$PRIVATE/replay/plan.json" \
+  --strict-captures "$PRIVATE/replay/captures.json" --strict-golden eval/spec82-golden-v2.json
+```
+
+The first command snapshots SQLite read-only and records digests of the snapshot and publisher registry. It invokes the local index module directly at each golden v2 reference clock. The separate local plan omits the provider language filter. No MCP traffic, external fallback, provider calls or publisher reads are involved. An index failure aborts the run. An empty search stays in the denominator. The second command independently recomputes the metrics saved in `score.json`.
+
+Replay ignores ambient gateway expansion settings. For a second run in a separate output directory, pass `--expansion-sha256` with the approved digest of the archive's `expansion.json` and/or `--convert-chinese` for OpenCC. The replay snapshots the pinned vocabulary privately for all 30 questions. Captures and scores record the vocabulary digest and conversion switch.
+
+Keep `local_index_replay` separate from the 150-query gateway benchmark. The elapsed times cover only local lookup. Archived pages can have been collected after the reference day, so replay does not establish historical live availability. `queries_with_verified_expected` counts queries matching an annotated publisher URL and publication day. `queries_with_verified` measures publisher date coverage for the 80% gate. Inspect the archive's provenance before using either measure for acceptance.
+
+## Monthly discovery from verified results
+
+For successful SPEC82 page-only searches the gateway adds `verified_sources`
+to its existing audit event. It records the UTC completion month and distinct
+hosts of verified E1/E2 publisher pages. Release probes are excluded. The
+field contains no query, article path, title or response body. Keep these
+logs and the resulting candidate list private.
+
+Export the gateway's message text as one JSON event per line for a closed
+UTC month. Include all rotated segments. Supply the active subscriptions
+in the version 1 routes format above, including any other admitted feeds.
+An empty registry must be explicit (`{"version":1,"routes":{}}`). Do not
+substitute the disabled candidate catalog for the active registry.
+
+```sh
+python3 scripts/spec82-subscription-candidates.py --month 2026-11 \
+  --audit /private/gateway.jsonl --subscriptions /private/active.json \
+  --minimum-searches 5
+```
+
+Five searches is an example. Select the minimum frequency for the review
+before ranking. Each trace contributes at most one hit per host, merging
+the www prefix with the bare host. The report excludes active hosts, ranks
+by descending search count then hostname, and limits suggestions to the
+remaining slots below 300 routes. The script never edits the registry.
+Obtain user confirmation and complete normal admission before adding a feed.
+Missing monthly audit events prevent scoring. Partial logs only describe
+observed activity and cannot establish complete monthly coverage.
+
+## Automatic suspension of admitted feeds
+
+Keep all journals for the same subscriptions in one persistent private POSIX
+directory. Policy-bound coverage and snapshot runs share the mode-0600
+`subscription-health.sqlite` there. Moving to a fresh directory loses the
+history. Preserve this file across deployments and journal rotation. The
+isolated catalog experiment without a policy does not manage subscriptions.
+
+Each admitted route is checked before any feed or page request. The ledger
+binds the source ID to its route, publisher and approved host. An identity
+change under the same ID fails closed. A new item means a previously unseen
+permitted publisher URL anywhere in the parsed feed, including entries beyond
+the three-page validation sample. Only hashes of those links are retained in
+the ledger. Reordering and date changes alone do not indicate new items.
+This measure describes feed discovery, independently of page verification.
+
+Thirty consecutive completed UTC days with actual fetches and no new item
+disable a subscription on its next check. A day without an observation breaks
+an incomplete streak. A later failure cannot cancel a new item seen earlier
+the same day. Suspensions survive restarts. The journal records
+`subscription_disabled` with zero requests. No timer re-enables the source.
+The catalog and publisher registry stay unchanged.
+
+For a closed UTC month, include `--health-directory /private/spool` with
+the monthly candidate command, or list suspensions independently of search logs:
+
+```sh
+python3 -B scripts/spec82-subscription-candidates.py --month 2024-02 --health-directory /private/spool
+```
+
+The read-only report lists the source ID, effective suspension date and
+`fetch_failed` or `no_new_content` in `auto_disabled`. A missing ledger fails
+the report. Neither monthly reporting nor journal aggregation makes a request.
 
 ## Offline acceptance / handoff
 

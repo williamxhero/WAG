@@ -1,5 +1,6 @@
 """Bounded, offline query variants for the SPEC82 local index."""
 
+import hashlib
 import json
 import re
 from itertools import islice
@@ -32,11 +33,13 @@ def unique_fields(pairs):
     return result
 
 
-def load_expansion(path):
+def load_expansion(path, expected_digest=None):
     with path.open("rb") as stream:
         raw = stream.read(65537)
     if len(raw) > 65536:
         raise ValueError("query expansion configuration exceeds 64 KiB")
+    if expected_digest is not None and hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise ValueError("query expansion configuration changed")
     data = json.loads(raw, object_pairs_hook=unique_fields)
     if not isinstance(data, dict) or data.keys() - {"aliases", "technology", "github_projects"}:
         raise ValueError("invalid query expansion configuration")
@@ -114,13 +117,13 @@ def unique_phrases(forms, aliases, translations):
                 yield phrase
 
 
-def expand_query_forms(query, path=None, *, convert_chinese=False):
+def expand_query_forms(query, path=None, *, convert_chinese=False, expected_digest=None):
     """Keep whole-script conversions separate from translations and entity aliases."""
     if not path and not convert_chinese:
         return [query], {}, []
     if len(query) > MAX_TERM_LENGTH:
         raise ValueError("query expansion input exceeds 256 characters")
-    aliases, translations, projects = load_expansion(path) if path else ({}, {}, {})
+    aliases, translations, projects = load_expansion(path, expected_digest) if path else ({}, {}, {})
     raw_forms = {tokens(query): query}
     if convert_chinese and re.search(r"[㐀-鿿]", query):
         from opencc import OpenCC

@@ -1,9 +1,27 @@
 import { DatabaseSync } from 'node:sqlite';
 import { closeSync, lstatSync, openSync } from 'node:fs';
 import path from 'node:path';
-import { cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, DEFAULT_PROVIDER_LIMITS, DEFAULT_GLOBAL_MONTHLY_CENTS } from './provider-contract.mjs';
+export { isSharedBudgetFailure } from './provider-contract.mjs';
+import { isSharedBudgetFailure, cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, DEFAULT_PROVIDER_LIMITS, DEFAULT_GLOBAL_MONTHLY_CENTS } from './provider-contract.mjs';
 
-const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 2 });
+// Tencent is reserved at the documented maximum tariff before dispatch.
+// Keep the durable default aligned with the router's explicit estimate.
+const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 3 });
+export const PROVIDER_BUDGET_PATH = '/data/web-access-gateway/data/provider-budget/budget.sqlite';
+
+export function privateDirectory(directory) {
+  const info = lstatSync(directory);
+  if (!info.isDirectory() || info.isSymbolicLink() || (process.platform !== 'win32' &&
+      ((info.mode & 0o077) !== 0 || info.uid !== process.getuid()))) throw new Error('unsafe provider directory');
+}
+
+export function readClosedProviderMonth(month, { databasePath = PROVIDER_BUDGET_PATH, now = Date.now } = {}) {
+  privateDirectory(path.dirname(databasePath));
+  const ledger = createPersistentBudgetLedger({ databasePath, now,
+    openDatabase: filename => new DatabaseSync(filename, { readOnly: true }) });
+  try { return ledger.closedMonth(month); } finally { ledger.close(); }
+}
+
 // The previous ledger format permitted 100 Baidu calls per day. Preserve
 // those counts for reconciliation without granting the old allowance.
 const retainedDailyLimit = provider => provider === 'baidu' ? 100 : DEFAULT_PROVIDER_LIMITS[provider].dailyCalls;
@@ -79,30 +97,44 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       throw budgetError();
     }
   }
-  function usage({ day, month }) {
+  function usage({ day, month }, { closedMonth = false } = {}) {
     const providers = {};
     let globalMonthlyCents = 0;
     // quick_check cannot detect a missing counter row. Reconcile retained daily totals before
     // authorizing anything, including an unrelated provider in the same month.
     const dailyTotals = new Map();
+    const dailyStats = closedMonth ? new Map() : null;
     for (const row of db.prepare('SELECT * FROM daily_usage WHERE substr(day,1,7)=?').all(month)) {
       if (!Object.hasOwn(COST_CENTS, row.provider)) throw budgetError();
       const calls = integer(row.calls);
-      if (calls === 0 || calls > retainedDailyLimit(row.provider)) throw budgetError();
+      if (calls === 0 || calls > retainedDailyLimit(row.provider)
+          || !/^\d{4}-\d\d-\d\d$/.test(row.day) || new Date(row.day).toISOString().slice(0, 10) !== row.day
+          || row.day > day) throw budgetError();
       dailyTotals.set(row.provider, integer((dailyTotals.get(row.provider) ?? 0) + calls));
+      if (dailyStats) {
+        const stats = dailyStats.get(row.provider) ?? { peak: 0, over: 0 };
+        stats.peak = Math.max(stats.peak, calls);
+        if (calls > DEFAULT_PROVIDER_LIMITS[row.provider].dailyCalls) stats.over++;
+        dailyStats.set(row.provider, stats);
+      }
     }
     for (const row of db.prepare('SELECT * FROM monthly_usage WHERE month=?').all(month)) {
       if (!Object.hasOwn(COST_CENTS, row.provider)) throw budgetError();
       const monthlyCents = integer(row.cents);
       const monthlyCalls = integer(row.calls);
       const dailyCalls = integer(db.prepare('SELECT calls FROM daily_usage WHERE provider=? AND day=?').get(row.provider, day)?.calls ?? 0);
-      if (monthlyCalls === 0 || monthlyCalls !== dailyTotals.get(row.provider) || monthlyCents > DEFAULT_PROVIDER_LIMITS[row.provider].monthlyCents || dailyCalls > retainedDailyLimit(row.provider) || monthlyCents < COST_CENTS[row.provider] * monthlyCalls) throw budgetError();
+      // Older ledgers accepted two cents for Tencent. Only closed-month
+      // reconciliation may inspect such totals, never snapshot or dispatch.
+      const minimum = closedMonth && row.provider === 'tencent' ? 2 : COST_CENTS[row.provider];
+      if (monthlyCalls === 0 || monthlyCalls !== dailyTotals.get(row.provider)
+          || monthlyCents > DEFAULT_PROVIDER_LIMITS[row.provider].monthlyCents
+          || dailyCalls > retainedDailyLimit(row.provider) || monthlyCents < minimum * monthlyCalls) throw budgetError();
       dailyTotals.delete(row.provider);
       globalMonthlyCents = integer(globalMonthlyCents + monthlyCents);
       providers[row.provider] = { day, month, dailyCalls, monthlyCalls, monthlyCents };
     }
     if (dailyTotals.size || globalMonthlyCents > DEFAULT_GLOBAL_MONTHLY_CENTS) throw budgetError();
-    return { month, globalMonthlyCents, providers };
+    return { month, globalMonthlyCents, providers, ...(dailyStats ? { dailyStats } : {}) };
   }
   return Object.freeze({
     kind: 'persistent_sqlite',
@@ -144,6 +176,28 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
     },
     snapshot() {
       return transact('BEGIN', usage).result;
+    },
+    closedMonth(month) {
+      if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new TypeError('invalid month');
+      return transact('BEGIN', current => {
+        if (month >= current.month) throw budgetError();
+        const day = new Date(month + '-01T00:00:00Z');
+        day.setUTCMonth(day.getUTCMonth() + 1, 0);
+        const totals = usage({ month, day: day.toISOString().slice(0, 10) }, { closedMonth: true });
+        const providers = Object.fromEntries(Object.keys(COST_CENTS).map(name => {
+          const row = totals.providers[name];
+          const reservations = row?.monthlyCalls ?? 0;
+          const reserved = row?.monthlyCents ?? 0;
+          const stats = totals.dailyStats.get(name) ?? { peak: 0, over: 0 };
+          const limits = DEFAULT_PROVIDER_LIMITS[name];
+          return [name, { reservations, reserved_cents: reserved,
+            peak_daily_reservations: stats.peak, days_over_limit: stats.over,
+            daily_call_limit: limits.dailyCalls, monthly_call_limit: limits.monthlyCalls ?? null,
+            within_call_limits: stats.over === 0 && reservations <= (limits.monthlyCalls ?? Infinity),
+            reservation_shortfall_cents: Math.max(0, reservations * COST_CENTS[name] - reserved) }];
+        }));
+        return { month, providers, reserved_cents: totals.globalMonthlyCents };
+      }).result;
     },
     close() { if (!closed) { db.close(); closed = true; } },
   });
@@ -190,6 +244,7 @@ export function createBudgetedProviderSearch({ providers, budget, now = Date.now
       onReservation?.(charged);
       if (!reservation.allowed) {
         attempts.push({ provider: provider.name, status: reservation.reason });
+        if (isSharedBudgetFailure(reservation.reason)) break;
         continue;
       }
       if (input.signal?.aborted || performance.now() >= deadlineAt) {

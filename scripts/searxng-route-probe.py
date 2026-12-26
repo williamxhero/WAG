@@ -7,7 +7,7 @@ ledger. Reports carry bounded outcomes and known accounting counters.
 import argparse
 import asyncio
 import copy
-from datetime import date
+from datetime import date, datetime, timezone
 import errno
 import hashlib
 import importlib
@@ -39,7 +39,7 @@ ARM_SECONDS = 3
 PREFLIGHT_SECONDS = 15
 MAX_MESSAGE = 16384
 PAUSE_OUTCOMES = frozenset(("captcha", "access_denied", "rate_limited", "challenge_unknown"))
-BASELINE_CORPUS = Path("reports/spec82-p0-baseline-20261028/test-queries.json")
+BASELINE_CORPUS = Path("eval/spec82-p0-baseline-20261028/test-queries.json")
 BASELINE_CORPUS_SHA256 = "cb5465f450cdaf4d19db5a2ac6727a62fd280229d03eea6a6685e94659de77c2"
 
 
@@ -189,13 +189,28 @@ class EngineRuntime:
         return results
 
 
+def resolve_categories(entry, profile, module):
+    # Explicit empty lists disable category matching. Only an absent key may
+    # inherit the native default from the already verified parser.
+    if "categories" in entry:
+        categories = entry["categories"]
+    elif "categories" in profile:
+        raise ProbeError("settings_unresolved")
+    else:
+        categories = getattr(module, "categories", None)
+        if not categories:
+            raise ProbeError("settings_unresolved")
+    if not isinstance(categories, list) or any(not isinstance(c, str) or not c for c in categories):
+        raise ProbeError("settings_unresolved")
+    return {**entry, "categories": list(categories)}
+
+
 def load_engine(package, manifest, entry):
     name = entry.get("name")
     approved = next((item for item in manifest["registry"] if item["engine"] == name), None)
     if approved is None or approved["module"] != ENGINE_MODULES[name]:
         raise ProbeError("provenance_error")
-    if (entry.get("engine") != approved["module"] or not isinstance(entry.get("categories"), list)
-            or any(not isinstance(category, str) for category in entry["categories"])
+    if (entry.get("engine") != approved["module"]
             or type(entry.get("disabled")) is not bool or type(entry.get("inactive", False)) is not bool):
         raise ProbeError("settings_unresolved")
     parser_options = {"quark": {"quark_category": "general"}, "chinaso news": {"chinaso_news_source": "all"},
@@ -214,6 +229,7 @@ def load_engine(package, manifest, entry):
         module = importlib.import_module(f"searx.engines.{module_name}")
         if Path(module.__file__) != expected or Path(module.__spec__.origin) != expected:
             raise ProbeError("provenance_error")
+        entry = resolve_categories(entry, profile, module)
         if name == "bing":
             from searx.data import ENGINE_TRAITS
             from searx.enginelib.traits import EngineTraits
@@ -345,7 +361,7 @@ def attempt_arm(store, runtime, transport, request, arm, deadline):
     )
     if isinstance(value, runtime.package.Refusal):
         unknown = value.reason in ("unfinished_attempt", "storage_error", "clock_error")
-        return {"status": value.reason, "reserved": None if unknown else False,
+        return {"status": value.reason, "refused": True, "reserved": None if unknown else False,
                 "attempted": None if unknown else False}
     attempted = None if value.connection_attempts is None else bool(value.connection_attempts)
     return {"status": value.outcome, "reserved": bool(value.reservations), "attempted": attempted,
@@ -376,16 +392,21 @@ def run_probe(plan, runtimes, store, transport, report):
                 status = "runtime_error"
             build_elapsed = time.monotonic() - started
         for arm in ("direct", "proxy"):
-            result = {"status": "aborted" if abort else "cooldown" if name in stopped else status}
+            result = {"status": "cooldown" if name in stopped else "aborted" if abort else status}
             if result["status"] is None:
                 deadline = time.monotonic() + ARM_SECONDS - build_elapsed
                 report("arm", index, arm, deadline)
+                started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
                 result = attempt_arm(store, runtime, transport, copy.deepcopy(request), arm, deadline)
+                result["started_at"] = started_at
                 if result.get("elapsed") is not None:
                     result["elapsed"] += build_elapsed
                 if result["status"] in PAUSE_OUTCOMES:
                     stopped.add(name)
-                if result["status"] in ("interrupted", "runtime_error", "unfinished_attempt", "storage_error", "clock_error"):
+                    abort = True
+                if result.pop("refused", False) or result["status"] in (
+                        "interrupted", "runtime_error", "unfinished_attempt", "storage_error", "clock_error",
+                        "helper_refused", "request_refused", "protocol_retry_refused", "redirect_refused"):
                     abort = True
                 abort = abort or result.get("deadline_exceeded", False) or result["attempted"] is None
             report("result", sample_record(item, arm, result.pop("status"), **result))
@@ -665,18 +686,28 @@ def main(argv=None):
     if output and output.exists():
         raise ProbeError("output_exists")
     if args.command == "candidate":
-        settings = read_input(isolated_path(args.settings, args.isolated_dir))
-        template = read_input(Path(__file__).resolve().parents[1] / "config/searxng/cn-routing-candidate.yml")
-        proposal = generate_candidate(settings, template)
-        if args.proposal:
-            proposal = read_input(isolated_path(args.proposal, args.isolated_dir))
-        validate_candidate(settings, proposal, template)
-        return emit_report(proposal, output)
+        try:
+            settings = read_input(isolated_path(args.settings, args.isolated_dir))
+            template = read_input(Path(__file__).resolve().parents[1] / "config/searxng/cn-routing-candidate.yml")
+            proposal = generate_candidate(settings, template)
+            if args.proposal:
+                proposal = read_input(isolated_path(args.proposal, args.isolated_dir))
+            validate_candidate(settings, proposal, template)
+            return emit_report(proposal, output)
+        except ProbeError as error:
+            return emit_preflight_error(error.code, output)
+        except Exception:
+            return emit_preflight_error("input_or_storage_error", output)
 
     if args.baseline_pair:
         if len(args.baseline_pair) != 1 or args.samples is not None or args.news_day:
-            raise ProbeError("arguments_invalid")
-        plan = corpus_pair(*args.baseline_pair[0])
+            return emit_preflight_error("arguments_invalid", output)
+        try:
+            plan = corpus_pair(*args.baseline_pair[0])
+        except ProbeError as error:
+            return emit_preflight_error(error.code, output)
+        except Exception:
+            return emit_preflight_error("input_or_storage_error", output)
     else:
         cases = tuple(CASES) if args.news_day else ("general", "news", "day")
         plan = [{"engine": name, "case": case, "sample": sample} for name in ENGINE_MODULES
@@ -704,6 +735,12 @@ def emit_report(report, output=None):
             return 2
     print(encoded, end="")
     return 0
+
+
+def emit_preflight_error(code, output=None):
+    """Persist a failure that occurs before any worker or sender is started."""
+    status = emit_report({"status": code, "partial": True}, output)
+    return status or 2
 
 
 if __name__ == "__main__":

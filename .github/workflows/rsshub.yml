@@ -1,10 +1,10 @@
 name: RSSHub offline deployment
 on:
   pull_request:
-    paths: ['runtime/rsshub/**', '.github/workflows/rsshub.yml']
+    paths: ['runtime/rsshub/**', '.github/workflows/rsshub.yml', 'scripts/spec82-rsshub-registry.json', 'docs/subscription-validation-20261013.json', 'sources/feeds.yaml']
   push:
     branches: [main]
-    paths: ['runtime/rsshub/**', '.github/workflows/rsshub.yml']
+    paths: ['runtime/rsshub/**', '.github/workflows/rsshub.yml', 'scripts/spec82-rsshub-registry.json', 'docs/subscription-validation-20261013.json', 'sources/feeds.yaml']
 
 permissions:
   contents: read

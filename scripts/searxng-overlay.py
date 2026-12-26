@@ -190,7 +190,7 @@ def native_digest_projection(settings):
                          for name, value in sorted((outgoing.get("networks") or {}).items())}}
 
 
-def resolved_native_digest(merged):
+def resolved_native_digest(merged, binding=None):
     """Ask the installed SearXNG runtime for the digest of its final settings.
 
     SearXNG fills defaults and expands engine definitions while loading settings.
@@ -228,6 +228,20 @@ def resolved_native_digest(merged):
                 interpreter = candidate
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+    if binding:
+        manifest = load(Path(binding["manifest"]))
+        executable = manifest.get("python_executable")
+        expected_python = manifest.get("python_digest")
+        if (not isinstance(executable, str) or not Path(executable).is_absolute()
+                or not isinstance(expected_python, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_python)):
+            raise ReleaseError("invalid native artifact interpreter")
+        interpreter = Path(executable)
+        pythonpath = manifest["module_root"]
+        if (protection_binding(binding["manifest"], mode="production") != binding
+                or interpreter.resolve() != interpreter or not interpreter.is_file()
+                or digest(interpreter.read_bytes()) != expected_python
+                or not Path(pythonpath, "searx").is_dir()):
+            raise ReleaseError("invalid native artifact runtime")
     if interpreter is None or not interpreter.is_file() or not pythonpath:
         # Offline CI and standalone overlay tests do not have the production
         # SearXNG installation. Keep those checks deterministic with the same
@@ -243,7 +257,11 @@ def resolved_native_digest(merged):
     env["SEARXNG_SETTINGS_PATH"] = settings_path
     env["PYTHONPATH"] = pythonpath + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     try:
-        result = subprocess.run([str(interpreter), "-c", code], env=env, text=True,
+        command = [str(interpreter), "-c", code]
+        if binding:
+            command = [str(interpreter), "-I", "-S", "-B", "-c",
+                       "import sys; sys.path.insert(0, sys.argv[1])\n" + code, pythonpath]
+        result = subprocess.run(command, env=env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 timeout=60, check=False)
     finally:
@@ -283,21 +301,90 @@ def provenance(projection):
             "outgoing_digest": digest(canonical(projection["outgoing"]))}
 
 
+def switched_settings(base, previous, candidate):
+    native = base["outgoing"].get("wag_protection")
+    if (native != {"enabled": True, "root": "/var/lib/wag-route-probe",
+                   "artifact_manifest": previous["manifest"]} or native["enabled"] is not True):
+        raise ReleaseError("unexpected native artifact binding")
+    merged = copy.deepcopy(base)
+    merged["outgoing"]["wag_protection"]["artifact_manifest"] = candidate["manifest"]
+    return merged
+
+
+def switched_ini(raw, settings, previous, candidate):
+    old, new = [load(Path(item["manifest"]))["module_root"] for item in (previous, candidate)]
+    lines = raw.decode().splitlines(keepends=True)
+    seen = set()
+    for index, line in enumerate(lines):
+        field, sep, value = line.strip().partition("=")
+        field, value = field.strip(), value.strip()
+        if not field or field.startswith(("#", ";")):
+            continue
+        if field.startswith("["):
+            if field != "[uwsgi]" or field in seen:
+                raise ReleaseError("unexpected uWSGI section")
+            seen.add(field)
+        if field == "env" and value.startswith("SEARXNG_SETTINGS_PATH="):
+            if value != f"SEARXNG_SETTINGS_PATH={settings}" or field in seen:
+                raise ReleaseError("unexpected uWSGI settings")
+            seen.add(field)
+        if field in ("home", "virtualenv", "venv", "pyhome", "python-path", "pp", "ini", "include", "inherit"):
+            raise ReleaseError("unsupported uWSGI runtime override")
+        if field in ("chdir", "pythonpath"):
+            suffix = "/searx" if field == "chdir" else ""
+            if "[uwsgi]" not in seen or field in seen or not sep or value != old + suffix:
+                raise ReleaseError("unexpected uWSGI artifact binding")
+            seen.add(field)
+            lines[index] = line.replace(old, new, 1)
+    if seen != {"[uwsgi]", "env", "chdir", "pythonpath"}:
+        raise ReleaseError("incomplete uWSGI artifact binding")
+    return "".join(lines).encode()
+
+
+def switch_context(backup, state):
+    tx = backup.parent
+    release = load(tx / "state.json")
+    proof = load(tx / "provenance.json")
+    if (release.get("release_id") != state["release_id"] or backup != tx / "searxng"
+            or state["settings"] != release["switch_settings"]
+            or state.get("uwsgi") != release["switch_uwsgi"]
+            or any(release.get(k) != proof.get(k) for k in
+                   ("switch_from", "protection", "switch_settings", "switch_uwsgi"))):
+        raise ReleaseError("native switch transaction mismatch")
+    ini = Path(release["switch_uwsgi"])
+    if (ini.resolve() != ini or ini.parent != Path(state["settings"]).parent
+            or not ini.is_file() or ini.is_symlink() or ini.stat().st_nlink != 1):
+        raise ReleaseError("unsafe uWSGI configuration")
+    return ini, release["switch_from"], release["protection"]
+
+
 def prepare(settings, overlay, backup, transaction=None):
     settings = Path(settings)
     if (not settings.is_absolute() or settings.resolve() != settings or
             not settings.is_file() or settings.is_symlink()):
         raise ReleaseError("settings must be an existing canonical regular file")
     base, addition = mapping(settings), mapping(Path(overlay))
-    preserve_native = preserve_approved_native_config(base)
-    merged = copy.deepcopy(base) if preserve_native else merge(base, addition)
+    backup = Path(backup)
+    release = load(safe_root(str(transaction)) / "state.json") if transaction is not None else {}
+    switch = bool(release.get("switch_from"))
+    binding = None
+    if switch:
+        uwsgi = str(Path(release["switch_uwsgi"]).resolve())
+        ini, previous, binding = switch_context(
+            backup, dict(settings=str(settings), uwsgi=uwsgi, release_id=release["release_id"]))
+        merged = switched_settings(base, previous, binding)
+        if resolved_native_digest(base, previous) != previous["config_digest"]:
+            raise ReleaseError("prior native configuration drift")
+        preserve_native = True
+    else:
+        preserve_native = preserve_approved_native_config(base)
+        merged = copy.deepcopy(base) if preserve_native else merge(base, addition)
     base_names = {e["name"] for e in base.get("engines", [])}
     names = sorted(e["name"] for e in addition.get("engines", [])
                    if not preserve_native or e["name"] in base_names)
     if not names:
         raise ReleaseError("reviewed overlay engines missing")
     projection = effective(merged, names)
-    backup = Path(backup)
     safe_root(str(backup.parent))
     release_id = uuid.uuid4().hex if transaction is None else None
     if transaction is not None:
@@ -324,9 +411,17 @@ def prepare(settings, overlay, backup, transaction=None):
     active, _ = run(["systemctl", "is-active", UNIT], "overlay service snapshot", allowed=(0, 3, 4))
     if active not in {"active", "inactive", "failed", "unknown"}:
         raise ReleaseError("unsupported prior overlay service state")
-    projection["native_digest"] = resolved_native_digest(merged)
+    projection["native_digest"] = resolved_native_digest(merged, binding)
+    if switch:
+        if projection["native_digest"] != binding["config_digest"]:
+            raise ReleaseError("candidate native configuration drift")
+        original = backup / "uwsgi.ini"
+        replace(ini, original)
+        switched_ini(original.read_bytes(), settings, previous, binding)
     save(backup / "state.json", {"schema": 1, "status": "prepared", "settings": str(settings),
                                 "release_id": release_id,
+                                "artifact_switch": switch,
+                                **({"uwsgi": release["switch_uwsgi"]} if switch else {}),
                                 "active": active == "active", "names": names,
                                 "preserve_approved_native": preserve_native,
                                 "overlay": str(Path(overlay).resolve()),
@@ -334,7 +429,7 @@ def prepare(settings, overlay, backup, transaction=None):
     return provenance(projection)
 
 
-def replace(source, target):
+def replace(source, target, data=None):
     import shutil
     info = source.stat()
     fd, name = tempfile.mkstemp(prefix=".wag-settings-", dir=target.parent)
@@ -342,6 +437,8 @@ def replace(source, target):
     tmp = Path(name)
     try:
         shutil.copy2(source, tmp)
+        if data is not None:
+            tmp.write_bytes(data)
         os.chown(tmp, info.st_uid, info.st_gid)
         with tmp.open("rb") as handle:
             os.fsync(handle.fileno())
@@ -394,18 +491,12 @@ def healthy(expected_protection=None, allow_operator_hold=False):
                                 "admission": "available", "reason": None,
                                 **{key: expected_protection[key] for key in
                                    ("artifact_digest", "registry_digest", "config_digest")}}
-                    observed = body.get("outbound_protection")
-                    if canonical(observed) != canonical(expected):
-                        held = (allow_operator_hold and isinstance(observed, dict)
-                                and observed.get("enabled") is True
-                                and observed.get("version") == 2
-                                and observed.get("contract") == "wag.outbound.v2"
-                                and observed.get("admission") == "blocked"
-                                and observed.get("reason") == "operator_hold"
-                                and all(observed.get(key) == expected[key]
-                                        for key in ("artifact_digest", "registry_digest", "config_digest")))
-                        if not held:
-                            raise ReleaseError("native rollback protection is unavailable")
+                    observed = canonical(body.get("outbound_protection"))
+                    allowed = [canonical(expected)]
+                    if allow_operator_hold:
+                        allowed.append(canonical(dict(expected, admission="blocked", reason="operator_hold")))
+                    if observed not in allowed:
+                        raise ReleaseError("native rollback protection is unavailable")
                 return
             except (ReleaseError, OSError, ValueError):
                 if attempt + 1 < attempts:
@@ -415,8 +506,15 @@ def healthy(expected_protection=None, allow_operator_hold=False):
 
 def verify(backup, state, service=True):
     full = mapping(Path(state["settings"]))
+    binding = None
+    if state.get("artifact_switch"):
+        ini, previous, binding = switch_context(backup, state)
+        if (full != switched_settings(mapping(backup / "settings.yml"), previous, binding)
+                or ini.read_bytes() != switched_ini((backup / "uwsgi.ini").read_bytes(),
+                                                   state["settings"], previous, binding)):
+            raise ReleaseError("installed artifact binding drift")
     observed = effective(full, state["names"])
-    observed["native_digest"] = resolved_native_digest(full)
+    observed["native_digest"] = resolved_native_digest(full, binding)
     if observed != state["expected"] or provenance(observed) != state["provenance"]:
         raise ReleaseError("effective overlay configuration drift")
     if service:
@@ -432,6 +530,14 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
     backup = safe_root(str(backup))
     state = load(backup / "state.json")
     settings = Path(state["settings"])
+    binding = None
+    if state.get("artifact_switch"):
+        ini, previous, binding = switch_context(backup, state)
+        original = backup / "uwsgi.ini"
+        if command in ("apply", "restore") and not hold_native:
+            raise ReleaseError("artifact switch requires held senders")
+        if command == "prove-rollback-settings" and ini.read_bytes() != original.read_bytes():
+            raise ReleaseError("uWSGI rollback drift")
     if (settings.resolve() != settings or settings.is_symlink() or not settings.parent.is_dir()
             or (settings.exists() and not settings.is_file())
             or (command != "restore" and not settings.is_file())):
@@ -454,6 +560,8 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
         save(backup / "state.json", state)
         stage = "snapshot_copy"
         try:
+            if binding:
+                replace(original, ini)
             replace(backup / "settings.yml", settings)
             if not hold_native and not state.get("native_held"):
                 stage = "service_restore"
@@ -479,15 +587,23 @@ def operate(command, backup, *, hold_native=False, expected_protection=None):
         # Compare full values in memory to catch secret/unrelated-field drift,
         # without persisting or printing a hash of secret-bearing settings.
         staged_expected = effective(staged, state["names"])
-        staged_expected["native_digest"] = resolved_native_digest(staged)
+        staged_expected["native_digest"] = resolved_native_digest(staged, binding)
         expected_staged = (mapping(snapshot) if state.get("preserve_approved_native")
                            else merge(mapping(snapshot), mapping(Path(state["overlay"]))))
+        if binding:
+            if ini.read_bytes() != original.read_bytes():
+                raise ReleaseError("uWSGI configuration changed after snapshot")
+            updated = switched_ini(original.read_bytes(), settings, previous, binding)
+            expected_staged = switched_settings(expected_staged, previous, binding)
+            run(["systemctl", "is-active", UNIT], "held native status", allowed=(3,))
         if (staged != expected_staged
                 or staged_expected != state["expected"]):
             raise ReleaseError("staged effective overlay drift")
         state["status"] = "applying"
         state["native_held"] = hold_native
         save(backup / "state.json", state)
+        if binding:
+            replace(original, ini, updated)
         replace(backup / "merged.yml", settings)
         if hold_native:
             run(["systemctl", "stop", UNIT], "overlay held stop", allowed=(0, 5))

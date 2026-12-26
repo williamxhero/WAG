@@ -2,6 +2,37 @@
 
 The protection artifact and its approved, nonsecret manifest live outside WAG release trees. The manifest binds the installed SearXNG wheel, dependencies, interpreter, registry, configuration, canonical ledger and allowed writers. The same artifact serves SearXNG, the WAG adapter and the probe.
 
+## Read public readiness without sending a search
+
+When `core_ok` is true and public connectivity is unknown, inspect `lookup_reason` on the search and egress dependencies. A lock refusal such as `lock_busy` concerns the local read. The installed adapter can withhold a missing, incomplete or stale record as `evidence_unknown`. Only a matching snapshot whose age reaches the 60-second limit during evaluation yields `evidence_expired`. Neither value establishes a provider failure. Expired counts and provider reasons are discarded. Readiness polling does not refresh public evidence or authorize another release check.
+
+## Inspect one release claim without changing the ledger
+
+If the release helper reports `status=unknown`, `reason=storage_error` and
+`backend_transactions=0` while claiming an ID, keep the reported `release_id`.
+SQLite may already have committed the claim before a directory sync or lock
+close failed. Zero counts only the backend searches in that invocation.
+Stop the release and preserve the transaction for review. Do not retry the
+search with the same or a new ID.
+
+When an owner audit needs to distinguish an unknown claim from a clean record,
+use the installed adapter with the exact release, manifest and manifest digest.
+The command is read-only and requires the canonical A method
+`reconcile_release_claim`. It reports the claim state, ingress consumption,
+evidence state, boot binding and bounded age. It does not consume ingress,
+start a sender, refresh evidence or edit SQLite. An older A artifact that lacks
+the method returns `invalid_response` and must not be treated as reconciled.
+
+```sh
+"$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-protection-state.py" \
+    reconcile-release-claim --root /var/lib/wag-route-probe \
+    --manifest "$APPROVED_MANIFEST" --manifest-digest "$APPROVED_MANIFEST_SHA256" \
+    --release-id "$RELEASE_ID"
+```
+
+Keep the senders in their current guarded state while reviewing the result.
+This read does not authorize a retry, recovery, release or sampling window.
+
 ## Migrate an existing ledger
 
 1. Use the approved maintenance window and record the artifact, manifest file digest, actual service UIDs, approved shared group, and rollback decision. Confirm the manifest names the current canonical root and exact installed Python. The maintenance CLI uses the interpreter invocation whose path matches the installed wheel launchers.
@@ -37,9 +68,63 @@ The operation binds a single in-process proof to the boot, complete recorded sys
 The command leaves every sender held and does not restart services. After success, verify the read-only native snapshot through the approved installed artifact and record the recovery receipt. A refusal or interrupted command leaves the hold in place. Do not edit the SQLite checkpoint or poison rows manually, and do not retry with a new authorization until the previous transaction outcome has been reconciled.
 
 
+If the stopped-sender recheck or session close fails after a valid clock recovery, the command exits with code 2 and reports the failure stage and a historical `recovery_reference`. Keep senders stopped. Use the reference to reconcile the maintenance record before making a release decision. A missing or malformed receipt yields no reference.
+
 ## Recover an interrupted sender transaction
 
-Use this only when the canonical snapshot identifies an unfinished attempt whose sender was terminated. Keep the WAG gateway, SearXNG, the healthcheck timer and service, standalone probes, evaluators, release checks, and other writers stopped. Confirm the full systemd sender inventory is inactive before invocation. The installed WAG maintenance CLI and A artifact must be the exact owner-accepted versions bound to the manifest.
+Check service admission separately from public release evidence. With the approved interpreter and the release's pinned manifest, run
+
+```sh
+"$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-protection-state.py" check-admission \
+    --root /var/lib/wag-route-probe --manifest "$APPROVED_MANIFEST" \
+    --manifest-digest "$APPROVED_MANIFEST_SHA256"
+```
+
+An `available` result means the read-only service check succeeded. It grants no engine permit and supplies no recovery ID. Missing or expired public evidence alone does not justify maintenance. The terminated-sender command now stops before opening a maintenance session with `no_unfinished_attempt` when admission succeeds. Only an explicit `unfinished_attempt` from the native admission check can proceed to witness validation. Keep holds in place on any refusal. Coordinated resume still requires the audited recovery ID and checks admission again before releasing holds.
+
+Use recovery only when the canonical snapshot identifies an unfinished attempt whose sender was terminated. Keep the WAG gateway, SearXNG, the healthcheck timer and service, standalone probes, evaluators, release checks, and other writers stopped. Confirm the full systemd sender inventory is inactive before invocation. The installed WAG maintenance CLI and A artifact must be the exact owner-accepted versions bound to the manifest.
+
+### Coordinated held release
+
+For a pending `activate-held` release, use the matching release coordinator under
+the approved maintenance window. Confirm the target transaction, installed files,
+manifest and stopped writers before running the one maintenance command.
+
+```sh
+python3 scripts/release.py recover-held "$TRANSACTION" \
+    --authorization "$MAINTENANCE_REF" --senders-stopped
+python3 scripts/release.py status "$TRANSACTION"
+```
+
+The coordinator journals the release ID, manifest digest and digest of the
+nonsecret window reference before calling the installed terminated-sender CLI.
+It preserves the holds. A successful response records
+`sender_recovery.outcome=confirmed`, the native `recovery_id` and the positive
+terminated count. Review the native audit rows, pause and sender state before
+separately authorizing resume. Only then run
+`python3 scripts/release.py resume "$TRANSACTION" --recovery-id "$RECOVERY_ID"`.
+Resume rechecks the installed inventory, overlay and native admission.
+
+CI records synthetic results in `held-recovery.json` in the
+`wag-spec103-native-evidence` artifact. It exercises the coordinator, CLI
+and pinned ledger together on disposable search, probe and empty ledgers.
+The host checks and clock are simulated. This evidence cannot authorize
+resume or establish that production senders stopped.
+
+On refusal, lock contention, interruption or an uncertain result, stop. Inspect
+`status` without retrying. An `unconfirmed` intent may already have changed the
+native ledger. Any `reconciliation_reference` is for audit only. An abort after
+the intent preserves sender holds even with a compatible rollback target.
+Never replace the journal, copy an earlier release's ID, or create a new
+transaction to retry maintenance. Older held transactions without a bound
+receipt need operator reconciliation. An available admission check and
+`no_unfinished_attempt` cannot produce a receipt.
+
+### Standalone maintenance
+
+The following command is for separately authorized maintenance outside the
+coordinated held-release path. Its output cannot unlock a held transaction.
+Do not invoke both commands for one interruption.
 
 ```sh
 "$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-ledger-maintenance.py" \
@@ -49,6 +134,18 @@ Use this only when the canonical snapshot identifies an unfinished attempt whose
 ```
 
 A verifies the native production witness and stopped sender inventory, records the interrupted attempt as `unknown_terminated`, writes a recovery receipt and keeps the engine pause. The command does not restart senders. After success, use the same approved artifact to take a read-only snapshot and record the recovery id, audit rows, attempt outcome, pause and service states. On any refusal or uncertain result, keep all senders stopped and reconcile the transaction before doing anything else. Never retry the interrupted query or edit the ledger directly.
+
+If the final sender check or session close fails after native recovery returned
+a valid result, the command exits 2 with `senders: hold`. The optional
+`recovery_reference` identifies the record to reconcile with the maintenance
+owner. It does not authorize resume. A `recovery_receipt` failure means the
+returned result could not be validated. Keep the hold and investigate even if
+the next read-only admission check succeeds.
+
+Use `python3 scripts/release.py status "$TRANSACTION"` to compare a previous
+operator-supplied reference with that release's status and rollback readiness.
+A restored release can retain a reference. It cannot establish a fresh receipt.
+
 ## Bind gateway reads to the approved manifest
 
 For protected operation, configure the gateway and release evaluator with the same absolute
@@ -90,6 +187,20 @@ Keep senders stopped until all serving instances enforce this check. Older gatew
 can ignore the proof header. Preserve both release headers end to end. A proof
 without an attempt ID is rejected. If both headers are stripped, the gateway cannot
 distinguish the request from an ordinary search.
+
+## Rotate an approved native artifact
+
+Use this path only for a healthy, committed protected release with an independently validated replacement. Keep both external artifacts and manifests available. Confirm the actual systemd unit reads the intended INI, stop independent probes and evaluators, and check that the registry and resolved configuration digests match across versions. A change to either digest requires a separate review.
+
+During the maintenance window, use the reviewed coordinator with the usual explicit source, target and unit roots. Supply all three prepare options together.
+
+- `--searxng-settings` names the live settings file. The coordinator records the path of `WAG_UWSGI_CONFIG`, which defaults to `/data/searxng/config/uwsgi-wag-artifact.ini`. Both files must reside in the same directory.
+- `--protection-manifest` names the new `/opt/wag-searxng/artifacts/<artifact_digest>/review.json`.
+- `--switch-manifest-sha256` supplies the independently reviewed digest of that exact file.
+
+Prepare leaves the active bindings unchanged. Use ordinary `activate` on the returned transaction. It refuses existing sender holds, stops and checks the sender units, checks admission and switches the gateway pins, native settings and uWSGI paths while senders remain held. The files are replaced individually. Keep the journal and snapshots for interrupted activation. The operator's gateway environment stays outside the release tree. Only the two literal manifest assignments are rewritten.
+
+Check the native descriptor and core readiness before commit. A rotation does not issue a recovery receipt or run a public search. Keep public readiness degraded until matching evidence exists. On failure inspect the journal and service holds. Use the same coordinator and transaction for abort or restore. Aborting before activation retires the prepared journal without stopping services. Once rotation starts, cross-artifact restore keeps senders held even after restoring the old files. An admission refusal also leaves the holds in place. Never reuse a recovery ID to restart them.
 
 ## Roll back a release
 

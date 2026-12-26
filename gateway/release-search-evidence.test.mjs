@@ -53,6 +53,28 @@ async function fixture(t, url = 'https://publisher.test/story', { secondaryEngin
     payload, public_snapshot, file, sample };
 }
 
+test('replay rejects duplicate fields even when the file digests match', async t => {
+  for (const target of ['state', 'sample', 'record']) {
+    const { args, sample, file, public_snapshot } = await fixture(t);
+    const stateFile = path.join(args.transaction, 'state.json');
+    const state = await readFile(stateFile, 'utf8');
+    if (target === 'state') {
+      await writeFile(stateFile, state.replace('{', '{"status":"rolled_back",'));
+    } else if (target === 'sample') {
+      const bytes = (await readFile(sample, 'utf8')).replace('{', '{"search":null,');
+      await writeFile(sample, bytes);
+      const parsed = JSON.parse(state);
+      parsed.inventory['eval/samples.json'].sha256 = createHash('sha256').update(bytes).digest('hex');
+      await writeFile(stateFile, JSON.stringify(parsed));
+    } else {
+      const bytes = (await readFile(file, 'utf8')).replace('"payload":{', '"payload":{"backend_transactions":2,');
+      await writeFile(file, bytes);
+      public_snapshot.search.quality_evidence_digest = createHash('sha256').update(bytes).digest('hex');
+    }
+    await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
+  }
+});
+
 test('replay rejects a different manifest path or byte digest before reading a snapshot', async t => {
   const { args } = await fixture(t);
   const reformatted = createHash('sha256').update(JSON.stringify(descriptor) + '\n').digest('hex');
@@ -80,9 +102,69 @@ test('replay returns original results and elapsed time with zero new backend tra
   assert.equal(result.release_search_status, 'passed');
 });
 
+test('replay observes the native lifetime even when the wall clock lags', async t => {
+  const { args, public_snapshot } = await fixture(t);
+  public_snapshot.age_s = 59.5;
+  const snapshot = args.protectionState.snapshot;
+  let calls = 0;
+  args.protectionState.snapshot = async () => { calls++; return snapshot(); };
+  for (const elapsed of [499, 500, -1, NaN]) {
+    const times = [1000, 1100, 1000 + elapsed];
+    const replay = replayReleaseSearch({ ...args, monotonicNow: () => times.shift() });
+    if (elapsed === 499) assert.equal((await replay).backend_transactions, 0);
+    else await assert.rejects(replay, { kind: 'release_evidence_unavailable', retryable: false });
+  }
+  assert.equal(calls, 4);
+});
+
+test('committed replay requires the current transaction and no pending release', async t => {
+  const { args } = await fixture(t);
+  const stateFile = path.join(args.transaction, 'state.json');
+  const state = JSON.parse(await readFile(stateFile));
+  await writeFile(stateFile, JSON.stringify({ ...state, status: 'committed' }));
+  const pending = path.join(args.root, '.release-pending');
+  await rm(pending);
+  await writeFile(path.join(args.root, '.release-current'), args.transaction);
+  assert.equal((await replayReleaseSearch(args)).backend_transactions, 0);
+  const snapshot = args.protectionState.snapshot;
+  let calls = 0;
+  args.protectionState.snapshot = async () => {
+    calls++;
+    await writeFile(pending, args.transaction);
+    return snapshot();
+  };
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
+  }
+  assert.equal(calls, 1);
+});
+
+test('replay rejects changes while reading the native snapshot even with an unchanged pointer', async t => {
+  for (const variant of ['restoring', 'changed-binding', 'changed-samples', 'expired']) {
+    await t.test(variant, async t => {
+      const { args, sample } = await fixture(t);
+      const snapshot = args.protectionState.snapshot;
+      const stateFile = path.join(args.transaction, 'state.json');
+      const state = JSON.parse(await readFile(stateFile));
+      let reads = 0;
+      if (variant === 'expired') args.now = () => ++reads === 1 ? now() : Date.parse(checkedAt) + 60000;
+      args.protectionState.snapshot = async () => {
+        if (variant === 'restoring') await writeFile(stateFile, JSON.stringify({ ...state, status: 'restoring' }));
+        if (variant === 'changed-binding') {
+          state.protection.manifest_sha256 = 'f'.repeat(64);
+          await writeFile(stateFile, JSON.stringify(state));
+        }
+        if (variant === 'changed-samples') await writeFile(sample, '{}');
+        return snapshot();
+      };
+      await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
+    });
+  }
+});
+
 test('replay rejects stale, mismatched, tampered and superseded evidence', async t => {
   for (const variant of ['stale', 'wrong-query', 'wrong-domain', 'changed-samples', 'wrong-release',
-    'tamper', 'superseded', 'wrong-config', 'wrong-results', 'wrong-responsive-engine-count']) {
+    'tamper', 'superseded', 'wrong-snapshot-release', 'wrong-config', 'wrong-results', 'wrong-responsive-engine-count']) {
     await t.test(variant, async t => {
       const { args, file, sample, public_snapshot } = await fixture(t);
       if (variant === 'stale') args.now = () => Date.parse(checkedAt) + 61000;
@@ -90,6 +172,7 @@ test('replay rejects stale, mismatched, tampered and superseded evidence', async
       if (variant === 'wrong-domain') args.expectedDomain = 'other.test';
       if (variant === 'changed-samples') await writeFile(sample, JSON.stringify({ search: { query: args.query, expected_domain: 'other.test' } }));
       if (variant === 'wrong-release') args.releaseId = 'e'.repeat(32);
+      if (variant === 'wrong-snapshot-release') public_snapshot.release_id = 'e'.repeat(32);
       if (variant === 'tamper') await writeFile(file, '{"results":[]}');
       if (variant === 'superseded') await writeFile(path.join(args.root, '.release-pending'), '/superseded');
       if (variant === 'wrong-config') public_snapshot.config_digest = 'e'.repeat(64);

@@ -107,9 +107,10 @@ export async function evaluateCase(definition) {
         quality = { ...quality, passed: quality.passed && passed,
           checks: [...(quality.checks ?? []), { name: 'recorded-release-supply', passed }] };
       }
-      if (!negative && outcome.payload?.outbound_protection?.status === 'partial') {
+      if (!negative && (outcome.payload?.outbound_protection?.status === 'partial' || outcome.payload?.degraded === true)) {
+        const name = outcome.payload.outbound_protection?.status === 'partial' ? 'protected-supply-complete' : 'supply-complete';
         quality = { ...quality, passed: false,
-          checks: [...(quality.checks ?? []), { name: 'protected-supply-complete', passed: false }] };
+          checks: [...(quality.checks ?? []), { name, passed: false }] };
       }
       return { outcome, quality, error };
     }, {
@@ -121,7 +122,7 @@ export async function evaluateCase(definition) {
     const status = quality.passed ? 'passed' : 'failed';
     return {
       ...base, status, attempts: attempted.attempts,
-      degraded: attempted.degraded || outcome.payload?.outbound_protection?.status === 'partial'
+      degraded: attempted.degraded || outcome.payload?.degraded === true || outcome.payload?.outbound_protection?.status === 'partial'
         || outcome.release_search_status === 'degraded',
       attempt_outcomes: attempted.attempt_outcomes,
       ...(attempted.first_error ? { first_error: attempted.first_error } : {}),

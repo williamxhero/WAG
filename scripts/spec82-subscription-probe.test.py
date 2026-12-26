@@ -90,6 +90,486 @@ class ProbeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
 
+    def poll_module(self):
+        spec = importlib.util.spec_from_file_location("poll", ROOT / "scripts/spec82-subscription-poll.py")
+        poll = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(poll)
+        return poll
+
+    def test_schedule_reserves_redirect_budget_and_rotates_all_three_hundred_routes(self):
+        poll = self.poll_module()
+        routes = {str(i): {} for i in range(300)}
+        last = {}
+        for tick in range(9):
+            batch = poll.budget_routes(routes, last, probe.POLICY)
+            self.assertLessEqual(len(batch) * (1 + 3 * (1 + probe.POLICY["max_redirects"])),
+                                 probe.POLICY["max_requests"])
+            last.update(dict.fromkeys(batch, tick))
+        self.assertEqual(last.keys(), routes.keys())
+        self.assertEqual(list(poll.budget_routes(routes, last, probe.POLICY))[0], "24")
+
+    def test_sitemap_is_explicit_bounded_and_never_recurses(self):
+        ns = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
+        body = f'<urlset {ns}><url><loc>https://synthetic.example/article</loc></url></urlset>'.encode()
+        self.assertEqual(probe.parse_feed(body, sitemap=True)["items"][0]["feed_dates"], [])
+        with self.assertRaises(ValueError):
+            probe.parse_feed(body)
+        for invalid in (f'<sitemapindex {ns}><sitemap><loc>https://synthetic.example/map</loc></sitemap></sitemapindex>'.encode(),
+                        b"<!DOCTYPE urlset>" + body, b"x" * 1048577, b"<urlset/>",
+                        b'<rss><channel><item><title>x</title></item></channel></rss>'):
+            with self.assertRaises(ValueError):
+                probe.parse_feed(invalid, sitemap=True)
+
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_publisher_xml_schedules_only_approved_sources_and_lastmod_is_not_publication(self):
+        poll = self.poll_module()
+        origin = "http://127.0.0.1:18081"
+        base = "https://synthetic.example"
+        catalog = self.directory / "sources.json"
+        policy = self.directory / "policy.json"
+        database = self.directory / "index.sqlite"
+        rows = [dict(name=name, tier="T1", group=kind, source_line=i, route=base + "/" + name, note="")
+                for i, (name, kind) in enumerate([("map", "sitemap"), ("rss", "feed"), ("hold", "feed")])]
+        catalog.write_bytes(probe.canonical(dict(kind="publisher_xml", count=3, rows=rows)))
+        with self.assertRaises(ValueError):
+            probe.load_catalog(catalog)
+        sources = {row["route"]: dict(source_id=row["name"], publisher="city", tier="T1", host="synthetic.example",
+                   enabled=True, proxy=False, interval_minutes=10, discovery_url=row["route"],
+                   discovery_format=row["group"], robots_terms_approved=True) for row in rows[:2]}
+        registry = {s["source_id"]: dict(publisher="city", tier="T1") for s in sources.values()}
+        (self.directory / "publishers.json").write_bytes(probe.canonical(registry))
+        config = dict(version=1, scheduled_snapshots_approved=True, catalog_sha256=probe.digest(catalog.read_bytes()),
+                      origin=origin, routes=sources)
+        modified = "2026-12-24"
+        redirect = False
+        def respond(handler):
+            if redirect:
+                return reply(handler, status=302, headers={"Location": "/elsewhere"})
+            if handler.path == "/map":
+                return reply(handler, f"""<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+                    <url><loc>{base}/news</loc><lastmod>{modified}</lastmod></url>
+                    <url><loc>https://elsewhere.example/article</loc></url>
+                    <url><loc>{base}/hold</loc></url>
+                    <url><loc>{base}/news</loc></url><url><loc>{base}/map</loc></url>
+                    </urlset>""".encode())
+            if handler.path == "/rss":
+                return reply(handler, f"<rss><channel><item><link>{base}/report</link></item></channel></rss>".encode())
+            reply(handler, b"<article><h1>Transit</h1><p>New public bus service today.</p></article>")
+        server, client = self.tls_fixture_contexts()
+        # A datetime round trip rounds this fractional timestamp up at the expiry boundary.
+        start = int(time.time()) + 0.1234567
+        def tick(offset):
+            policy.write_bytes(probe.canonical(config))
+            return poll.tick(catalog, policy, origin, self.directory, database, clock=lambda: start + offset)
+        with fixture(respond, server) as (port, requests), patch.object(poll.probe, "SafeHTTP",
+                lambda journal, _: self.http(journal, port, context=client)):
+            for invalid in (0, True, 91, None):
+                with patch.dict(config, spool_retention_days=invalid), self.assertRaises(ValueError):
+                    tick(0)
+            config["spool_retention_days"] = 1
+            entry = sources[base + "/map"]
+            for key, invalid in (("robots_terms_approved", False), ("discovery_format", "feed"),
+                                 ("discovery_url", base + "/other"), ("host", "elsewhere.example")):
+                with patch.dict(entry, {key: invalid}), self.assertRaises(ValueError):
+                    tick(0)
+            self.assertEqual(requests, [])
+            first = tick(10)
+            self.assertEqual((first["due"], first["processed"], first["requests"]), (2, 2, 4))
+            events = [json.loads(line)["event"] for line in (self.directory / first["artifact"]).read_bytes().splitlines()]
+            page = next(event for event in events if event["type"] == "page")
+            self.assertEqual(page["classification"], "unknown")
+            self.assertEqual(page["feed_dates"], [])
+            self.assertEqual(tick(610)["processed"], 0)
+            modified = "2026-12-25"
+            updated = tick(1210)
+            self.assertEqual(updated["processed"], 1)
+            first_journal = self.directory / first["artifact"]
+            latest = self.directory / updated["artifact"]
+            snapshots = self.directory / (latest.stem + "-snapshots")
+            manifest = latest.with_suffix(".batch.json")
+            self.assertEqual(tick(86410)["expired_batches"], 0)
+            self.assertTrue(first_journal.with_suffix(".batch.json").exists())
+            self.assertEqual(tick(86510)["expired_batches"], 1)
+            self.assertFalse(first_journal.with_suffix(".batch.json").exists())
+            self.assertTrue(first_journal.exists())
+            self.assertTrue(manifest.exists())
+            current = self.directory / "current.json"
+            self.assertEqual(current.read_bytes(), manifest.read_bytes())
+            hold = snapshots / "manual-labels.json"
+            hold.write_bytes(b"independent review")
+            with self.assertRaises(ValueError):
+                tick(87611)
+            self.assertTrue(manifest.exists())
+            self.assertEqual(hold.read_bytes(), b"independent review")
+            hold.rename(self.directory / "manual-labels.json")
+            snapshot = next(snapshots.iterdir())
+            original = snapshot.read_bytes()
+            snapshot.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                tick(87611)
+            self.assertTrue(manifest.exists())
+            snapshot.write_bytes(original)
+            with latest.with_suffix(".lock").open("rb") as lock:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with self.assertRaises(BlockingIOError):
+                    tick(87611)
+            self.assertTrue(snapshot.exists())
+            unlink = Path.unlink
+            def interrupt(path, *args, **kwargs):
+                if path == snapshot:
+                    raise OSError("interrupted cleanup")
+                return unlink(path, *args, **kwargs)
+            with patch.object(Path, "unlink", interrupt), self.assertRaises(OSError):
+                tick(87611)
+            self.assertFalse(manifest.exists())
+            self.assertTrue(snapshot.exists())
+            self.assertEqual(tick(87611)["expired_batches"], 1)
+            self.assertFalse(snapshots.exists())
+            self.assertFalse(manifest.exists())
+            self.assertEqual(json.loads(current.read_bytes())["documents"], [])
+            with contextlib.closing(poll.OfflineIndex(database, "pretokenized", read_only=True)) as db:
+                self.assertTrue(db.acknowledged_inbox(str(current), probe.digest(current.read_bytes())))
+                self.assertEqual(db.db.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 2)
+            modified = "2026-12-26"
+            self.assertEqual(tick(88211)["processed"], 1)
+            redirect = True
+            with self.assertRaises(RuntimeError):
+                tick(88811)
+            self.assertEqual([r["path"] for r in requests], [
+                "/map", "/news", "/rss", "/report", "/map", "/rss", "/map", "/news", "/rss",
+                "/map", "/rss", "/map", "/rss", "/map", "/news", "/rss", "/map"])
+
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_poll_queue_keeps_unsampled_and_failed_links_eligible_without_reusing_changed_policy(self):
+        poll = self.poll_module()
+        items = [{"page_url": f"https://synthetic.example/{i}", "feed_dates": []} for i in range(5)]
+        manifest = self.directory / "run.batch.json"
+        route = "/feed"
+        raw = probe.canonical({"documents": [{"page_url": items[0]["page_url"], "route": route}]})
+        poll.publish(manifest, raw)
+        events = []
+        for i, item in enumerate(items[:3]):
+            events.extend([dict(type="page", id=str(i), final_url=item["page_url"]),
+                           dict(type="sample", route=route, page_id=str(i), **item)])
+        with contextlib.closing(probe.SubscriptionHealth(self.directory)) as health:
+            def queue(t, policy="p1"):
+                return poll.PageQueue(health.db, t, policy)
+            first = queue(0)
+            with self.assertRaises(RuntimeError):
+                first.acknowledge(events, manifest, "changed")
+            self.assertEqual(first.select(route, items), items[:3])
+            first.acknowledge(events, manifest, probe.digest(raw))
+            self.assertEqual(queue(600).select(route, items), [items[3], items[4], items[1]])
+            self.assertEqual(queue(600, "p2").select(route, items), items[:3])
+            self.assertEqual(queue(600).select("/other", items), items[:3])
+            self.assertEqual(queue(604799).select(route, items[:1]), [])
+            self.assertEqual(queue(604800).select(route, items), items[:3])
+
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_queue_rechecks_only_publisher_dates_at_beijing_midnight(self):
+        poll = self.poll_module()
+        future = poll.PageQueue.future_release
+        proof = dict(evidence_level="E2", precision="day", published_on="2026-12-26")
+        page = dict(retrieved_at="2026-12-25T15:59:59Z", evidence=proof)
+        self.assertEqual(future(page), poll.parse_time("2026-12-25T16:00:00Z").timestamp())
+        self.assertIsNone(future(dict(page, retrieved_at="2026-12-25T16:00:00Z")))
+        self.assertIsNone(future(dict(page, evidence=dict(proof, evidence_level="E4"))))
+        self.assertIsNone(future(dict(page, evidence=dict(proof, reason="conflicting_evidence"))))
+
+    @unittest.skipUnless(sys.platform == "linux", "private scheduled inbox")
+    def test_scheduled_snapshots_use_intervals_and_stop_across_processes(self):
+        import fcntl
+        poll = self.poll_module()
+        rows = probe.load_catalog(CATALOG)[:2]
+        policy = self.directory / "policy.json"
+        database = self.directory / "index.sqlite"
+        sources = {row["route"]: dict(source_id=f"test-{i}", publisher="gov", tier="T1",
+                   host="synthetic.example", interval_minutes=interval, enabled=True, proxy=False)
+                   for i, (row, interval) in enumerate(zip(rows, [10, 120]))}
+        registry = {s["source_id"]: dict(publisher="gov", tier="T1") for s in sources.values()}
+        (self.directory / "publishers.json").write_text(json.dumps(registry))
+        status = 200
+        feed = b"<rss><channel><item><title>x</title></item></channel></rss>"
+        html = b"<article><h1>Policy</h1><p>Approved announcement today.</p></article>"
+        server, client = self.tls_fixture_contexts()
+        with fixture(lambda handler: reply(handler, feed, status=status)) as (port, requests), \
+                fixture(lambda handler: reply(handler, html), server) as (publisher_port, pages):
+            origin = f"http://127.0.0.1:{port}"
+            config = dict(version=1, origin=origin, catalog_sha256=probe.digest(CATALOG.read_bytes()), routes=sources)
+            policy.write_text(json.dumps(config))
+            command = ["bash", ROOT / "scripts/spec82-index-maintenance.sh", "--gateway", "--poll-approved",
+                       CATALOG, policy, origin, self.directory, database]
+            def invoke():
+                return subprocess.run(command, capture_output=True, timeout=25)
+            self.assertEqual(invoke().returncode, 1)
+            config["scheduled_snapshots_approved"] = True
+            policy.write_text(json.dumps(config))
+            with open(str(database) + ".schedule.lock", "ab") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertEqual(invoke().returncode, 75)
+            self.assertEqual(requests, [])
+            result = invoke()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["due"], 2)
+            self.assertEqual(json.loads(invoke().stdout)["status"], "cooling")
+            state = self.directory / "subscription-poll.json"
+            completed = json.loads(state.read_bytes())["completed_at"]
+            def tick(seconds):
+                return poll.tick(CATALOG, policy, origin, self.directory, database, clock=lambda: completed + seconds)
+            self.assertEqual(tick(599)["status"], "not_due")
+            ledger = self.directory / "subscription-health.sqlite"
+            offline = ledger.rename(self.directory / "ledger-offline")
+            with self.assertRaisesRegex(ValueError, "missing subscription health ledger"):
+                tick(600)
+            self.assertFalse(ledger.exists())
+            offline.rename(ledger)
+            def articles(date=""):
+                items = "".join(f"<item><link>https://synthetic.example/{path}</link>"
+                                f"{date if path == 'report' else ''}</item>"
+                                for path in ("report", "two", "three", "four"))
+                return f"<rss><channel>{items}</channel></rss>".encode()
+            feed = articles()
+            def transport(journal, origin):
+                return probe.SafeHTTP(journal, origin, resolve=lambda *_: ["8.8.8.8"], context=client,
+                    connect=lambda address, target, timeout: socket.create_connection(
+                        ("127.0.0.1", publisher_port if target == 443 else port), timeout))
+            with patch.object(poll.probe, "SafeHTTP", transport):
+                indexed = tick(600)
+            self.assertEqual((indexed["due"], indexed["processed"], indexed["deferred_pages"]), (1, 3, 1))
+            self.assertEqual([r["path"] for r in pages], ["/report", "/two", "/three"])
+            with contextlib.closing(poll.OfflineIndex(database, "pretokenized", read_only=True)) as db:
+                self.assertTrue(db.acknowledged_inbox(str(self.directory / "current.json"), indexed["manifest_sha256"]))
+            self.assertEqual([r["path"] for r in requests], [rows[0]["route"], rows[1]["route"], rows[0]["route"]])
+            def instant(offset):
+                return poll.timestamp(poll.datetime.fromtimestamp(completed + offset, poll.timezone.utc))
+            with contextlib.closing(poll.OfflineIndex(database, "pretokenized")) as db:
+                with db.db:
+                    db.db.execute("UPDATE documents SET expires_at=? WHERE canonical_url LIKE '%/two'", (instant(700),))
+                self.assertEqual(tick(700), {"status": "not_due", "expired": 0})
+                self.assertEqual(tick(701), {"status": "not_due", "expired": 1})
+                for table in ("documents", "documents_fts"):
+                    self.assertEqual(db.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 2)
+            self.assertEqual((len(requests), len(pages)), (3, 3))
+            html = f'<meta property="article:published_time" content="{instant(2000)}">'.encode() + html
+            with patch.object(poll.probe, "SafeHTTP", transport):
+                next_run = tick(1200)
+                self.assertEqual((next_run["cached_pages"], next_run["processed"]), (3, 1))
+                self.assertEqual(tick(1800)["processed"], 0)
+                feed = articles("<pubDate>2026-12-23</pubDate>")
+                with patch.object(probe, "iso_now", return_value=instant(2400)):
+                    refreshed = tick(2400)
+                self.assertEqual((refreshed["cached_pages"], refreshed["processed"]), (2, 2))
+                self.assertEqual(tick(3000)["processed"], 0)
+            self.assertEqual([r["path"] for r in pages], ["/report", "/two", "/three", "/four", "/four", "/report"])
+            status = 429
+            with self.assertRaises(RuntimeError):
+                tick(7200)
+            self.assertEqual(json.loads(state.read_bytes())["status"], "pending")
+            self.assertEqual(invoke().returncode, 1)
+            self.assertEqual(len(requests), 8)
+
+    @unittest.skipUnless(os.name == "posix", "private subscription ledger")
+    def test_thirty_complete_days_disable_before_fetch_and_survive_restart_and_monthly_report(self):
+        row = probe.load_catalog(CATALOG)[0]
+        route = row["route"]
+        publisher = {"source_id": "official", "publisher": "gov", "host": "synthetic.example", "tier": "T1"}
+        clock = 1704067200  # 2024-01-01 UTC
+        with contextlib.closing(probe.SubscriptionHealth(self.directory, clock=lambda: clock)) as health:
+            for _ in range(30):
+                self.assertTrue(health.check(route, publisher, []))
+                clock += 86400
+            self.assertEqual(health.monthly("2024-01"), [])
+        with contextlib.closing(probe.SubscriptionHealth(self.directory, clock=lambda: clock)) as health:
+            journal = self.journal()
+            http = self.http(journal, 18081)
+            with patch.object(http, "fetch", side_effect=AssertionError("disabled source contacted")):
+                report = probe.run_probe([row], journal, http, coverage_routes={route: publisher}, health=health)
+            self.assertEqual(report["sources"][0]["cause"], "subscription_disabled")
+            self.assertEqual(report["raw_event_counts"]["request"], 0)
+            clock += 90 * 86400
+            self.assertFalse(health.check(route, publisher))
+            with self.assertRaises(ValueError):
+                health.check(route, {**publisher, "host": "changed.example"})
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/spec82-subscription-candidates.py"),
+            "--month", "2024-01", "--health-directory", str(self.directory)], capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout)["auto_disabled"], [
+            {"source_id": "official", "disabled_on": "2024-01-31", "reason": "fetch_failed"}])
+
+    @unittest.skipUnless(os.name == "posix", "private subscription ledger")
+    def test_missing_days_and_late_new_items_break_streak_and_reordered_links_do_not(self):
+        entry = {"source_id": "feed", "host": "synthetic.example", "publisher": "publisher"}
+        clock = 1704067200
+        urls = ["https://synthetic.example/" + str(i) for i in range(4)]
+        with contextlib.closing(probe.SubscriptionHealth(self.directory, clock=lambda: clock)) as health:
+            for day in range(62):
+                if day != 10:
+                    self.assertTrue(health.check("/feed", entry, urls[::-1]))
+                if day == 31:
+                    urls.append("https://synthetic.example/fifth")
+                    self.assertTrue(health.check("/feed", entry, urls))
+                    self.assertTrue(health.check("/feed", entry, []))
+                clock += 86400
+            self.assertFalse(health.check("/feed", entry))
+            self.assertEqual(health.monthly("2024-03")[0]["reason"], "no_new_content")
+        self.assertNotIn(b"synthetic.example", (self.directory / "subscription-health.sqlite").read_bytes())
+
+    def test_registry_warnings_follow_first_match_and_are_bound_to_selection(self):
+        rows = probe.load_catalog(CATALOG)
+        paths = ["/gov/zhengce/wenjian", "/gov/zhengce/zhengceku/bmwj", "/bilibili/hot-search", "/zhihu/hot"]
+        paths.extend(["/gov/cn/news/yw", "/gov/cn/news/bm", "/gov/npc/c12435", "/gov/moe/newest_file"])
+        routes = {route: dict(source_id=str(i), host="news.example", tier="T1", publisher="news")
+                  for i, route in enumerate(paths)}
+        args = (rows, "http://127.0.0.1:18081", "a" * 64, routes, "b" * 64, False)
+        report = probe.selection_report(*args)
+        registry = report["offline_registry"]["routes"]
+        self.assertEqual(set(registry), set(paths))
+        self.assertIn("upstream_may_ignore_limit", registry[paths[0]]["handler_notes"])
+        self.assertIn("non_utf8_index_refetch", registry[paths[1]]["handler_notes"])
+        self.assertEqual(registry[paths[2]]["warnings"], ["browser"])
+        self.assertEqual(registry[paths[3]]["warnings"], ["antiCrawler"])
+        for path in paths[4:]:
+            self.assertIn("limit_alone_does_not_bound_reads", registry[path]["handler_notes"])
+        for path in paths[4:6]:
+            self.assertIn("first_20_entries", registry[path]["handler_notes"])
+            self.assertIn("article_concurrency_3", registry[path]["handler_notes"])
+        self.assertIn("http_index", registry["/gov/npc/c12435"]["handler_notes"])
+        self.assertIn("pdf_enclosure_only", registry["/gov/npc/c12435"]["handler_notes"])
+        self.assertIn("no_handler_concurrency_cap", registry["/gov/moe/newest_file"]["handler_notes"])
+        self.assertIsNone(report["upstream_requests"])
+        self.assertEqual(registry[paths[0]]["other_patterns"], ["/gov/zhengce/:category{.+}?"])
+        with patch.object(probe, "HANDLER_NOTES", {}):
+            self.assertNotEqual(probe.selection_report(*args)["selection_sha256"], report["selection_sha256"])
+        with self.assertRaisesRegex(ValueError, "unmatched RSSHub registry"):
+            probe.selection_report(rows[:-1], *args[1:])
+
+    def test_preview_binds_private_selection_without_requests_or_journal(self):
+        origin = "http://127.0.0.1:18081"
+        policy = self.directory / "policy.json"
+        rows = probe.load_catalog(CATALOG)
+        route = rows[0]["route"]
+        entry = dict(source_id="example", publisher="publisher", tier="T2", host="news.example",
+                     body_selector="private-selector")
+        data = dict(version=1, catalog_sha256=probe.digest(CATALOG.read_bytes()), origin=origin,
+                    routes={route: entry})
+        policy.write_bytes(probe.canonical(data))
+        command = [sys.executable, probe.__file__, "preview", "--origin", origin]
+        for option in ("--snapshot-policy", "--coverage-policy"):
+            report = json.loads(subprocess.check_output([*command, option, policy], timeout=10))
+            self.assertEqual(report["retain_html"], option == "--snapshot-policy")
+            self.assertEqual(report["policy_sha256"], probe.digest(policy.read_bytes()))
+            self.assertEqual(report["catalog_sha256"], data["catalog_sha256"])
+            self.assertEqual((report["feed_count"], report["sample_slots"]), (1, 3))
+            self.assertIsNone(report["upstream_requests"])
+            reference = report["offline_registry"]
+            self.assertIn(reference["image"], (ROOT / "runtime/rsshub/compose.yaml").read_text())
+            self.assertEqual(list(reference["routes"]), [route])
+            self.assertIn("article_reads_before_feed", reference["routes"][route]["handler_notes"])
+            self.assertEqual(report["routes"], [dict(route=route, catalog_tier="T1", source_id="example",
+                                                       publisher="publisher", tier="T2", host="news.example")])
+            self.assertNotIn("private-selector", str(report))
+        self.assertEqual(list(self.directory.glob("*.jsonl")), [])
+        for raw in (probe.canonical(dict(data, origin=origin + "1")),
+                    probe.canonical(dict(data, catalog_sha256="0" * 64)),
+                    probe.canonical(dict(data, version=True)),
+                    probe.canonical(dict(data, routes={route: dict(entry, robots_terms_approved=False)})),
+                    probe.canonical(data).replace(b'"tier":', b'"tier":"T3","tier":')):
+            policy.write_bytes(raw)
+            with self.assertRaises(ValueError):
+                probe.preview(CATALOG, origin, policy, False)
+        with self.assertRaises(ValueError):
+            probe.parse_catalog(CATALOG.read_bytes().replace(b'"count":', b'"count":91,"count":', 1))
+
+    def test_policy_rejects_malformed_route_keys_and_source_entries_before_identity_lookup(self):
+        row = probe.load_catalog(CATALOG)[0]
+        valid = {"source_id": "news", "publisher": "example", "tier": "T1", "host": "news.example"}
+        cases = [
+            {"version": 1, "routes": {1: valid}},
+            {"version": 1, "routes": {"news.example": valid}},
+            {"version": 1, "routes": {row["route"]: {"source_id": "news"}}},
+            {"version": 1, "routes": {row["route"]: None}},
+        ]
+        for data in cases:
+            path = self.directory / "malformed-policy.json"
+            path.write_bytes(probe.canonical(data))
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                probe.read_policy(path, [row])
+
+    @unittest.skipUnless(os.name == "posix", "private policy spool")
+    def test_manual_probe_respects_disabled_and_proxy_routes_before_journal_or_http(self):
+        origin = "http://127.0.0.1:18081"
+        policy = self.directory / "direct.json"
+        rows = probe.load_catalog(CATALOG)
+        proxy = next(row for row in rows if row["note"] == "走代理")
+        entry = dict(source_id="news", publisher="example", tier="T1", host="news.example",
+                     enabled=True, proxy=False)
+        artifact = self.directory / "direct.jsonl"
+        with patch.object(probe, "SafeHTTP") as client, patch.object(probe, "Journal") as journal, \
+                patch.object(probe.sys, "stderr"):
+            for row, flags in ((rows[0], {"enabled": False}), (rows[0], {"proxy": True}),
+                               (rows[0], {"enabled": 1}), (rows[0], {"proxy": 0}), (proxy, {})):
+                policy.write_bytes(probe.canonical(dict(version=1, routes={row["route"]: {**entry, **flags}})))
+                for mode in ("--coverage-policy", "--snapshot-policy"):
+                    with self.subTest(route=row["route"], flags=flags, mode=mode):
+                        args = ["--origin", origin, mode, str(policy)]
+                        self.assertEqual(probe.main(["preview", *args]), 1)
+                        self.assertEqual(probe.main(["run", *args, "--artifact", str(artifact),
+                                                     "--now", CLOCK, "--operator-approved"]), 1)
+            journal.assert_not_called()
+            client.assert_not_called()
+        binding = probe.make_binding(CATALOG, origin, CLOCK, "rolling_24h")
+        binding.update(catalog=[proxy], coverage_policy_sha256=probe.digest(policy.read_bytes()))
+        with probe.Journal(artifact, binding):
+            pass
+        with patch.object(probe.sys, "stdout"), patch.object(probe, "SafeHTTP") as client:
+            self.assertEqual(probe.main(["aggregate", "--origin", origin, "--coverage-policy", str(policy),
+                                         "--artifact", str(artifact), "--now", CLOCK]), 0)
+            client.assert_not_called()
+
+    def test_full_catalog_keeps_proxy_only_slots_without_contacting_rsshub_on_resume(self):
+        rows = [row for row in probe.load_catalog(CATALOG) if row["note"] == "走代理"]
+        self.assertEqual(len(rows), 3)
+        journal = self.journal(catalog=rows)
+        with fixture(lambda handler: reply(handler)) as (port, requests):
+            for _ in range(2):
+                report = probe.run_probe(rows, journal, self.http(journal, port))
+                self.assertEqual(report["sample_denominator"], 9)
+                self.assertEqual(report["raw_event_counts"]["feed"], 3)
+                self.assertEqual(report["raw_event_counts"]["attempt"], 0)
+                self.assertEqual([(r["feed_status"], r["cause"]) for r in report["sources"]],
+                                 [("blocked", "proxy_required")] * 3)
+            self.assertEqual(requests, [])
+
+    @unittest.skipUnless(os.name == "posix", "private spool requires POSIX modes")
+    def test_selection_digest_cannot_authorize_retention_or_a_changed_policy(self):
+        origin = "http://127.0.0.1:18081"
+        policy = self.directory / "review.json"
+        row = probe.load_catalog(CATALOG)[0]
+        entry = dict(source_id="news", publisher="example", tier="T1", host="news.example")
+        data = dict(version=1, routes={row["route"]: entry})
+        policy.write_bytes(probe.canonical(data))
+        selected = probe.preview(CATALOG, origin, policy, False)["selection_sha256"]
+        artifact = self.directory / "review.jsonl"
+        args = ["--artifact", str(artifact), "--origin", origin, "--now", CLOCK, "--selection-sha256", selected]
+        with patch.object(probe, "SafeHTTP") as client, patch.object(probe, "Journal") as journal, \
+                patch.object(probe.sys, "stderr") as stderr:
+            self.assertEqual(probe.main(["run", *args, "--coverage-policy", str(policy)]), 1)
+            self.assertEqual(probe.main(["run", *args, "--operator-approved", "--snapshot-policy", str(policy)]), 1)
+            with patch.dict(entry, host="other.example"):
+                policy.write_bytes(probe.canonical(data))
+                self.assertEqual(probe.main(["run", *args, "--operator-approved", "--coverage-policy", str(policy)]), 1)
+            self.assertEqual(stderr.write.call_count, 3)
+            journal.assert_not_called()
+            client.assert_not_called()
+        policy.write_bytes(probe.canonical(data))
+        binding = probe.make_binding(CATALOG, origin, CLOCK, "rolling_24h")
+        binding.update(catalog=[row], coverage_policy_sha256=probe.digest(policy.read_bytes()))
+        with probe.Journal(artifact, binding):
+            pass
+        with patch.object(probe.sys, "stdout") as stdout:
+            self.assertEqual(probe.main(["aggregate", *args, "--coverage-policy", str(policy)]), 0)
+            stdout.buffer.write.assert_called_once()
+
     def test_catalog_exact_91_identity_and_duplicate_fail_closed(self):
         rows = probe.load_catalog(CATALOG)
         self.assertEqual(len(rows), 91)
@@ -137,10 +617,15 @@ class ProbeTests(unittest.TestCase):
         parsed = probe.parse_feed(rss)
         self.assertEqual(parsed["format"], "rss")
         self.assertEqual(parsed["item_count"], 1)
+        self.assertEqual(parsed["pubdate_items"], 1)
+        redacted = probe.parse_feed(b'<rss><channel><item><pubDate> </pubDate></item><item><pubDate>secret</pubDate></item></channel></rss>')
+        self.assertEqual(redacted["pubdate_items"], 1)
+        self.assertNotIn("secret", str(redacted))
         self.assertEqual(parsed["items"], [{"page_url": "https://synthetic.example/a", "feed_dates": [{"source": "feed.item.pubDate", "raw": "Tue, 13 Oct 2026 03:30:00 GMT"}]}])
         atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="https://synthetic.example/a"/><published>2026-10-13T03:30Z</published></entry></feed>'.encode()
         self.assertEqual(probe.parse_feed(atom)["format"], "atom")
         self.assertEqual(probe.parse_feed(atom)["item_count"], 1)
+        self.assertNotIn("pubdate_items", probe.parse_feed(atom))
         for body in [b'<html><item>not a feed</item></html>', b'<rss><channel/></rss>', b'<rss><item><link>https://synthetic.example/a</link></item></rss>', b'<rss><channel><item/></channel></rss>', b'<feed xmlns="http://www.w3.org/2005/Atom"/>', b'<!DOCTYPE rss [<!ENTITY x "private">]><rss><channel><item><title>&x;</title></item></channel></rss>']:
             with self.subTest(body=body), self.assertRaises(ValueError):
                 probe.parse_feed(body)
@@ -150,6 +635,19 @@ class ProbeTests(unittest.TestCase):
                    "page_url": "https://synthetic.example/a", "validated_url": "https://synthetic.example/a",
                    "retrieved_at": CLOCK, "feed_dates": [], **overrides}
         return probe.evidence_bridge(request)
+
+    def test_escaped_snapshot_limits_apply_to_decoded_utf8_bytes(self):
+        prefix = '<meta name="pubdate" content="2026-10-13T03:00:00Z"><main><h1>新闻</h1><p>正文</p></main><!--'
+        html = prefix + '"' * (1048576 - len(prefix.encode()) - 3) + '-->'
+        self.assertEqual(len(html.encode()), 1048576)
+        self.assertEqual(self.evidence(html)["classification"], "verified")
+        article = dict(operation="snapshot_article", url="https://synthetic.example/a", selector="main")
+        self.assertEqual(self.evidence(html, **article)["body"], "正文")
+        for options in ({}, article):
+            with self.assertRaisesRegex(ValueError, "evidence_unavailable"):
+                self.evidence(html + "x", **options)
+        with self.assertRaisesRegex(ValueError, "evidence_unavailable"):
+            self.evidence("<main/>", extra="a" * 1_100_000)
 
     def test_later_evaluation_cannot_validate_a_release_after_capture(self):
         html = '<meta name="pubdate" content="2026-10-13T04:00:00.001Z">'
@@ -229,13 +727,80 @@ class ProbeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     http.fetch(f"http://synthetic.example/{path}", "page", f"page:{index}")
                 self.assertEqual(len(received), index + 1)
-                self.assertNotIn("SECRET", http.journal.path.read_text())
+                self.assertNotIn("SECRET", http.journal.path.read_text(encoding="utf-8"))
         for address in ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:8.8.8.8", "2002:0808:0808::1", "224.0.0.1", "100.64.0.1"]:
             self.assertFalse(probe.public_address(address), address)
 
+    def test_date_hits_distinguish_extraction_from_freshness(self):
+        rows = probe.load_catalog(CATALOG)[:2]
+        events = [{"type": "run", "binding": {}}]
+        for index, html in enumerate([
+                '<time pubdate datetime="2026-10-10T19:30Z">published</time>',
+                '<meta name="pubdate" content="2026-10-13">',
+                '<meta name="pubdate" content="2026-10-14">']):
+            url = f"https://synthetic.example/{index}"
+            result = self.evidence(html, page_url=url, validated_url=url)
+            page = {"type": "page", "id": index, "status": "ok", "final_url": url, "retrieved_at": CLOCK, **result}
+            events.extend([page, {"type": "sample", "route": rows[0]["route"], "page_id": index}])
+            for invalid in ({"conflict_count": False}, {"conflicts": [{}]}, {"reason": "conflicting_evidence"},
+                            {"evidence_level": "E4"}, {"evidence_url": url + "x"}):
+                self.assertIsNone(probe.page_date_hit({**page, "evidence": {**page["evidence"], **invalid}}))
+        found, missing = probe.aggregate(events, rows)["sources"]
+        self.assertEqual(found["page_date_hits"], {"E1": 1, "E2": 1})
+        self.assertEqual(found["page_date_hit_rate"], 2 / 3)
+        self.assertEqual(found["verified_coverage"], 0)
+        self.assertIsNone(missing["pubdate_items"])
+        self.assertIsNone(missing["item_count"])
+        self.assertEqual(missing["page_date_hit_rate"], 0)
+        feed = {"type": "feed", "source": rows[0], "source_url": "http://127.0.0.1:18081/feed",
+                "status": "ok", "cause": None, "items": [], "format": "rss", "item_count": 1}
+        for count in (True, 2, -1, "0", None):
+            with self.assertRaisesRegex(ValueError, "journal_schema"):
+                probe.validate_event({**feed, "pubdate_items": count}, events[:1])
+
+    def test_saved_verified_label_requires_bound_window_and_valid_capture(self):
+        row = probe.load_catalog(CATALOG)[0]
+        result = self.evidence('<meta name="pubdate" content="2026-10-13T03:30Z">')
+        page = dict(result, type="page", id="a", status="ok", retrieved_at=CLOCK,
+                    final_url="https://synthetic.example/a")
+        def report(**changes):
+            events = [dict(type="run", binding={"window": result["window"]}),
+                      dict(type="feed", source=row, status="ok", items=[{}]), {**page, **changes},
+                      dict(type="sample", route=row["route"], page_id="a")]
+            return probe.aggregate(events, [row])
+        self.assertEqual(report()["verified_pages"], 1)
+        proof = result["evidence"]
+        for changes in [
+            dict(evidence=None), dict(evidence=dict(proof, checked_at="2026-10-13T03:59:59Z")),
+            dict(evidence=dict(proof, published_at="2026-10-13X03:30:00Z")),
+            dict(evidence=dict(proof, published_at="2026-10-13T04:30:00+00:60")),
+            dict(evidence=dict(proof, published_at="2026-10-12T03:30:00Z", published_on="2026-10-12")),
+            dict(evidence=dict(proof, precision="day", published_at=None)),
+            dict(window=dict(result["window"], window="calendar_today")),
+        ]:
+            data = report(**changes)
+            self.assertEqual((data["verified_pages"], data["observed_source_samples"], data["sample_denominator"]),
+                             (0, 1, 3), changes)
+            self.assertEqual(data["sources"][0]["classifications"], {"unknown": 1})
+
+    def test_short_samples_separate_blocked_duplicate_and_unrecorded_slots(self):
+        row = probe.load_catalog(CATALOG)[0]
+        feed = dict(type="feed", source=row, status="ok", items=[{}, {}, {}])
+        page = dict(type="page", id="a", final_url="https://synthetic.example/a", status="ok",
+                    classification="unknown")
+        sample = dict(type="sample", route=row["route"], page_id="a")
+        events = [dict(type="run", binding={}), feed, page, sample, dict(page, id="b"), dict(sample, page_id="b")]
+        def source():
+            return probe.aggregate(events, [row])["sources"][0]
+        self.assertEqual(source()["short_sample_causes"], {"duplicate_final_url": 1, "sample_not_recorded": 1})
+        events.extend([dict(type="page", id="c", status="blocked", cause="http_429"), dict(sample, page_id="c")])
+        self.assertEqual(source()["short_sample_causes"], {"duplicate_final_url": 1, "page_http_429": 1})
+        self.assertEqual(source()["observed_unique_pages"], 1)
+
     def test_run_three_unique_global_dedupe_durable_resume_and_raw_aggregate(self):
         rows = probe.load_catalog(CATALOG)[:2]
-        items = ''.join(f'<item><link>http://synthetic.example/{path}</link></item>' for path in ['a', 'a', 'b', 'c', 'd'])
+        items = ''.join(f'<item><link>http://synthetic.example/{path}</link></item>' for path in ['a', 'a', 'b', 'c'])
+        items += '<item><link>http://synthetic.example/d</link><pubDate>2026-10-13</pubDate></item>'
         feed = f'<rss><channel>{items}</channel></rss>'.encode()
         def respond(handler):
             if handler.path.startswith('/gov/'):
@@ -250,6 +815,10 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual([entry['path'] for entry in received if not entry['path'].startswith('/gov/')], ['/a', '/b', '/c'])
             self.assertEqual(report['sample_denominator'], 6)
             self.assertEqual(report['verified_pages'], 6)
+            for source in report["sources"]:
+                self.assertEqual((source["format"], source["item_count"], source["pubdate_items"]), ("rss", 5, 1))
+                self.assertEqual(source["page_date_hits"], {"E1": 3, "E2": 0})
+                self.assertEqual(source["page_date_hit_rate"], 1)
             self.assertEqual(report['observed_unique_pages'], 3, 'global final-page dedupe must not count shared source slots twice')
             self.assertEqual(report['raw_event_counts']['page'], 3)
             self.assertEqual(report['raw_event_counts']['sample'], 6)
@@ -292,7 +861,7 @@ class ProbeTests(unittest.TestCase):
                     http = self.http(journal, port, policy={**probe.POLICY, 'max_bytes': 100, 'timeout': 0.15})
                     with self.assertRaisesRegex(ValueError, cause):
                         http.fetch('http://synthetic.example/' + path, 'page', 'page:' + path)
-                    self.assertNotIn('SECRET-BODY', journal.path.read_text())
+                    self.assertNotIn('SECRET-BODY', journal.path.read_text(encoding="utf-8"))
                     self.assertEqual(sum(e['type'] == 'request' for e in journal.events), 1)
                     self.assertEqual(sum(e['type'] == 'response' for e in journal.events), 1)
                     before = len(received)
@@ -314,7 +883,7 @@ class ProbeTests(unittest.TestCase):
         binding, path = journal.events[0]['binding'], journal.path
         journal.close()
         event = {'type': 'response', 'request_id': 'never_sent', 'cause': 'timeout'}
-        previous = json.loads(path.read_text().splitlines()[-1])['hash']
+        previous = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])['hash']
         payload = {'seq': 2, 'previous': previous, 'event': event}
         with path.open('ab') as stored:
             stored.write(probe.canonical({**payload, 'hash': probe.digest(probe.canonical(payload))}) + b'\n')
@@ -469,7 +1038,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(len(feed_requests), 1)
             self.assertEqual([row['path'] for row in publisher_requests], ['/valid', '/unrelated', '/redirect'])
             self.assertNotIn('outside.example', dns)
-            self.assertNotIn('UNRELATED-MARKER', journal.path.read_text())
+            self.assertNotIn('UNRELATED-MARKER', journal.path.read_text(encoding="utf-8"))
             self.assertEqual(len(list(snapshots.paths.glob('*.html'))), 1)
             output = snapshots.export(journal.events, article)
             manifest = self.directory / output['manifest']
@@ -513,9 +1082,19 @@ class ProbeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'snapshot digest mismatch'):
                     snapshots.export(resumed.events, article)
             self.assertEqual(manifest.read_bytes(), before)
+            coverage = self.journal("coverage", now=CLOCK, window=window, coverage_policy_sha256=policy_sha)
+            client = probe.SafeHTTP(coverage, http.origin, resolve=resolve, connect=connector, context=client_context)
+            with patch.object(probe, "iso_now", return_value=CLOCK):
+                measured = probe.run_probe([source], coverage, client, coverage_routes=routes)
+            self.assertEqual(measured["sources"], report["sources"])
+            self.assertNotIn("outside.example", dns)
+            self.assertNotIn("UNRELATED-MARKER", coverage.path.read_text(encoding="utf-8"))
+            self.assertFalse((self.directory / "coverage-snapshots").exists())
+            self.assertEqual([row["path"] for row in publisher_requests], ["/valid", "/unrelated", "/redirect"] * 2)
 
     def test_interrupted_attempts_and_requests_never_resend_and_origin_stop(self):
         rows = probe.load_catalog(CATALOG)
+        expected = ['proxy_required' if row['note'] == '走代理' else 'host_stopped' for row in rows[1:]]
         window = probe.evidence_bridge({'operation': 'window', 'now': CLOCK, 'window': 'rolling_24h'})
         with fixture(lambda handler: reply(handler, b'<html>not an RSS feed SECRET-BODY</html>')) as (port, received):
             journal = self.journal('origin-stop', now=CLOCK, window=window)
@@ -524,7 +1103,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report['sample_denominator'], 273)
             self.assertEqual(report['observed_unique_pages'], 0)
             self.assertEqual(report['sources'][0]['cause'], 'html_not_feed')
-            self.assertTrue(all(row['cause'] == 'host_stopped' for row in report['sources'][1:]))
+            self.assertEqual([row['cause'] for row in report['sources'][1:]], expected)
             self.assertTrue(all(e['no_request'] for e in journal.events if e['type'] == 'feed' and e['source']['route'] != rows[0]['route']))
             journal = self.journal('crash', now=CLOCK, window=window)
             origin = f'http://127.0.0.1:{port}'
@@ -539,8 +1118,8 @@ class ProbeTests(unittest.TestCase):
                 report = probe.run_probe(rows, resumed, self.http(resumed, port))
                 self.assertEqual(len(received), 1, 'crash/resume cannot send any already-attempted or stopped-origin request')
                 self.assertEqual(report['sources'][0]['cause'], 'interrupted_attempt')
-                self.assertTrue(all(row['cause'] == 'host_stopped' for row in report['sources'][1:]))
-            self.assertNotIn('SECRET-BODY', path.read_text())
+                self.assertEqual([row['cause'] for row in report['sources'][1:]], expected)
+            self.assertNotIn('SECRET-BODY', path.read_text(encoding="utf-8"))
 
     def test_rate_hop_total_request_caps_and_invalid_policy_fail_closed(self):
         def respond(handler):
@@ -605,6 +1184,174 @@ class ProbeTests(unittest.TestCase):
             with self.subTest(origin=origin), self.assertRaises(ValueError):
                 probe.isolated_origin(origin)
 
+    def test_article_limit_is_bound_to_reviewed_coverage_and_recorded_on_the_wire(self):
+        route = "/gov/zhengce/zuixin"
+        policy = self.directory / "policy.json"
+        source = dict(source_id="official-test", publisher="publisher-test", tier="T1", host="synthetic.example")
+        with fixture(lambda h: reply(h, status=429)) as (port, requests):
+            origin = f"http://127.0.0.1:{port}"
+            policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+            original = probe.preview(CATALOG, origin, policy, False)
+            source["rsshub_article_limit"] = 3
+            policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+            limited = probe.preview(CATALOG, origin, policy, False)
+            self.assertNotEqual(original["selection_sha256"], limited["selection_sha256"])
+            self.assertEqual(limited["rsshub_queries"], {route: "sorted=false&limit=3"})
+            with self.assertRaises(ValueError):
+                probe.preview(CATALOG, origin, policy, True)
+            for invalid in (True, 3.0, "3", 4, None):
+                with self.assertRaises(ValueError):
+                    probe.coverage_options({route: {"rsshub_article_limit": invalid}}, False)
+            with self.assertRaises(ValueError):
+                probe.coverage_options({"/other": source}, False)
+            journal = self.journal(origin=origin, coverage_policy_sha256=limited["policy_sha256"],
+                                   rsshub_queries=limited["rsshub_queries"])
+            http = self.http(journal, port)
+            for suffix in (route, "/other?sorted=false&limit=3", route + "?limit=3", route + "?sorted=false&limit=30"):
+                with self.assertRaisesRegex(ValueError, "unsafe_feed_url"):
+                    http.fetch(origin + suffix, "feed", "feed:invalid")
+            missing = self.journal("missing", origin=origin, coverage_policy_sha256=limited["policy_sha256"])
+            with self.assertRaisesRegex(ValueError, "invalid RSSHub query binding"):
+                probe.run_probe([probe.load_catalog(CATALOG)[0]], missing, self.http(missing, port),
+                                coverage_routes={route: source})
+            self.assertEqual(requests, [])
+            probe.run_probe([probe.load_catalog(CATALOG)[0]], journal, http, coverage_routes={route: source})
+            target = route + "?sorted=false&limit=3"
+            self.assertEqual([r["path"] for r in requests], [target])
+            self.assertEqual([e["url"] for e in journal.events if e["type"] == "request"], [origin + target])
+            binding = journal.events[0]["binding"]
+            journal.close()
+            with probe.Journal(journal.path, binding) as reopened:
+                probe.run_probe([probe.load_catalog(CATALOG)[0]], reopened, self.http(reopened, port),
+                                coverage_routes={route: source})
+            self.assertEqual(len(requests), 1)
+            with self.assertRaises(ValueError):
+                probe.Journal(journal.path, {**binding, "rsshub_queries": {}})
+
+    @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
+    def test_first_pass_counts_shared_page_once_and_credits_each_source_slot(self):
+        origin = "http://127.0.0.1:18081"
+        command = [sys.executable, "-B", probe.__file__, "first-pass", "--origin", origin]
+        url = "https://synthetic.example/a"
+        result = self.evidence('<meta name="pubdate" content="2026-10-13T03:00:00Z">')
+        for i, row in enumerate(probe.load_catalog(CATALOG)[:2]):
+            route = row["route"]
+            policy = self.directory / f"policy{i}.json"
+            path = self.directory / f"sample{i}.jsonl"
+            source = dict(source_id=f"source{i}", publisher="test", tier="T1", host="synthetic.example")
+            policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+            selection = probe.preview(CATALOG, origin, policy, False)["selection_sha256"]
+            binding = probe.make_binding(CATALOG, origin, CLOCK, "rolling_24h")
+            probe.bind_selection(binding, path, policy, False, selection, True)
+            with probe.Journal(path, binding) as journal:
+                journal.append(dict(type="feed", source=row, source_url=origin + route, status="ok", cause=None,
+                                    items=[dict(page_url=url, feed_dates=[])], item_count=1, format="rss", pubdate_items=0))
+                journal.append(dict(type="page", id="page:a", page_url=url, status="ok", cause=None,
+                                    final_url=url, retrieved_at=CLOCK, **result))
+                journal.append(dict(type="sample", route=route, source_url=origin + route, page_url=url,
+                                    page_id="page:a", feed_dates=[]))
+            command.extend(["--coverage-batch", path, policy, CLOCK, selection])
+        report = json.loads(subprocess.check_output(command, timeout=20))
+        self.assertEqual((report["observed_unique_pages"], report["observed_source_samples"]), (1, 2))
+        self.assertEqual(report["verified_pages"], 2)
+        self.assertEqual(report["short_sample_causes"], {"feed_not_checked": 267, "no_selected_link": 4})
+        self.assertEqual(report["page_date_hit_rate"], 2 / 273)
+        self.assertEqual(report["page_date_hits"], {"E1": 2, "E2": 0})
+        self.assertNotIn(url, str(report))
+
+    @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
+    def test_first_pass_replays_disjoint_selections_without_mutating_or_reissuing(self):
+        command = [sys.executable, "-B", probe.__file__]
+        with fixture(lambda h: reply(h, status=429)) as (port, requests):
+            origin = f"http://127.0.0.1:{port}"
+            batches = []
+            for i, mode in enumerate(("coverage", "snapshot")):
+                policy = self.directory / f"source{i}.json"
+                journal = self.directory / f"sample{i}.jsonl"
+                route = probe.load_catalog(CATALOG)[i]["route"]
+                entry = dict(source_id=f"source{i}", publisher="test", tier="T1", host="synthetic.example")
+                policy.write_bytes(probe.canonical(dict(version=1, routes={route: entry})))
+                sha = probe.preview(CATALOG, origin, policy, mode == "snapshot")["selection_sha256"]
+                subprocess.check_output([*command, "run", "--operator-approved", "--origin", origin,
+                                         "--now", CLOCK, "--artifact", journal, f"--{mode}-policy", policy,
+                                         "--selection-sha256", sha], timeout=20)
+                batches.append([f"--{mode}-batch", journal, policy, CLOCK, sha])
+            base = [*command, "first-pass", "--origin", origin]
+            def files():
+                return {p: p.read_bytes() for p in self.directory.iterdir() if p.is_file()}
+            before = files()
+            report = json.loads(subprocess.check_output([*base, *batches[1], *batches[0]], timeout=20))
+            self.assertEqual((len(report["sources"]), report["sample_denominator"]), (91, 273))
+            self.assertEqual((report["selected_routes"], len(report["unchecked_routes"])), (2, 89))
+            self.assertEqual([row["cause"] for row in report["sources"][:2]], ["http_429"] * 2)
+            self.assertEqual(report["short_sample_causes"], {"feed_http_429": 6, "feed_not_checked": 267})
+            self.assertEqual(report["raw_event_counts"]["request"], 2)
+            self.assertEqual([r["retain_html"] for r in report["batches"]], [False, True])
+            self.assertIsNone(report["accuracy"])
+            for args in ([], batches[0] * 2, [*batches[0][:-1], "0" * 64],
+                         ["--snapshot-batch", *batches[0][1:]], [*batches[1], "--operator-approved"]):
+                result = subprocess.run([*base, *args], capture_output=True, timeout=20)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+            self.assertEqual(files(), before)
+            self.assertEqual(len(requests), 2)
+
+    @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
+    def test_bounded_coverage_cli_checks_selection_before_request_and_replays(self):
+        policy = self.directory / "limited.json"
+        route = "/gov/zhengce/zuixin"
+        source = dict(source_id="official-test", publisher="publisher-test", tier="T1",
+                      host="synthetic.example", rsshub_article_limit=3)
+        policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+        path = self.directory / "limited.jsonl"
+        command = [sys.executable, str(ROOT / "scripts/spec82-subscription-probe.py")]
+        with fixture(lambda h: reply(h, status=429)) as (port, requests):
+            selection = ["--coverage-policy", str(policy), "--origin", f"http://127.0.0.1:{port}"]
+            preview = subprocess.run([*command, "preview", *selection], capture_output=True, check=True, timeout=20)
+            args = [*selection, "--artifact", str(path), "--now", CLOCK, "--selection-sha256"]
+            run = [*command, "run", "--operator-approved", *args]
+            self.assertEqual(subprocess.run([*run, "0" * 64], capture_output=True, timeout=20).returncode, 1)
+            self.assertFalse(path.exists())
+            self.assertEqual(requests, [])
+            sha = json.loads(preview.stdout)["selection_sha256"]
+            result = subprocess.run([*run, sha], capture_output=True, check=True, timeout=20)
+            replay = subprocess.run([*command, "aggregate", *args, sha], capture_output=True, check=True, timeout=20)
+            self.assertEqual(json.loads(result.stdout), json.loads(replay.stdout))
+            self.assertEqual([r["path"] for r in requests], [route + "?sorted=false&limit=3"])
+
+    @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
+    def test_coverage_policy_selects_one_route_without_retaining_html_or_following_another_route(self):
+        policy = self.directory / "coverage-policy.json"
+        row = probe.load_catalog(CATALOG)[0]
+        policy.write_text(json.dumps({"version": 1, "routes": {row["route"]: {
+            "source_id": "official-test", "publisher": "publisher-test", "tier": "T1",
+            "host": "synthetic.example", "body_selector": "article"}}}), encoding="utf-8")
+        path = self.directory / "coverage.jsonl"
+        def redirect(handler):
+            reply(handler, status=302, headers={"Location": "/not-approved"})
+        with fixture(redirect) as (port, requests):
+            command = [sys.executable, str(ROOT / "scripts/spec82-subscription-probe.py")]
+            args = ["--artifact", str(path), "--origin", f"http://127.0.0.1:{port}", "--now", CLOCK]
+            selected = [*args, "--coverage-policy", str(policy)]
+            result = subprocess.run([*command, "run", *selected, "--operator-approved"],
+                                    capture_output=True, check=True, timeout=20)
+            self.assertEqual([r["path"] for r in requests], [row["route"]])
+        report = json.loads(result.stdout)
+        self.assertEqual(report["sample_denominator"], 3)
+        self.assertIn("unsafe_feed_redirect", path.read_text(encoding="utf-8"))
+        self.assertNotIn("snapshot_batch", report)
+        self.assertFalse((self.directory / "coverage-snapshots").exists())
+        replay = subprocess.run([*command, "aggregate", *selected], capture_output=True, check=True, timeout=20)
+        self.assertEqual(json.loads(replay.stdout), report)
+        for options in (args, [*args, "--snapshot-policy", str(policy)]):
+            rejected = subprocess.run([*command, "aggregate", *options], capture_output=True, timeout=20)
+            self.assertEqual(rejected.returncode, 1)
+        policy.write_bytes(policy.read_bytes() + b"\n")
+        changed = subprocess.run([*command, "aggregate", *selected], capture_output=True, timeout=20)
+        self.assertEqual(changed.returncode, 1)
+        with self.assertRaisesRegex(ValueError, "unapproved_route"):
+            probe.run_probe([row], None, None, coverage_routes={})
+
     def test_headers_are_bounded_during_read_and_utf16_entities_rejected(self):
         def respond(handler):
             try:
@@ -628,7 +1375,7 @@ class ProbeTests(unittest.TestCase):
                 journal.append({'type': 'attempt', 'id': 'feed:0', 'kind': 'feed', 'url': 'http://127.0.0.1:18081/r'})
         with self.assertRaises(ValueError):
             journal.append({'type': 'attempt', 'id': 'feed:1', 'kind': 'feed', 'url': 'http://127.0.0.1:18081/next'})
-        self.assertNotIn('SECRET-SYNTHETIC', journal.path.read_text())
+        self.assertNotIn('SECRET-SYNTHETIC', journal.path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

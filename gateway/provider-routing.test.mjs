@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractPageEvidence } from './evidence-metadata.mjs';
+import { JSDOM } from 'jsdom';
+import { publisherFingerprint } from './spec82-reprint-fusion.mjs';
 import { searchSearxng } from './search.mjs';
 import { createProviderRouting, createSearchProviderRuntime, loadProviderCredentials } from './provider-routing.mjs';
 import { createPersistentBudgetLedger } from './provider-budget.mjs';
@@ -16,6 +18,65 @@ import path from 'node:path';
 const NOW = Date.parse('2026-10-13T12:00:00Z');
 const recall = [{ title: 'Publisher report', url: 'https://publisher.example/articles/report', content: 'A substantive publisher report.', publishedDate: '2026-10-13T10:00:00Z', engine: 'fixture' }];
 const fetchRecall = async () => ({ ok: true, json: async () => ({ results: recall }) });
+
+test('provider throttling allows independent fallback but prevents replay of the query', async t => {
+  const { budget } = await ledgerFixture(t);
+  const calls = [];
+  const baidu = createProviderAdapter({ name: 'baidu', enabled: true,
+    transport: async () => ({ status: 429, body: '{}' }) });
+  const router = createProviderRouting({ now: () => NOW, budget, providers: [baidu,
+    providerFixture('aliyun', budget, calls, ['https://publisher.example/article/1'])] });
+  const result = await router.search({ input: { query: 'report', time_range: 'day' },
+    results: [], strict: true, verifyPage: publisherPage });
+  assert.deepEqual(result.provider_attempts.map(item => item.status), ['rate_limited', 'success']);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.retryable, false);
+  assert.equal(result.degraded, true);
+  assert.equal(budget.snapshot().globalMonthlyCents, 1);
+});
+
+test('shared ledger failures stop fallback while a local quota still permits the next provider', async t => {
+  for (const reason of ['budget_period_changed', 'budget_clock_invalid', 'budget_clock_regression', 'budget_storage_error', 'budget_exhausted']) {
+    const { budget } = await ledgerFixture(t);
+    const calls = [];
+    const reservations = [];
+    const router = createProviderRouting({ now: () => NOW,
+      providers: ['baidu', 'aliyun'].map(name => providerFixture(name, budget, calls, [])),
+      budget: { ...budget, reserve(name, ...args) {
+        reservations.push(name);
+        if (name !== 'baidu') return budget.reserve(name, ...args);
+        if (reason === 'budget_storage_error') throw Object.assign(new Error(), { kind: reason });
+        return { allowed: false, reason };
+      } },
+    });
+    const result = await router.search({ input: { query: 'report', time_range: 'day' },
+      results: recall, strict: true, verifyPage: publisherPage });
+    const local = reason === 'budget_exhausted';
+    assert.deepEqual(reservations, local ? ['baidu', 'aliyun'] : ['baidu'], reason);
+    assert.equal(calls.length, local ? 1 : 0);
+    assert.equal(result.provider_attempts[0].status, reason);
+    assert.equal(result.results.length, 1);
+    assert.equal(result.degraded, local ? undefined : true);
+    assert.equal(result.retryable, local ? undefined : false);
+  }
+});
+
+test('WeChat intent recognizes exact hosts and keywords without matching lookalike URLs', async () => {
+  const router = createProviderRouting({ now: () => NOW });
+  const attempts = async (query, options = {}) => (await router.search({
+    input: { query, wechat_intent: false }, results: recall, ...options,
+  })).provider_attempts.map(item => item.provider);
+  for (const query of ['公众号报告', '微信文章', 'WeChat', 'site:mp.weixin.qq.com report', 'https://mp.weixin.qq.com/s/report']) {
+    assert.deepEqual(await attempts(query), ['tencent'], query);
+  }
+  for (const query of ['mp.weixin.qq.com.example.org', 'https://example.org/mp.weixin.qq.com', 'xmp.weixin.qq.com']) {
+    assert.deepEqual(await attempts(query), [], query);
+  }
+  const input = { query: 'report', wechat_intent: true };
+  assert.deepEqual(await attempts('', { input, candidateOnly: true }), []);
+  assert.deepEqual((await router.search({ input, results: recall })).provider_attempts,
+    [{ provider: 'tencent', status: 'provider_unconfigured' }]);
+});
 
 test('Tencent runtime preserves only projected diagnostics and leaves E4 results unverified', async t => {
   const { budget, databasePath } = await ledgerFixture(t);
@@ -182,6 +243,20 @@ test('page-only verified news honors source selection and reports honest verific
   assert.equal(page.results[0].news_evidence.status, 'verified');
 });
 
+test('hybrid PAGE routing counts GDELT overlap once per source and reads each URL once', async () => {
+  const seen = [];
+  const extra = 'https://publisher.example/extra';
+  const shared = 'https://publisher.example/shared';
+  const result = await searchSearxng({ baseUrl: 'http://searxng.test', now: () => NOW,
+    input: { query: 'report', news_mode: 'verified', news_source: 'hybrid' }, evidencePolicy: 'spec82_page_only',
+    fetchImpl: async () => Response.json({ results: [...recall, { ...recall[0], url: shared }] }),
+    discoverGdelt: async () => ({ candidates: [{ url: extra }, { url: extra }, { url: shared }] }),
+    verifyPage: candidate => { seen.push(candidate.url); return publisherPage(candidate); } });
+  assert.deepEqual(seen, [recall[0].url, shared, extra]);
+  assert.deepEqual(result.results.find(item => item.url === shared).providers, ['searxng', 'gdelt']);
+  assert.deepEqual(result.results.find(item => item.url === extra).providers, ['gdelt']);
+});
+
 test('SPEC82 strict search rejects search/API dates without publisher PAGE proof', async () => {
   let reads = 0;
   const result = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'report', time_range: 'day' },
@@ -230,6 +305,121 @@ const publisherPage = (candidate, finalUrl = candidate.url, redirectValidated = 
   return { ...extractPageEvidence('<meta property="article:published_time" content="2026-10-13T10:00:00Z"><article>Publisher report</article>', finalUrl, {}, new Date(NOW).toISOString(), { chinesePublicationDates: true }),
     requested_url: candidate.url, final_url: finalUrl, redirect_validated: redirectValidated };
 };
+
+test('RRF interleaves specialty recall and gives one vote per source to a shared URL', async t => {
+  const { databasePath } = await ledgerFixture(t);
+  const shared = 'https://mp.weixin.qq.com/s/shared';
+  const specialty = 'https://mp.weixin.qq.com/s/specialty';
+  const free = Array.from({ length: 10 }, (_, i) => ({ ...recall[0],
+    url: i === 9 ? shared : `https://publisher.example/free/${i}` }));
+  const runtime = createSearchProviderRuntime({ databasePath, now: () => NOW,
+    env: { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1',
+      TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' },
+    request: (url, options, callback) => {
+      const req = new EventEmitter();
+      req.destroy = () => {};
+      req.end = () => {
+        const Pages = [specialty, specialty, shared].map(url => JSON.stringify({ title: 'Article', url }));
+        const res = Readable.from([JSON.stringify({ Response: { Version: 'lite', Pages } })]);
+        res.statusCode = 200;
+        res.headers = {};
+        queueMicrotask(() => callback(res));
+      };
+      return req;
+    } });
+  const result = await runtime.search({ input: { query: 'report', wechat_intent: true }, results: free })
+    .finally(() => runtime.close());
+  assert.deepEqual(result.results.slice(0, 4).map(item => item.url), [shared, free[0].url, specialty, free[1].url]);
+  assert.deepEqual(result.results[0].providers, ['searxng', 'tencent']);
+  assert.equal(result.results.length, 11);
+  assert.equal(result.provider_budget.providers.tencent.monthlyCents, 3);
+});
+
+test('redirect aliases do not multiply RRF votes or reorder results by read completion', async () => {
+  const results = ['first', 'alias-a', 'alias-b', 'last'].map(name => ({ ...recall[0],
+    url: 'https://publisher.example/' + name }));
+  const final = 'https://publisher.example/final';
+  let unblock;
+  const first = new Promise(resolve => { unblock = resolve; });
+  const router = createProviderRouting({ now: () => NOW });
+  const response = await router.search({ input: { query: 'report' }, results, strict: true,
+    verifyPage: async candidate => {
+      if (candidate.url === results[0].url) await first;
+      if (candidate.url === results[3].url) unblock();
+      return candidate.url.includes('alias') ? publisherPage(candidate, final, true) : publisherPage(candidate);
+    } });
+  assert.deepEqual(response.results.map(item => item.url), [results[0].url, final, results[3].url]);
+  assert.deepEqual(response.results[1].requested_urls, [results[1].url, results[2].url]);
+});
+
+test('strict searches use the earliest bound publisher date across reprints, including cached pages', async () => {
+  const html = '<article><h1>城市轨道交通建设计划正式发布</h1><p>市交通部门公布城际铁路项目的首轮站点安排，建设范围包括老城与新区之间的通勤走廊。项目说明同时列出了施工阶段、换乘方案以及后续公开征求意见的时间。</p></article>';
+  const fingerprint = publisherFingerprint(new JSDOM(html).window.document);
+  assert.ok(fingerprint);
+  assert.equal(publisherFingerprint(new JSDOM(html + html).window.document), null);
+  const results = ['copy', 'original', 'independent'].map(name => ({ ...recall[0], url: 'https://' + name + '.example/news' }));
+  for (const [date, visible] of [['2026-10-09T00:00:00Z', false], ['2026-10-13', false], ['2026-10-13T09:00:00Z', true]]) {
+    const router = createProviderRouting({ now: () => NOW });
+    let reads = 0;
+    const search = () => router.search({ input: { query: 'report', time_range: 'day', news_mode: 'verified' },
+      results, strict: true, verifyPage: candidate => {
+        reads++;
+        if (candidate.url === results[2].url) return publisherPage(candidate);
+        const value = candidate.url === results[1].url ? date : '2026-10-13T10:00:00Z';
+        return { ...extractPageEvidence('<meta name="pubdate" content="' + value + '">', candidate.url, {},
+          new Date(NOW).toISOString(), { chinesePublicationDates: true }), fingerprint };
+      } });
+    for (let i = 0; i < 2; i++) {
+      const response = await search();
+      assert.deepEqual(response.results.map(item => item.url), results.slice(visible ? 1 : 2).map(item => item.url));
+      assert.equal(response.news_verification.distinct_publishers, visible ? 2 : 1);
+      assert.ok(!JSON.stringify(response).includes(fingerprint.body));
+      if (visible) {
+        const first = response.results[0];
+        assert.equal(first.cluster_representative, true);
+        assert.equal(first.spec82_evidence.reprint_count, 1);
+        assert.equal(first.spec82_evidence.evidence_url, results[1].url);
+        assert.equal(first.published_at, '2026-10-13T09:00:00.000Z');
+      }
+    }
+    assert.equal(reads, 3);
+  }
+});
+
+test('reviewed HTTPS tiers weight PAGE results without filtering or creating date proof', async t => {
+  const env = { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+    WAG_SEARCH_SOURCE_TIERS: 'official.example:T1,press.example:T2,market.example:T3,platform.example:T4,portal.example:T5' };
+  const runtime = createSearchProviderRuntime({ env, now: () => NOW });
+  t.after(() => runtime.close());
+  const results = ['portal', 'platform', 'market', 'press', 'official'].map(name =>
+    ({ ...recall[0], url: 'https://' + name + '.example/report' }));
+  const input = { query: 'report' };
+  const response = await runtime.search({ input, results });
+  assert.deepEqual(response.results.map(item => item.spec82_evidence.source_tier), ['T1', 'T2', 'T3', 'T4', 'T5']);
+  assert.ok(response.results.every(item => item.state !== 'verified'));
+  assert.equal(response.page_verification.read_attempts, 0);
+  const redirected = await runtime.search({ input, results: [results[4]], strict: true,
+    verifyPage: candidate => publisherPage(candidate, results[0].url, true) });
+  assert.equal(redirected.results[0].spec82_evidence.source_tier, 'T5');
+  assert.equal(redirected.results[0].state, 'verified');
+  const unknown = ['http://official.example/', 'https://official.example:8443/', 'https://sub.official.example/',
+    'https://official.example.other/', 'https://official.example@other.example/', 'https://official.example./'];
+  const neutral = await runtime.search({ input, results: unknown.map(url => ({ ...recall[0], url })) });
+  assert.deepEqual(neutral.results.map(item => item.url), unknown);
+  assert.ok(neutral.results.every(item => !Object.hasOwn(item.spec82_evidence, 'source_tier')));
+  const legacy = await runtime.search({ input, results, evidencePolicy: 'spec78_legacy' });
+  assert.deepEqual(legacy.results.map(item => item.url), results.map(item => item.url));
+});
+
+test('tier controls reject ambiguous or malformed host mappings before startup', () => {
+  for (const value of ['', 'press.example:T1,press.example:T2', '*.example:T5', 'press.example:T6',
+    '127.0.0.1:T1', 'press..example:T3', 'press.example:443:T1', '-host.example:T1']) {
+    assert.throws(() => createSearchProviderRuntime({ env: { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+      WAG_SEARCH_SOURCE_TIERS: value } }), /invalid search source tiers/);
+  }
+  assert.throws(() => createSearchProviderRuntime({ env: { WAG_SEARCH_SOURCE_TIERS: 'press.example:T1' } }),
+    /invalid search source tiers/);
+});
 
 test('strict page proof is bound to the requested URL unless the trusted reader records a validated redirect', async () => {
   const mismatched = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'report', time_range: 'day' },

@@ -1,0 +1,127 @@
+{
+  "python": "3.14.8",
+  "abi": "cpython-314-x86_64-linux-gnu",
+  "matched_python": 362,
+  "settings_sha256": "16812d558ee374a6dd2ce67006985efe8e4f125ff46772bed451a09a6a74c329",
+  "inventory_sha256": "30c010088d9971752dd0469a6ffe4db1d7969ada08dc33d45d79d065527cd7f1",
+  "version_frozen_sha256": "2b9acdb62614ca3cf991c1a293b91ca78947364f0e8b6467d009db7b50cfc660",
+  "tag": "2026.12.23-83df62b08",
+  "engines": [
+    {
+      "name": "360search",
+      "engine": "360search",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "360search videos",
+      "engine": "360search_videos",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "baidu",
+      "engine": "baidu",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "baidu images",
+      "engine": "baidu",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "baidu kaifa",
+      "engine": "baidu",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "bing",
+      "engine": "bing",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "chinaso news",
+      "engine": "chinaso",
+      "disabled": true,
+      "inactive": true
+    },
+    {
+      "name": "quark",
+      "engine": "quark",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "quark images",
+      "engine": "quark",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "sogou",
+      "engine": "sogou",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "sogou images",
+      "engine": "sogou_images",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "sogou videos",
+      "engine": "sogou_videos",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "sogou wechat",
+      "engine": "sogou_wechat",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "yandex",
+      "engine": "yandex",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "yandex images",
+      "engine": "yandex",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "naver",
+      "engine": "naver",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "naver images",
+      "engine": "naver",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "naver news",
+      "engine": "naver",
+      "disabled": true,
+      "inactive": false
+    },
+    {
+      "name": "naver videos",
+      "engine": "naver",
+      "disabled": true,
+      "inactive": false
+    }
+  ],
+  "image": "ghcr.io/searxng/searxng@sha256:1fa5cf15cee68f62cfd89b1a778e16f9177a02e39d5fc7c7674a311b2377688d",
+  "revision": "83df62b08fba75f8bc54de31e44a105291cbd125"
+}

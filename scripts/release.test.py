@@ -117,6 +117,88 @@ class BrowserProbeTests(unittest.TestCase):
 
 
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+    def test_current_admission_only_uses_verified_committed_pin_once(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tx = root / "releases/current"
+            tx.mkdir(parents=True)
+            marker = root / ".release-current"
+            marker.write_text(str(tx))
+            helper = "scripts/searxng-protection-state.py"
+            (root / "scripts").mkdir()
+            (root / helper).write_bytes(b"installed")
+            inventory = {helper: {"sha256": release.digest(b"installed")}}
+            fields = {"artifact_digest": "a"*64, "registry_digest": "b"*64, "config_digest": "c"*64}
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps(dict(fields, schema="wag.protection-artifact.v2",
+                contract="wag.outbound.v2", mode="production", python_executable="/usr/bin/python3.12",
+                module_root="/opt/wag-searxng/artifacts/" + "a"*64 + "/runtime")))
+            binding = release.protection_binding(manifest)
+            pin = binding["manifest_sha256"]
+            (root / "secrets").mkdir()
+            env = root / "secrets/gateway.env"
+            env.write_text(f"WAG_PROTECTION_MANIFEST={manifest}\nWAG_PROTECTION_MANIFEST_SHA256={pin}\n")
+            state = dict(inventory=inventory, protection=binding, status="committed", searxng=True)
+            release.save(tx / "provenance.json", dict(inventory=inventory, protection=binding,
+                                                     verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
+            def check():
+                release.check_current_admission(tx, state, root, root / "units")
+            with patch.object(release, "run") as run:
+                for file, value in [(marker, "other"), (root / ".release-pending", "pending"),
+                                    (env, "wrong"), (manifest, manifest.read_text()+" "),
+                                    (root / helper, "drift")]:
+                    old = file.read_bytes() if file.exists() else None
+                    file.write_text(value)
+                    with self.assertRaises(release.ReleaseError):
+                        check()
+                    if old is None:
+                        file.unlink()
+                    else:
+                        file.write_bytes(old)
+                run.assert_not_called()
+                run.return_value = (json.dumps({"descriptor": dict(fields, version=2, contract="wag.outbound.v2"),
+                                               "enabled": True, "admission": "available"}), 0)
+                check()
+                run.assert_called_once()
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[4:6], [root / helper, "check-admission"])
+                self.assertEqual(argv[-2:], ["--manifest-digest", pin])
+                run.reset_mock()
+                run.side_effect = release.ReleaseError("refused")
+                with self.assertRaises(release.ReleaseError):
+                    check()
+                run.assert_called_once()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+    def test_staged_probe_loads_corpus_and_routing_template_offline(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        source = SOURCE.resolve().parents[1]
+        _, entries = release.inventory(source)
+        self.assertIn("config/searxng/cn-routing-candidate.yml", release.REQUIRED)
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            for name, entry in entries.items():
+                release.copy(source / entry["source"], stage / name)
+            probe = stage / "scripts/searxng-route-probe.py"
+            settings = stage / "fixture.json"
+            settings.write_text('{"engines":[{"name":"chinaso news","disabled":false}]}')
+
+            def run_probe(*args):
+                result = subprocess.run([sys.executable, "-I", "-B", probe, *args],
+                                        cwd=stage, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                return json.loads(result.stdout)
+
+            self.assertEqual(run_probe("baseline-plan", "--query-id", "q008")["mode"], "offline")
+            proposal = run_probe("candidate", "--isolated-dir", stage, "--settings", settings)
+            self.assertEqual(proposal["overlay"]["engines"], [{"name": "chinaso news", "proxies": {}}])
+
     def test_offline_provider_gate_and_entrypoint_are_required_release_files(self):
         module = ast.parse(SOURCE.read_text())
         required = next(node.value for node in module.body if isinstance(node, ast.Assign)
@@ -126,6 +208,16 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
                  if isinstance(node, ast.Constant) and isinstance(node.value, str)}
         self.assertIn("scripts/provider-release-gate.mjs", names)
         self.assertIn("scripts/provider-release-gate.sh", names)
+        self.assertIn("runtime/gateway/provider-month.mjs", names)
+
+    def test_frozen_route_probe_baseline_is_required_in_release_inventory(self):
+        module = ast.parse(SOURCE.read_text())
+        required = next(node.value for node in module.body if isinstance(node, ast.Assign)
+                        and any(isinstance(target, ast.Name) and target.id == "REQUIRED"
+                                for target in node.targets))
+        names = {node.value for node in ast.walk(required)
+                 if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        self.assertIn("eval/spec82-p0-baseline-20261028/test-queries.json", names)
 
 
 if __name__ == "__main__":

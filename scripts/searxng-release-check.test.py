@@ -21,6 +21,27 @@ CHECK = Path(__file__).with_name("searxng-release-check.py")
 
 
 class NativeClaimDiagnosticsTests(unittest.TestCase):
+    def test_claim_barrier_gates_only_the_first_lock_and_restores_on_failure(self):
+        boundary = runpy.run_path(str(CHECK.with_name("spec103-native-mcp-acceptance-test.py")))["claim_lock_boundary"]
+        original = Mock(return_value=42)
+        ledger = SimpleNamespace(_open_lock=original)
+        ready, start = Mock(), Mock()
+        start.is_file.side_effect = [False, True]
+        with boundary(ledger, ready, start):
+            ready.touch.assert_not_called()
+            self.assertEqual(ledger._open_lock("lock"), 42)
+            self.assertIs(ledger._open_lock, original)
+            self.assertEqual(ledger._open_lock("lock"), 42)
+        ready.touch.assert_called_once_with()
+        self.assertEqual(original.call_count, 2)
+        start.is_file.side_effect = None
+        start.is_file.return_value = False
+        with patch("time.monotonic", side_effect=[0, 6]), self.assertRaisesRegex(RuntimeError, "timed out"):
+            with boundary(ledger, ready, start):
+                ledger._open_lock("lock")
+        self.assertIs(ledger._open_lock, original)
+        self.assertEqual(original.call_count, 2)
+
     def test_early_exits_report_only_bounded_claim_fields(self):
         describe = runpy.run_path(str(CHECK.with_name("spec103-native-mcp-acceptance-test.py")))["claim_exit"]
         child = Mock(returncode=1)
@@ -93,6 +114,32 @@ class ReleaseCheckTests(unittest.TestCase):
             self.assertNotIn("release_id", observed)
             store.claim_release.assert_not_called()
 
+    def test_only_uncertain_claim_storage_keeps_the_attempt_for_read_only_audit(self):
+        for reason in ("storage_error", "lock_busy", "release_consumed"):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                state, store, patches, refusal = self.release_fixture(root)
+                receipt = refusal()
+                receipt.reason = reason
+                store.claim_release.return_value = receipt
+                patches["one_search"] = Mock(side_effect=AssertionError("unexpected dispatch"))
+                output = StringIO()
+                with (patch.dict(self.scope, patches),
+                      patch("sys.argv", [str(CHECK), str(root), "--synthetic", "--check-egress"]),
+                      patch("signal.signal"), patch("signal.setitimer"), redirect_stdout(output)):
+                    self.assertEqual(self.scope["main"](), 1)
+                result = json.loads(output.getvalue())
+                uncertain = reason == "storage_error"
+                self.assertEqual(result["status"], "unknown" if uncertain else "refused")
+                self.assertEqual(result.get("release_id"), state["release_id"] if uncertain else None)
+                self.assertEqual(result["reason"], reason)
+                self.assertEqual(result["backend_transactions"], 0)
+                store.claim_release.assert_called_once()
+                store.run_release_check.assert_not_called()
+                patches["one_search"].assert_not_called()
+                patches["egress_diagnostic"].assert_not_called()
+                patches["write_evidence"].assert_not_called()
+
     def test_deadline_reports_search_count_at_each_native_boundary(self):
         expired = self.scope["DeadlineExceeded"]
         for phase, expected_status, expected_count in (
@@ -129,6 +176,58 @@ class ReleaseCheckTests(unittest.TestCase):
                 self.assertEqual(result.get("release_id"), state["release_id"] if expected_status == "unknown" else None)
                 self.assertGreaterEqual(result["elapsed_ms"], 0)
                 self.assertEqual(search.call_count, int(phase in ("search", "report")))
+
+    def test_client_receipt_requires_consistent_release_and_search_counts(self):
+        request = {"releaseId": "1" * 32, "search": {"query": "fixture"}}
+        payload = {"release_id": request["releaseId"], "query": "fixture", "backend_transactions": 1,
+                   "results": [{"url": "https://example.invalid/"}]}
+        search = {"status": "passed", "result_count": 1, "responsive_engine_count": 2,
+                  "protection_status": "complete", "reason": None}
+        passed = {"search": search, "payload": payload, "total_ms": 80}
+        degraded = {**passed, "search": {**search, "status": "degraded", "result_count": 0, "reason": "empty"},
+                    "payload": {**payload, "results": []}}
+        refused = {"release_id": request["releaseId"], "backend_transactions": 1,
+                   "search": {"status": "refused", "result_count": None, "responsive_engine_count": 0,
+                              "protection_status": "refused", "reason": "operation_failed"}}
+        validate = self.scope["validate_client_result"]
+        for valid in (passed, degraded, refused):
+            self.assertIs(validate(valid, request), valid)
+        for invalid in ({"search": refused["search"]}, {**refused, "release_id": "2" * 32},
+                        {**refused, "backend_transactions": True}, {**refused, "backend_transactions": 0}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate(invalid, request)
+        for change in ({"payload": {**payload, "release_id": "2" * 32}}, {"payload": {**payload, "query": "other"}},
+                       {"payload": {**payload, "backend_transactions": True}}, {"total_ms": 10001},
+                       {"search": {**search, "result_count": 2}}, {"search": {**search, "responsive_engine_count": 1}},
+                       {"search": {**search, "protection_status": "partial"}}, refused):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate({**passed, **change}, request)
+
+    def test_ambiguous_client_receipts_never_assert_dispatch_or_start_egress(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            state, _, patches, _ = self.release_fixture(root)
+            args = SimpleNamespace(transaction=str(root), store=str(root), synthetic=True,
+                                   fixture_egress_ca=None, check_egress=True)
+            for raw, count in (
+                (b'{"backend_transactions":0}', 0),
+                (b'{"backend_transactions":false}', None),
+                (b'{"backend_transactions":0.0}', None),
+                (b'{"backend_transactions":1,"backend_transactions":0}', None),
+                (b'{"backend_transactions":0,"search":{}}', None),
+                (b'{"search":{"status":"passed"},"payload":{},"total_ms":1}', None),
+            ):
+                runner = Mock(return_value=(0, raw))
+                observed = {"backend_transactions": 0}
+                with (self.subTest(raw=raw), patch.dict(os.environ, {"GATEWAY_TOKEN": "fixture"}),
+                      patch.dict(self.scope, {**patches, "run_bounded": runner})):
+                    with self.assertRaises(ValueError):
+                        self.scope["check"](args, time.monotonic() + 5, observed)
+                    self.assertEqual(observed["release_id"], state["release_id"])
+                    self.assertIs(observed["backend_transactions"], count)
+                    runner.assert_called_once()
+                    patches["write_evidence"].assert_not_called()
+                    patches["egress_diagnostic"].assert_not_called()
 
     def test_mcp_timeout_escapes_the_native_callback_exception_handler(self):
         expired = self.scope["DeadlineExceeded"]
@@ -174,6 +273,75 @@ class ReleaseCheckTests(unittest.TestCase):
                                 os.waitpid(pid, 0)
                         except (ProcessLookupError, ChildProcessError):
                             pass
+
+    def test_dispatch_counts_require_matching_release_and_consistent_refusal(self):
+        release_id = "f" * 32
+        empty = {"error": {"kind": "search_engine_pool_empty"}, "retryable": False,
+                 "release_id": release_id, "backend_transactions": 0}
+        native = {"version": 2, "contract": "wag.outbound.v2", "enabled": True, "status": "refused",
+                  "artifact_digest": "b" * 64, "registry_digest": "a" * 64, "config_digest": "c" * 64,
+                  "retryable": False, "engines": [{"engine": "bing", "category": "general", "status": "refused",
+                      "reason": "engine_rate", "outcome": None, "reservations": 0, "connection_attempts": None,
+                      "http_attempts": None, "result_count": None, "elapsed_s": None, "deadline_exceeded": False}]}
+        refused = {**empty, "error": {"kind": "outbound_protection_refused"}, "backend_transactions": 1,
+                   "outbound_protection": native}
+
+        class Fixture(BaseHTTPRequestHandler):
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if "id" not in message:
+                    self.send_response(202)
+                    self.end_headers()
+                    return
+                if message["method"] == "initialize":
+                    result = {"protocolVersion": message["params"]["protocolVersion"],
+                              "capabilities": {"tools": {}}, "serverInfo": {"name": "fixture", "version": "1"}}
+                else:
+                    self.server.calls.append(message["method"])
+                    result = {"content": [], "isError": True, "structuredContent": self.server.error}
+                data = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                for response, valid in (
+                    (empty, True), ({**empty, "release_id": "b" * 32}, False),
+                    ({**empty, "retryable": True}, False), ({**empty, "backend_transactions": 1}, False),
+                    (refused, True), ({**refused, "release_id": "b" * 32}, False),
+                    ({k: v for k, v in refused.items() if k != "release_id"}, False),
+                    ({**refused, "backend_transactions": 0}, False),
+                    ({**refused, "backend_transactions": True}, False),
+                ):
+                    with self.subTest(response=response):
+                        server.calls = []
+                        server.error = response
+                        result = subprocess.run(["node", str(CHECK.parent.parent / "gateway/release-search-once.mjs")],
+                            input=json.dumps({"endpoint": f"http://127.0.0.1:{server.server_port}/mcp",
+                                "releaseId": release_id, "budgetMs": 3000, "manifestProof": "a" * 64,
+                                "search": {"query": "fixture", "expected_domain": "example.invalid"}}),
+                            capture_output=True, text=True, timeout=6,
+                            env={**os.environ, "GATEWAY_TOKEN": "synthetic-native-mcp-acceptance-token"})
+                        self.assertEqual(server.calls, ["tools/call"])
+                        self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
+                        if not valid:
+                            self.assertEqual(result.stdout, "")
+                        elif response is empty:
+                            self.assertEqual(json.loads(result.stdout), {"backend_transactions": 0})
+                        else:
+                            receipt = self.scope["validate_client_result"](json.loads(result.stdout), {"releaseId": release_id})
+                            self.assertEqual(receipt["search"]["status"], "refused")
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_mcp_process_reports_deadline_separately_from_http_failure(self):
         release_response = Event()

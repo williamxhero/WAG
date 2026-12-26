@@ -50,7 +50,10 @@ def discover_units():
 
 
 class MaintenanceError(Exception):
-    pass
+    def __init__(self, reason, *, stage=None, recovery_reference=None):
+        super().__init__(reason)
+        self.stage = stage
+        self.recovery_reference = recovery_reference
 
 
 def adapter_module():
@@ -180,67 +183,109 @@ def clock_reanchor(package, manifest, root, authorization, check_stopped):
     """Run A's one-shot clock recovery while every sender remains held."""
     required = ("begin_production_maintenance", "recover", "Refusal")
     if any(not hasattr(package, name) for name in required):
-        raise MaintenanceError("maintenance_refused")
-    check_stopped()
+        raise MaintenanceError("maintenance_refused", stage="package_capability")
+    try:
+        check_stopped()
+    except MaintenanceError as error:
+        raise MaintenanceError(str(error), stage="sender_precheck") from None
     session = package.begin_production_maintenance(
         root, manifest=manifest, authorization=authorization, decision="clock_reanchor"
     )
-    if isinstance(session, package.Refusal):
-        raise MaintenanceError(session.reason)
-    try:
-        if not all(callable(getattr(session, name, None)) for name in ("clock_reanchor_poison", "seal", "close")):
-            raise MaintenanceError("maintenance_refused")
-        try:
-            selections = session.clock_reanchor_poison()
-            proof = session.seal(clear_poison=selections)
-            result = package.recover(
-                root, authorization=authorization, decision="clock_reanchor", proof=proof
-            )
-        except MaintenanceError:
-            raise
-        except Exception as error:
-            reason = getattr(error, "reason", None)
-            raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused") from None
-        if isinstance(result, package.Refusal):
-            raise MaintenanceError(result.reason)
-        check_stopped()
-        return result
-    finally:
-        session.close()
+    return recover_session(package, session, root, authorization, "clock_reanchor", check_stopped)
 
 
 def terminated_sender(package, manifest, root, authorization, check_stopped):
     """Finish an interrupted dispatch as unknown after every sender is stopped."""
-    required = ("begin_production_maintenance", "recover", "Refusal")
+    required = ("open_store", "begin_production_maintenance", "recover", "Refusal")
     if any(not hasattr(package, name) for name in required):
-        raise MaintenanceError("maintenance_refused")
-    check_stopped()
+        raise MaintenanceError("maintenance_refused", stage="package_capability")
+    try:
+        check_stopped()
+    except MaintenanceError as error:
+        raise MaintenanceError(str(error), stage="sender_precheck") from None
+    # A missing or expired public release result says nothing about sender
+    # termination. Require A's explicit admission refusal before opening a
+    # maintenance session. A still rechecks its witness under the write lock.
+    store = package.open_store(root, manifest=manifest, mode="production", readonly=True)
+    if isinstance(store, package.Refusal):
+        raise MaintenanceError(store.reason, stage="admission_open")
+    check = getattr(store, "check_admission", None)
+    if not callable(check):
+        raise MaintenanceError("maintenance_refused", stage="admission_check")
+    try:
+        admission = check()
+    except Exception as error:
+        reason = getattr(error, "reason", None)
+        raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused",
+                               stage="admission_check") from None
+    if admission is None:
+        raise MaintenanceError("no_unfinished_attempt", stage="admission_check")
+    if not isinstance(admission, package.Refusal):
+        raise MaintenanceError("maintenance_refused", stage="admission_check")
+    if admission.reason != "unfinished_attempt":
+        raise MaintenanceError(admission.reason, stage="admission_check")
     session = package.begin_production_maintenance(
         root, manifest=manifest, authorization=authorization, decision="terminated_sender"
     )
+    return recover_session(package, session, root, authorization, "terminated_sender", check_stopped)
+
+
+def recover_session(package, session, root, authorization, decision, check_stopped):
     if isinstance(session, package.Refusal):
-        raise MaintenanceError(session.reason)
+        raise MaintenanceError(session.reason, stage="session_begin")
     if not callable(getattr(session, "close", None)):
-        raise MaintenanceError("maintenance_refused")
+        raise MaintenanceError("maintenance_refused", stage="session_capability")
+    reference = None
     try:
-        if not callable(getattr(session, "seal", None)):
-            raise MaintenanceError("maintenance_refused")
+        if (not callable(getattr(session, "seal", None)) or
+                (decision == "clock_reanchor" and not callable(getattr(session, "clock_reanchor_poison", None)))):
+            raise MaintenanceError("maintenance_refused", stage="proof_seal")
         try:
-            proof = session.seal()
+            if decision == "clock_reanchor":
+                proof = session.seal(clear_poison=session.clock_reanchor_poison())
+            else:
+                proof = session.seal()
+        except MaintenanceError:
+            raise
+        except Exception as error:
+            reason = getattr(error, "reason", None)
+            raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused",
+                                   stage="proof_seal") from None
+        try:
             result = package.recover(
-                root, authorization=authorization, decision="terminated_sender", proof=proof
+                root, authorization=authorization, decision=decision, proof=proof
             )
         except MaintenanceError:
             raise
         except Exception as error:
             reason = getattr(error, "reason", None)
-            raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused") from None
+            raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused",
+                                   stage="recovery_call") from None
         if isinstance(result, package.Refusal):
-            raise MaintenanceError(result.reason)
-        check_stopped()
+            raise MaintenanceError(result.reason, stage="recovery_call")
+        identifier = getattr(result, "recovery_id", None)
+        terminated = getattr(result, "terminated_count", None)
+        reanchored = getattr(result, "reanchored_count", None)
+        if (type(identifier) is not int or not 0 < identifier < 10**18
+                or getattr(result, "decision", None) != decision
+                or type(terminated) is not int or type(reanchored) is not int
+                or not 0 <= reanchored < 2**63 or not 0 <= terminated < 2**63
+                or (decision == "clock_reanchor" and terminated != 0)
+                or (decision == "terminated_sender" and (terminated == 0 or reanchored != 0))):
+            raise MaintenanceError("maintenance_refused", stage="recovery_receipt")
+        reference = identifier
+        try:
+            check_stopped()
+        except (MaintenanceError, subprocess.TimeoutExpired, OSError, ValueError):
+            raise MaintenanceError("senders_not_stopped", stage="sender_postcheck",
+                                   recovery_reference=reference) from None
         return result
     finally:
-        session.close()
+        try:
+            session.close()
+        except Exception:
+            raise MaintenanceError("maintenance_refused", stage="session_close",
+                                   recovery_reference=reference) from None
 
 
 def main():
@@ -254,6 +299,8 @@ def main():
                         help="attest that standalone and automatic senders have stopped")
     args = parser.parse_args()
     adapter = adapter_module()
+    reference = None
+    stage = "package_load" if args.action != "migrate" else None
     try:
         if os.getuid() != 0 or os.geteuid() != 0:
             raise MaintenanceError("maintenance_requires_root")
@@ -281,14 +328,26 @@ def main():
         migrate(package, manifest, root, args.authorization, verify_stopped)
     except (MaintenanceError, adapter.AdapterError) as error:
         status = error.reason if isinstance(error, adapter.AdapterError) else str(error)
+        stage = error.stage if isinstance(error, MaintenanceError) else None
+        if isinstance(error, MaintenanceError):
+            reference = error.recovery_reference
     except subprocess.TimeoutExpired:
         status = "senders_not_stopped"
+        if args.action != "migrate":
+            stage = "sender_precheck"
     except (ImportError, OSError, ValueError, TypeError, KeyError):
         status = "maintenance_refused"
+        if args.action != "migrate":
+            stage = "package_load"
     else:
         print(json.dumps({"status": "migrated", "schema_version": 2, "senders": "stopped"}))
         return 0
-    print(json.dumps({"status": status, "schema_version": None, "senders": "hold"}))
+    output = {"status": status, "schema_version": None, "senders": "hold"}
+    if args.action != "migrate":
+        output["stage"] = stage
+        if reference is not None:
+            output["recovery_reference"] = reference
+    print(json.dumps(output))
     return 2
 
 

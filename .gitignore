@@ -6,11 +6,28 @@ __pycache__/
 # Runtime state and generated evaluation output
 artifacts/
 reports/*
+!reports/spec82-upstream-20261225/
+reports/spec82-upstream-20261225/*
+!reports/spec82-upstream-20261225/verify.ps1
+!reports/spec82-upstream-20261225/receipt.json
 !reports/spec82-p0-baseline-20261028/
 reports/spec82-p0-baseline-20261028/*.jsonl
 reports/spec82-p0-baseline-20261028/*.json
 !reports/spec82-p0-baseline-20261224/
 !reports/spec82-p0-baseline-20261224/**
+!reports/spec82-p0-ec7caa-20261224/
+reports/spec82-p0-ec7caa-20261224/*
+!reports/spec82-p0-ec7caa-20261224/README.md
+!reports/spec82-p0-ec7caa-20261224/batch-summary.json
+!reports/spec82-p0-ec7caa-20261224/yandex-q008.json
+!reports/spec82-p0-ec7caa-20261224/bing-q008.json
+!reports/spec82-p0-ec7caa-20261224/chinaso-q026.json
+!reports/spec82-p0-ec7caa-20261224/yandex-q026.json
+!reports/spec82-p0-baseline-20261225/
+!reports/spec82-p0-baseline-20261225/README.md
+!reports/spec82-p0-baseline-20261225/yandex-q001-live.json
+!reports/spec82-p0-baseline-20261225/yandex-q002-live.json
+!reports/spec82-p0-baseline-20261225/batch-summary.json
 runtime/evals/
 runtime/**/artifacts/
 *.tmp
@@ -26,3 +43,4 @@ secrets/
 # Editor and operating-system metadata
 .DS_Store
 Thumbs.db
+!reports/spec82-upstream-20261225/receipt-06c57d66c.json

@@ -134,6 +134,8 @@ export function matchingPublisherDay(day, instant) {
 }
 
 const BEIJING_PUBLICATION_META = 'meta[property="bytedance:published_time" i]';
+const POLICY_ARTICLE_PATH = /^\/zhengce\/content\/\d{6}\/content_\d+\.htm$/;
+const POLICY_FIRST_PUBLICATION = 'html.meta[name="firstpublishedtime"]';
 const PUBLISHED_AT_SELECTORS = [
   ['meta[property="article:published_time" i]'],
   ['meta[property="og:published_time" i]'],
@@ -162,6 +164,7 @@ const PUBLISHED_AT_SELECTORS = [
 // SPEC82 is narrower than the legacy extractor: creation/upload and generic page dates are not
 // publication proof. Reuse the actual selector vocabulary, never promote an arbitrary html.* label.
 export function pagePublicationEvidenceLevel(source) {
+  if (source === POLICY_FIRST_PUBLICATION) return 'E1';
   if (/^html\.jsonld\[\d+\]\.datePublished$/.test(source ?? '')) return 'E1';
   if (['html.chinese.publication_label', 'html.chinese.source_adjacent'].includes(source)) return 'E2';
   for (const [selector] of PUBLISHED_AT_SELECTORS) {
@@ -196,8 +199,20 @@ function contextualPublicationTimeSource(node) {
   const after = node.ownerDocument.createRange();
   after.setStartAfter(node);
   after.setEnd(block, block.childNodes.length);
+  // Range.toString() concatenates the text of adjacent paragraphs. Restrict
+  // the context to inline content on each side of this time element.
+  for (const [direction, range] of [['previousElementSibling', before], ['nextElementSibling', after]]) {
+    outer: for (let cursor = node; cursor !== block; cursor = cursor.parentElement) {
+      for (let sibling = cursor[direction]; sibling; sibling = sibling[direction]) {
+        if (!sibling.matches(PUBLICATION_BLOCKS) && !sibling.querySelector(PUBLICATION_BLOCKS)) continue;
+        if (range === before) range.setStartAfter(sibling);
+        else range.setEndBefore(sibling);
+        break outer;
+      }
+    }
+  }
   if (/(?:发布时间|发布日期)\s*[：:]\s*$/.test(before.toString())) return 'html.chinese.publication_label';
-  if (/^\s*来源\s*[：:]/.test(after.toString()) || /来源\s*[：:]\s*[^\s：:]{1,40}\s+$/.test(before.toString())) return 'html.chinese.source_adjacent';
+  if (/^\s*来源\s*[：:]/.test(after.toString()) || /来源\s*[：:]\s*[^\s：:\uFFFC]{1,40}\s+$/.test(before.toString())) return 'html.chinese.source_adjacent';
   return null;
 }
 
@@ -310,23 +325,43 @@ function declaredConflicts(candidates, allowMatchingDay) {
 
 // Opt-in only: do not let clocks or dates in peripheral page regions become article evidence.
 function removePublicationNoise(document, byline) {
-  for (const node of document.querySelectorAll('aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template')) node.remove();
+  // A quoted document can declare its own publication metadata. Keep a boundary
+  // so inline text on either side cannot form a new label/date pair.
+  for (const node of document.querySelectorAll('blockquote, q, cite, aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template, noscript')) node.replaceWith('\uFFFC');
+  for (const node of document.querySelectorAll('[style]')) {
+    if (/^none$/i.test(node.style?.display) || /^(hidden|collapse)$/i.test(node.style?.visibility)) node.replaceWith('\uFFFC');
+  }
   for (const node of document.querySelectorAll('[class], [id], [role]')) {
     const hook = `${node.id} ${node.className} ${node.getAttribute('role') ?? ''}`;
-    if (/sidebar|comment|recommend|related|today|侧栏|评论|推荐|今日/i.test(hook)) node.remove();
+    if (/sidebar|comment|recommend|related|today|侧栏|评论|推荐|今日/i.test(hook)) node.replaceWith('\uFFFC');
   }
   for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-    if (!/今日|今天|相关推荐|评论/.test(heading.textContent)) continue;
-    const region = heading.closest('section, aside, div');
-    // Article headlines can contain these words. A scoped byline in the same header
-    // distinguishes that headline from a section heading such as 今日栏目.
+    if (!heading.isConnected || !/今日|今天|相关推荐|评论/.test(heading.textContent)) continue;
+    const region = heading.closest('section, div, article, main');
+    // Keep topical headlines while excluding standalone widget titles.
     if (heading.matches('h1') && byline && (region?.querySelector(byline.selector) ||
       (byline.publicationDaySelector && region?.querySelector(byline.publicationDaySelector)))) continue;
-    region?.remove();
+    const label = heading.textContent.replace(/\s+/g, '');
+    if (heading.matches('h1') && heading.closest('article, main')
+        && !/^(?:今日|今天|相关推荐|评论)(?:栏目|推荐|热点|热榜|要闻|新闻|头条|资讯|列表|区)?(?:[（(]\d+[）)])?$/.test(label)) continue;
+    // A flat article can contain multiple sections. Stop at a peer or
+    // higher-level heading and never discard an earlier publication line.
+    let start = heading;
+    while (start.parentElement.matches('header, div') && start.parentElement.closest('article, main, section')
+        && start.parentElement.childElementCount === 1
+        && start.parentElement.textContent.trim() === start.textContent.trim()) start = start.parentElement;
+    while (start.nextSibling) {
+      const next = start.nextSibling;
+      if (next.nodeName === 'MAIN' || (next.nodeName === 'ARTICLE' && !start.closest('article, main, section'))) break;
+      if (/^H[1-6]$/.test(next.nodeName) && next.nodeName <= heading.nodeName) break;
+      next.remove();
+    }
+    start.replaceWith('\uFFFC');
   }
 }
 
 const PUBLICATION_BLOCKS = 'p, div, li, header, section, article, main';
+const PUBLICATION_BOUNDARIES = 'h1, h2, h3, h4, h5, h6, td, th, dt, dd, figure, figcaption, pre';
 const CHINESE_DATE = String.raw`(?:\d{4}年\s*\d{1,2}月\s*\d{1,2}日|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})(?:[T\s]+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?(?![\dA-Za-z:+./-]|\s+\d)`;
 const EXACT_BYLINE_DATE = ['publication_label', new RegExp(`^(${CHINESE_DATE})$`, 'g')];
 const EXACT_LOCAL_DATE = ['publication_label', /^((?:\d{4}\/\d{1,2}\/\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}) \d{1,2}:\d{2}(?::\d{2})?)$/g];
@@ -334,7 +369,7 @@ const HONG_KONG_DATELINE = /^(\d{4})年(\d{1,2})月(\d{1,2})日（星期[一二�
 const PUBLICATION_PATTERNS = [
   ['publication_label', new RegExp(`(?:发布时间|发布日期)\\s*[：:]\\s*(${CHINESE_DATE})`, 'g')],
   ['source_adjacent', new RegExp(`(${CHINESE_DATE})\\s*[|｜]?\\s*来源\\s*[：:]`, 'g')],
-  ['source_adjacent', new RegExp(`来源\\s*[：:]\\s*[^\\s：:]{1,40}\\s+(${CHINESE_DATE})`, 'g')],
+  ['source_adjacent', new RegExp(`来源\\s*[：:]\\s*[^\\s：:\uFFFC]{1,40}\\s+(${CHINESE_DATE})`, 'g')],
 ];
 
 const MOF_BYLINE = 'div.box_content > div.conbottom > div.docreltime > span';
@@ -346,6 +381,12 @@ function hongKongDateline(raw) {
 
 // Publisher templates that place a labeled article byline outside main/article.
 const PUBLICATION_BYLINES = {
+  'https://mp.weixin.qq.com': {
+    path: /^\/s\/[A-Za-z0-9_-]+$/,
+    selector: '#js_article #img-content > h1#activity-name ~ #meta_content > em#publish_time',
+    pattern: EXACT_BYLINE_DATE,
+    select: visibleWechatByline,
+  },
   [CSRC_ORIGIN]: {
     path: CSRC_ARTICLE_PATH,
     selector: 'div.main > div.content > div.info > p.fl',
@@ -374,7 +415,7 @@ const PUBLICATION_BYLINES = {
       beforeNestedBlocks: true,
     },
     {
-      path: /^\/zhengce\/content\/\d{6}\/content_\d+\.htm$/,
+      path: POLICY_ARTICLE_PATH,
       selector: 'div.abstract.mxxgkabstract > h2 + p',
       previousLabel: /^发布日期\s*[：:]$/,
       pattern: EXACT_BYLINE_DATE,
@@ -449,7 +490,7 @@ const PUBLICATION_BYLINES = {
   'https://news.cctv.com': {
     path: /^\/\d{4}\/\d{2}\/\d{2}\/ARTI[A-Za-z0-9]+\.shtml$/,
     selector: '#title_area > div.info',
-    pattern: ['source_adjacent', new RegExp(`^来源\\s*[：:]\\s*[^|｜]{1,40}[|｜]\\s*(${CHINESE_DATE})$`, 'g')],
+    pattern: ['source_adjacent', new RegExp(`^来源\\s*[：:]\\s*[^|｜\uFFFC]{1,40}[|｜]\\s*(${CHINESE_DATE})$`, 'g')],
   },
   'https://www.chinanews.com.cn': {
     path: /^\/(?:cj|gj|sh|ydyl)\/\d{4}\/\d{2}-\d{2}\/\d+\.shtml$/,
@@ -503,6 +544,20 @@ const PUBLICATION_BYLINES = {
   },
 };
 
+function visibleWechatByline(document, selector) {
+  const timestamps = document.querySelectorAll('#publish_time');
+  if (timestamps.length !== 1 || !timestamps[0].matches(selector)) return null;
+  const node = timestamps[0];
+  const article = node.parentElement.parentElement;
+  const bodies = article.querySelectorAll(':scope > #js_content');
+  const headings = article.querySelectorAll(':scope > h1#activity-name');
+  const hasVisibleText = element => /[^\s\uFFFC]/.test(element.textContent);
+  if (bodies.length !== 1 || headings.length !== 1 || !hasVisibleText(headings[0])
+      || !(node.compareDocumentPosition(bodies[0]) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING)
+      || !hasVisibleText(bodies[0]) || node.childElementCount) return null;
+  return node;
+}
+
 function articlePublicationByline(document) {
   const url = new URL(document.URL);
   return [].concat(PUBLICATION_BYLINES[url.origin] ?? []).find(rule => rule.path.test(url.pathname));
@@ -522,6 +577,7 @@ function corroboratedPublicationDay(document, selector) {
 
 function chinesePublicationCandidates(document, byline) {
   const siteSelector = byline?.selector;
+  const selected = byline?.select?.(document, siteSelector);
   const blocks = siteSelector ? PUBLICATION_BLOCKS + ', ' + siteSelector : PUBLICATION_BLOCKS;
   const candidates = [];
   if (byline?.publicationDaySelector) {
@@ -529,7 +585,7 @@ function chinesePublicationCandidates(document, byline) {
     if (day) candidates.push(day);
   }
   for (const node of document.querySelectorAll(blocks)) {
-    const siteByline = siteSelector && node.matches(siteSelector)
+    const siteByline = siteSelector && (byline.select ? node === selected : node.matches(siteSelector))
       && (!byline.previousLabel || byline.previousLabel.test(text(node.previousElementSibling?.textContent)))
       && (!byline.nextLabel || byline.nextLabel.test(text(node.nextElementSibling?.textContent)));
     if (!siteByline && siteSelector && byline.beforeNestedBlocks && node.closest(siteSelector)) continue;
@@ -570,9 +626,32 @@ export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = 
   const byline = chinesePublicationDates ? articlePublicationByline(document) : null;
   if (chinesePublicationDates) removePublicationNoise(document, byline);
   const jsonLd = jsonLdValues(document);
+  // Retain structured declarations above, but never scan script strings as a visible byline.
+  if (chinesePublicationDates) {
+    for (const script of document.querySelectorAll('script[type="application/ld+json"]')) script.replaceWith('\uFFFC');
+    for (const boundary of document.querySelectorAll(PUBLICATION_BOUNDARIES)) {
+      boundary.before('\uFFFC');
+      boundary.after('\uFFFC');
+    }
+  }
   // Some site generators attach their homepage creation time as article metadata.
   const publishedCandidates = websiteRoot ? [] : declaredCandidates(document, jsonLd, 'published_at', { all: chinesePublicationDates });
   if (chinesePublicationDates && !websiteRoot) publishedCandidates.push(...chinesePublicationCandidates(document, byline));
+  if (chinesePublicationDates && url.origin === 'https://www.gov.cn' && POLICY_ARTICLE_PATH.test(url.pathname)) {
+    // The policy template supplies a wall clock. RSSHub's offset is not a page declaration.
+    for (const node of document.querySelectorAll('head meta[name="firstpublishedtime" i]')) {
+      const original = text(node.getAttribute('content'));
+      const match = /^(\d{4}-\d{2}-\d{2})-(\d{2}:\d{2}:\d{2})$/.exec(original);
+      if (!match) continue;
+      const raw = match[1] + ' ' + match[2];
+      const normalized = normalizePagePublicationDate(raw);
+      if (!normalized) continue;
+      // An identical clock with its own explicit zone already carries more information.
+      if (publishedCandidates.some(candidate => candidate.precision === 'instant'
+        && pagePublicationDateText(candidate.raw).replace('T', ' ').replace(/(?:\.0+)?(?:Z|[+-]\d{2}:?\d{2})$/i, '') === raw)) continue;
+      publishedCandidates.push({ ...normalized, source: POLICY_FIRST_PUBLICATION, raw, original });
+    }
+  }
   const published = publishedCandidates[0] ?? null;
   const conflicts = declaredConflicts(publishedCandidates, chinesePublicationDates);
   const declaredModified = declaredCandidates(document, jsonLd, 'modified_at')[0] ?? null;

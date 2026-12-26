@@ -1,12 +1,46 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { auditSupply, runSearchBatch, mergeSupplyReports } from './search-quality-probe.mjs';
 import { buildCandidateReadFromToolResult, buildCandidateReadRecord, buildSearchEvidenceRecord, checkUtf8Echo, planSearchReadUrls, PROBE_READ_HARD_CAP, runCandidateReads, selectCandidateReads, summarizeProbe, withTimeout } from './search-quality-probe.mjs';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+
+test('coverage separates releases, excluded hours, refusals and missing intervals', () => {
+  const hour = h => '2026-12-20T' + h + ':00:00.000Z';
+  const identity = { artifact_digest: 'a'.repeat(64), registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
+  const source = { engine: 'bing', category: 'general' };
+  const row = (trace_id, h, patch = {}, status = 'admitted') => ({
+    trace_id, started_at: hour(h), params: { query: 'private' },
+    outbound_protection: { ...identity, ...patch, engines: [{ ...source, status, outcome: 'captcha', connection_attempts: 1 }] },
+  });
+  const report = { gateway_host: 'fixture', probe: 'wag-search-quality-probe', searches: [
+    row('1', '12', {}, 'refused'), row('2', '10'), row('3', '10', { artifact_digest: 'd'.repeat(64) }),
+    row('4', '10', { registry_digest: 'e'.repeat(64) }), row('5', '14')] };
+  const { params_sha256 } = mergeSupplyReports([report]).queries[0];
+  const series = { ...source, ...identity, params_sha256 };
+  const plan = { gateway_host: 'fixture', start: hour('09'), end: hour('14'), series: [series] };
+  const result = auditSupply(plan, [report], false);
+  assert.equal(result.excluded_buckets, 3);
+  assert.equal(result.expected_hours_per_series, 5);
+  const [entry] = result.series;
+  assert.equal(entry.attempted_hours, 1);
+  assert.equal(entry.no_confirmed_attempt_hours, 1);
+  assert.equal(entry.hourly[0].captcha_rate, 1);
+  assert.equal(entry.hourly[1].success_rate, null);
+  assert.equal(entry.missing_hours, 3);
+  assert.deepEqual(entry.missing, ['09', '11', '13'].map((h, i) => ({ start: hour(h), end: hour(10 + i * 2) })));
+  assert.equal(JSON.stringify(result).includes('private'), false);
+  assert.equal(auditSupply(plan, [], false).series[0].missing_hours, 5);
+  for (const patch of [{ gateway_host: 'elsewhere' }, { end: plan.start }, { series: [series, series] },
+    { series: [{ ...series, registry_digest: null }] }, { start: '2026-12-20T09:01:00.000Z' }]) {
+    assert.throws(() => auditSupply({ ...plan, ...patch }, [report], false), /Invalid|Incompatible/);
+  }
+});
 
 test('checkUtf8Echo detects mangled CJK query echoes', () => {
   assert.equal(checkUtf8Echo('全球 市场 最新 新闻', '全球 市场 最新 新闻'), true);
@@ -34,6 +68,8 @@ test('buildSearchEvidenceRecord preserves full temporal evidence, not only publi
       results: [
         {
           title: 'News', url: 'https://example.org/a', engine: 'quark', category: 'news',
+          provider: 'searxng', providers: ['searxng'], date_level: 'E4', state: 'claimed',
+          cluster_representative: false, spec82_evidence: { status: 'claimed' },
           published_at: '2026-10-08T05:58:00.000Z', published_on: '2026-10-08', precision: 'instant',
           retrieved_at: '2026-10-09T00:00:01.000Z', time_range_status: 'within',
           source: { url: 'https://example.org/a', host: 'example.org', search_engine: 'quark' },
@@ -48,6 +84,12 @@ test('buildSearchEvidenceRecord preserves full temporal evidence, not only publi
   assert.equal(record.query_echo_ok, true);
   assert.equal(record.time_window_strict, true);
   assert.equal(record.results[0].engine, 'quark');
+  assert.equal(record.results[0].provider, 'searxng');
+  assert.equal(record.results[0].cluster_representative, false);
+  assert.equal(record.results[0].date_level, 'E4');
+  assert.equal(record.results[0].state, 'claimed');
+  assert.equal(record.results[0].spec82_evidence.status, 'claimed');
+  assert.equal(record.results[1].cluster_representative, null);
   assert.equal(record.results[0].published_on, '2026-10-08');
   assert.equal(record.results[0].time_range_status, 'within');
   assert.equal(record.results[0].temporal_evidence[0].source, 'searxng.result.publishedDate');
@@ -58,7 +100,7 @@ test('buildSearchEvidenceRecord preserves full temporal evidence, not only publi
 test('summarizeProbe counts complete denominators and echo mismatches', () => {
   const searches = [
     { query_echo_ok: true, results: [
-      { temporal_evidence: [{ kind: 'published_at', value: '2026-10-08T00:00:00.000Z' }], published_on: '2026-10-08', time_range_status: 'within' },
+      { temporal_evidence: [{ kind: 'published_at', source: 'searxng.result.publishedDate', value: '2026-10-08T00:00:00.000Z' }], published_on: '2026-10-08', time_range_status: 'within' },
       { temporal_evidence: [{ kind: 'retrieved_at', value: '2026-10-09T00:00:00.000Z' }], published_on: null, time_range_status: 'unverified' },
     ] },
     { query_echo_ok: false, results: [{ temporal_evidence: [], published_on: '2020-01-01', time_range_status: 'outside' }] },
@@ -269,4 +311,348 @@ test('the probe still refuses to run without a token even in candidate mode', as
   const code = await new Promise(resolve => child.once('exit', resolve));
   assert.notEqual(code, 0);
   assert.match(stderr, /GATEWAY_TOKEN is required/);
+});
+
+test('ambiguous MCP envelopes stop both searches and reads without recording untrusted content', async () => {
+  const value = { query: 'q', results: [], markdown: 'private' };
+  const text = { type: 'text', text: JSON.stringify(value) };
+  for (const result of [
+    { content: [text], structuredContent: { error: { kind: 'outbound_protection_refused' } } },
+    { content: [text], isError: 'false' },
+    { content: [text, { type: 'image' }] },
+    { content: [text, { type: 'text', text: '' }] },
+    ...['null', '[]', '1', '"private"', 'private', '{"markdown":"private","markdown":"other"}']
+      .map(body => ({ content: [{ type: 'text', text: body }] })),
+  ]) {
+    const batch = await runSearchBatch([{ query: 'q' }, { query: 'q' }], async () => result);
+    assert.equal(batch.untested, 1);
+    assert.equal(batch.searches[0].error_kind, 'invalid_response');
+    const records = await runCandidateReads({
+      toRead: [{ url: 'https://a/' }, { url: 'https://b/' }],
+      read: async candidate => ({ record: buildCandidateReadFromToolResult({ candidate, result }) }),
+    });
+    assert.deepEqual(Object.keys(records), ['https://a/']);
+    assert.equal(records['https://a/'].error, 'Invalid MCP tool response');
+    assert.ok(!JSON.stringify({ records, batch }).includes('private'));
+  }
+  for (const result of [{ content: [text] }, { content: [text], isError: false,
+    structuredContent: { markdown: 'private', results: [], query: 'q' } }]) {
+    assert.equal((await runSearchBatch([{ query: 'q' }], async () => result)).stopped, false);
+    assert.equal(buildCandidateReadFromToolResult({ candidate: { url: 'https://a/' }, result }).ok, true);
+  }
+});
+
+test('markdown reads require a body and consistent optional success statuses', () => {
+  const candidate = { url: 'https://a/' };
+  for (const response of [{}, { markdown: ' ' }, { markdown: 1 },
+    ...[null, 0, 199, 200.1, '200', 301, 403, 600].map(status => ({ markdown: 'body', status })),
+    { markdown: 'body', http_status: 200, status: 201 }]) {
+    const record = buildCandidateReadRecord({ candidate, response });
+    assert.equal(record.ok, false);
+    assert.deepEqual(record.raw, response);
+  }
+  const response = { markdown: 'body', http_status: 200, status: 200 };
+  assert.equal(buildCandidateReadRecord({ candidate, response }).ok, true);
+});
+
+test('a limited read stops all following candidates and leaves them unread', async () => {
+  for (const raw of [{ http_status: 429 }, { error: { kind: 'lock_busy' } }, { blocked_reason: 'captcha' },
+    { markdown: 'body', http_status: 200, status: 429 }, { blocked_reason: 'lock_busy' },
+    { blocked_reason: 'upstream_rate_limited' }, { render_fallback: { http_status: 429 }, http_status: 502 },
+    { markdown: 'body', outbound_protection: { status: 'refused' } }]) {
+    let stopped = false;
+    const records = await runCandidateReads({
+      toRead: [{ url: 'https://a/' }, { url: 'https://b/' }],
+      read: async candidate => ({ record: buildCandidateReadRecord({ candidate, response: raw }) }),
+      onStop: () => { stopped = true; },
+    });
+    assert.equal(stopped, true);
+    assert.deepEqual(Object.keys(records), ['https://a/']);
+    assert.equal(records['https://a/'].ok, false);
+  }
+});
+
+test('successful rendering preserves the page but a prior 429 still stops the batch', async () => {
+  const response = { markdown: 'body', http_status: 200, render_fallback: { occurred: true, http_status: 429 } };
+  const records = await runCandidateReads({
+    toRead: [{ url: 'https://a/' }, { url: 'https://b/' }],
+    read: async candidate => ({ record: buildCandidateReadRecord({ candidate, response }) }),
+  });
+  assert.deepEqual(Object.keys(records), ['https://a/']);
+  assert.equal(records['https://a/'].ok, true);
+  assert.deepEqual(records['https://a/'].raw, response);
+});
+
+test('ambiguous protection status stops the probe before another call', async () => {
+  const params = { query: 'q' };
+  let calls = 0;
+  const batch = await runSearchBatch([params, params], async () => {
+    calls++;
+    const text = '{"query":"q","results":[],"outbound_protection":{"status":"refused","status":"complete"}}';
+    return { content: [{ type: 'text', text }] };
+  });
+  assert.equal(calls, 1);
+  assert.equal(batch.stopped, true);
+  assert.equal(batch.untested, 1);
+  assert.equal(batch.searches[0].error_kind, 'invalid_response');
+});
+
+test('stop the batch on a refusal, partial result, rate limit, challenge or transport error', async () => {
+  for (const extra of [
+    { error: { kind: 'outbound_protection_refused' } },
+    { outbound_protection: { status: 'partial' } },
+    { unresponsive_engines: [['bing', '暂停服务: 验证码']] },
+    { unresponsive_engines: [['bing', '暂停服务: 验证码']], failure_classes: { captcha: 0 } },
+    { http_status: 200, status: 429 }, { status: 429 }, { blocked_reason: 'captcha' },
+    { provider_attempts: [null] }, { provider_attempts: {} },
+    ...['rate_limited', 'budget_clock_invalid', 'budget_clock_regression', 'budget_period_changed', 'budget_storage_error']
+      .map(status => ({ provider_attempts: [{ provider: 'baidu', status, secret: 'private' }] })),
+    { http_status: 429 }, { retryable: false }, { degraded: true }, null,
+  ]) {
+    let calls = 0;
+    const batch = await runSearchBatch([{ query: 'a' }, { query: 'b' }], async () => {
+      calls++;
+      if (!extra) throw new Error('private');
+      return { content: [{ type: 'text', text: JSON.stringify({ query: 'a', results: [], ...extra }) }] };
+    });
+    assert.equal(calls, 1);
+    assert.equal(batch.stopped, true);
+    assert.equal(batch.untested, 1);
+    assert.equal(batch.searches.length, 1);
+    assert.ok(batch.searches[0].elapsed_ms >= 0);
+    assert.ok(!JSON.stringify(batch).includes('private'));
+  }
+});
+
+test('cooldown audit uses the selected pool and native attempts, excluding new post-search failures', () => {
+  const entry = (engine, connection_attempts) => ({ engine, connection_attempts, status: 'admitted', outcome: 'empty' });
+  const record = (engines, status = 'complete', selected = ['b']) => buildSearchEvidenceRecord({
+    params: { query: 'fixture' }, response: { query: 'fixture', results: [],
+      engine_pool: { source: 'config', layer: 'general', engines: selected, cooling: ['a', 'a'], private: 'omit' },
+      cooldown_engines: [{ engine: 'b', reason: 'omit' }],
+      outbound_protection: engines ? { status, engines } : undefined },
+  });
+  const rows = [record([entry('b', 1)]), record([entry('a', 0)]), record([entry('a', null)]),
+    record([entry('a', 0), entry('a', 1)], 'partial', ['a']), record([entry('b', 1)], 'partial'),
+    record([]), record(null), { params: { query: 'fixture' } }];
+  assert.ok(!JSON.stringify(rows).includes('omit'));
+  assert.deepEqual(summarizeProbe(rows).supply.native_supply[0].cooldown_audit, {
+    pool_calls: 7, cooling_slots: 7, selected_while_cooling: 1, connection_observed: 1,
+    zero_connections: 1, absent_from_complete_summary: 1, unconfirmed: 4,
+  });
+});
+
+test('native supply distinguishes empty, failed, unobserved and filtered recall behind API fallback', () => {
+  const report = { probe: 'wag-search-quality-probe', gateway_host: 'fixture', searches: [] };
+  const api = { provider: 'baidu', engine: 'not-native' };
+  function add(status, outcome, attempts, results = [api], config_digest = 'config') {
+    const engines = [{ status: 'admitted', outcome, connection_attempts: attempts, result_count: outcome === 'ok' ? 1 : 0 }];
+    report.searches.push({ trace_id: String(report.searches.length), params: { query: 'private' },
+      query_echo_ok: true, results, elapsed_ms: 100, outbound_protection: { status, engines, config_digest } });
+  }
+  add('complete', 'empty', 1);
+  add('partial', 'timeout', 1);
+  add('partial', 'not_sent', 0);
+  add('partial', 'timeout', null);
+  add('complete', 'ok', 1, []);
+  add('refused', null, null, [{ engine: 'x' }, { engine: 'y' }]);
+  add('unfinished', null, null);
+  add('complete', 'ok', 1, [{ engine: 'x' }, { engine: 'y' }]);
+  add('complete', 'empty', 1, [], 'other');
+  const summary = mergeSupplyReports([report]);
+  assert.equal(summary.queries[0].failures, 2);
+  assert.equal(summary.native_supply.length, 2);
+  const [group, other] = summary.native_supply;
+  assert.deepEqual(group.native_outcomes, { empty: 1, failed: 1, not_sent: 1, unknown: 1,
+    not_returned: 1, refused: 1, unfinished: 1, returned: 1 });
+  assert.equal(group.multi_engine_rate, 1 / 8);
+  assert.equal(group.without_native_rate, 7 / 8);
+  assert.equal(group.results, 6);
+  assert.equal(other.publisher_instant_rate, null);
+  assert.ok(!JSON.stringify(summary).includes('private'));
+});
+
+function protectedSupply(engines = ['a', 'b']) {
+  return { version: 2, contract: 'wag.outbound.v2', enabled: true, status: 'complete', retryable: true,
+    config_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), registry_digest: 'c'.repeat(64),
+    engines: engines.map(engine => ({ engine, category: 'general', status: 'admitted', reason: null, outcome: 'ok',
+      connection_attempts: 1, http_attempts: 1, reservations: 1, elapsed_s: .5, result_count: 1, deadline_exceeded: false })) };
+}
+
+test('invalid complete protection stops sampling and cannot contribute a successful call', async () => {
+  const params = { query: 'sample' };
+  const protection = protectedSupply();
+  protection.engines[0].outcome = 'captcha';
+  const batch = await runSearchBatch([params, params], async () => ({
+    content: [{ type: 'text', text: JSON.stringify({ ...params, results: [], outbound_protection: protection }) }],
+  }));
+  assert.equal(batch.stopped, true);
+  assert.equal(batch.untested, 1);
+  assert.equal(batch.searches[0].error_kind, 'invalid_response');
+  assert.equal(batch.searches[0].outbound_protection, null);
+  assert.ok(Date.parse(batch.searches[0].finished_at) >= Date.parse(batch.searches[0].started_at));
+  assert.equal(summarizeProbe(batch.searches).supply.native_supply[0].successful, 0);
+});
+
+test('serial sampling checks nested overlaps across reports, failures and distinct queries', () => {
+  const report = (...searches) => ({ probe: 'wag-search-quality-probe', gateway_host: 'fixture', searches });
+  const row = (id, start, end) => ({ trace_id: id, params: { query: id },
+    started_at: new Date(start).toISOString(), finished_at: new Date(end).toISOString(), elapsed_ms: end - start });
+  const first = row('a', 0, 100);
+  const next = row('b', 100, 200);
+  const check = (...reports) => mergeSupplyReports(reports).serial_sampling;
+  assert.deepEqual(check(report(next), report(first)),
+    { calls: 2, unknown_intervals: 0, overlapping_starts: 0, serial: true });
+  const failed = { ...row('c', 10, 20), error_kind: 'transport_error' };
+  const old = { trace_id: 'old', started_at: first.started_at, elapsed_ms: 10 };
+  assert.deepEqual(check(report(first), report(failed, row('d', 30, 40), old)),
+    { calls: 4, unknown_intervals: 1, overlapping_starts: 2, serial: false });
+  for (const bad of [old, row('e', 100, 100), row('f', 100, 50), { ...next, elapsed_ms: 150 }]) {
+    assert.equal(check(report(first, bad)).serial, null);
+  }
+  assert.equal(check(report()).serial, null);
+});
+
+test('offline supply CLI validates saved JSON before comparing native deliveries', t => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'wag-supply-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'report.json');
+  const row = { params: { query: 'private', language: 'en' }, results: [{ engine: 'a' }],
+    query_echo_ok: true, outbound_protection: protectedSupply() };
+  const report = JSON.stringify({ gateway_host: 'fixture', probe: 'wag-search-quality-probe', searches: [row] });
+  const run = bytes => {
+    fs.writeFileSync(file, bytes);
+    return spawnSync(process.execPath, [path.join(moduleDir, 'search-quality-probe.mjs'), '--supply', file],
+      { encoding: 'utf8', timeout: 10000, env: { ...process.env, GATEWAY_TOKEN: '' } });
+  };
+  const ok = run(report);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).native_supply[0].spec74_comparison.confirmed_native_calls, 1);
+  const ambiguous = run(report.replace('"status":"complete"', '"status":"partial","st\\u0061tus":"complete"'));
+  assert.notEqual(ambiguous.status, 0);
+  assert.match(ambiguous.stderr, /Duplicate JSON key/);
+  assert.equal(ambiguous.stdout, '');
+});
+
+test('SPEC74 comparisons require complete native delivery and matching producers without dropping observations', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    params: { query: 'private', language: 'zh-CN' }, elapsed_ms: 100,
+    results: i < 4 ? [{ engine: 'a' }] : [{ engine: 'a' }, { engine: 'b' }],
+    query_echo_ok: true, outbound_protection: protectedSupply(),
+  }));
+  const summarize = () => summarizeProbe(rows).supply.native_supply[0];
+  const original = rows[19];
+  const partial = protectedSupply(['a', 'b', 'c']);
+  Object.assign(partial, { status: 'partial', retryable: false });
+  Object.assign(partial.engines[2], { outcome: 'timeout', result_count: 0 });
+  for (const patch of [{ degraded: true }, { retryable: false }, { outbound_protection: partial },
+    { outbound_protection: { ...protectedSupply(), version: 1 } }]) {
+    rows[19] = { ...original, ...patch };
+    const group = summarize();
+    assert.equal(group.native_outcomes.returned, 20);
+    assert.equal(group.multi_engine_rate, .8);
+    assert.equal(group.spec74_comparison.without_native_below_target, false);
+    assert.equal(group.spec74_comparison.multi_engine_at_target, false);
+    assert.equal(group.spec74_comparison.latency_at_target, true);
+  }
+  for (const patch of [{ outcome: 'empty', result_count: 0 }, { connection_attempts: 0 },
+    { engine: 'a' }, { result_count: null }]) {
+    rows[19] = { ...original, outbound_protection: protectedSupply() };
+    Object.assign(rows[19].outbound_protection.engines[1], patch);
+    const comparison = summarize().spec74_comparison;
+    assert.equal(comparison.without_native_below_target, true);
+    assert.equal(comparison.multi_engine_at_target, false);
+    assert.equal(comparison.multi_engine_calls, 15);
+  }
+});
+
+test('SPEC74 comparisons respect strict boundaries, full latency denominator and configuration separation', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    trace_id: String(i), params: { query: 'private', language: 'zh-CN' }, elapsed_ms: i === 19 ? 8000 : 4000,
+    results: i === 0 ? [] : i < 4 ? [{ engine: 'a' }] : [{ engine: 'a' }, { engine: 'b' }],
+    query_echo_ok: true, outbound_protection: protectedSupply(),
+  }));
+  const compare = () => summarizeProbe(rows).supply.native_supply[0].spec74_comparison;
+  assert.equal(compare().query_class, 'zh_general');
+  assert.equal(compare().without_native_below_target, false);
+  assert.equal(compare().multi_engine_at_target, true);
+  assert.equal(compare().latency_at_target, true);
+  for (const row of rows) row.params.language = 'en';
+  assert.equal(compare().without_native_below_target, true);
+  rows[18].elapsed_ms = 4001;
+  assert.equal(compare().latency_at_target, false);
+  delete rows[18].elapsed_ms;
+  assert.equal(compare().latency_at_target, null);
+  for (const row of rows) Object.assign(row.params, { language: 'zh-CN', categories: 'news', time_range: 'day' });
+  assert.equal(compare().query_class, 'zh_news_day');
+  assert.equal(compare().multi_engine_min_percent, 50);
+  assert.equal(compare().multi_engine_at_target, false);
+  for (const [i, row] of rows.entries()) Object.assign(row, { time_range: 'day', time_range_applied: i < 14 });
+  assert.equal(compare().multi_engine_at_target, true);
+  assert.equal(summarizeProbe(rows).supply.native_supply[0].native_outcomes.relaxed_window, 6);
+  rows[19].outbound_protection.config_digest = 'b';
+  assert.equal(compare().remaining_calls, 1);
+  assert.equal(compare().multi_engine_at_target, null);
+});
+
+test('published_at coverage separates verified page instants from API claims and mismatched pages', () => {
+  const published_at = '2026-12-20T01:02:03.000Z';
+  const dates = { published_at, published_on: '2026-12-20', precision: 'instant' };
+  const url = 'https://paper.example/news';
+  const page = { ...dates, url, policy: 'spec82_page_only', state: 'verified', date_level: 'E1',
+    spec82_evidence: { ...dates, status: 'verified', evidence_level: 'E1', source: 'html.meta[property="article:published_time"]',
+      evidence_url: url, conflict_count: 0 } };
+  const row = buildSearchEvidenceRecord({ params: { query: 'private' }, response: { query: 'private', results: [
+    page, { ...page, url: url + '/other' }, { ...page, spec82_evidence: { ...page.spec82_evidence, conflict_count: 1 } },
+    { ...page, spec82_evidence: { ...page.spec82_evidence, source: 'html.meta' } },
+    { ...dates, temporal_evidence: [{ kind: 'published_at', source: 'provider.aliyun.claimed_date', value: published_at }] },
+    { published_at: '2026-12-20', temporal_evidence: [{ kind: 'published_at', source: 'html.meta', value: '2026-12-20' }] },
+  ] } });
+  const report = summarizeProbe([row]);
+  assert.equal(report.results_with_publisher_instant, 1);
+  assert.equal(report.supply.native_supply[0].published_at_rate, 5 / 6);
+  assert.equal(report.supply.native_supply[0].publisher_instant_rate, 1 / 6);
+  for (const claim of [{ final_url: url + '/other' }, { source: null }, { news_evidence: null },
+    { time_range_status: null }]) {
+    const invalid = buildSearchEvidenceRecord({ params: { query: 'private' },
+      response: { query: 'private', results: [{ ...page, ...claim }] } });
+    assert.equal(summarizeProbe([invalid]).results_with_publisher_instant, 0);
+  }
+});
+
+test('offline supply keeps refused hours, separates configurations and rejects duplicate traces', () => {
+  const report = { probe: 'wag-search-quality-probe', gateway_host: 'fixture' };
+  function row(trace_id, hour, status, outcome, elapsed_s, config_digest = 'a') {
+    return { trace_id, params: { query: 'q' }, started_at: '2026-12-20T' + hour + ':04:00Z',
+      query_echo_ok: status === 'admitted', elapsed_ms: 900,
+      results: [{ engine: 'bing' }, { engine: 'bing' }, { provider: 'gdelt', engine: 'other' }],
+      outbound_protection: { config_digest, engines: [{ engine: 'bing', category: 'general',
+        status, outcome, elapsed_s, connection_attempts: outcome === 'not_sent' ? 0 : 1,
+        result_count: outcome === 'ok' ? 1 : 0 }] } };
+  }
+  const first = { ...report, searches: [row('1', '09', 'admitted', 'ok', .1),
+    row('2', '09', 'admitted', 'captcha', .5), row('3', '09', 'skipped', null, null)] };
+  first.searches[0].results.push({ engine: 'yahoo' });
+  const second = { ...report, searches: [row('4', '10', 'refused', null, null),
+    row('5', '10', 'admitted', 'not_sent', 1, 'b')] };
+  const { queries, hourly } = mergeSupplyReports([second, first]);
+  assert.equal(queries[0].multi_engine_rate, .2);
+  assert.equal(queries[0].failures, 2);
+  assert.equal(hourly.length, 3);
+  assert.equal(hourly[0].skipped, 1);
+  assert.equal(hourly[0].success_rate, .5);
+  assert.equal(hourly[0].captcha_rate, .5);
+  assert.equal(hourly[0].p95_ms, 500);
+  assert.equal(hourly[0].p50_ms, 100);
+  assert.equal(hourly[1].refused, 1);
+  assert.equal(hourly[1].success_rate, null);
+  assert.equal(hourly[2].not_sent, 1);
+  assert.equal(hourly[2].p95_ms, null);
+  const unknown = row('6', '11', 'admitted', 'timeout', 1);
+  unknown.outbound_protection.engines[0].connection_attempts = null;
+  const missing = mergeSupplyReports([{ ...report, searches: [unknown] }]).hourly[0];
+  assert.equal(missing.attempt_unknown, 1);
+  assert.equal(missing.success_rate, null);
+  assert.throws(() => mergeSupplyReports([first, first]), /Duplicate/);
+  assert.throws(() => mergeSupplyReports([first, { ...second, gateway_host: 'other' }]), /Incompatible/);
 });

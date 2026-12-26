@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, interleave, timestamp, validate_publishers
-from spec82_query_expansion import expand_query_forms
+from spec82_query_expansion import MAX_TERM_LENGTH, expand_query_forms, load_expansion
 
 
 def source_article(row, registry):
@@ -39,32 +39,33 @@ def english_expansions(index, variants, now, source):
     return interleave(ranked)
 
 
-def recall(index, args, queries, now, projects=None, conversions=()):
+def recall_stages(index, args, queries, now, projects=None, conversions=()):
     if args.release_lookup:
         releases = index.github_release(args.query, now, args.source, projects=projects)
         if releases is not None:
-            return releases, "github_release" if releases else "github_release_missing"
+            yield releases, "github_release" if releases else "github_release_missing"
+            return
     by_document = {}
     for query in queries:
         for row in index.candidates(query, now):
             by_document.setdefault(row["document_id"], row)
     candidates = [row for row in by_document.values() if args.source is None or row["source_id"] == args.source]
     if candidates:
-        return candidates, "phrase"
+        yield candidates, "phrase"
     if args.ascii_fallback:
         candidates = index.ascii_fallback(args.query, now, args.source)
         if candidates:
-            return candidates, "ascii_fallback"
+            yield candidates, "ascii_fallback"
         if args.strict:
             topics = re.sub(r"\b(?:posted|published|released|updated)\s+today\b", " ", args.query, flags=re.I)
             if topics != args.query:
                 candidates = index.ascii_fallback(topics, now, args.source)
                 if candidates:
-                    return candidates, "ascii_fallback"
+                    yield candidates, "ascii_fallback"
         else:
             expanded = english_expansions(index, queries[1:], now, args.source)
             if expanded:
-                return expanded, "ascii_fallback"
+                yield expanded, "ascii_fallback"
     if args.han_fallback:
         candidates = index.han_fallback(args.query, now, args.source,
                                         conversions=() if args.strict else conversions)
@@ -73,8 +74,19 @@ def recall(index, args, queries, now, projects=None, conversions=()):
                 # Retain the coverage shortlist. Common date and publisher
                 # phrases should not outweigh distinctive topic pairs.
                 candidates.sort(key=lambda row: row["raw_score"])
-            return candidates, "han_fallback"
-    return [], "empty"
+            yield candidates, "han_fallback"
+    if args.strict and getattr(args, "field_fallback", False):
+        fields = index.field_fallback(args.query, now, args.source, variants=queries[1:])
+        if fields:
+            yield fields, "field_fallback"
+    if args.strict and args.ascii_fallback:
+        expanded = english_expansions(index, queries[1:], now, args.source)
+        if expanded:
+            yield expanded, "ascii_fallback"
+
+
+def recall(index, args, queries, now, projects=None, conversions=()):
+    return next(recall_stages(index, args, queries, now, projects, conversions), ([], "empty"))
 
 
 def dominant_field_match(rows):
@@ -127,9 +139,64 @@ def gateway_results(report, request):
             raise ValueError("unverified local result")
         yield {"url": cluster["url"], "title": row["title"][:500], "content": row["body"][:1500],
                "retrieved_at": row["pageEvidence"]["retrieved_at"], "publisher": cluster["representative_publisher"],
-               "reprint_count": cluster["reprint_count"],
+               "source_tier": cluster["representative_tier"], "reprint_count": cluster["reprint_count"],
                "publication": {key: proof[key] for key in ("status", "source", "evidence_level", "published_at",
                                                             "published_on", "precision", "evidence_url", "conflict_count")}}
+
+
+def evaluate_candidates(index, args, registry, now, candidates, recall_mode, preferred=None, stages=None):
+    witnesses = []
+    if args.strict and candidates:
+        matched = {row["document_id"] for row in candidates}
+        for row in index.retained_documents(now):
+            if row["document_id"] not in matched:
+                metadata, article = source_article(row, registry)
+                witnesses.append({**metadata, "result": article})
+    request = {"sources": ranked_sources(candidates, registry), "now": now,
+               "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
+    if args.gateway:
+        request["gateway"] = True
+    if stages:
+        request["stages"] = stages
+        request["candidateOrder"] = [row["document_id"] for row in candidates]
+        request["corpusRank"] = args.corpus_rank
+    elif args.corpus_rank or recall_mode == "field_fallback":
+        request["corpusOrder"] = [row["canonical_url"] for row in candidates]
+    if preferred:
+        request["preferredUrl"] = preferred
+    result = subprocess.run(
+        [NODE, str(GATEWAY / "spec82-index-search.mjs")],
+        input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True,
+        timeout=60, check=True,
+    )
+    report = json.loads(result.stdout)
+    if stages:
+        recall_mode = stages[report.pop("stage")]["mode"]
+    if args.gateway:
+        report["results"] = list(gateway_results(report, request))
+    if args.ascii_fallback or args.han_fallback or args.release_lookup or args.portal_ranking or args.field_fallback:
+        report["recall_mode"] = recall_mode
+    return report
+
+
+def strict_search(index, args, registry, now, queries, projects, conversions):
+    # A raw match may disappear only after checking the earliest publication
+    # in its cluster. Keep earlier candidates and all witnesses in the same
+    # SQLite snapshot, stopping at the first stage with a verified result.
+    candidates = {}
+    stages = []
+    for rows, mode in recall_stages(index, args, queries, now, projects, conversions):
+        previous = len(candidates)
+        for row in rows:
+            candidates.setdefault(row["document_id"], row)
+        if stages and len(candidates) == previous:
+            continue
+        stages.append({"mode": mode, "count": len(candidates)})
+    # Pass the archive once. A later candidate is still a date witness in
+    # earlier stages, but earns no ranking credit until its own stage.
+    return evaluate_candidates(index, args, registry, now, list(candidates.values()),
+                               stages[0]["mode"] if stages else "empty",
+                               stages=stages if len(stages) > 1 else None)
 
 
 def main():
@@ -142,6 +209,7 @@ def main():
     query.add_argument("--gateway", action="store_true", help="Read a strict query as a JSON string on stdin.")
     parser.add_argument("--expansion-config", type=Path,
                         help="Optional JSON with entity aliases, English technology queries and GitHub project names.")
+    parser.add_argument("--expansion-sha256", help="Pin the gateway index directory's expansion.json.")
     parser.add_argument("--convert-chinese", action="store_true",
                         help="Include simplified and traditional forms using the optional OpenCC Python package.")
     parser.add_argument("--source", help="Restrict ranked candidates to one registered source ID.")
@@ -163,7 +231,14 @@ def main():
     parser.add_argument("--limit", type=int, choices=range(1, 21), default=10)
     args = parser.parse_args()
     try:
+        if args.expansion_sha256 is not None:
+            if not args.gateway or args.expansion_config is not None:
+                raise ValueError("invalid expansion binding")
+            args.expansion_config = args.database.with_name("expansion.json")
         if args.gateway:
+            if args.expansion_config is not None and (args.expansion_sha256 is None
+                    or args.expansion_config.is_symlink() or not args.expansion_config.is_file()):
+                raise ValueError("invalid gateway expansion input")
             for path in (args.database, args.publishers):
                 if not path.is_absolute() or path.resolve() != path or not path.is_file():
                     raise ValueError("invalid local index input")
@@ -171,51 +246,34 @@ def main():
             if not args.strict or not isinstance(args.query, str) or not 0 < len(args.query) <= 500:
                 raise ValueError("invalid local gateway request")
         now = clock(args.now) if args.now is not None else datetime.now(timezone.utc)
-        queries, projects, conversions = expand_query_forms(
-            args.query, args.expansion_config, convert_chinese=args.convert_chinese)
+        if args.gateway and len(args.query) > MAX_TERM_LENGTH:
+            # The MCP contract accepts 500 characters. Keep longer queries literal.
+            if args.expansion_config:
+                load_expansion(args.expansion_config, args.expansion_sha256)
+            queries, projects, conversions = [args.query], {}, []
+        else:
+            queries, projects, conversions = expand_query_forms(
+                args.query, args.expansion_config, convert_chinese=args.convert_chinese,
+                expected_digest=args.expansion_sha256)
         with closing(OfflineIndex(args.database, "pretokenized", read_only=True)) as index:
             registry = begin_query(index, args.publishers, timestamp(now), args.gateway)
             if args.source is not None and args.source not in registry:
                 raise ValueError("unknown source ID")
-            candidates, recall_mode = recall(index, args, queries, timestamp(now), projects, conversions)
-            candidates, recall_mode, preferred = refine_field_recall(index, args, queries, candidates, recall_mode, timestamp(now))
-            # An out-of-window alias must not displace a verified Han or field match.
-            if args.strict and args.ascii_fallback and recall_mode == "empty":
-                candidates = english_expansions(index, queries[1:], timestamp(now), args.source)
-                if candidates:
-                    recall_mode = "ascii_fallback"
-            portal = None
-            if args.portal_ranking and not args.strict and not recall_mode.startswith("github_release"):
-                portal = index.official_portal(args.query, timestamp(now), registry, args.source)
-                if portal and all(row["document_id"] != portal["document_id"] for row in candidates):
-                    candidates.append(portal)
-            witnesses = []
-            if args.strict and candidates:
-                matched = {row["document_id"] for row in candidates}
-                for row in index.retained_documents(timestamp(now)):
-                    if row["document_id"] not in matched:
-                        metadata, article = source_article(row, registry)
-                        witnesses.append({**metadata, "result": article})
-        request = {"sources": ranked_sources(candidates, registry), "now": timestamp(now),
-                   "window": args.window, "strict": args.strict, "limit": args.limit, "witnesses": witnesses}
-        if args.gateway:
-            request["gateway"] = True
-        if args.corpus_rank or recall_mode == "field_fallback":
-            request["corpusOrder"] = [row["canonical_url"] for row in candidates]
-        if portal or preferred:
-            request["preferredUrl"] = portal["canonical_url"] if portal else preferred
-        result = subprocess.run(
-            [NODE, str(GATEWAY / "spec82-index-search.mjs")],
-            input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True,
-            timeout=60, check=True,
-        )
-        report = json.loads(result.stdout)
-        if args.gateway:
-            report["results"] = list(gateway_results(report, request))
-        if args.ascii_fallback or args.han_fallback or args.release_lookup or args.portal_ranking or args.field_fallback:
-            report["recall_mode"] = recall_mode
-        if portal and report["results"] and report["results"][0]["url"] == portal["canonical_url"]:
-            report["preferred_portal"] = portal["canonical_url"]
+            if args.strict:
+                report = strict_search(index, args, registry, timestamp(now), queries, projects, conversions)
+            else:
+                candidates, recall_mode = recall(index, args, queries, timestamp(now), projects, conversions)
+                candidates, recall_mode, preferred = refine_field_recall(
+                    index, args, queries, candidates, recall_mode, timestamp(now))
+                portal = None
+                if args.portal_ranking and not recall_mode.startswith("github_release"):
+                    portal = index.official_portal(args.query, timestamp(now), registry, args.source)
+                    if portal and all(row["document_id"] != portal["document_id"] for row in candidates):
+                        candidates.append(portal)
+                report = evaluate_candidates(index, args, registry, timestamp(now), candidates, recall_mode,
+                                             portal["canonical_url"] if portal else preferred)
+                if portal and report["results"] and report["results"][0]["url"] == portal["canonical_url"]:
+                    report["preferred_portal"] = portal["canonical_url"]
     except ImportError:
         parser.exit(1, "Chinese conversion requires the OpenCC Python package.\n")
     except (OSError, TypeError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:

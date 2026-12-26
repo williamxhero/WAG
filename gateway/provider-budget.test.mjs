@@ -27,6 +27,28 @@ function database(t) {
   } };
 }
 
+test('an HTTP 200 throttle with results consumes its reservation without poisoning the cache', async t => {
+  const budget = database(t).open({ initialize: true });
+  let sends = 0;
+  const provider = createProviderAdapter({ name: 'aliyun', enabled: true, transport: async () => {
+    sends++;
+    const pageItems = [{ title: 'fixture', link: 'https://example.org/article' }];
+    const body = sends === 1 ? { pageItems, error: { code: 'Throttling.User' } } : { pageItems };
+    return { status: 200, body: JSON.stringify(body) };
+  } });
+  const dispatch = createBudgetedProviderSearch({ providers: [provider], budget, now: () => NOW });
+  const input = { query: 'offline fixture' };
+  const refused = await dispatch(input);
+  assert.deepEqual(refused.results, []);
+  assert.equal(refused.attempts[0].status, 'rate_limited');
+  assert.equal(refused.reserved_cents, 1);
+  assert.equal(sends, 1);
+  assert.equal((await dispatch(input)).attempts[0].status, 'success');
+  assert.equal((await dispatch(input)).attempts[0].status, 'cache_hit');
+  assert.equal(sends, 2);
+  assert.equal(budget.snapshot().globalMonthlyCents, 2);
+});
+
 test('committed reservations survive close/reopen and another ledger instance', t => {
   const fixture = database(t);
   const first = fixture.open({ initialize: true });
@@ -35,8 +57,8 @@ test('committed reservations survive close/reopen and another ledger instance', 
   const reopened = fixture.open();
   assert.equal(reopened.snapshot().providers.aliyun.monthlyCalls, 1);
   const second = fixture.open();
-  assert.deepEqual(second.reserve('tencent'), { allowed: true, dayCalls: 1, providerMonthlyCents: 2, globalMonthlyCents: 3 });
-  assert.equal(reopened.snapshot().globalMonthlyCents, 3);
+  assert.deepEqual(second.reserve('tencent'), { allowed: true, dayCalls: 1, providerMonthlyCents: 3, globalMonthlyCents: 4 });
+  assert.equal(reopened.snapshot().globalMonthlyCents, 4);
 });
 
 test('daily caps persist while UTC day rollover preserves month spend', t => {
@@ -46,9 +68,9 @@ test('daily caps persist while UTC day rollover preserves month spend', t => {
     for (let i = 0; i < cap; i++) assert.equal(ledger.reserve(name).allowed, true);
     assert.deepEqual(ledger.reserve(name), { allowed: false, reason: 'budget_exhausted' });
   }
-  assert.equal(ledger.snapshot().globalMonthlyCents, 44);
+  assert.equal(ledger.snapshot().globalMonthlyCents, 56);
   now = Date.parse('2026-10-14T00:00:00Z');
-  assert.deepEqual(ledger.reserve('tencent'), { allowed: true, dayCalls: 1, providerMonthlyCents: 26, globalMonthlyCents: 46 });
+  assert.deepEqual(ledger.reserve('tencent'), { allowed: true, dayCalls: 1, providerMonthlyCents: 39, globalMonthlyCents: 59 });
 });
 
 test('Baidu stops before a 1501st dispatch even on a fresh UTC day and after reopening', async t => {
@@ -104,6 +126,22 @@ test('historical Baidu counts remain readable but cannot authorize another send 
     assert.equal(budget.reserve('aliyun').allowed, true);
     db.exec("UPDATE daily_usage SET calls=101 WHERE provider='baidu'; UPDATE monthly_usage SET calls=101 WHERE provider='baidu'");
     assert.throws(() => budget.reserve('aliyun'), { kind: 'budget_storage_error' });
+  } finally { db.close(); }
+});
+
+test('a two-cent Tencent reservation still blocks active-month dispatch across all providers', t => {
+  const fixture = database(t);
+  const budget = fixture.open({ initialize: true });
+  assert.throws(() => budget.reserve('tencent', 2), TypeError);
+  assert.equal(budget.reserve('tencent').allowed, true);
+  const db = new DatabaseSync(fixture.databasePath);
+  try {
+    db.exec("UPDATE monthly_usage SET cents=2 WHERE provider='tencent'");
+    assert.throws(() => budget.snapshot(), { kind: 'budget_storage_error' });
+    for (const provider of ['baidu', 'aliyun', 'tencent']) {
+      assert.throws(() => budget.reserve(provider), { kind: 'budget_storage_error' });
+    }
+    assert.equal(db.prepare('SELECT sum(calls) AS calls FROM monthly_usage').get().calls, 1);
   } finally { db.close(); }
 });
 
@@ -163,7 +201,11 @@ test('a UTC rollover during commit keeps the charge but cannot authorize a new-d
     sends++;
     return { status: 200, body: JSON.stringify({ pageItems: [] }) };
   } });
-  const search = createBudgetedProviderSearch({ budget: ledger, providers: [provider], now });
+  const fallback = createProviderAdapter({ name: 'baidu', enabled: true, transport: async () => {
+    sends++;
+    return { status: 200, body: JSON.stringify({ references: [] }) };
+  } });
+  const search = createBudgetedProviderSearch({ budget: ledger, providers: [provider, fallback], now });
   const first = await search({ query: 'midnight' });
   assert.equal(sends, 0);
   assert.equal(first.reserved_cents, 1);
@@ -173,7 +215,7 @@ test('a UTC rollover during commit keeps the charge but cannot authorize a new-d
     day: '2026-10-14', month: '2026-10', dailyCalls: 0, monthlyCalls: 1, monthlyCents: 1,
   });
   assert.equal((await search({ query: 'midnight' })).attempts[0].status, 'empty');
-  assert.equal(sends, 1);
+  assert.equal(sends, 2);
   assert.equal(observer.snapshot().globalMonthlyCents, 2);
 });
 
@@ -335,9 +377,9 @@ test('failed and empty dispatch attempts remain charged and storage failure neve
   ];
   const search = createBudgetedProviderSearch({ providers, budget, now: () => NOW });
   assert.deepEqual((await search('政策')).attempts.map(x => x.status), ['transport_error', 'empty']);
-  assert.equal(budget.snapshot().globalMonthlyCents, 3);
-  assert.deepEqual((await search('政策')).attempts.map(x => x.status), ['transport_error', 'cache_hit']);
   assert.equal(budget.snapshot().globalMonthlyCents, 4);
+  assert.deepEqual((await search('政策')).attempts.map(x => x.status), ['transport_error', 'cache_hit']);
+  assert.equal(budget.snapshot().globalMonthlyCents, 5);
   const lock = new DatabaseSync(fixture.databasePath);
   try {
     lock.exec('BEGIN IMMEDIATE');
@@ -345,7 +387,7 @@ test('failed and empty dispatch attempts remain charged and storage failure neve
     await assert.rejects(never('another query'), { kind: 'budget_storage_error' });
     lock.exec('ROLLBACK');
   } finally { lock.close(); }
-  assert.equal(budget.snapshot().globalMonthlyCents, 4);
+  assert.equal(budget.snapshot().globalMonthlyCents, 5);
 });
 
 const moduleUrl = new URL('./provider-budget.mjs', import.meta.url).href;
@@ -414,7 +456,7 @@ test('a process killed after reservation commit cannot recover spent allowance',
     child.once('message', message => { committed = message === 'committed'; child.kill('SIGKILL'); });
     child.once('exit', () => committed ? resolve() : reject(new Error('worker exited before commit')));
   });
-  assert.equal(fixture.open().snapshot().globalMonthlyCents, 2);
+  assert.equal(fixture.open().snapshot().globalMonthlyCents, 3);
 });
 
 test('missing daily or monthly counter rows fail closed before any permission escapes', t => {

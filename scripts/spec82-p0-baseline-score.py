@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -33,6 +34,10 @@ def wire_counts(row):
     if any(value is not None and (type(value) is not int or value < 0) for value in counts):
         raise ValueError("invalid wire count")
     reserved, connections, http = counts
+    if http == 0 and row["status"] in PARSED:
+        raise ValueError("parsed result without an HTTP attempt")
+    if http and (connections == 0 or row["attempted"] is False):
+        raise ValueError("HTTP attempt without a connection")
     for flag, count in ((row["reserved"], reserved), (row["attempted"], connections)):
         if count is not None and flag is not bool(count):
             raise ValueError("wire count disagrees with arm state")
@@ -137,8 +142,19 @@ def corpus_identity(report):
     return {"corpus_sha256": digest, "query_id": query_id}
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate probe report field")
+    return fields
+
+
+def invalid_constant(_):
+    raise ValueError("invalid JSON number")
+
+
 def validated_report(raw):
-    report = json.loads(raw)
+    report = json.loads(raw, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
     if report.get("schema") != "wag.route-probe.v1" or report.get("mode") not in {"live", "synthetic"}:
         raise ValueError("unsupported report schema or mode")
     samples = report["samples"]
@@ -231,6 +247,41 @@ def score_batch(inputs):
                        for (name, case), items in sorted(grouped.items())]}
 
 
+def score_hourly(inputs):
+    """Allow repeated fixed pairs across hours, keeping routes and artifact versions separate."""
+    buckets, undated, seen = defaultdict(list), defaultdict(list), set()
+    sources = []
+    for raw in inputs:
+        report, pairs, identity, _, origins = validated_report(raw)
+        if not identity:
+            raise ValueError("fixed corpus pair required")
+        (engine, case, _), pair = next(iter(pairs.items()))
+        origin = origins.get(engine, {})
+        if origins and not origin:
+            raise ValueError("missing parser provenance")
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest in sources:
+            raise ValueError("duplicate report")
+        sources.append(digest)
+        for arm, row in pair.items():
+            key = (report["mode"], engine, case, identity["query_id"], arm,
+                   origin.get("revision", ""), origin.get("artifact_digest", ""), origin.get("parser_sha256", ""))
+            timestamp = row.get("started_at")
+            if timestamp is None:
+                undated[key].append(row)
+                continue
+            started = datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%S.%fZ")
+            if started.strftime("%Y-%m-%dT%H:%M:%S.%fZ") != timestamp or (timestamp, key) in seen:
+                raise ValueError("invalid or duplicate timestamp")
+            seen.add((timestamp, key))
+            buckets[started.strftime("%Y-%m-%dT%H:00:00Z"), key].append(row)
+    fields = ("mode", "engine", "case", "query_id", "arm", "revision", "artifact_digest", "parser_sha256")
+    return {"source_sha256": sorted(sources),
+            "hourly": [{"hour": hour, **dict(zip(fields, key)), **arm_metrics(rows)}
+                       for (hour, key), rows in sorted(buckets.items())],
+            "undated": [{**dict(zip(fields, key)), **arm_metrics(rows)} for key, rows in sorted(undated.items())]}
+
+
 def read_report(path):
     with path.open("rb") as stream:
         raw = stream.read(1048577)
@@ -241,14 +292,17 @@ def read_report(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--batch", action="store_true", help="pool distinct fixed corpus pairs")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--batch", action="store_true", help="pool distinct fixed corpus pairs")
+    mode.add_argument("--hourly", action="store_true", help="group protected fixed pairs by UTC start hour")
     parser.add_argument("reports", type=Path, nargs="+")
     args = parser.parse_args()
-    if not args.batch and len(args.reports) != 1:
-        parser.error("multiple reports require --batch")
+    if not (args.batch or args.hourly) and len(args.reports) != 1:
+        parser.error("multiple reports require --batch or --hourly")
     try:
         inputs = map(read_report, args.reports)
-        print(json.dumps(score_batch(inputs) if args.batch else score(next(inputs)), indent=2, sort_keys=args.batch))
+        result = score_hourly(inputs) if args.hourly else score_batch(inputs) if args.batch else score(next(inputs))
+        print(json.dumps(result, indent=2, sort_keys=args.batch or args.hourly))
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
         parser.exit(1, f"Protected probe report could not be scored ({type(error).__name__}).\n")
 

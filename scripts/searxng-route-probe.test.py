@@ -27,6 +27,26 @@ def helper():
 
 
 class CandidateTests(unittest.TestCase):
+    def test_category_defaults_only_apply_to_absent_unconfigured_keys(self):
+        probe = helper()
+        module = SimpleNamespace(categories=["general", "web"])
+        entry = {"name": "bing"}
+        result = probe.resolve_categories(entry, {}, module)
+        self.assertEqual(result["categories"], ["general", "web"])
+        result["categories"].append("news")
+        self.assertEqual(module.categories, ["general", "web"])
+        self.assertNotIn("categories", entry)
+        for categories in ([], ["news"]):
+            explicit = dict(entry, categories=categories)
+            self.assertEqual(probe.resolve_categories(explicit, {}, module), explicit)
+        for malformed in (None, "general", [None], [""]):
+            with self.assertRaisesRegex(probe.ProbeError, "settings_unresolved"):
+                probe.resolve_categories(dict(entry, categories=malformed), {}, module)
+        with self.assertRaisesRegex(probe.ProbeError, "settings_unresolved"):
+            probe.resolve_categories(entry, {"categories": ["news"]}, module)
+        with self.assertRaisesRegex(probe.ProbeError, "settings_unresolved"):
+            probe.resolve_categories(entry, {}, SimpleNamespace(categories=[]))
+
     def test_candidate_only_changes_existing_enabled_domestic_engine(self):
         probe = helper()
         base = {"engines": [{"name": "quark", "disabled": False},
@@ -142,6 +162,8 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(requests, [(arm, {"cookies": {"nonce": "one"}}) for arm in ("direct", "proxy")])
         samples = [entry[1] for entry in reports if entry[0] == "result"]
         self.assertEqual([sample["http_attempts"] for sample in samples], [1, 2])
+        for sample in samples:
+            self.assertRegex(sample["started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$")
         self.assertNotIn("nonce", str(samples))
 
     def test_native_unknown_connection_count_stays_unknown_and_stops_probe(self):
@@ -160,6 +182,27 @@ class AdapterTests(unittest.TestCase):
         self.assertIsNone(direct["http_attempts"])
         self.assertEqual(proxy["status"], "aborted")
 
+    def test_native_refusal_stops_both_routes_and_remaining_engines(self):
+        class Refusal:
+            def __init__(self, reason):
+                self.reason = reason
+
+        for reason in ("lock_busy", "engine_rate", "domestic_rate", "operator_hold",
+                       "provenance_error", "future_refusal"):
+            with self.subTest(reason=reason):
+                invoked, reports = [], []
+                def refuse(name, **kwargs):
+                    invoked.append(name)
+                    return Refusal(reason)
+                runtimes = {name: SimpleNamespace(build=lambda case: {}, entry={"name": name},
+                            package=SimpleNamespace(Refusal=Refusal)) for name in ("bing", "yandex")}
+                self.probe.run_probe(plan("bing", "yandex"), runtimes, SimpleNamespace(run_engine=refuse),
+                                     None, lambda *record: reports.append(record))
+                self.assertEqual(invoked, ["bing"])
+                samples = [item[1] for item in reports if item[0] == "result"]
+                self.assertEqual([s["status"] for s in samples], [reason] + ["aborted"] * 3)
+                self.assertTrue(all(s["attempted"] is False for s in samples))
+
     def test_challenge_skips_second_arm_and_unknown_does_not_become_known_zero(self):
         probe = self.probe
         for status in ("access_denied", "rate_limited", "captcha", "challenge_unknown", "unfinished_attempt"):
@@ -170,7 +213,7 @@ class AdapterTests(unittest.TestCase):
                 with patch.object(probe, "attempt_arm", return_value={
                     "status": status, "attempted": True if known else None, "reserved": True if known else None,
                 }) as attempt:
-                    probe.run_probe(plan("bing", "quark"), {"bing": runtime}, None, None,
+                    probe.run_probe(plan("bing", "quark"), {"bing": runtime, "quark": runtime}, None, None,
                                     lambda *entry: reports.append(entry))
                     self.assertEqual(attempt.call_count, 1)
                 samples = [entry[1] for entry in reports if entry[0] == "result"]
@@ -276,6 +319,20 @@ sys.exit(0 if report["status"] == "runtime_contaminated" and report["counts"]["a
 
 
 class BaselinePlanTests(unittest.TestCase):
+    def test_installed_cli_can_read_the_deployed_frozen_baseline_without_search(self):
+        script = ROOT / "scripts/searxng-route-probe.py"
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(script), "baseline-plan", "--query-id", "q008"],
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["corpus_sha256"], helper().BASELINE_CORPUS_SHA256)
+        self.assertEqual(plan["queries"], [
+            {"id": "q008", "type": "general", "native_case": "general",
+             "reference_date": None, "requires_publisher_proof": False},
+        ])
+
     def test_single_corpus_pair_has_stable_identity_on_refusal(self):
         script = ROOT / "scripts/searxng-route-probe.py"
         with tempfile.TemporaryDirectory() as folder:
@@ -293,10 +350,47 @@ class BaselinePlanTests(unittest.TestCase):
                     self.assertEqual([row["query_id"] for row in report["samples"]], ["q026", "q026"])
                     self.assertEqual(report["corpus_sha256"], helper().BASELINE_CORPUS_SHA256)
 
+    def test_preflight_refusal_is_written_to_the_requested_report(self):
+        script = ROOT / "scripts/searxng-route-probe.py"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            common = [sys.executable, "-I", "-S", "-B", str(script), "probe",
+                      "--isolated-dir", str(root), "--settings", str(root / "settings.yml"),
+                      "--manifest", str(root / "manifest.json"), "--manifest-digest", "0" * 64,
+                      "--proxy-map", str(root / "proxies.yml"), "--authorized-live"]
+            for name, extra, expected in (
+                ("refused.json", ["--baseline-pair", "bing", "q051"], "baseline_query_invalid"),
+                ("arguments.json", ["--baseline-pair", "bing", "q008", "--samples", "1"], "arguments_invalid"),
+            ):
+                output = root / name
+                result = subprocess.run([*common, *extra, "--output", str(output)],
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(json.loads(output.read_text()), {"status": expected, "partial": True})
+
+    def test_missing_frozen_corpus_is_written_as_a_sanitized_preflight_report(self):
+        probe = helper()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "input-error.json"
+            probe.BASELINE_CORPUS = Path("missing-frozen-corpus.json")
+            args = ["probe", "--isolated-dir", str(root), "--settings", str(root / "settings.yml"),
+                    "--manifest", str(root / "manifest.json"), "--manifest-digest", "0" * 64,
+                    "--proxy-map", str(root / "proxies.yml"), "--authorized-live",
+                    "--baseline-pair", "bing", "q008", "--output", str(output)]
+            self.assertEqual(probe.main(args), 2)
+            self.assertEqual(json.loads(output.read_text()), {
+                "status": "input_or_storage_error", "partial": True,
+            })
+
     def test_offline_plan_accounts_for_the_frozen_queries_and_keeps_publisher_dates(self):
         probe = helper()
         root = Path(__file__).resolve().parents[1]
-        raw = (root / probe.BASELINE_CORPUS).read_bytes()
+        installed_corpus = root / probe.BASELINE_CORPUS
+        report_corpus = root / "reports/spec82-p0-baseline-20261028/test-queries.json"
+        self.assertEqual(installed_corpus.read_bytes(), report_corpus.read_bytes())
+        raw = installed_corpus.read_bytes()
         result = probe.baseline_plan(raw, [])
         self.assertEqual(result["mode"], "offline")
         self.assertEqual(result["coverage"], {"selected": 50, "native_category_queries": 40,
@@ -423,10 +517,15 @@ class NativeParserTests(unittest.TestCase):
 
             for name, (case, text) in fixtures.items():
                 with self.subTest(name=name):
-                    result = probe.load_engine(package, manifest, {
+                    entry = {
                         "name": name, "engine": probe.ENGINE_MODULES[name], "disabled": False,
                         "categories": ["news" if name == "chinaso news" else "general"],
-                    })
+                    }
+                    if name == "bing" and "categories" not in next(
+                            item for item in manifest["registry"] if item["engine"] == name
+                    )["profile"].get("settings", {}):
+                        del entry["categories"]
+                    result = probe.load_engine(package, manifest, entry)
                     params = result.build(case)
                     request = httpx.Request("GET", params["url"])
                     response = httpx.Response(200, text=text, request=request)

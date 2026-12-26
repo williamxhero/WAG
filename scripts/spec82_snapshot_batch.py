@@ -13,14 +13,57 @@ from urllib.parse import urlsplit
 MAX_HTML_BYTES = 1048576
 
 
-def read_policy(path, catalog):
-    content = Path(path).read_bytes()
-    data = json.loads(content)
-    routes = data["routes"]
-    if data.get("version") != 1 or not isinstance(routes, dict) or not routes or routes.keys() - {
-        row["route"] for row in catalog
-    }:
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate configuration field")
+    return fields
+
+
+def read_policy(path, catalog, *, origin=None, catalog_sha256=None):
+    try:
+        content = Path(path).read_bytes()
+        data = json.loads(content, object_pairs_hook=unique_fields)
+        routes = data["routes"]
+    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+        raise ValueError("invalid snapshot source policy") from None
+    for key, value in (("origin", origin), ("catalog_sha256", catalog_sha256)):
+        if key in data and (value is None or data[key] != value):
+            raise ValueError("source policy binding mismatch")
+    catalog_routes = {row["route"] for row in catalog}
+    def valid_route_key(route):
+        if not isinstance(route, str):
+            return False
+        if route.startswith("/"):
+            return not (route.startswith("//") or any(char in route for char in "?#\\\r\n"))
+        try:
+            parsed = urlsplit(route)
+            return (parsed.scheme == "https" and bool(parsed.hostname)
+                    and not parsed.username and not parsed.password
+                    and parsed.query == "" and parsed.fragment == ""
+                    and parsed.port in {None, 443} and parsed.path.startswith("/"))
+        except ValueError:
+            return False
+
+    if (type(data.get("version")) is not int or data["version"] != 1
+            or not isinstance(routes, dict) or not routes
+            or any(not valid_route_key(route) for route in routes)
+            or routes.keys() - catalog_routes
+            or any(not isinstance(entry, dict) for entry in routes.values())):
         raise ValueError("invalid snapshot source policy")
+    required = {"source_id", "publisher", "tier", "host"}
+    if any(not required.issubset(entry) for entry in routes.values()):
+        raise ValueError("invalid snapshot source policy")
+    if any(entry.get("robots_terms_approved", True) is not True for entry in routes.values()):
+        raise ValueError("publisher not approved")
+    try:
+        sources = validate_source_identities(routes)
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("invalid snapshot source policy") from None
+    return routes, sources, hashlib.sha256(content).hexdigest()
+
+
+def validate_source_identities(routes):
     sources = {}
     publishers = {}
     for entry in routes.values():
@@ -39,7 +82,7 @@ def read_policy(path, catalog):
             raise ValueError("invalid snapshot source identity")
         sources[source] = {"publisher": publisher, "tier": tier}
         publishers[publisher] = tier
-    return routes, sources, hashlib.sha256(content).hexdigest()
+    return sources
 
 
 def permitted(url, entry):

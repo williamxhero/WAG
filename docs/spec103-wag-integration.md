@@ -33,7 +33,7 @@
 
 **唯一规范是[A fork #1 的 A1–A6](https://github.com/williamxhero/searxng/issues/1)。** 本票不复制schema/enum/DDL，不实现sqlite/flock、CAPTCHA退避或clock恢复；只有typed parser/CLI adapter和consumer行为。遇到未定义reason/version不猜新enum，按A的schema/provenance refusal处理。
 
-- WAG新增最小纯protocol模块 `gateway/outbound-protection.mjs` 和标准库CLI adapter `scripts/searxng-protection-state.py`。CLI仅导入批准artifact的 `wag_protection`，提供snapshot和consume-release-ingress两个有界命令；无search、无create/reset、无schema迁移，无新endpoint/daemon。
+- WAG新增最小纯protocol模块 `gateway/outbound-protection.mjs` 和标准库CLI adapter `scripts/searxng-protection-state.py`。CLI仅导入批准artifact的 `wag_protection`，提供snapshot、check-admission、consume-release-ingress和只读reconcile-release-claim四个有界命令；无search、无create/reset、无schema迁移，无新endpoint/daemon。reconcile-release-claim只读取一个精确release、artifact和config身份绑定的claim，旧A artifact缺少该canonical method时fail closed。
 - server现有cfg处增加 `WAG_PROTECTION_MANIFEST` 的可选canonical path接线；C发布时必需提供批准manifest。没有该配置的旧off兼容模式保留正常interactive行为，但**一旦backend带A enabled字段就必须验证/遵守，不因WAG配置off忽略refusal**。C的保护release不能在manifest缺失时通过。没有新增工程config.mjs；该revision的cfg就在server.mjs。
 - descriptor、CLI包path/version/digest与release manifest一致；包不存在/错误root/timeout/输出过大/unknown字段返回typed失败，禁止第二个import root/PYTHONPATH/旧ProbeLedger fallback。Python执行路径来自C批准artifact的固定解释器，不假定WSL安装Node/Claude/gh或额外venv；spawn不得shell拼接，stdout ≤16KiB、总超时≤min(剩余readiness预算,1s)，故障只给static reason。
 - `/config`与read-onlysnapshot分别证明native服务配置可达、当前保护/证据状态；不读取secret-bearing配置内容或canonical identity值来打印“证明”。fixture manifest必须显式synthetic，production只能canonical root。

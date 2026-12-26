@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { access } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { request as httpsRequest } from 'node:https';
 import { pathToFileURL } from 'node:url';
 
 const PROVIDERS = ['baidu', 'aliyun', 'tencent'];
@@ -112,13 +114,52 @@ export async function runProviderCanary(args, { runtimeFactory, initializeBudget
   }
 }
 
+// A fixed observation still goes through the one-send canary and its normal ledger.
+// Count entry into the HTTP client, never infer a send from a budget reservation.
+export async function observeProvider(args, { request = httpsRequest, runtimeFactory } = {}) {
+  const [flag, provider, query_id, confirm] = args;
+  if (args.length !== 4 || flag !== '--observe' || !PROVIDERS.includes(provider) ||
+      !['q008', 'q026'].includes(query_id) || confirm !== '--confirm-send') {
+    return { status: 'invalid_arguments' };
+  }
+  const [query, mode] = query_id === 'q008' ? ['OpenAI', 'general'] : ['最新科技新闻', 'news'];
+  const observation_id = randomUUID();
+  const started_at = new Date().toISOString();
+  let attempt = null;
+  let headersMs = null;
+  const dispatch = async () => {
+    let factory;
+    try { factory = runtimeFactory ?? (await loadRuntimeModule()).createSearchProviderRuntime; }
+    catch { return configurationError(provider); }
+    if (typeof factory !== 'function') return configurationError(provider);
+    const runtime = () => factory({
+      request(url, options, callback) {
+        if (attempt) throw new Error('duplicate_request');
+        attempt = { at: new Date().toISOString(), start: performance.now() };
+        return request(url, options, incoming => {
+          headersMs = Math.round(performance.now() - attempt.start);
+          callback(incoming);
+        });
+      },
+    });
+    return runProviderCanary(['--provider', provider, '--query', query, '--mode', mode, '--confirm-send'],
+      { runtimeFactory: runtime });
+  };
+  const result = await dispatch();
+  return { schema: 'wag.provider-observation.v1', observation_id, provider, query_id, started_at,
+    attempted_at: attempt?.at ?? null, elapsed_ms: attempt ? Math.round(performance.now() - attempt.start) : null,
+    response_received: headersMs !== null, headers_ms: headersMs, status: result.status, resultcount: result.resultcount,
+    reserved_cents: result.spend_cents };
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   // Node 22 announces experimental SQLite on stderr. Do not expose unbounded warning text.
   process.removeAllListeners('warning');
   process.on('warning', warning => {
     if (warning.name !== 'ExperimentalWarning') process.stderr.write('{"status":"runtime_warning"}\n');
   });
-  const result = await runProviderCanary(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  const result = args[0] === '--observe' ? await observeProvider(args) : await runProviderCanary(args);
   process.stdout.write(`${JSON.stringify(result)}\n`);
   process.exitCode = ['success', 'empty', 'cache_hit', 'initialized'].includes(result.status) ? 0 : 1;
 }

@@ -394,13 +394,16 @@ def run_gate(fork, wheel, evidence):
             finally:
                 server.terminate()
                 server.wait(timeout=5)
+        proxy_scratch = scratch / "proxy-observer"
+        proxy_scratch.mkdir()
+        observer = run_mcp_fixture("--proxy-observer", fork, manifest, proxy_scratch, timeout=45)
         mcp = run_mcp_fixture(fork, manifest, scratch, timeout=75)
         document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
                     **checks["runtime_identity"](), "httpx": importlib.metadata.version("httpx"),
                     "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
-                    "release_mcp": mcp,
+                    "proxy_observer": observer, "release_mcp": mcp,
                     "release_lifecycle": restart, **wire}
         with evidence.open("x", encoding="utf-8") as stream:
             json.dump(document, stream, indent=2, sort_keys=True)

@@ -7,7 +7,11 @@ if [[ ${1:-} == --gateway ]]; then
     gateway=(--gateway)
     shift
 fi
-if [[ $# -eq 2 && $1 == /* && $2 == /* ]]; then
+poll=()
+if [[ ${#gateway[@]} -gt 0 && $# -eq 6 && $1 == --poll-approved && $2 == /* && $3 == /* && $5 == /* && $6 == /* ]]; then
+    poll=("$2" "$3" "$4" "$5")
+    database=$6
+elif [[ $# -eq 2 && $1 == /* && $2 == /* ]]; then
     input=(--manifest "$1")
     database=$2
 elif [[ $# -eq 3 && $1 == --inbox && $2 == /* && $3 == /* ]]; then
@@ -20,6 +24,7 @@ else
     printf 'Usage: %s ABSOLUTE_MANIFEST ABSOLUTE_DATABASE\n' "$0" >&2
     printf '       %s [--gateway] --inbox ABSOLUTE_INBOX ABSOLUTE_DATABASE\n' "$0" >&2
     printf '       %s [--gateway] --publish-batch ABSOLUTE_BATCH ABSOLUTE_INBOX ABSOLUTE_DATABASE\n' "$0" >&2
+    printf '       %s --gateway --poll-approved CATALOG POLICY ORIGIN INBOX DATABASE\n' "$0" >&2
     exit 2
 fi
 
@@ -41,4 +46,7 @@ flock -n -E 75 9 || {
     exit "$status"
 }
 
+if [[ ${#poll[@]} -gt 0 ]]; then
+    exec python3 -B "$script_dir/spec82-subscription-poll.py" "${poll[@]}" "$database"
+fi
 exec python3 -B "$script_dir/spec82-index-ingest.py" "${gateway[@]}" "${input[@]}" --database "$database"

@@ -87,11 +87,11 @@ curl --fail -H "Authorization: Bearer $GATEWAY_TOKEN" \
   "http://$GATEWAY_HOST:$GATEWAY_PORT/healthz"
 ```
 
-`/healthz` 只表示网关进程已响应，不触发依赖探测；`/readyz` 会检查 SearXNG 搜索能力、Crawl4AI 已初始化生命周期、Playwright 和统一公网出口。每个探测默认最多 10 秒（包括响应体），可通过 `GATEWAY_PROBE_TIMEOUT_MS` 配置正安全整数毫秒值；结果缓存 10 秒，进行中的检查合并复用；诊断响应体限制为 64 KiB，错误与引擎详情会脱敏。两个网关接口都需要 Bearer Token；Crawl4AI 的 `/readyz` 使用 `CRAWL4AI_TOKEN`，不执行实际抓取。
+`/healthz` 只检查网关进程是否响应。`/readyz` 检查 SearXNG 本地配置与保护状态、Crawl4AI 初始化状态和 Playwright。两个网关接口都需要 Bearer Token。Crawl4AI 的 `/readyz` 使用 `CRAWL4AI_TOKEN`，不抓取网页。单次探测默认最多 10 秒，包括响应体。可通过 `GATEWAY_PROBE_TIMEOUT_MS` 配置正安全整数毫秒值。并发检查合并，缓存默认 10 秒，且不能延长有效公共证据的寿命。
 
-SearXNG 返回有效标准化结果即可证明搜索能力，但不能将已报告失败引擎的结果作为证据。零命中也可以健康：响应必须包含合法的 `results: []` 和 `unresponsive_engines` 数组，且同一响应的 `Server-Timing` 中至少有一个未被报告失败的引擎完成记录（`total_<index>_<engine>;dur=<非负毫秒数>`）。SearXNG 在引擎成功完成搜索时才添加该记录，零命中也会记录；聚合 `total` / `render` 或仅 `load` 记录不算证据。空/非法响应、全部引擎失败以及无法证明引擎完成的空结果仍不健康，不把“没有失败列表”当作成功。若中间代理移除了 `Server-Timing`，零命中会保守地报告不健康；无需修改引擎集合或额外请求 `/config`。
+公共搜索和出口状态只读取已有的受保护发布检查记录。网关核对工件、注册表和配置身份。证据有效期为 60 秒，计算时扣除本次检查耗时。搜索通过要求至少一条结果、至少两个响应引擎、完整保护状态及有效质量证据摘要。真实零命中保留 `result_count: 0`，搜索状态为 `degraded`。没有可用证据时查看 `public_unknown` 与 `lookup_reason`。原生层未返回证据时，`evidence_unknown` 无法区分从未检查和此前证据已失效。定时器每 5 分钟运行一次，不会发起搜索、测试公共出口或续期。
 
-就绪响应保留 `ok` 与 `dependencies`，并添加 `core_ok`、`public_connectivity_ok`、`status`（`passed` / `degraded` / `failed`）。核心能力失败返回 503；仅搜索或公网出口失败也返回 503，但分类为公网连通性退化。`healthcheck.sh --core-only` 只根据核心能力决定部署回滚，行为不变。完整健康检查的 `public-search` 使用上述同一完成证据：合法零命中且至少一个未失败引擎完成时输出 `ok: true`、`status: degraded`、`result_count: 0`、`responsive_engine_count` 及脱敏的 `unresponsive_engines`；仅这种搜索结果退化不改变完整运行的退出码（其他层健康时为 0），因为不保证第三方引擎可用性。SearXNG 不可达、非 200、非法响应、全部引擎失败或零命中缺少完成证据仍返回非零；其他就绪/出口/命令失败的既有退出策略不变，并保留脱敏的 curl / 后端错误分类。整个脚本默认最多 45 秒，可通过 `WAG_HEALTHCHECK_TIMEOUT_SECONDS` 配置 1–60 的整数秒值，另有最多 2 秒的终止宽限。systemd 的 `EnvironmentFile` 在启动前加载此配置；直接运行脚本时需先导出该变量，仅在脚本内部 source 的 env 文件中设置不会改变已启动的外层期限。实际抓取能力由发布验收验证，而非反复运行的存活探针。
+只有 `core_ok` 和 `public_connectivity_ok` 同时为真时，`/readyz` 返回 HTTP 200 和 `passed`。核心失败返回 503 和 `failed`。仅公共连接未通过时返回 503 和 `degraded`。健康脚本逐个检查四个本地服务，任一停机即失败。其他检查正常且就绪响应有效时，`healthcheck.sh --core-only` 允许公共降级，完整检查仍以非零状态退出。整个脚本默认最多 45 秒，可通过 `WAG_HEALTHCHECK_TIMEOUT_SECONDS` 配置 1–60 的整数秒值，另有最多 2 秒的终止宽限。systemd 的 `EnvironmentFile` 在启动前加载此配置；直接运行脚本时需先导出该变量，仅在脚本内部 source 的 env 文件中设置不会改变已启动的外层期限。实际抓取能力由发布验收验证，而非反复运行的存活探针。
 
 健康检查的 `/readyz` curl 期限自动取 `ceil(GATEWAY_PROBE_TIMEOUT_MS / 1000) + 2` 秒（默认 12 秒），外层单请求 `timeout` 再加 1 秒（默认 13 秒）。其他 HTTP 检查仍最多 8 秒，单请求 wrapper 再加 1 秒；请求期限还受整个脚本的剩余预算约束，预留 3 秒用于 wrapper、强制终止及诊断。若此前层已耗时，或配置的就绪预算过大，无法在剩余预算内保留完整探测与余量，`gateway-ready` 明确返回 `invalid_deadline`，而不是静默缩短就绪期限。`--core-only` 仍调用同一 `/readyz` 并等待其分类，不新增探测、重试或固定等待；有效响应的公网退化不影响核心部署门禁，真正不响应仍返回超时分类。
 
@@ -151,6 +151,16 @@ SearXNG 返回有效标准化结果即可证明搜索能力，但不能将已报
 ```
 
 `query` 使用普通空格，短语内的双引号按 JSON 写为 `\"`；不要把浏览器搜索 URL 的加号当作空格复制进来，也不要手工 URL 编码。WAG 在现有 SearXNG 查询边界用 `URLSearchParams` 编码，将 query 作为 `q` 传递；编码/字符串透传不等于 WAG 强制执行操作符语义，也不保证 SearXNG 或上游如何解析。若启用 provider fallback，也不承诺不同 provider 的操作符语义相同。
+
+**公众号搜索** 可传入 `{"query":"经济政策","wechat_intent":true}`。启用腾讯云元宝搜索且预算允许时，WAG 会在常规搜索之外补充 `mp.weixin.qq.com` 的候选。省略该参数或传 `false` 仍会识别“公众号”“微信文章”等关键词。该参数不会传给 SearXNG，也不会绕过本地索引专用路径或严格日期核验。发布探测请求须省略该参数。
+
+**多来源排序** 网关按各来源候选的名次累加 RRF 分数 `1 / (60 + 名次)`。同一来源的重复链接及经验证指向同一最终页面的重定向只取最佳名次。同分时保留首次发现顺序，新闻模式还会应用新闻排序。多个搜索渠道命中同一文章只影响排名，不能证明有多个独立出版者，也不能提高日期证据等级。
+
+**来源分级** 在 `spec82_page_only` 下可在 `gateway.env` 中配置 `WAG_SEARCH_SOURCE_TIERS=official.example:T1,platform.example:T4`。示例仅用于说明语法。默认不配置，部署时只填写已审核、适合整站分级的小写主机名，逗号之间不加空格。网关只匹配 HTTPS 默认端口的完整主机名，已核验重定向使用最终 URL，未登记主机保持中性。T1 至 T5 分别将 RRF 分数乘以 1.10、1.05、1、0.95、0.85，沿用本地索引的初始权重。命中时返回 `spec82_evidence.source_tier`。分级不参与日期核验或过滤，也不会启用任何订阅。发布流程核对分级表摘要，激活后更改分级会阻止提交。
+
+**转载与时效** 在 `spec82_page_only` 严格搜索中，网关对本次读到且有可信发布日期的单篇文章比较标题与正文指纹。匹配的转载簇只保留已知发布日期最早的页面，再检查它是否符合时间窗口。近期转载不能使已过期的原文重新入窗。代表页标记 `cluster_representative: true`，`spec82_evidence.reprint_count` 只统计本次识别出的其他页面。搜索摘要、未读页面、多文章列表不会用来推断原发日期。
+
+SearXNG 旧版响应即使返回 HTTP 200，也可能在 `unresponsive_engines` 中报告验证码或限流。网关此时停止重试和补充召回，保留普通查询已有的可用结果，返回 `degraded: true`、`retryable: false`。受保护的原生响应遇到验证码、限流、锁忙或暂停时也停止后续网页读取。严格模式无法取得可用页面证据时不会将普通结果标为已验证。
 
 **时间范围：**公开 `time_range` 接受 `day`、`week`、`month`、`year`。其中 `week` 是滚动 7×24 小时，而非自然周；WAG 在搜索响应时按现有时间证据策略复核该窗口。传统严格模式逐条标记时间证据，仍可能返回窗外或无法核实的结果。启用 `spec82_page_only` 的严格周查询仅返回经发布者页面证明在窗内的结果。搭配 `news_mode: "verified"` 时，`week` 用于发现候选，新闻核验仍按独立的 `news_window`（默认滚动 24 小时）执行。当前本地索引专用路径只承接严格日查询；week 使用部署配置的 SearXNG/provider 搜索路径，具体供给取决于相应后端与引擎。Google 的 `tbs` URL 参数不是 WAG 参数，不应拼入 MCP 参数。上游过滤仍是发现提示，受后端/引擎能力限制。非严格模式（未设置 `time_window_strict: true`）在首次空结果时可重试并移除时间过滤；设置 `time_window_strict: true` 且指定 `time_range` 时不会因空结果放宽该过滤，但这仍不是所有结果都有窗内发布时间证据的保证。查看 `time_range_applied`、`time_range_enforced`、`time_range_note` 及逐项 `time_range_status` 等既有诊断；移除时间过滤的重试会报告未应用、结果未证明在窗内。上游发现提示、摘要或 `time_range` 本身都不能证明发布者日期，`retrieved_at` 也不是发布时间；严格/非严格行为和既有时间证据规则不因查询写法而改变。
 
@@ -456,6 +466,20 @@ sudo ss -ltnp '( sport = :8930 or sport = :8931 or sport = :11235 )'
 `gateway/search-quality-probe.mjs` 是**只读**诊断，不是门禁：它不改变原生 `evidence-live-smoke.mjs` 判级，也不提高引擎相关性。搜索模式对固定查询保存完整 `temporal_evidence` / `published_on` / `engine` / 请求参数 / `trace_id` 并校验 UTF-8 `query` 回显。
 
 候选模式（SPEC #67）按**固定候选集**做**有界、串行**页面复核，产出分母恒为全部候选的完整质量报告，并逐候选记录 `read_status`（`unread`/`read_ok`/`read_failure`）、来源时间精度、窗内/窗外/未知与人工标签。**未读（预算外）候选记为 `unread`，绝不判为「页面无日期」**；读取失败与未知不从分母移除、不跳过凑成功。
+
+离线汇总同一网关的探针报告可运行 `node gateway/search-quality-probe.mjs --supply first.json second.json`。此模式不需要令牌，不发送请求，重复的搜索 trace 会被拒绝。按查询参数摘要统计调用失败率、空结果数、至少两个不同原生引擎返回结果的比例和延迟。每次调用均计入分母，错误及回显不符计失败。另按 UTC 小时、参数、保护配置、引擎和类别统计保护记录，成功率按非空次数计算，验证码率共用已准入且有实际连接尝试的分母。拒绝、跳过、未完成、未发送和尝试情况未知分别列出。无尝试时比率为 null。缺少逐次时间或保护记录的历史报告不补造小时数据。汇总不触发调度或修改熔断状态。
+
+`native_supply` 按查询参数、保护配置、注册表和工件摘要分组。缺少摘要的历史记录保留空值。每组以全部调用为分母计算缺少原生结果的比例和至少两个原生引擎出结果的比例。官方 API 兜底、放宽 day 窗口后的结果均不增加原生供给。失败、保护拒绝、未完成、未发送、有上游结果但未返回、放宽窗口和证据不足分别统计。只有保护完整、确认有连接且所有准入引擎均返回空集才计入 `empty`。
+
+`spec74_comparison` 按语言、类别和日期参数列出 #74 数值对照。`confirmed_native_calls` 统计至少有一个引擎实际供给的完整调用，`multi_engine_calls` 统计至少有两个不同引擎实际供给的完整调用。返回结果的引擎名须与通过校验的原生摘要匹配，且引擎已准入、有连接、结果数为正、状态为 `ok`。缺少完整保护证据、降级或明确不可重试的调用保留在分母和原始观测中，不贡献上述两项计数。缺少确认的调用均计入供给缺口，不能据此推断上游返回空集。
+
+每组不足 20 次时比较结果为 null，缺任一次耗时则不判定 P95 是否达标。日期覆盖以成功响应中的全部结果为分母，`published_at_rate` 统计有效的标准 UTC 时间戳，`publisher_instant_rate` 对 SPEC82 只统计页面地址和日期一致的 verified E1/E2 时间戳。旧版沿用页面或 SearXNG 日期字段，不计官方 API 声明日期。
+
+`serial_sampling` 在所有输入报告中按 UTC 起止时间检查调用是否重叠，包括不同题目、配置和失败调用。`overlapping_starts` 统计开始时已有调用未结束的次数。发现重叠时 `serial=false`。缺少起止时间、结束不晚于开始或与单调计时耗时相差超过 1 毫秒的记录计入 `unknown_intervals`。未发现重叠但存在未知记录或没有调用时，`serial=null`。只有全部已记录调用的时间区间有效且互不重叠时才返回 true。连续性、固定题目、冷却期行为及生产准入仍需核对原始回执。
+
+`native_supply[].cooldown_audit` 只对照同次响应里的配置引擎池与原生保护摘要。每次调用按引擎名去重，`pool_calls` 统计带配置池记录的调用数，`cooling_slots` 统计选择时跳过的冷却引擎数。若同一引擎仍在选中列表中，`selected_while_cooling` 单独计数。连接证据分为观察到连接、明确零连接、完整摘要中未列出该引擎和无法确认。未列出不能证明零连接。重试只能核对最终一次选择和摘要，响应后新增的冷却状态不追溯到选择时。旧报告没有引擎池记录时无法验收冷却行为。
+
+在线搜索遇到保护拒绝、部分放行、验证码、限流或调用错误会保存已采证据并非零退出。后续查询计入 `untested`，候选保持未读。读取遇到限流或超时也停止。SPEC 82 结果保留 provider、证据等级、状态和 `cluster_representative`。只有本地索引实际合并转载时代表页标为 true，单页及仅按网址去重的结果标为 false，旧响应缺字段时记录 null。
 
 ```bash
 # 需要 GATEWAY_TOKEN（>=32 字符）；候选模式示例（默认预算 0，不读取任何页面）

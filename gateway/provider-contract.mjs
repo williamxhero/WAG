@@ -1,3 +1,13 @@
+// These failures affect every provider sharing the ledger. Quota refusals
+// remain local to the attempted reservation, including its estimated cost.
+export function isSharedBudgetFailure(status) {
+  return ['budget_period_changed', 'budget_clock_invalid', 'budget_clock_regression', 'budget_storage_error'].includes(status);
+}
+
+export function stopsProviderBatch(attempts) {
+  return attempts?.some(item => item.status === 'rate_limited' || isSharedBudgetFailure(item.status)) ?? false;
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_MS = 30 * DAY_MS;
 

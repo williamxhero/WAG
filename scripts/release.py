@@ -11,13 +11,13 @@ activation/commit errors restore both sides, with retryable sanitized diagnostic
 Without that option the #24 runtime-only CLI/contract remains unchanged.
 Snapshots and candidate venvs must be retained: venv scripts are not relocatable.
 For terminated-sender recovery, activate-held installs a coordinated release while
-protected senders stay held. Resume requires an owner-supplied recovery ID and a
-clean native ledger snapshot before the release can pass core readiness and commit.
+protected senders stay held. Recover-held journals the installed maintenance
+command's receipt under the coordinator lock. Resume requires that transaction's
+ID and a clean native admission check. Historical IDs cannot unlock new releases.
 This offline contract does not authorize deployment or assert #9 acceptance.
 """
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -44,6 +44,7 @@ ROLLBACK_CALLERS = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
                     "runtime/gateway/readiness.mjs", "runtime/gateway/outbound-protection.mjs",
                     "scripts/searxng-protection-state.py", "scripts/healthcheck.sh")
 CLI_PIN_COMMANDS = ("snapshot", "consume-release-ingress")
+ARTIFACTS = Path("/opt/wag-searxng/artifacts")
 MAPPING = {"gateway": "runtime/gateway", "crawl4ai": "runtime/crawl4ai-service",
            "proxy": "runtime/proxy", "scripts": "scripts", "systemd": "systemd",
            "eval": "eval", "tools": "tools", "runtime/playwright-mcp": "runtime/playwright-mcp"}
@@ -56,15 +57,22 @@ LOCAL_INDEX_RUNTIME = ("runtime/gateway/local-index.mjs", "runtime/gateway/spec8
                        "runtime/gateway/spec82-index-evidence.mjs", "runtime/gateway/spec82-page-identity.mjs",
                        "runtime/gateway/spec82-reprint-fusion.mjs", "runtime/gateway/spec82-rrf.mjs",
                        "runtime/gateway/news-verified.mjs", "scripts/spec82-index-search.py",
-                       "scripts/spec82_index.py", "scripts/spec82_query_expansion.py")
+                       "scripts/spec82_index.py", "scripts/spec82_query_expansion.py",
+                       "scripts/spec82-index-maintenance.sh", "scripts/spec82-index-ingest.py",
+                       "scripts/spec82-subscription-poll.py", "scripts/spec82-subscription-probe.py",
+                       "scripts/spec82_snapshot_batch.py", "scripts/spec82_subscription_health.py",
+                       "scripts/spec82-rsshub-registry.json",
+                       "runtime/gateway/spec82-subscription-evidence.mjs")
 REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/gateway/provider-routing.mjs", "runtime/gateway/provider-budget.mjs",
+            "runtime/gateway/provider-month.mjs",
             "runtime/gateway/provider-adapters.mjs", "runtime/gateway/provider-http-transport.mjs",
             "runtime/gateway/provider-contract.mjs", "runtime/gateway/spec82-evidence.mjs", "scripts/provider-canary.mjs",
             "runtime/gateway/eval-runner.mjs", "runtime/gateway/eval-case.mjs", "runtime/gateway/eval-core.mjs",
             "runtime/gateway/release-search-evidence.mjs", "runtime/gateway/outbound-protection.mjs",
             "runtime/gateway/release-search-once.mjs", "scripts/provider-release-gate.mjs", "scripts/provider-release-gate.sh", "scripts/searxng-release-check.py",
             "scripts/searxng-protection-state.py", "scripts/searxng-ledger-maintenance.py",
+            "eval/spec82-p0-baseline-20261028/test-queries.json",
             "scripts/eval-release.sh",
             "runtime/gateway/artifact-store.mjs", "runtime/gateway/readiness.mjs",
             "runtime/gateway/evidence-metadata.mjs", "scripts/searxng-overlay.py",
@@ -72,6 +80,7 @@ REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/proxy/server.mjs", "runtime/proxy/public-address.mjs", "runtime/crawl4ai-service/app.py", "eval/samples.json",
             "scripts/bootstrap-bind.py", "scripts/healthcheck.sh", "scripts/healthcheck-diagnostics.py",
             "scripts/searxng-apply-overlay.sh", "scripts/cleanup-artifacts.sh", "scripts/install-artifact-cleanup.sh",
+            "config/searxng/cn-routing-candidate.yml",
             "config/searxng/settings-overlay.yml") + MANIFESTS + LOCAL_INDEX_RUNTIME + tuple("systemd/" + x for x in UNITS)
 
 # Each sync driver owns an event loop, so their contexts must not overlap.
@@ -143,7 +152,7 @@ def protection_binding(value, mode=None):
         raise ReleaseError("invalid protection manifest fingerprints")
     if manifest.get("mode") == "production":
         value = manifest.get("module_root")
-        base = Path("/opt/wag-searxng/artifacts") / manifest["artifact_digest"]
+        base = ARTIFACTS / manifest["artifact_digest"]
         module = Path(value) if isinstance(value, str) else None
         if (module is None or base not in module.parents or str(module) != value
                 or module.resolve() != module):
@@ -291,7 +300,8 @@ def inventory(source):
                 destination = target + name[len(prefix):]
                 break
         if name.startswith("config/") and (name.endswith(".env.template") or name in
-                {"config/crawl4ai-requirements.lock", "config/searxng/settings-overlay.yml"}):
+                {"config/crawl4ai-requirements.lock", "config/searxng/settings-overlay.yml",
+                 "config/searxng/cn-routing-candidate.yml"}):
             destination = name
         if destination:
             file = source / name
@@ -390,7 +400,11 @@ def safe_configuration(root, candidate, env):
                          "WAG_SEARCH_PAGE_TIMEOUT_MS": "10000"}
     local_index_setting = "WAG_SEARCH_LOCAL_INDEX_DIR"
     local_index = None
-    config_keys = endpoints.keys() | provider_controls.keys() | {local_index_setting}
+    expansion_keys = {"WAG_SEARCH_LOCAL_EXPANSION_SHA256", "WAG_SEARCH_LOCAL_OPENCC"}
+    expansion = {}
+    tiers_setting = "WAG_SEARCH_SOURCE_TIERS"
+    source_tiers = None
+    config_keys = endpoints.keys() | provider_controls.keys() | {local_index_setting, tiers_setting} | expansion_keys
     for line in (root / "secrets/gateway.env").read_text().splitlines():
         line = line.strip()
         if line.startswith("export "):
@@ -405,8 +419,12 @@ def safe_configuration(root, candidate, env):
             raise ReleaseError("invalid gateway configuration") from None
         if len(values) != 1:
             raise ReleaseError("invalid gateway configuration")
-        if key == local_index_setting:
+        if key == tiers_setting:
+            source_tiers = values[0]
+        elif key == local_index_setting:
             local_index = values[0]
+        elif key in expansion_keys:
+            expansion[key] = values[0]
         elif key in provider_controls:
             provider_controls[key] = values[0]
         else:
@@ -422,12 +440,39 @@ def safe_configuration(root, candidate, env):
         if not valid:
             raise ReleaseError("invalid provider configuration")
     result["search_provider_controls"] = provider_controls
+    if source_tiers is not None:
+        if provider_controls["WAG_SEARCH_EVIDENCE_POLICY"] != "spec82_page_only" or len(source_tiers) > 16384:
+            raise ReleaseError("invalid search source tiers")
+        hosts = {}
+        for entry in source_tiers.split(","):
+            host, _, tier = entry.partition(":")
+            labels = host.split(".")
+            if (host in hosts or len(host) > 253 or len(labels) < 2 or not re.fullmatch(r"T[1-5]", tier)
+                    or not re.fullmatch(r"[a-z]{2,63}", labels[-1])
+                    or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)):
+                raise ReleaseError("invalid search source tiers")
+            hosts[host] = tier
+        result["search_source_tiers_sha256"] = digest(canonical(hosts))
     result["search_provider_paths"] = {"ledger": "/data/web-access-gateway/data/provider-budget/budget.sqlite",
                                        "credentials": "/data/web-access-gateway/secrets/search-providers.env"}
     if local_index is not None:
         if provider_controls["WAG_SEARCH_EVIDENCE_POLICY"] != "spec82_page_only":
             raise ReleaseError("local search index requires spec82_page_only")
         result["search_local_index_dir"] = local_index_directory(local_index)
+    convert = expansion.get("WAG_SEARCH_LOCAL_OPENCC", "0")
+    expected = expansion.get("WAG_SEARCH_LOCAL_EXPANSION_SHA256")
+    if convert not in ("0", "1") or (local_index is None and (convert == "1" or expected is not None)):
+        raise ReleaseError("invalid local query expansion configuration")
+    if expected is not None:
+        vocabulary = Path(local_index) / "expansion.json"
+        if vocabulary.is_symlink() or not vocabulary.is_file():
+            raise ReleaseError("invalid local query expansion input")
+        with vocabulary.open("rb") as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536 or digest(raw) != expected:
+            raise ReleaseError("invalid local query expansion digest")
+    if convert == "1" or expected is not None:
+        result["search_local_expansion"] = expansion
     projection = {}
     for key, raw in endpoints.items():
         try:
@@ -456,6 +501,30 @@ def safe_configuration(root, candidate, env):
         if re.fullmatch(r"[0-9]{1,8}", value):
             result["PLAYWRIGHT_MCP_PING_TIMEOUT_MS"] = value
     return result
+
+
+def validate_provider_receipt(output):
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ReleaseError("duplicate provider contract gate field")
+        return fields
+
+    expected = {"schema": "wag.provider-release-gate.v1", "status": "passed", "network": "disabled",
+                "tests": 3, "skipped": 0, "monthly_cents": 4,
+                "settlement": {"settled_cents": 1000, "offset_rejected": True,
+                               "missing_free_statement_rejected": True, "ledger_unchanged": True},
+                "budget_checks": {"exhausted_cents": 1000, "reopened_exhausted": True,
+                                  "rollover_month": "2027-01", "aggregate_limit_cents": 3}}
+    if canonical(json.loads(output, object_pairs_hook=unique)) != canonical(expected):
+        raise ReleaseError("provider contract gate evidence mismatch")
+    return expected
+
+
+def provider_gate(node, candidate):
+    output, _ = run([node, candidate / "scripts/provider-release-gate.mjs"], "provider contract gate",
+                    env={"WAG_ROOT": str(candidate)}, timeout=20)
+    return validate_provider_receipt(output)
 
 
 def prerequisites(root, candidate, entries):
@@ -488,6 +557,7 @@ def prerequisites(root, candidate, entries):
         run([npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", folder],
             "locked Node install", env=env, timeout=600)
         node_versions[name] = node_packages(folder)
+    provider_receipt = provider_gate(node, candidate)
     locked_python(candidate / "config/crawl4ai-requirements.lock")
     venv = candidate / "runtime/crawl4ai-venv"
     run([python, "-m", "venv", venv], "staged Python environment", env=env)
@@ -513,7 +583,7 @@ def prerequisites(root, candidate, entries):
         if not re.fullmatch(r"[A-Za-z ]+ [0-9.]+", browser_version):
             raise ReleaseError("unexpected browser version")
         browser_versions[str(file.relative_to(root))] = browser_version
-    return {"node": version, "npm": npm_version, "python": py_version,
+    return {"node": version, "npm": npm_version, "python": py_version, "provider_gate": provider_receipt,
             "node_packages": node_versions, "python_packages": dict(sorted(installed.items())),
             "browsers": dict(sorted(browser_versions.items()))}, safe_configuration(root, candidate, env)
 
@@ -560,6 +630,10 @@ def retained_pin(tx, inventory):
 
 def prepare(args):
     root, unit_dir, source = safe_root(args.target), safe_root(args.units), safe_root(args.source)
+    if args.searxng_settings:
+        settings = Path(args.searxng_settings).resolve()
+        if any(settings.is_relative_to(directory) for directory in (source, root, unit_dir)):
+            raise ReleaseError("live SearXNG settings must be external to the release trees")
     if (root == unit_dir or root.is_relative_to(unit_dir) or unit_dir.is_relative_to(root)
             or root.is_relative_to(source) or source.is_relative_to(root)
             or source.is_relative_to(unit_dir) or unit_dir.is_relative_to(source)):
@@ -568,7 +642,12 @@ def prepare(args):
     if protection is not None and any(Path(protection["manifest"]).is_relative_to(directory)
                                       for directory in (root, source, unit_dir)):
         raise ReleaseError("protection manifest must be external to the release trees")
-    if protection is not None:
+    switch = getattr(args, "switch_manifest_sha256", None)
+    if switch is not None:
+        if (not protection or not args.searxng_settings or protection["manifest_sha256"] != switch
+                or Path(protection["manifest"]) != ARTIFACTS / protection["artifact_digest"] / "review.json"):
+            raise ReleaseError("artifact switch requires a pinned coordinated production manifest")
+    elif protection is not None:
         verify_gateway_binding(root, protection)
     revision, entries = inventory(source)
     releases = root / "releases"
@@ -711,6 +790,7 @@ def prior_protection(root, state):
 
 @contextlib.contextmanager
 def root_lock(root):
+    import fcntl
     file = root / ".release-lock"
     if file.is_symlink():
         raise ReleaseError("unsafe release lock")
@@ -858,8 +938,12 @@ def overlay_command(tx, command, *flags):
     if ((release_id is not None or overlay_release_id is not None)
             and (not valid_release_id(release_id) or release_id != overlay_release_id)):
         raise ReleaseError("overlay release attempt does not match the transaction")
+    env = None
+    state = load(tx / "state.json")
+    if state.get("switch_uwsgi"):
+        env = dict(os.environ, WAG_UWSGI_CONFIG=state["switch_uwsgi"])
     output, _ = run(["python3", helper, command, backup, *flags], "overlay " + command,
-                    timeout=480)
+                    env=env, timeout=480)
     return json.loads(output)
 
 
@@ -931,6 +1015,59 @@ def rollback_target(state, root):
         return None
 
 
+def gateway_update(root, old, new, *, restore=False, apply=False):
+    """Only change the two literal pins. Never stage gateway secrets in a release."""
+    file = root / "secrets/gateway.env"
+    if file.resolve() != file or not file.is_file() or file.stat().st_nlink != 1:
+        raise ReleaseError("unsafe gateway configuration")
+    raw = file.read_bytes()
+    keys = {"WAG_PROTECTION_MANIFEST": "manifest", "WAG_PROTECTION_MANIFEST_SHA256": "manifest_sha256"}
+    lines = raw.splitlines(keepends=True)
+    seen = set()
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        exported = stripped.startswith(b"export ")
+        expression = stripped.removeprefix(b"export ")
+        name = expression.partition(b"=")[0].strip().decode()
+        if name == "ARTIFACT_MANIFEST_PATH" or line.rstrip().endswith(b"\\"):
+            raise ReleaseError("ambiguous gateway configuration")
+        if name not in keys:
+            continue
+        if name in seen:
+            raise ReleaseError("duplicate gateway pin")
+        seen.add(name)
+        value = line.rstrip(b"\r\n")
+        prefix = b"export " if exported else b""
+        before = prefix + (name + "=" + old[keys[name]]).encode()
+        after = prefix + (name + "=" + new[keys[name]]).encode()
+        if value != before and not (restore and value == after):
+            raise ReleaseError("unexpected gateway pin")
+        lines[index] = after + line[len(value):]
+    if seen != keys.keys():
+        raise ReleaseError("missing gateway pin")
+    if apply and raw != b"".join(lines):
+        info = file.stat()
+        fd, name = tempfile.mkstemp(dir=file.parent)
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.writelines(lines)
+                stream.flush()
+                os.fchown(fd, info.st_uid, info.st_gid)
+                os.fchmod(fd, info.st_mode & 0o777)
+                os.fsync(fd)
+            if file.read_bytes() != raw:
+                raise ReleaseError("gateway configuration changed during switch")
+            tmp.replace(file)
+            directory = os.open(file.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def verify_gateway_binding(root, binding):
     values = {}
     keys = ("WAG_PROTECTION_MANIFEST", "ARTIFACT_MANIFEST_PATH", "WAG_PROTECTION_MANIFEST_SHA256",
@@ -956,7 +1093,26 @@ def verify_transaction_binding(tx, state, root):
     if binding is not None:
         if protection_binding(binding["manifest"], mode="production") != binding:
             raise ReleaseError("protection manifest changed after prepare")
-        verify_gateway_binding(root, binding)
+        previous = state.get("switch_from")
+        proof = load(tx / "provenance.json")
+        if previous != proof.get("switch_from"):
+            raise ReleaseError("artifact switch provenance changed")
+        if previous:
+            overlay = load(tx / "searxng/state.json")
+            if (not state.get("searxng") or state["searxng"] != proof.get("searxng")
+                    or state["searxng"].get("effective_digest") != binding["config_digest"]
+                    or overlay.get("artifact_switch") is not True
+                    or state.get("switch_settings") != proof.get("switch_settings")
+                    or state.get("switch_uwsgi") != proof.get("switch_uwsgi")
+                    or overlay.get("uwsgi") != state["switch_uwsgi"]):
+                raise ReleaseError("artifact switch overlay mismatch")
+        if previous and state["status"] == "prepared":
+            if (not rollback_target(state, root) or state["rollback_target"]["protection"] != previous
+                    or (root / ".release-current").read_text().strip() != state["rollback_target"]["transaction"]):
+                raise ReleaseError("unavailable prior artifact")
+            verify_gateway_binding(root, previous)
+        else:
+            verify_gateway_binding(root, binding)
 
 
 def resume_compatible(tx, state, root, unit_dir, binding, inventory):
@@ -987,6 +1143,10 @@ def restore_protected(tx, state, root, unit_dir):
     target = rollback_target(state, root)
     if "rollback_native_active" not in state:
         state["rollback_native_active"] = bool(load(tx / "searxng/state.json")["active"]) if state.get("searxng") else True
+    if state.get("switch_from"):
+        # A stale descriptor cannot clear a failed admission or prove that the
+        # previous binary can safely resume after a cross-artifact restore.
+        state["rollback_native_verified"] = False
     if target and "rollback_native_verified" not in state:
         prior, _ = target
         current = state["protection"]
@@ -1008,6 +1168,13 @@ def restore_protected(tx, state, root, unit_dir):
     write_state(tx, state, "restoring")
     try:
         establish_hold(unit_dir)
+        previous = state.get("switch_from")
+        if previous:
+            if load(tx / "provenance.json").get("switch_from") != previous:
+                raise ReleaseError("artifact rollback provenance mismatch")
+            if load(tx / "searxng/state.json").get("artifact_switch") is not True:
+                raise ReleaseError("missing artifact rollback snapshot")
+            gateway_update(root, state["protection"], state["switch_from"], restore=True, apply=True)
         if state.get("searxng"):
             overlay_command(tx, "restore", "--hold-native")
         restore_runtime(tx, state, root, unit_dir, finalize=False, held_units=PROTECTED_SENDERS)
@@ -1015,7 +1182,8 @@ def restore_protected(tx, state, root, unit_dir):
         state["restore_errors"] = sorted(set(state.get("restore_errors", []) + ["protected_restore"]))
         write_state(tx, state, "restore_failed")
         raise
-    if target and state.get("rollback_native_verified") and not state.get("recovery_verified"):
+    if (target and state.get("rollback_native_verified") and not state.get("recovery_verified")
+            and "sender_recovery" not in state):
         try:
             resume_compatible(tx, state, root, unit_dir, *target)
             state["rollback_readiness"] = "compatible"
@@ -1052,7 +1220,10 @@ def restore(tx, state, root, unit_dir):
     overlay_errors = []
     if state.get("searxng"):
         try:
-            overlay_command(tx, "restore")
+            # Cancelling a prepared rotation only retires the overlay journal.
+            # Its CLI still requires the held mode to forbid service restarts.
+            flags = ("--hold-native",) if state.get("switch_from") else ()
+            overlay_command(tx, "restore", *flags)
             state.pop("overlay_restore_errors", None)
         except (ReleaseError, OSError, ValueError, subprocess.TimeoutExpired, Interrupted):
             overlay_errors.append("overlay_restore")
@@ -1103,6 +1274,8 @@ def validate_candidate(tx, state, root):
     node_version, _ = run([root / "runtime/node/bin/node", "--version"], "Node prerequisite")
     if node_version != provenance["versions"]["node"]:
         raise ReleaseError("Node runtime changed after prepare")
+    if canonical(provider_gate(root / "runtime/node/bin/node", candidate)) != canonical(provenance["versions"].get("provider_gate")):
+        raise ReleaseError("provider contract gate changed after prepare")
     for path, version in provenance["versions"]["browsers"].items():
         observed, _ = run([root / path, "--version"], "browser prerequisite", env=env, timeout=15)
         if observed != version:
@@ -1113,6 +1286,18 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
     pending(root, tx)
     if state["status"] != "prepared":
         raise ReleaseError("only a prepared transaction can activate")
+    if state.get("switch_from"):
+        if bootstrap:
+            raise ReleaseError("artifact switch cannot bootstrap")
+        reject_sender_holds(unit_dir)
+        held_activation(tx, state, root, unit_dir, rotating=True)
+        try:
+            start_held(tx, state, root, unit_dir, None)
+        except BaseException:
+            if state["status"] == "activated_held":
+                restore(tx, state, root, unit_dir)
+            raise
+        return
     # A protected release must carry the coordinated native settings snapshot.
     # Starting only the gateway while native is held creates a guaranteed core
     # readiness failure and can obscure the actual migration prerequisite.
@@ -1238,12 +1423,14 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
         raise
 
 
-def held_activation(tx, state, root, unit_dir):
+def held_activation(tx, state, root, unit_dir, *, rotating=False):
     pending(root, tx)
     if state["status"] != "prepared":
         raise ReleaseError("only a prepared transaction can activate held")
     if not state.get("protection") or not state.get("searxng"):
         raise ReleaseError("held activation requires coordinated protection")
+    if bool(state.get("switch_from")) != rotating:
+        raise ReleaseError("artifact switches require ordinary coordinated activation")
     candidate = tx / "candidate"
     stage = "validate_candidate"
     try:
@@ -1251,6 +1438,15 @@ def held_activation(tx, state, root, unit_dir):
         write_state(tx, state, "activating_held")
         stage = "sender_hold"
         establish_hold(unit_dir)
+        if state.get("switch_from"):
+            stage = "artifact_switch"
+            for unit in PROTECTED_SENDERS:
+                status, _ = run(["systemctl", "is-active", unit], "artifact switch stop proof", allowed=(3,))
+                if status not in ("inactive", "failed"):
+                    raise ReleaseError("artifact switch requires stopped senders")
+            verify_recovery_ready(state["protection"], installed_cli=candidate / "scripts/searxng-protection-state.py")
+            gateway_update(root, state["switch_from"], state["protection"], apply=True)
+            verify_gateway_binding(root, state["protection"])
         stage = "overlay_apply"
         overlay_command(tx, "apply", "--hold-native")
         stage = "service_stop"
@@ -1293,49 +1489,163 @@ def held_activation(tx, state, root, unit_dir):
         raise
 
 
-def verify_recovery_ready(binding):
+def check_current_admission(tx, state, root, unit_dir):
+    """Under the coordinator lock, use only the committed release's verified pin."""
+    marker = root / ".release-current"
+    if (state.get("status") != "committed" or exists(root / ".release-pending")
+            or marker.is_symlink() or not marker.is_file() or marker.read_text().strip() != str(tx)):
+        raise ReleaseError("admission requires the current committed release with no pending transaction")
+    if not state.get("protection") or not state.get("searxng"):
+        raise ReleaseError("admission requires a coordinated protected release")
+    reject_sender_holds(unit_dir)
+    verify_transaction_binding(tx, state, root)
+    helper = "scripts/searxng-protection-state.py"
+    if helper not in state["inventory"]:
+        raise ReleaseError("missing installed protection helper")
+    verify(root, state["inventory"])
+    verify_recovery_ready(state["protection"], installed_cli=root / helper)
+
+
+def recovery_json(output):
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("duplicate recovery field")
+        return fields
+
+    return json.loads(output, object_pairs_hook=unique)
+
+
+def verify_recovery_ready(binding, *, installed_cli=None):
     manifest_path = Path(binding["manifest"])
     manifest = load(manifest_path)
     interpreter = manifest.get("python_executable")
     if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
         raise ReleaseError("recovery manifest has no approved interpreter")
-    cli = Path(__file__).with_name("searxng-protection-state.py")
-    output, _ = run([interpreter, "-I", "-S", "-B", cli, "snapshot", "--root",
+    cli = installed_cli or Path(__file__).with_name("searxng-protection-state.py")
+    output, _ = run([interpreter, "-I", "-S", "-B", cli, "check-admission", "--root",
                      "/var/lib/wag-route-probe", "--manifest", manifest_path,
                      "--manifest-digest", binding["manifest_sha256"]],
                     "native recovery snapshot", timeout=30)
     try:
-        result = json.loads(output)
-        descriptor = result["descriptor"]
+        result = recovery_json(output)
         expected = {"version": 2, "contract": "wag.outbound.v2",
                     "artifact_digest": binding["artifact_digest"],
                     "config_digest": binding["config_digest"],
                     "registry_digest": binding["registry_digest"]}
-        if result.get("enabled") is not True or descriptor != expected:
+        if canonical(result) != canonical({"enabled": True, "descriptor": expected, "admission": "available"}):
             raise ValueError("descriptor mismatch")
     except (ValueError, TypeError, KeyError):
         raise ReleaseError("native recovery snapshot is invalid") from None
 
 
+def recovery_context(state):
+    return {"release_id": state["release_id"], "manifest_sha256": state["protection"]["manifest_sha256"]}
+
+
+def require_sender_holds(unit_dir):
+    for unit in PROTECTED_SENDERS:
+        file = unit_dir / (unit + ".d") / "90-wag-protection-rollback.conf"
+        check_parents(file, unit_dir)
+        if file.is_symlink() or not file.is_file() or file.read_bytes() != (ROLLBACK_HOLD + "\n").encode():
+            raise ReleaseError("sender recovery requires intact rollback holds")
+
+
+def recover_held(tx, state, root, unit_dir, authorization):
+    pending(root, tx)
+    if (state["status"] != "activated_held" or state.get("switch_from") or not state.get("searxng")
+            or not state.get("protection") or not valid_release_id(state.get("release_id"))
+            or "sender_recovery" in state or "recovery_id" in state):
+        raise ReleaseError("recovery requires an unused coordinated hold")
+    if not authorization.strip() or not authorization.isprintable() or len(authorization.encode()) > 256:
+        raise ReleaseError("invalid maintenance reference")
+    require_sender_holds(unit_dir)
+    validate_candidate(tx, state, root)
+    verify(root, state["inventory"])
+    if overlay_command(tx, "verify", "--hold-native") != state["searxng"]:
+        raise ReleaseError("held native overlay changed")
+    binding = state["protection"]
+    helper = "scripts/searxng-ledger-maintenance.py"
+    interpreter = load(Path(binding["manifest"])).get("python_executable")
+    if (not isinstance(interpreter, str) or not Path(interpreter).is_absolute()
+            or helper not in state["inventory"] or "scripts/searxng-protection-state.py" not in state["inventory"]):
+        raise ReleaseError("missing installed recovery binding")
+    # Save the intent before invoking A. Even an interrupted or malformed reply
+    # may follow a committed ledger update. Never repeat it or restart on abort.
+    record = dict(recovery_context(state), outcome="unconfirmed", authorization_sha256=digest(authorization.encode()))
+    state["sender_recovery"] = record
+    write_state(tx, state, "activated_held")
+    output, code = run([interpreter, "-I", "-S", "-B", root / helper, "--action", "terminated-sender",
+                        "--manifest", binding["manifest"], "--manifest-digest", binding["manifest_sha256"],
+                        "--authorization", authorization, "--senders-stopped"],
+                       "terminated sender recovery", allowed=(0, 2))
+    try:
+        receipt = recovery_json(output)
+        if not isinstance(receipt, dict):
+            raise ValueError()
+        if code:
+            reference = receipt.get("recovery_reference")
+            if type(reference) is int and 0 < reference < 10**18:
+                record["reconciliation_reference"] = reference
+            reason = receipt.get("status")
+            if reason in ("no_unfinished_attempt", "lock_busy", "senders_not_stopped", "maintenance_refused"):
+                record["reason"] = reason
+            if reason in ("no_unfinished_attempt", "lock_busy") and "reconciliation_reference" not in record:
+                record["outcome"] = "refused"
+            write_state(tx, state, "activated_held")
+            if record["outcome"] == "refused":
+                raise ReleaseError(reason + "; sender holds retained")
+            raise ReleaseError("maintenance failed; reconcile before proceeding")
+        identifier, count = receipt["recovery_id"], receipt["terminated_count"]
+        if (type(identifier) is not int or not 0 < identifier < 10**18 or type(count) is not int
+                or not 0 < count < 2**63 or receipt != {"status": "terminated_sender", "recovery_id": identifier,
+                                                       "terminated_count": count, "senders": "hold"}):
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise ReleaseError("invalid terminated sender receipt; sender holds retained") from None
+    require_sender_holds(unit_dir)
+    record.update(outcome="confirmed", recovery_id=identifier, terminated_count=count)
+    write_state(tx, state, "activated_held")
+
+
 def resume_held(tx, state, root, unit_dir, recovery_id):
+    if state.get("switch_from") or not isinstance(recovery_id, str) or not re.fullmatch(r"[1-9][0-9]{0,17}", recovery_id):
+        raise ReleaseError("a native recovery receipt is required")
+    record = state.get("sender_recovery")
+    if (not isinstance(record, dict) or record.get("outcome") != "confirmed"
+            or type(record.get("recovery_id")) is not int or record["recovery_id"] != int(recovery_id)
+            or type(record.get("terminated_count")) is not int or not 0 < record["terminated_count"] < 2**63
+            or not isinstance(record.get("authorization_sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", record["authorization_sha256"])
+            or "reconciliation_reference" in record or "reason" in record
+            or not state.get("protection") or not valid_release_id(state.get("release_id"))
+            or any(record.get(k) != v for k, v in recovery_context(state).items())):
+        raise ReleaseError("no matching confirmed recovery for this release")
+    require_sender_holds(unit_dir)
+    start_held(tx, state, root, unit_dir, recovery_id)
+
+
+def start_held(tx, state, root, unit_dir, recovery_id):
     pending(root, tx)
     if state["status"] != "activated_held":
         raise ReleaseError("only a held activation can resume")
     binding = state.get("protection")
     if not binding or not state.get("searxng"):
         raise ReleaseError("held activation has no coordinated protection")
-    if not re.fullmatch(r"[1-9][0-9]{0,17}", recovery_id):
-        raise ReleaseError("a native recovery receipt is required")
+    if (recovery_id is None) != bool(state.get("switch_from")):
+        raise ReleaseError("invalid activation mode")
     verify_transaction_binding(tx, state, root)
     validate_candidate(tx, state, root)
     observed = overlay_command(tx, "verify", "--hold-native")
     if observed != state["searxng"]:
         raise ReleaseError("held native overlay changed")
-    verify_recovery_ready(binding)
+    verify(root, state["inventory"])
+    verify_recovery_ready(binding, installed_cli=root / "scripts/searxng-protection-state.py")
     stage = "resume_holds"
     try:
-        state["recovery_id"] = int(recovery_id)
-        state["recovery_verified"] = True
+        if recovery_id is not None:
+            state["recovery_id"] = int(recovery_id)
+            state["recovery_verified"] = True
         write_state(tx, state, "resuming_held")
         hold_senders(unit_dir, PROTECTED_SENDERS, False)
         run(["systemctl", "daemon-reload"], "held resume reload")
@@ -1343,6 +1653,8 @@ def resume_held(tx, state, root, unit_dir, recovery_id):
         run(["systemctl", "enable", *RUNTIME, TIMERS[0]], "held resume enable")
         stage = "native_start"
         run(["systemctl", "start", "searxng.service"], "held native start")
+        if state.get("switch_from"):
+            prove_native(binding)
         stage = "service_restart"
         run(["systemctl", "restart", *RUNTIME], "held resume restart")
         env = dict(os.environ, WAG_ROOT=str(root), WAG_SYSTEMD_DIR=str(unit_dir))
@@ -1402,10 +1714,15 @@ def main():
     stage.add_argument("--units", required=True)
     stage.add_argument("--searxng-settings", help="opt in to coordinated reviewed overlay and runtime release")
     stage.add_argument("--protection-manifest", help="bind an externally approved A artifact to this release")
-    for name in ("activate", "bootstrap", "commit", "abort", "restore", "status"):
+    stage.add_argument("--switch-manifest-sha256", help="rotate a committed artifact using this reviewed manifest pin")
+    for name in ("activate", "bootstrap", "commit", "abort", "restore", "status", "check-admission"):
         sub.add_parser(name).add_argument("transaction")
     held = sub.add_parser("activate-held", help="install coordinated files while protected senders remain held")
     held.add_argument("transaction")
+    recover = sub.add_parser("recover-held", help="perform one audited terminated-sender recovery without restarting")
+    recover.add_argument("transaction")
+    recover.add_argument("--authorization", required=True, help="approved nonsecret maintenance window reference")
+    recover.add_argument("--senders-stopped", action="store_true", required=True)
     resume = sub.add_parser("resume")
     resume.add_argument("transaction")
     resume.add_argument("--recovery-id", required=True,
@@ -1423,12 +1740,33 @@ def main():
             state = load(tx / "state.json")
             try:
                 prior_protection(root, state)
+                if args.switch_manifest_sha256 is not None:
+                    target = rollback_target(state, root)
+                    if not target or target[0]["artifact_digest"] == state["protection"]["artifact_digest"]:
+                        raise ReleaseError("artifact switch needs a verified distinct rollback target")
+                    previous = target[0]
+                    if any(previous[key] != state["protection"][key] for key in ("config_digest", "registry_digest")):
+                        raise ReleaseError("artifact switch cannot change registry or configuration")
+                    verify_gateway_binding(root, previous)
+                    gateway_update(root, previous, state["protection"])
+                    state["switch_from"] = previous
+                    state["switch_settings"] = str(Path(args.searxng_settings).resolve())
+                    state["switch_uwsgi"] = str(Path(os.environ.get(
+                        "WAG_UWSGI_CONFIG", "/data/searxng/config/uwsgi-wag-artifact.ini")).resolve())
+                    proof = load(tx / "provenance.json")
+                    save(tx / "provenance.json", dict(proof, switch_from=previous,
+                                                       switch_settings=state["switch_settings"],
+                                                       switch_uwsgi=state["switch_uwsgi"]))
+                    save(tx / "state.json", state)
                 state["obsolete"] = obsolete(root, state["inventory"])
                 snapshot(tx, state)
                 if args.searxng_settings:
+                    overlay_env = (dict(os.environ, WAG_UWSGI_CONFIG=state["switch_uwsgi"])
+                                   if state.get("switch_from") else None)
                     output, _ = run(["python3", Path(__file__).with_name("searxng-overlay.py"), "prepare",
                                      args.searxng_settings, tx / "candidate/config/searxng/settings-overlay.yml",
-                                     "--backup", tx / "searxng", "--transaction", tx], "overlay snapshot")
+                                     "--backup", tx / "searxng", "--transaction", tx], "overlay snapshot",
+                                    env=overlay_env)
                     state["searxng"] = json.loads(output)
                     provenance = load(tx / "provenance.json")
                     provenance["searxng"] = state["searxng"]
@@ -1445,10 +1783,17 @@ def main():
             tx, state, locked_root, unit_dir = transaction(args.transaction)
             if root != locked_root:
                 raise ReleaseError("release transaction moved between roots")
+            if args.command == "check-admission":
+                check_current_admission(tx, state, root, unit_dir)
+                print(json.dumps({"release_id": state["release_id"], "admission": "available",
+                                  "public_readiness": state.get("public_readiness")}))
+                return
             if args.command == "activate":
                 activation(tx, state, root, unit_dir)
             elif args.command == "activate-held":
                 held_activation(tx, state, root, unit_dir)
+            elif args.command == "recover-held":
+                recover_held(tx, state, root, unit_dir, args.authorization)
             elif args.command == "resume":
                 resume_held(tx, state, root, unit_dir, args.recovery_id)
             elif args.command == "bootstrap":
@@ -1485,7 +1830,17 @@ def main():
                 if args.command == "abort" and state["status"] == "committed":
                     raise ReleaseError("use restore for a committed release")
                 restore(tx, state, root, unit_dir)
-    print(json.dumps({"transaction": str(tx), "status": state["status"],
+    history = {}
+    if args.command in {"recover-held", "status"} and "sender_recovery" in state:
+        record = state["sender_recovery"]
+        history["sender_recovery"] = {k: record[k] for k in (
+            "outcome", "reason", "recovery_id", "terminated_count", "reconciliation_reference") if k in record}
+    if args.command == "status":
+        supplied = state.get("recovery_id")
+        history["recovery_reference"] = (
+            supplied if state.get("recovery_verified") is True and type(supplied) is int
+            and 0 < supplied < 10**18 else None)
+    print(json.dumps({"transaction": str(tx), "status": state["status"], **history,
                       "release_id": state.get("release_id"),
                       "public_readiness": state.get("public_readiness"),
                       "rollback_readiness": state.get("rollback_readiness"),

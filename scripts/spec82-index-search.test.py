@@ -23,6 +23,91 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_later_candidate_is_a_witness_before_earning_rank_credit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            db, registry = root / "index.sqlite", root / "publishers.json"
+            registry.write_text(json.dumps({key: {"publisher": key, "tier": "T1"} for key in ("copy", "old")}))
+            with closing(OfflineIndex(db, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": key, "canonical_url": f"https://{key}.example/", "title": "城市轨道交通建设计划",
+                     "body": CIRCULATED + suffix, "source_id": key, "source_tier": "T1",
+                     "html": f'<meta name="pubdate" content="2026-10-{day}T03:00Z">', "retrieved_at": NOW}
+                    for key, suffix, day in [("copy", "快讯", "13"), ("old", "", "10")]
+                ], NOW)
+                self.assertEqual([r["document_id"] for r in index.candidates("意见的时间快讯", NOW)], ["copy"])
+            command = [sys.executable, "-B", SCRIPTS / "spec82-index-search.py", "--database", db,
+                       "--publishers", registry, "--gateway", "--strict", "--han-fallback", "--now", NOW]
+            report = json.loads(subprocess.check_output(command, input=json.dumps("意见的时间快讯").encode(), timeout=30))
+            self.assertEqual(report["results"], [])
+            self.assertEqual(report["recall_mode"], "han_fallback")
+            self.assertEqual(report["counts"]["stale_count"], 1)
+
+    def test_strict_fallback_after_stale_phrase_preserves_source_and_valid_phrase_priority(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            db, registry = root / "index.sqlite", root / "publishers.json"
+            registry.write_text(json.dumps({key: {"publisher": key, "tier": "T1"} for key in ("old", "fresh")}))
+            query = "satellite cloud mapping"
+            documents = [
+                {"document_id": key, "canonical_url": f"https://{key}.example/", "title": title,
+                 "body": "Cloud data", "source_id": source, "source_tier": "T1",
+                 "html": f'<meta name="pubdate" content="2026-10-{day}T03:00Z">', "retrieved_at": NOW}
+                for key, title, source, day in [("archive", query, "old", "10"),
+                                                ("topic", "Satellite imagery", "fresh", "13"),
+                                                ("exact", query, "fresh", "13")]]
+            command = [sys.executable, "-B", SCRIPTS / "spec82-index-search.py", "--database", db,
+                       "--publishers", registry, "--now", NOW, "--ascii-fallback"]
+
+            def search(*options):
+                report = json.loads(subprocess.check_output([*command, *options], input=json.dumps(query).encode(), timeout=30))
+                return report["recall_mode"], [row["url"] for row in report["results"]]
+
+            with closing(OfflineIndex(db, "pretokenized")) as index:
+                index.ingest(documents[:2], NOW)
+                self.assertEqual(search("--query", query), ("phrase", ["https://archive.example/"]))
+                self.assertEqual(search("--strict", "--gateway", "--source", "old"), ("phrase", []))
+                self.assertEqual(search("--strict", "--gateway"), ("ascii_fallback", ["https://topic.example/"]))
+                strict_search = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["strict_search"]
+                args = SimpleNamespace(query=query, source=None, strict=True, gateway=True, release_lookup=False,
+                                       ascii_fallback=True, field_fallback=True, han_fallback=False,
+                                       corpus_rank=True, window="rolling_24h", limit=20)
+                with patch.object(index, "retained_documents", wraps=index.retained_documents) as scan, \
+                        patch.object(subprocess, "run", wraps=subprocess.run) as bridge:
+                    report = strict_search(index, args, json.loads(registry.read_text()), NOW, [query], {}, ())
+                    scan.assert_called_once()
+                    bridge.assert_called_once()
+                    self.assertEqual(report["counts"], {"candidate_count": 2, "unknown_count": 0, "stale_count": 1})
+                    self.assertEqual(report["results"][0]["url"], "https://topic.example/")
+                index.ingest(documents[2:], NOW)
+                self.assertEqual(search("--strict", "--gateway"), ("phrase", ["https://exact.example/"]))
+
+    def test_strict_gateway_uses_oldest_compatible_witness_before_truncation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            db, registry = root / "index.sqlite", root / "publishers.json"
+            main, alternate = "城市轨道交通建设计划正式发布", "市政年度规划审议通过并进入执行阶段"
+            documents = []
+            for name, title, stamp in (("copy", main, "13T03"), ("a", alternate, "13T01"), ("z", main, "10T01")):
+                documents.append({"document_id": name, "canonical_url": f"https://{name}.example/news",
+                                  "source_id": name, "source_tier": "T1", "title": title, "body": CIRCULATED,
+                                  "html": f'<meta name="pubdate" content="2026-10-{stamp}:00:00Z">',
+                                  "retrieved_at": NOW})
+            documents[0].update(cluster_title=alternate, body=CIRCULATED + "快讯")
+            registry.write_text(json.dumps({key: {"publisher": key, "tier": "T1"} for key in ("copy", "a", "z")}))
+            command = [sys.executable, "-B", SCRIPTS / "spec82-index-search.py", "--database", db,
+                       "--publishers", registry, "--gateway", "--strict", "--limit", "1", "--now", NOW]
+            def search():
+                return json.loads(subprocess.check_output(command, input=json.dumps("快讯").encode(), timeout=30))
+
+            with closing(OfflineIndex(db, "pretokenized")) as index:
+                index.ingest(documents[:2], NOW)
+                self.assertEqual(search()["results"][0]["publisher"], "a")
+                index.ingest(documents[2:], NOW)
+                result = search()
+                self.assertEqual(result["results"], [])
+                self.assertEqual(result["counts"], {"stale_count": 1, "unknown_count": 0, "candidate_count": 1})
+
     def test_information_home_and_original_document_directory_require_bound_hints(self):
         home = "https://ocb.example/"
         catalog = "https://council.example/library/"
@@ -364,6 +449,7 @@ class LocalSearchTests(unittest.TestCase):
                 (urls[0], ("--strict",), {urls[0]}),
                 ("GitHub acme/tool-kit release v1.2.3", ("--source", "other"), set()),
                 ("GitHub acme/tool-kit release 1.2.2", (), set()),
+                ("GitHub acme/tool-kit release 1.2.2", ("--strict", "--ascii-fallback", "--field-fallback"), set()),
                 ("GitHub wrong/tool-kit release v1.2.3", (), set()),
                 ("tool kit GitHub release 1.2.4", (), set()),
                 ("tool kit GitHub release 1.2.3+arm64", (), set()),

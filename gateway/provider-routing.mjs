@@ -1,14 +1,17 @@
 import { evaluateIndexedEvidence, evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { reciprocalRankScore } from './spec82-rrf.mjs';
+import { publisherReprints, TIER_WEIGHT } from './spec82-reprint-fusion.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
-import { createBudgetedProviderSearch, createPersistentBudgetLedger } from './provider-budget.mjs';
-import { isTencentResponseVersion, projectProviderDiagnostic } from './provider-contract.mjs';
+import { createBudgetedProviderSearch, createPersistentBudgetLedger, isSharedBudgetFailure,
+  privateDirectory, PROVIDER_BUDGET_PATH } from './provider-budget.mjs';
+import { stopsProviderBatch, isTencentResponseVersion, projectProviderDiagnostic } from './provider-contract.mjs';
 import { createProviderHttpTransport } from './provider-http-transport.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
 import { lstatSync, realpathSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
 import path from 'node:path';
 
-export const PROVIDER_BUDGET_PATH = '/data/web-access-gateway/data/provider-budget/budget.sqlite';
+export { PROVIDER_BUDGET_PATH, readClosedProviderMonth } from './provider-budget.mjs';
 export const PROVIDER_SECRET_PATH = '/data/web-access-gateway/secrets/search-providers.env';
 const NAMES = ['baidu', 'aliyun', 'tencent'];
 
@@ -20,12 +23,6 @@ function abortable(operation, signal) {
     Promise.resolve().then(() => { signal.throwIfAborted(); return operation(); }).then(resolve, reject)
       .finally(() => signal.removeEventListener('abort', abort));
   });
-}
-
-function privateDirectory(directory) {
-  const info = lstatSync(directory);
-  if (!info.isDirectory() || info.isSymbolicLink() || (process.platform !== 'win32' &&
-      ((info.mode & 0o077) !== 0 || info.uid !== process.getuid()))) throw new Error('unsafe provider directory');
 }
 
 // Explicit operator-only initialization: private pre-existing parent, exclusive create, no provider construction.
@@ -79,6 +76,28 @@ export function loadProviderCredentials(filename) {
   return Object.freeze(values);
 }
 
+// Match the release projection. Operators register exact HTTPS hosts, never
+// search-engine labels, URL substrings, or a tier supplied by a caller.
+function sourceTierLookup(raw, policy) {
+  if (raw === undefined) return () => undefined;
+  const hosts = new Map();
+  const invalid = () => { throw new TypeError('invalid search source tiers'); };
+  if (policy !== 'spec82_page_only' || typeof raw !== 'string' || raw.length > 16384) invalid();
+  for (const entry of raw.split(',')) {
+    const match = /^([a-z0-9.-]{1,253}):(T[1-5])$/.exec(entry);
+    if (!match || hosts.has(match[1])) invalid();
+    const labels = match[1].split('.');
+    if (labels.length < 2 || !/^[a-z]{2,63}$/.test(labels.at(-1)) ||
+        labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) invalid();
+    hosts.set(match[1], match[2]);
+  }
+  return value => {
+    let url;
+    try { url = new URL(value); } catch { return undefined; }
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port) return hosts.get(url.hostname);
+  };
+}
+
 // Paths and request are trusted test dependencies, never environment/CLI controls.
 export function createSearchProviderRuntime({ env = process.env, databasePath = PROVIDER_BUDGET_PATH, secretPath = PROVIDER_SECRET_PATH, now = Date.now, request } = {}) {
   const credentialsEnv = { ...env };
@@ -99,6 +118,7 @@ export function createSearchProviderRuntime({ env = process.env, databasePath = 
     catch { fileFailed = true; }
   }
   const evidencePolicy = env.WAG_SEARCH_EVIDENCE_POLICY === 'spec82_page_only' ? 'spec82_page_only' : 'spec78_legacy';
+  const sourceTier = sourceTierLookup(env.WAG_SEARCH_SOURCE_TIERS, evidencePolicy);
   const unavailable = {};
   const configured = [];
   const costs = {};
@@ -129,7 +149,7 @@ export function createSearchProviderRuntime({ env = process.env, databasePath = 
     try { privateDirectory(path.dirname(databasePath)); budget = createPersistentBudgetLedger({ databasePath, now }); }
     catch { for (const provider of configured) unavailable[provider.name] = 'budget_storage_error'; }
   }
-  const router = createProviderRouting({ providers: budget ? configured : [], budget, now,
+  const router = createProviderRouting({ providers: budget ? configured : [], budget, now, sourceTier,
     unavailable, estimateCostCents: name => costs[name], maxCandidates: limitsValid ? maxCandidates : 20,
     pageTimeoutMs: limitsValid ? pageTimeoutMs : 10000 });
   return Object.freeze({ evidencePolicy, active: NAMES.some(name => env[`WAG_SEARCH_${name.toUpperCase()}_ENABLED`] === '1'),
@@ -137,7 +157,7 @@ export function createSearchProviderRuntime({ env = process.env, databasePath = 
     snapshot: () => { try { return budget?.snapshot() ?? null; } catch { return null; } }, close: () => budget?.close() });
 }
 
-export function createProviderRouting({ now = Date.now, providers = [], budget, estimateCostCents, unavailable = {},
+export function createProviderRouting({ now = Date.now, providers = [], budget, estimateCostCents, unavailable = {}, sourceTier,
   maxCandidates = 20, pageTimeoutMs = 10000 } = {}, dependencies = {}) {
   // Construction-only PAGE dependencies; caller/provider deadlines keep their native clock.
   const pageWork = Object.hasOwn(dependencies, 'pageWork') ? dependencies.pageWork : {
@@ -282,6 +302,8 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
         window.start = new Date(evaluatedAt - days * 86400000).toISOString();
       }
       const candidates = new Map();
+      const ranks = new Map();
+      const datedArticles = new Map();
       const evaluated = new Map();
       const attempts = [];
       let reads = 0;
@@ -290,17 +312,23 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       const pageLimit = strict ? Math.min(maxCandidates, input.news_max_reads ?? maxCandidates) : 20;
       const readFailures = [];
       const bindingFailures = [];
-      const wechat = /公众号|微信文章|微信公众号|\bwechat\b|mp\.weixin\.qq\.com/i.test(input.query);
+      const wechat = input.wechat_intent === true || /公众号|微信文章|\bwechat\b/i.test(input.query) ||
+        /(?:^|[\s"'(（，。])(?:site:|https?:\/\/)?mp\.weixin\.qq\.com(?=$|[\s/"')），。])/i.test(input.query);
       function merge(items, provider, limit = 20) {
+        const positions = new Map();
         for (const item of items) {
+          const provenance = provider === 'searxng' && item.provider === 'gdelt' ? 'gdelt' : provider;
+          const position = (positions.get(provenance) ?? 0) + 1;
+          positions.set(provenance, position);
           const key = normalizeUrlForDedup(item.url);
           const existing = candidates.get(key);
           if (existing) {
-            if (!existing.providers.includes(provider)) existing.providers.push(provider);
+            if (!existing.providers.includes(provenance)) existing.providers.push(provenance);
           } else if (candidates.size < limit) {
-            const provenance = item.provider ?? provider;
             candidates.set(key, { ...item, provider: provenance, providers: [provenance] });
-          }
+            ranks.set(key, new Map());
+          } else continue;
+          if (!ranks.get(key).has(provenance)) ranks.get(key).set(provenance, position);
         }
       }
       async function evaluate() {
@@ -383,6 +411,13 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
             }
             const evaluatePage = evidencePolicy === 'spec82_page_only' ? evaluateIndexedEvidence : evaluateSpec82Evidence;
             const evidence = evaluatePage(page, window, { auxiliary: candidate.temporal_evidence, checked_at: checkedAt });
+            if (strict && evidencePolicy === 'spec82_page_only' && page.fingerprint && page.source?.url) {
+              const calendar = evaluateIndexedEvidence(page, resolveNewsWindow({ now: evaluatedAt, window: 'calendar_today' }));
+              if (['verified', 'out_of_window'].includes(calendar.status)) {
+                datedArticles.set(key, { fingerprint: page.fingerprint,
+                  time: Date.parse(calendar.published_at ?? calendar.published_on + 'T00:00:00+08:00') });
+              }
+            }
             if (evidencePolicy === 'spec78_legacy') {
               evaluated.set(key, { ...candidate, policy: evidencePolicy, date_level: evidence.evidence_level,
                 state: candidate.news_evidence?.status ?? evidence.status });
@@ -413,11 +448,28 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       }
       function fusedResults() {
         const unique = new Map();
-        for (const item of evaluated.values()) {
+        const finalRanks = new Map();
+        const fingerprints = new Map();
+        const publicationTimes = new Map();
+        // Keep discovery order for equal scores regardless of publisher read timing.
+        for (const requested of candidates.keys()) {
+          const item = evaluated.get(requested);
+          if (!item) continue;
           const key = normalizeUrlForDedup(item.final_url ?? item.url);
+          if (!finalRanks.has(key)) finalRanks.set(key, new Map());
+          const best = finalRanks.get(key);
+          for (const [source, rank] of ranks.get(requested)) {
+            best.set(source, Math.min(rank, best.get(source) ?? Infinity));
+          }
           const previous = unique.get(key);
+          const article = datedArticles.get(requested);
+          if (article && article.time < (publicationTimes.get(key) ?? Infinity)) {
+            fingerprints.set(key, article.fingerprint);
+            publicationTimes.set(key, article.time);
+          }
           if (!previous) {
-            unique.set(key, { ...item, url: item.final_url ?? item.url,
+            // URL coalescing alone does not establish a reprint cluster.
+            unique.set(key, { ...item, url: item.final_url ?? item.url, cluster_representative: false,
               requested_urls: [item.url], providers: [...item.providers] });
           } else {
             if (!previous.requested_urls.includes(item.url)) previous.requested_urls.push(item.url);
@@ -433,10 +485,29 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
             }
           }
         }
-        return [...unique.values()];
+        // Keep the oldest dated page's own evidence and attribution. A recent copy
+        // cannot supply a better date, rank, or an extra independent publisher.
+        for (const group of publisherReprints(fingerprints)) {
+          const [original, ...copies] = group.sort((a, b) => publicationTimes.get(a) - publicationTimes.get(b));
+          const result = unique.get(original);
+          result.cluster_representative = true;
+          result.spec82_evidence = { ...result.spec82_evidence, reprint_count: copies.length };
+          for (const copy of copies) unique.delete(copy);
+        }
+        // A provider gets one vote per final article, even through multiple aliases.
+        const scored = [...unique].map(([key, result]) => {
+          const tier = evidencePolicy === 'spec82_page_only' && sourceTier?.(result.url);
+          const score = [...finalRanks.get(key).values()].sort((a, b) => a - b)
+            .reduce((sum, rank) => sum + reciprocalRankScore(rank), 0);
+          if (tier) result.spec82_evidence = { ...result.spec82_evidence, source_tier: tier };
+          return { result, score: tier ? score * TIER_WEIGHT[tier] : score };
+        });
+        return scored.sort((a, b) => b.score - a.score).map(entry => entry.result);
       }
       const verifiedCount = () => fusedResults().filter(item => item.state === 'verified').length;
+      const ledgerFailed = () => attempts.some(item => isSharedBudgetFailure(item.status));
       async function dispatch(name) {
+        if (ledgerFailed()) return;
         if (signal?.aborted || performance.now() >= deadlineAt) { attempts.push({ provider: name, status: 'timeout' }); return; }
         const dispatcher = dispatchers.get(name);
         if (!dispatcher) { attempts.push({ provider: name, status: unavailable[name] ?? 'provider_unconfigured' }); return; }
@@ -471,7 +542,11 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       const all = fusedResults();
       let providerBudget = null;
       try { providerBudget = budget?.snapshot() ?? null; } catch { /* Unknown is not zero. */ }
-      return { provider_budget: providerBudget, results: strict ? all.filter(item => item.state === 'verified') : all, evidence_policy: evidencePolicy, provider_attempts: attempts,
+      // A provider's throttle permits independent fallback, but callers must
+      // not replay this query or continue an automated sampling batch.
+      const degraded = stopsProviderBatch(attempts);
+      return { ...(degraded ? { degraded: true, retryable: false } : {}),
+        provider_budget: providerBudget, results: strict ? all.filter(item => item.state === 'verified') : all, evidence_policy: evidencePolicy, provider_attempts: attempts,
         ...(evidencePolicy === 'spec82_page_only' && input.time_range ? { time_range_enforced: verifiedCount() > 0 && (strict || all.every(item => item.state === 'verified')),
           time_range_note: strict ? 'Only publisher PAGE-proven results within the requested window are returned.' : 'Discovery dates are claims; no publisher PAGE verification was requested.' } : {}),
         ...(evidencePolicy === 'spec82_page_only' && input.news_mode === 'verified' ? { news_verification: {

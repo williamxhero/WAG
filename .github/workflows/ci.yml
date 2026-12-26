@@ -9,6 +9,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
+      WAG_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/wag-playwright
       PLAYWRIGHT_SKIP_BROWSER_GC: '1'
     steps:
@@ -53,7 +54,7 @@ jobs:
           stage="$RUNNER_TEMP/wag-release-browser"
           mkdir "$stage/home"
           git rev-parse HEAD
-          sudo -n unshare --net --fork -- bash -c '
+          python3 scripts/ci-test-receipt.py release.test.py sudo -n unshare --net --fork -- bash -c '
             set -euo pipefail
             ip link set lo up
             exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
@@ -79,25 +80,26 @@ jobs:
           PY
       - name: Deterministic gateway, evaluator, UI, health and shared-proxy acceptance
         # Serialize process-heavy files; explicit in-test concurrency remains intact.
-        run: node --test --test-concurrency=1 gateway/*.test.mjs proxy/*.test.mjs
+        run: python3 scripts/ci-test-receipt.py node node --test --test-reporter=tap --test-concurrency=1 gateway/*.test.mjs proxy/*.test.mjs
       - name: Provider contract, P1 quality and monthly cost release gate
-        run: bash scripts/provider-release-gate.sh
+        run: python3 scripts/ci-test-receipt.py provider bash scripts/provider-release-gate.sh
       - name: Deterministic bootstrap, coordinated release and overlay CLI acceptance
         env:
           WAG_OFFLINE_EVIDENCE_DIR: ${{ github.workspace }}/reports/offline-release
         run: |
           set -euo pipefail
           for test in scripts/*.test.py; do
+            selection=()
             case "$test" in
-              scripts/descendant_preflight.test.py) continue ;;
+              scripts/descendant_preflight.test.py) selection=(PreparationTests StateTests) ;; # NativeTests requires Windows.
               scripts/release.test.py) continue ;; # Ran above in the isolated release venv.
             esac
-            python3 "$test"
+            python3 scripts/ci-test-receipt.py "${test##*/}" python3 "$test" -v "${selection[@]}"
           done
-          python3 -I -S -B scripts/wag119-receipt/run_tests.py
+          python3 scripts/ci-test-receipt.py wag119 python3 -I -S -B scripts/wag119-receipt/run_tests.py
           python3 -I -S -B scripts/wag119-receipt/alias_mutant.py
       - name: Deterministic crawler lifecycle and readiness acceptance
-        run: python3 -m unittest discover --start-directory crawl4ai --pattern '*_test.py'
+        run: python3 scripts/ci-test-receipt.py crawler python3 -m unittest discover -v --start-directory crawl4ai --pattern '*_test.py'
       - name: Retain sanitized offline release evidence (not live acceptance)
         if: always()
         uses: actions/upload-artifact@v4
@@ -216,14 +218,19 @@ jobs:
           set -euo pipefail
           stage="$RUNNER_TEMP/wag-native"
           sudo -n /usr/bin/python3 -B scripts/searxng-ledger-maintenance.test.py
-          sudo -n unshare --net --fork -- bash -c '
-            set -euo pipefail
-            ip link set lo up
-            uid="$1"; gid="$2"; libraries="$3"; home="$4"; runtime_path="$5"; shift 5
-            exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
-              env PATH="$runtime_path" LD_LIBRARY_PATH="$libraries" HOME="$home" "$@"
-          ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" "$PATH" \
-            "$stage/runtime/bin/python" -B scripts/spec103-native-acceptance.py \
+          run_isolated_python() {
+            sudo -n unshare --net --fork -- bash -c '
+              set -euo pipefail
+              ip link set lo up
+              uid="$1"; gid="$2"; libraries="$3"; home="$4"; runtime_path="$5"; shift 5
+              exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
+                env PATH="$runtime_path" LD_LIBRARY_PATH="$libraries" HOME="$home" "$@"
+            ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" "$PATH" \
+              "$stage/runtime/bin/python" -B "$@"
+          }
+          run_isolated_python -I scripts/spec103-held-acceptance.py \
+            .native-fork "$stage/held-recovery.json" "$stage"/wheels/*.whl
+          run_isolated_python scripts/spec103-native-acceptance.py \
             --fork-source .native-fork --wheel "$stage"/wheels/*.whl --evidence "$stage/native-evidence.json"
       - name: Migrate a disposable ledger and verify cross-UID access
         run: |
@@ -252,6 +259,79 @@ jobs:
           path: |
             ${{ runner.temp }}/wag-native/native-evidence.json
             ${{ runner.temp }}/wag-native/native-ledger-migration.json
+            ${{ runner.temp }}/wag-native/held-recovery.json
             ${{ runner.temp }}/wag-native/wheels/*.whl
+          if-no-files-found: error
+          retention-days: 30
+
+  spec103-claim-candidate:
+    name: SPEC103 read-only claim candidate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    # Independent candidate only. Do not replace the pinned migration/release wheel.
+    env:
+      FORK_COMMIT: c9975d73d8b430fa1a2df167d65486cf5747f18b
+      FORK_TREE: 6a10033cca8301b0f01d8b2848ee5abfc3714ae2
+      WHEEL_SHA256: be06f361d9986430204c59199217ee24bb2e14d2bc6959e581caf74c7c667350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: williamxhero/searxng-ex
+          ref: ${{ env.FORK_COMMIT }}
+          path: .claim-fork
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install the pinned claim candidate in a separate environment
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/wag-claim"
+          fork="$GITHUB_WORKSPACE/.claim-fork"
+          test "$(git -C "$fork" rev-parse HEAD)" = "$FORK_COMMIT"
+          test "$(git -C "$fork" rev-parse HEAD^{tree})" = "$FORK_TREE"
+          git -C "$fork" diff --quiet HEAD --
+          lock=$(python -c 'import json; print(json.load(open("config/searxng/native-ci-artifact.json"))["dependency_lock_sha256"])')
+          test "$(sha256sum "$fork/requirements-protection.lock" | cut -d' ' -f1)" = "$lock"
+          python -m venv "$stage/build"
+          python -m venv "$stage/runtime"
+          "$stage/build/bin/python" -m pip install --require-hashes --only-binary=:all: \
+            -r config/searxng/native-ci-build-requirements.lock
+          "$stage/runtime/bin/python" -m pip install --no-compile --require-hashes --only-binary=:all: \
+            -r "$fork/requirements-protection.lock"
+          runtime_lib=$("$stage/runtime/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          export SOURCE_DATE_EPOCH="$(git -C "$fork" show -s --format=%ct HEAD)"
+          (cd "$fork"; GITHUB_REPOSITORY=williamxhero/searxng-ex GITHUB_REF_NAME="$FORK_COMMIT" \
+            PYTHONPATH="$runtime_lib" "$stage/build/bin/python" setup.py bdist_wheel -d "$stage/wheels")
+          wheels=("$stage"/wheels/*.whl)
+          test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
+          printf '%s  %s\n' "$WHEEL_SHA256" "${wheels[0]}" | sha256sum --check -
+          "$stage/runtime/bin/python" -m pip install --no-compile --no-index --no-deps "${wheels[0]}"
+      - name: Inspect interrupted and completed claims without external networking
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/wag-claim"
+          sudo -n unshare --net --fork -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            uid="$1"; gid="$2"; libraries="$3"; home="$4"; shift 4
+            exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
+              env LD_LIBRARY_PATH="$libraries" HOME="$home" "$@"
+          ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" \
+            "$stage/runtime/bin/python" -I -B scripts/spec103-claim-acceptance.py \
+            .claim-fork "$stage"/wheels/*.whl "$stage/claim-evidence.json" "$FORK_COMMIT" "$WHEEL_SHA256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wag-spec103-claim-candidate
+          path: |
+            ${{ runner.temp }}/wag-claim/claim-evidence.json
+            ${{ runner.temp }}/wag-claim/wheels/*.whl
           if-no-files-found: error
           retention-days: 30

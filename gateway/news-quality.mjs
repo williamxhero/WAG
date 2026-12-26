@@ -1,4 +1,328 @@
 import { publisherPublicationInstant } from './evidence-metadata.mjs';
+import { verifiedPublisherPage } from './spec82-evidence.mjs';
+import { parseSearchProtection } from './outbound-protection.mjs';
+import { createHash } from 'node:crypto';
+
+function latency(values) {
+  const sorted = values.filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);
+  const percentile = p => sorted[Math.ceil(sorted.length * p) - 1] ?? null;
+  return { latency_samples: sorted.length, p50_ms: percentile(.5), p95_ms: percentile(.95) };
+}
+
+// Official APIs expose rate limits, but their response contracts have no CAPTCHA signal.
+export function summarizeProviderObservations(rows) {
+  const seen = new Set();
+  const groups = new Map();
+  const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value;
+  for (const row of rows) {
+    const attempted = row.attempted_at !== null;
+    const success = row.status === 'success';
+    const empty = row.status === 'empty';
+    if (row.schema !== 'wag.provider-observation.v1' || typeof row.observation_id !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(row.observation_id) ||
+        seen.has(row.observation_id) || !['baidu', 'aliyun', 'tencent'].includes(row.provider) ||
+        !['q008', 'q026'].includes(row.query_id) || !validTime(row.started_at) ||
+        typeof row.status !== 'string' || !row.status || typeof row.response_received !== 'boolean' ||
+        (row.response_received ? !Number.isSafeInteger(row.headers_ms) || row.headers_ms < 0 ||
+          row.headers_ms > row.elapsed_ms : row.headers_ms !== null) ||
+        !Number.isSafeInteger(row.resultcount) || row.resultcount < 0 ||
+        (row.reserved_cents !== null && (!Number.isSafeInteger(row.reserved_cents) || row.reserved_cents < 0)) ||
+        (attempted ? !validTime(row.attempted_at) || !Number.isSafeInteger(row.elapsed_ms) || row.elapsed_ms < 0 ||
+          row.status === 'cache_hit' : row.elapsed_ms !== null || row.response_received) ||
+        ((success || empty || row.status === 'rate_limited') && !row.response_received) ||
+        (row.status !== 'cache_hit' && success !== (row.resultcount > 0))) {
+      throw new Error('Invalid or duplicate provider observation');
+    }
+    seen.add(row.observation_id);
+    const hour = (row.attempted_at ?? row.started_at).slice(0, 13) + ':00:00.000Z';
+    const key = [hour, row.provider, row.query_id].join('/');
+    if (!groups.has(key)) groups.set(key, { hour, provider: row.provider, query_id: row.query_id,
+      attempted: 0, responses: 0, nonempty: 0, empty: 0, rate_limited: 0, cache_hits: 0,
+      budget_denied: 0, other_not_attempted: 0, times: [], headerTimes: [] });
+    const bucket = groups.get(key);
+    if (!attempted) {
+      if (row.status === 'cache_hit') bucket.cache_hits++;
+      else if (row.status.startsWith('budget_')) bucket.budget_denied++;
+      else bucket.other_not_attempted++;
+      continue;
+    }
+    bucket.attempted++;
+    bucket.times.push(row.elapsed_ms);
+    if (row.response_received) { bucket.responses++; bucket.headerTimes.push(row.headers_ms); }
+    if (success) bucket.nonempty++;
+    if (empty) bucket.empty++;
+    if (row.status === 'rate_limited') bucket.rate_limited++;
+  }
+  return [...groups.keys()].sort().map(key => {
+    const { times, headerTimes, ...bucket } = groups.get(key);
+    return { ...bucket, success_rate: bucket.attempted ? bucket.nonempty / bucket.attempted : null,
+      rate_limited_rate: bucket.attempted ? bucket.rate_limited / bucket.attempted : null,
+      captcha_rate: null, headers: latency(headerTimes), ...latency(times) };
+  });
+}
+
+function instant(value) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString() === value;
+}
+
+// Only an explicit plan establishes the denominator, including completely absent sources.
+export function hourlyCoverage(hourly, plan, providerMode) {
+  const aligned = value => instant(value) && /^\d{4}-.*T\d\d:00:00\.000Z$/.test(value);
+  if (!aligned(plan?.start) || !aligned(plan.end) || plan.end <= plan.start ||
+      !Array.isArray(plan.series) || !plan.series.length) throw new Error('Invalid hourly coverage window');
+  const fields = providerMode ? ['provider', 'query_id'] :
+    ['engine', 'category', 'params_sha256', 'config_digest', 'registry_digest', 'artifact_digest'];
+  const key = row => JSON.stringify(fields.map(field => row[field]));
+  const groups = new Map();
+  for (const series of plan.series) {
+    if (!series || Object.keys(series).length !== fields.length ||
+        !fields.every(field => typeof series[field] === 'string' && series[field].trim()) ||
+        (providerMode ? !['baidu', 'aliyun', 'tencent'].includes(series.provider) ||
+          !['q008', 'q026'].includes(series.query_id) :
+          !fields.slice(2).every(field => /^[a-f0-9]{64}$/.test(series[field]))) ||
+        groups.has(key(series))) throw new Error('Invalid or duplicate hourly series');
+    groups.set(key(series), []);
+  }
+  let excluded = 0;
+  for (const bucket of hourly) {
+    const group = groups.get(key(bucket));
+    if (!group || bucket.hour < plan.start || bucket.hour >= plan.end) { excluded++; continue; }
+    group.push(bucket);
+  }
+  const hours = (Date.parse(plan.end) - Date.parse(plan.start)) / 3600000;
+  return { start: plan.start, end: plan.end, expected_hours_per_series: hours, excluded_buckets: excluded,
+    series: plan.series.map(series => {
+      const buckets = groups.get(key(series)).sort((a, b) => a.hour.localeCompare(b.hour));
+      const missing = [];
+      let next = plan.start;
+      let attempted = 0;
+      for (const bucket of buckets) {
+        if (next < bucket.hour) missing.push({ start: next, end: bucket.hour });
+        next = new Date(Date.parse(bucket.hour) + 3600000).toISOString();
+        if (bucket.attempted > 0) attempted++;
+      }
+      if (next < plan.end) missing.push({ start: next, end: plan.end });
+      return { ...series, attempted_hours: attempted, no_confirmed_attempt_hours: buckets.length - attempted,
+        missing_hours: hours - buckets.length, missing, hourly: buckets };
+    }) };
+}
+
+export function hasPublisherInstant(result) {
+  const proof = result.spec82_evidence;
+  if (result.policy === 'spec82_page_only' || proof) {
+    return result.precision === 'instant' && instant(result.published_at)
+      && result.published_on === result.published_at.slice(0, 10) && verifiedPublisherPage(result) !== null;
+  }
+  return (result.temporal_evidence ?? []).some(item => item.kind === 'published_at'
+    && /^(?:html\.|searxng\.result\.)/.test(item.source) && instant(item.value));
+}
+
+function nativeEngines(row) {
+  if (row.params?.time_range === 'day' && (row.time_range !== 'day' || row.time_range_applied !== true)) return new Set();
+  return new Set((row.results ?? []).filter(item => !item.provider || item.provider === 'searxng')
+    .map(item => item.engine).filter(name => typeof name === 'string' && name.trim()).map(name => name.trim()));
+}
+
+function successfulSearch(row) {
+  return !row.error_kind && row.query_echo_ok === true && Array.isArray(row.results)
+    && !['refused', 'unfinished'].includes(row.outbound_protection?.status);
+}
+
+// Classify a lack of returned native results independently from any API fallback.
+function nativeOutcome(row) {
+  const protection = row.outbound_protection;
+  if (protection?.status === 'unfinished') return 'unfinished';
+  if (protection?.status === 'refused' || row.error_kind === 'outbound_protection_refused' && !protection) return 'refused';
+  if (successfulSearch(row) && row.params?.time_range === 'day') {
+    if (row.time_range_applied === false) return 'relaxed_window';
+    if (row.time_range !== 'day' || row.time_range_applied !== true) return 'unknown';
+  }
+  if (successfulSearch(row) && nativeEngines(row).size) return 'returned';
+  const admitted = (protection?.engines ?? []).filter(e => e.status === 'admitted');
+  if (!admitted.length) return 'unknown';
+  const sent = admitted.filter(e => Number.isSafeInteger(e.connection_attempts) && e.connection_attempts > 0);
+  if (sent.some(e => e.outcome === 'ok' && e.result_count > 0)) return 'not_returned';
+  if (admitted.every(e => e.connection_attempts === 0)) return 'not_sent';
+  if (sent.length !== admitted.length) return 'unknown';
+  if (sent.every(e => e.outcome === 'empty' && e.result_count === 0) && protection.status === 'complete') return 'empty';
+  if (sent.every(e => ['timeout', 'error', 'access_denied', 'captcha', 'rate_limited', 'parser_error',
+    'challenge_unknown', 'response_limit', 'redirect_refused', 'runtime_error'].includes(e.outcome))) return 'failed';
+  return 'unknown';
+}
+
+// Saved reports can contain useful partial hits. Only a complete response
+// with matching native production evidence contributes to the targets.
+function confirmedProducerCount(row) {
+  if (!successfulSearch(row) || row.degraded === true || row.retryable === false) return 0;
+  let summary;
+  try { summary = parseSearchProtection(row); }
+  catch { return 0; }
+  if (summary?.status !== 'complete') return 0;
+  const returned = nativeEngines(row);
+  return new Set(summary.engines.filter(entry => entry.status === 'admitted' && entry.outcome === 'ok'
+    && entry.connection_attempts > 0 && entry.result_count > 0 && returned.has(entry.engine))
+    .map(entry => entry.engine)).size;
+}
+
+// Numerical comparisons only. Order, sampling policy and cooldown evidence need independent review.
+function supplyTargets(rows, timed) {
+  const params = rows[0].params ?? {};
+  const calls = rows.length;
+  const language = { 'zh-CN': 'zh', zh: 'zh', en: 'en', 'en-US': 'en' }[params.language];
+  const category = params.categories ?? 'general';
+  const day = params.time_range === 'day';
+  if (!['zh', 'en'].includes(language) || !['general', 'news'].includes(category)
+      || (category === 'news' && (!day || language !== 'zh'))
+      || (!day && params.time_range !== undefined) || typeof params.query !== 'string' || !params.query.trim()) return null;
+  const zeroPercent = day ? 20 : language === 'zh' ? 5 : 10;
+  const multiPercent = day ? 50 : 80;
+  const counts = rows.map(confirmedProducerCount);
+  const missing = counts.filter(count => count === 0).length;
+  const multi = counts.filter(count => count >= 2).length;
+  return { query_class: [language, category, ...(day ? ['day'] : [])].join('_'),
+    confirmed_native_calls: calls - missing, multi_engine_calls: multi,
+    minimum_calls: 20, remaining_calls: Math.max(0, 20 - calls),
+    without_native_below_percent: zeroPercent, multi_engine_min_percent: multiPercent, p95_limit_ms: 4000,
+    without_native_below_target: calls >= 20 ? missing * 100 < calls * zeroPercent : null,
+    multi_engine_at_target: calls >= 20 ? multi * 100 >= calls * multiPercent : null,
+    latency_at_target: calls >= 20 && timed.latency_samples === calls ? timed.p95_ms <= 4000 : null };
+}
+
+// Compare selection to the matching native attempt, never to a later cooldown
+// snapshot. A failure can start a new cooldown during the request itself.
+function cooldownAudit(rows) {
+  const audit = { pool_calls: 0, cooling_slots: 0, selected_while_cooling: 0,
+    connection_observed: 0, zero_connections: 0, absent_from_complete_summary: 0, unconfirmed: 0 };
+  for (const row of rows) {
+    const pool = row.engine_pool;
+    if (pool?.source !== 'config' || !Array.isArray(pool.engines) || !Array.isArray(pool.cooling)) continue;
+    audit.pool_calls++;
+    const native = row.outbound_protection;
+    for (const engine of new Set(pool.cooling)) {
+      if (typeof engine !== 'string' || !engine.trim()) continue;
+      audit.cooling_slots++;
+      if (pool.engines.includes(engine)) audit.selected_while_cooling++;
+      const matches = Array.isArray(native?.engines) ? native.engines.filter(e => e.engine === engine) : [];
+      if (matches.some(e => Number.isSafeInteger(e.connection_attempts) && e.connection_attempts > 0)) {
+        audit.connection_observed++;
+      } else if (native?.status === 'complete' && Array.isArray(native.engines)
+          && native.engines.length && matches.every(e => e.connection_attempts === 0)
+          && native.engines.every(e => typeof e.engine === 'string' && e.engine.trim())) {
+        if (matches.length) audit.zero_connections++;
+        else audit.absent_from_complete_summary++;
+      } else audit.unconfirmed++;
+    }
+  }
+  return audit;
+}
+
+function supplyWindow(rows, identity) {
+  const outcomes = {};
+  const successful = rows.filter(successfulSearch);
+  const results = successful.flatMap(row => row.results);
+  const timed = latency(rows.map(row => row.elapsed_ms));
+  const multi = successful.filter(row => nativeEngines(row).size >= 2).length;
+  for (const row of rows) {
+    const outcome = nativeOutcome(row);
+    outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+  }
+  const calls = rows.length;
+  const missing = calls - (outcomes.returned ?? 0);
+  const published = results.filter(r => instant(r.published_at)).length;
+  const publisher = results.filter(hasPublisherInstant).length;
+  return { ...identity, calls, successful: successful.length, native_outcomes: outcomes,
+    cooldown_audit: cooldownAudit(rows),
+    spec74_comparison: supplyTargets(rows, timed),
+    without_native_results: missing, without_native_rate: missing / calls, multi_engine_rate: multi / calls,
+    ...timed, results: results.length, published_at: published, publisher_instants: publisher,
+    published_at_rate: results.length ? published / results.length : null,
+    publisher_instant_rate: results.length ? publisher / results.length : null };
+}
+
+// Reports can be supplied in any order. Check all recorded intervals together,
+// including failures and calls in other parameter or artifact groups.
+function serialSampling(searches) {
+  const intervals = [];
+  for (const { started_at, finished_at, elapsed_ms } of searches) {
+    if (!instant(started_at) || !instant(finished_at) || !Number.isFinite(elapsed_ms) || elapsed_ms < 0) continue;
+    const start = Date.parse(started_at);
+    const end = Date.parse(finished_at);
+    // The wall clock is truncated to milliseconds, the monotonic duration rounded.
+    if (end <= start || Math.abs(end - start - elapsed_ms) > 1) continue;
+    intervals.push({ start, end });
+  }
+  intervals.sort((a, b) => a.start - b.start);
+  let latestEnd = -Infinity;
+  let overlaps = 0;
+  for (const { start, end } of intervals) {
+    if (start < latestEnd) overlaps++;
+    latestEnd = Math.max(latestEnd, end);
+  }
+  const unknown = searches.length - intervals.length;
+  return { calls: searches.length, unknown_intervals: unknown, overlapping_starts: overlaps,
+    serial: overlaps ? false : unknown || !intervals.length ? null : true };
+}
+
+// Use only returned native engines for diversity. A responsive empty engine is not a contributor.
+export function summarizeSupply(searches) {
+  const groups = new Map();
+  const hourly = new Map();
+  const windows = new Map();
+  for (const row of searches) {
+    const params = row.params ?? {};
+    const key = createHash('sha256').update(JSON.stringify(Object.entries(params).sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+    const identity = { params_sha256: key, config_digest: row.outbound_protection?.config_digest ?? null,
+      registry_digest: row.outbound_protection?.registry_digest ?? null,
+      artifact_digest: row.outbound_protection?.artifact_digest ?? null };
+    const windowKey = JSON.stringify(identity);
+    if (!windows.has(windowKey)) windows.set(windowKey, { identity, rows: [] });
+    windows.get(windowKey).rows.push(row);
+    if (!Number.isFinite(Date.parse(row.started_at))) continue;
+    const hour = new Date(row.started_at).toISOString().slice(0, 13) + ':00:00.000Z';
+    const protection = row.outbound_protection;
+    for (const entry of protection?.engines ?? []) {
+      const identity = { hour, params_sha256: key, config_digest: protection.config_digest ?? null,
+        registry_digest: protection.registry_digest ?? null, artifact_digest: protection.artifact_digest ?? null,
+        engine: entry.engine, category: entry.category };
+      const id = JSON.stringify(identity);
+      if (!hourly.has(id)) hourly.set(id, { ...identity, attempted: 0, nonempty: 0, empty: 0,
+        captcha: 0, refused: 0, skipped: 0, unfinished: 0, not_sent: 0, attempt_unknown: 0, times: [] });
+      const bucket = hourly.get(id);
+      if (entry.status !== 'admitted') {
+        if (['skipped', 'refused', 'unfinished'].includes(entry.status)) bucket[entry.status]++;
+        continue;
+      }
+      if (entry.connection_attempts === 0) { bucket.not_sent++; continue; }
+      if (!Number.isSafeInteger(entry.connection_attempts) || entry.connection_attempts < 0 ||
+          entry.outcome === 'not_sent') { bucket.attempt_unknown++; continue; }
+      bucket.attempted++;
+      if (entry.outcome === 'ok' && entry.result_count > 0) bucket.nonempty++;
+      if (entry.outcome === 'empty') bucket.empty++;
+      if (entry.outcome === 'captcha') bucket.captcha++;
+      if (Number.isFinite(entry.elapsed_s)) bucket.times.push(Math.round(entry.elapsed_s * 1000));
+    }
+  }
+  return {
+    serial_sampling: serialSampling(searches),
+    queries: Array.from(groups, ([params_sha256, rows]) => {
+      const successful = rows.filter(successfulSearch);
+      const multi = successful.filter(row => nativeEngines(row).size >= 2).length;
+      return { params_sha256, calls: rows.length, failures: rows.length - successful.length,
+        failure_rate: 1 - successful.length / rows.length,
+        zero_results: successful.filter(row => !row.results?.length).length,
+        multi_engine_rate: multi / rows.length, ...latency(rows.map(row => row.elapsed_ms)) };
+    }),
+    native_supply: Array.from(windows.values(), ({ rows, identity }) => supplyWindow(rows, identity)),
+    hourly: [...hourly.values()].sort((a, b) => a.hour.localeCompare(b.hour)).map(({ times, ...bucket }) => ({
+      ...bucket, success_rate: bucket.attempted ? bucket.nonempty / bucket.attempted : null,
+      captcha_rate: bucket.attempted ? bucket.captcha / bucket.attempted : null, ...latency(times),
+    })),
+  };
+}
 
 // Independent news-quality acceptance for WAG search.
 //

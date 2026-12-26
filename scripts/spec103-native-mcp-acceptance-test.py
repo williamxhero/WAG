@@ -31,6 +31,7 @@ REPORT_RELEASE_ID = "b" * 32
 BODY_RELEASE_ID = "a" * 32
 PREFLIGHT_RELEASE_ID = "9" * 32
 CONTENDED_RELEASE_ID = "8" * 32
+STORAGE_RELEASE_ID = "7" * 32
 QUERY = "offline synthetic query"
 DOMAIN = "fixture.invalid"
 
@@ -285,7 +286,7 @@ def simultaneous_check(commands, environment, observations, resume_search, dupli
             process = [*command[:4], __file__, "--race-claim", ready, release_workers, *command[4:]]
             child = stack.enter_context(running(process, env=environment, stdout=subprocess.PIPE,
                                                stderr=subprocess.PIPE, text=True))
-            # Stagger setup so the contenders join the race after opening the native store.
+            # Both contenders must finish journal inspection before either can write.
             wait_for_claim_boundary(child, ready)
             children.append(child)
         release_workers.touch()
@@ -303,11 +304,11 @@ def simultaneous_check(commands, environment, observations, resume_search, dupli
                 raise RuntimeError("did not observe one admitted search and one refused claimant")
             loser, = exited
             winner = 1 - loser
-            refused = json.loads(children[loser].communicate(timeout=2)[0])
-            if (children[loser].returncode != 1 or refused.get("status") != "refused"
+            refused = claim_exit(children[loser])
+            if (refused["exit"] != 1 or refused.get("status") != "refused"
                     or refused.get("reason") not in {"lock_busy", "release_consumed"}
                     or refused.get("backend_transactions") != 0):
-                raise RuntimeError(f"competing native claim was not refused: {refused}")
+                raise RuntimeError(f"unexpected native claim outcome: {refused}")
             same_root = subprocess.run(commands[winner], env=environment, capture_output=True, text=True, timeout=5)
             concurrent = json.loads(same_root.stdout)
             if same_root.returncode != 1 or concurrent.get("backend_transactions") != 0:
@@ -387,13 +388,36 @@ def stall_after_claim(script, args):
     return run_with_claim_hook(script, args, make_claim)
 
 
+@contextmanager
+def claim_lock_boundary(ledger, ready, start):
+    # The pinned store inspects SQLite sidecars before opening the lock. A
+    # journal can disappear during that inspection if the other worker has
+    # already committed. Synchronize immediately before the real lock open.
+    original = ledger._open_lock
+
+    def synchronized_open(path):
+        ledger._open_lock = original
+        ready.touch()
+        deadline = time.monotonic() + 5
+        while not start.is_file():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("native claim barrier timed out")
+            time.sleep(0.005)
+        return original(path)
+
+    ledger._open_lock = synchronized_open
+    try:
+        yield
+    finally:
+        ledger._open_lock = original
+
+
 def race_claim(ready, start, script, args):
     def make_claim(claim, refusal):
         def wait_then_claim(self, *args):
-            ready.touch()
-            while not start.is_file():
-                time.sleep(0.005)
-            receipt = claim(self, *args)
+            from wag_protection import ledger
+            with claim_lock_boundary(ledger, ready, start):
+                receipt = claim(self, *args)
             # Both processes compete for a fresh ID. Finish arbitration before
             # the winner reacquires the ledger lock in run_release_check.
             refused = start.with_suffix(".refused")
@@ -421,27 +445,52 @@ def lock_after_claim(lock, script, args):
         return run_with_claim_hook(script, args, make_claim)
 
 
-def contended_claim_check(command, env, tx, observations, ledger, retained_attempts):
+def fail_claim_close(script, args):
+    def make_claim(claim, _refusal):
+        def claim_with_close_error(self, *args):
+            from wag_protection import ledger
+            close = ledger._close_lock
+
+            def close_then_fail(fd, pid):
+                close(fd, pid)
+                raise OSError("synthetic close error after the native commit")
+
+            ledger._close_lock = close_then_fail
+            try:
+                return claim(self, *args)
+            finally:
+                ledger._close_lock = close
+        return claim_with_close_error
+    return run_with_claim_hook(script, args, make_claim)
+
+
+def interrupted_claim_check(command, env, tx, observations, ledger, retained_attempts, *, close_error=False):
     before = observations.read_bytes()
-    pending, command = stage_attempt(command, tx, "runtime-contended-claim", CONTENDED_RELEASE_ID)
-    locked = [*command[:4], __file__, "--lock-after-claim", ledger.with_name("lock"), *command[4:]]
-    first = subprocess.run(locked, env=env, capture_output=True, text=True, timeout=5)
+    if close_error:
+        release_id, name, reason = STORAGE_RELEASE_ID, "runtime-storage-claim", "storage_error"
+        hook = ["--fail-claim-close"]
+    else:
+        release_id, name, reason = CONTENDED_RELEASE_ID, "runtime-contended-claim", "lock_busy"
+        hook = ["--lock-after-claim", ledger.with_name("lock")]
+    pending, command = stage_attempt(command, tx, name, release_id)
+    interrupted = [*command[:4], __file__, *hook, *command[4:]]
+    first = subprocess.run(interrupted, env=env, capture_output=True, text=True, timeout=5)
     repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
     result = claim_summary(first.returncode, first.stdout)
     refused = claim_summary(repeat.returncode, repeat.stdout)
-    if (result.get("status") != "unknown" or result.get("reason") != "lock_busy"
+    if (result.get("status") != "unknown" or result.get("reason") != reason
             or result.get("backend_transactions") != 0 or first.returncode != 1
             or refused.get("status") != "refused" or refused.get("reason") != "release_consumed"
             or refused.get("backend_transactions") != 0 or repeat.returncode != 1):
-        raise RuntimeError(f"post-claim contention failed: first={result}, repeat={refused}")
+        raise RuntimeError(f"{name} failed: first={result}, repeat={refused}")
     with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
         row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
-                         (CONTENDED_RELEASE_ID,)).fetchone()
+                         (release_id,)).fetchone()
         attempts = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
-    if (json.loads(first.stdout).get("release_id") != CONTENDED_RELEASE_ID
+    if (json.loads(first.stdout).get("release_id") != release_id
             or row != ("claimed", 0, None, None) or attempts != retained_attempts
             or observations.read_bytes() != before or (pending / "search-evidence.json").exists()):
-        raise RuntimeError("post-claim contention must preserve the unused claim without a search or retry")
+        raise RuntimeError(f"{name} must preserve the unused claim without a search or retry")
     return {"status": result["status"], "reason": result["reason"], "backend_searches": result["backend_transactions"],
             "repeat_reason": refused["reason"], "same_id_repeat_transactions": refused["backend_transactions"],
             "ledger_state": row[0], "ingress_used": row[1], "retained_ledger_attempts": attempts}
@@ -664,9 +713,11 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
             deps = {item["name"]: item for item in ready["dependencies"]}
             search, egress = deps["searxng_search"], deps["egress_proxy"]
             if phase == "expired":
-                if (any(item.get("public_unknown") is not True for item in (search, egress))
+                # Native A withholds the record entirely after 60 seconds.
+                if (any(item.get("public_unknown") is not True or item.get("lookup_reason") != "evidence_unknown"
+                        for item in (search, egress))
                         or "result_count" in search or "responsive_engine_count" in search):
-                    raise RuntimeError("expired release retained public results")
+                    raise RuntimeError("expired release did not report missing evidence without public results")
             elif (search["status"] != "passed" or search["result_count"] != 2 or search["responsive_engine_count"] != 2
                   or egress["status"] != ("passed" if passed else "not_checked")
                   or egress.get("public_unknown", False) is not (not passed)):
@@ -835,7 +886,8 @@ dns.lookup = (host, options) => {
             if fixture.tls_server.headers != 4:
                 raise RuntimeError("the report timeout must preserve the native upstream charge")
             retained = report_expired["retained_ledger_attempts"]
-            contended = contended_claim_check(command, env, tx, observations, ledger, retained)
+            contended = interrupted_claim_check(command, env, tx, observations, ledger, retained)
+            storage = interrupted_claim_check(command, env, tx, observations, ledger, retained, close_error=True)
             expired = timeout_check(command, env, tx, observations, resume_search, ledger, retained)
             claim_expired = claim_timeout_check(command, env, tx, observations, ledger, retained)
             preflight_refused = preflight_refusal_check(command, env, tx, observations, ledger)
@@ -859,6 +911,7 @@ dns.lookup = (host, options) => {
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,
             "contended_claim_fixture": contended,
+            "storage_claim_fixture": storage,
             "report_deadline_fixture": report_expired,
             "body_deadline_fixture": body_expired,
             "preflight_refusal_fixture": preflight_refused,
@@ -867,7 +920,7 @@ dns.lookup = (host, options) => {
             "node_sha256": digest(Path(node).resolve())}
 
 
-def run(fork, template_path, scratch, *, lifecycle=False):
+def run(fork, template_path, scratch, *, lifecycle=False, proxy_observer=False):
     import yaml
     from wag_protection import contract
 
@@ -905,6 +958,17 @@ def run(fork, template_path, scratch, *, lifecycle=False):
         return manifest
 
     native.fixture_manifest = installed_manifest
+    if proxy_observer:
+        import unittest
+
+        suite = unittest.TestSuite(native.ProtectedTransportTest(name) for name in (
+            "test_native_proxy_reservations_with_dispatch_observer",
+            "test_reservation_notification_rejects_child_task_and_foreign_thread",
+        ))
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        if not result.wasSuccessful() or result.skipped or result.testsRun != 2:
+            raise RuntimeError("installed proxy dispatch checks incomplete")
+        return {"tests": result.testsRun, "skips": len(result.skipped)}
     fixture = native.ProtectedTransportTest()
     try:
         fixture.setUp()
@@ -929,7 +993,9 @@ def run(fork, template_path, scratch, *, lifecycle=False):
 
 if __name__ == "__main__":
     require_loopback()
-    if sys.argv[1] == "--lifecycle":
+    if sys.argv[1] == "--proxy-observer":
+        print(json.dumps(run(*(Path(argument) for argument in sys.argv[2:]), proxy_observer=True)))
+    elif sys.argv[1] == "--lifecycle":
         print(json.dumps(run(*(Path(argument) for argument in sys.argv[2:]), lifecycle=True)))
     elif sys.argv[1] == "--serve-backend":
         serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
@@ -939,6 +1005,8 @@ if __name__ == "__main__":
         sys.exit(race_claim(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5:]))
     elif sys.argv[1] == "--lock-after-claim":
         sys.exit(lock_after_claim(Path(sys.argv[2]), sys.argv[3], sys.argv[4:]))
+    elif sys.argv[1] == "--fail-claim-close":
+        sys.exit(fail_claim_close(sys.argv[2], sys.argv[3:]))
     elif sys.argv[1] == "--stall-after-report":
         sys.exit(stall_after_report(sys.argv[2], sys.argv[3:]))
     elif sys.argv[1] == "--lock-before-search":

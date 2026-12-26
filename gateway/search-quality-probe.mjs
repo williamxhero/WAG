@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { stopsProviderBatch } from './provider-contract.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { evaluateNewsQuality } from './news-quality.mjs';
+import { evaluateNewsQuality, hasPublisherInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
+import { invalidStatus, parseToolResult, probeFailureClasses, stopSignal } from './probe-response.mjs';
+import { parseProtectionJson, parseSearchProtection } from './outbound-protection.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
 // candidate-driven quality verification layer (SPEC issue #67).
@@ -44,13 +47,21 @@ function projectResult(result) {
     title: result?.title ?? null,
     url: result?.url ?? null,
     engine: result?.engine ?? null,
+    provider: result?.provider ?? null,
+    providers: result?.providers ?? null,
+    date_level: result?.date_level ?? null,
+    state: result?.state ?? null,
+    cluster_representative: result?.cluster_representative ?? null,
+    policy: result?.policy ?? null,
+    spec82_evidence: result?.spec82_evidence ?? null,
+    // Preserve absence separately from an explicitly invalid publisher claim.
+    ...Object.fromEntries(['news_evidence', 'time_range_status', 'source', 'final_url']
+      .filter(key => Object.hasOwn(result ?? {}, key)).map(key => [key, result[key]])),
     category: result?.category ?? null,
     published_at: result?.published_at ?? null,
     published_on: result?.published_on ?? null,
     precision: result?.precision ?? null,
     retrieved_at: result?.retrieved_at ?? null,
-    time_range_status: result?.time_range_status ?? null,
-    source: result?.source ?? null,
     temporal_evidence: Array.isArray(result?.temporal_evidence) ? result.temporal_evidence : [],
   };
 }
@@ -70,6 +81,17 @@ export function buildSearchEvidenceRecord({ traceId, params, response }) {
     filtered_out: response?.filtered_out ?? null,
     filtered_reasons: response?.filtered_reasons ?? null,
     unresponsive_engines: response?.unresponsive_engines ?? null,
+    failure_classes: probeFailureClasses(response),
+    ...(response?.engine_pool?.source === 'config' && Array.isArray(response.engine_pool.engines)
+      ? { engine_pool: { source: 'config', layer: response.engine_pool.layer, engines: response.engine_pool.engines,
+          cooling: response.engine_pool.cooling ?? [] } } : {}),
+    evidence_policy: response?.evidence_policy ?? null,
+    news_verification: response?.news_verification ?? null,
+    provider_attempts: response?.provider_attempts?.map(({ provider, status }) => ({ provider, status })) ?? null,
+    outbound_protection: response?.outbound_protection ?? null,
+    error_kind: response?.error?.kind ?? null,
+    ...(response?.degraded === true ? { degraded: true } : {}),
+    ...(response?.retryable === false ? { retryable: false } : {}),
     results: (Array.isArray(response?.results) ? response.results : []).map(projectResult),
   };
 }
@@ -122,18 +144,15 @@ export function planSearchReadUrls({ results = [], maxReads = 0, candidateMode =
   return [...new Set(urls)].slice(0, Math.min(maxReads, Number.isFinite(hardCap) ? hardCap : PROBE_READ_HARD_CAP));
 }
 
-// One candidate read record. A successful read preserves the *complete* raw MCP payload (`raw`) so no
-// publisher field is lost; a failed read keeps the reason and the raw payload and is never promoted to
-// a success. A read counts as a failure when the call threw, when MCP flagged it with `isError: true`,
-// or when the payload itself is a typed error (`error` / non-null `blocked_reason` / 4xx-5xx
-// `http_status`) — the exact shape of the HTTP 403 → renderer fallback → 502 `render_fallback_failed`
-// case. A successful read always reports a 2xx `http_status`.
 function readFailureDetail(response, isError) {
   const status = response?.http_status ?? response?.status ?? null;
-  const failed = isError === true || Boolean(response?.error) || Boolean(response?.blocked_reason) || Number(status) >= 400;
+  const failed = isError === true || response?.error != null || response?.blocked_reason != null ||
+    stopSignal(response) || (status != null && (status < 200 || status >= 300)) ||
+    typeof response?.markdown !== 'string' || !response.markdown.trim();
   if (!failed) return null;
   const parts = [response?.error?.message ?? response?.error?.kind ?? (isError ? 'MCP tool reported an error' : 'read unsuccessful')];
-  if (status != null) parts.push(`http_status=${status}`);
+  if (invalidStatus(response)) parts.push('invalid HTTP status');
+  else if (status != null) parts.push(`http_status=${status}`);
   if (response?.blocked_reason) parts.push(`blocked_reason=${response.blocked_reason}`);
   return parts.join(' ');
 }
@@ -187,12 +206,52 @@ export function buildCandidateReadFromToolResult({ candidate, result }) {
   return buildCandidateReadRecord({ candidate, url, response: value, isError });
 }
 
+export async function runSearchBatch(queries, call) {
+  const searches = [];
+  for (const params of queries) {
+    const started_at = new Date().toISOString();
+    const start = performance.now();
+    let response;
+    try {
+      const parsed = parseToolResult(await call(params));
+      response = parsed.value;
+      const status = response?.http_status ?? response?.status;
+      if (!response || (response.provider_attempts != null && (!Array.isArray(response.provider_attempts) ||
+          response.provider_attempts.some(item => typeof item?.status !== 'string')))) {
+        response = { error: { kind: 'invalid_response' } };
+      } else if (!response.error?.kind && (response.error != null || parsed.isError || !Array.isArray(response.results) ||
+          response.blocked_reason != null || invalidStatus(response) || (status != null && (status < 200 || status >= 300)))) {
+        response = { ...response, error: { kind: status === 429 ? 'rate_limited' : 'invalid_response' } };
+      }
+    } catch {
+      response = { error: { kind: 'transport_error' } };
+    }
+    const row = buildSearchEvidenceRecord({ params, response });
+    const elapsed_ms = Math.round(performance.now() - start);
+    const finished_at = new Date().toISOString();
+    if (row.outbound_protection != null) {
+      try { parseSearchProtection(row); } catch {
+        row.error_kind ??= 'invalid_response';
+        row.outbound_protection = null;
+      }
+    }
+    searches.push({ ...row, started_at, finished_at, elapsed_ms });
+    if (response.error || row.error_kind || !row.query_echo_ok || row.degraded || stopSignal(response) ||
+        row.failure_classes.captcha || row.failure_classes.rate_limited ||
+        stopsProviderBatch(row.provider_attempts)) {
+      return { searches, stopped: true, untested: queries.length - searches.length };
+    }
+  }
+  return { searches, stopped: false, untested: 0 };
+}
+
 export function summarizeProbe(searches, reads = []) {
   const results = searches.flatMap(search => search.results ?? []);
   return {
     searches: searches.length,
+    supply: summarizeSupply(searches),
     results_total: results.length,
-    results_with_publisher_instant: results.filter(result => result.temporal_evidence.some(item => item.kind === 'published_at' && item.value)).length,
+    results_with_publisher_instant: results.filter(hasPublisherInstant).length,
     results_with_published_on: results.filter(result => result.published_on).length,
     results_time_range_within: results.filter(result => result.time_range_status === 'within').length,
     results_time_range_outside: results.filter(result => result.time_range_status === 'outside').length,
@@ -207,25 +266,6 @@ export const DEFAULT_QUERIES = [
   { query: 'SearXNG documentation', language: 'en' },
   { query: '全球 市场 最新 新闻', language: 'zh-CN', time_range: 'day', time_window_strict: true },
 ];
-
-function toolText(result) {
-  return (result?.content ?? []).filter(item => item?.type === 'text').map(item => item.text).join('\n');
-}
-
-function payload(result) {
-  return JSON.parse(toolText(result));
-}
-
-// MCP flags a failed tool call with `isError: true` and/or a typed `error` payload — for example an
-// HTTP 403 that falls back to the renderer and ends at HTTP 502 `render_fallback_failed`. Parsing the
-// JSON body alone would drop that verdict, so `isError` is returned alongside the parsed value.
-function parseToolResult(result) {
-  try {
-    return { value: JSON.parse(toolText(result)), isError: result?.isError === true };
-  } catch (error) {
-    return { value: null, isError: result?.isError === true, parseError: error };
-  }
-}
 
 // Await a promise with a hard timeout. On timeout the in-flight call is cancelled via `controller`
 // before rejecting: a bare `Promise.race` would leave the request running, so the next read would
@@ -278,17 +318,61 @@ async function readCandidate(client, candidate, timeoutMs) {
 // read is awaited before the next starts — so at most one request is ever in flight. A read that timed
 // out leaves a request behind that the transport cannot abort at the socket level, so the batch stops
 // there: the remaining candidates stay `unread` instead of stacking more in-flight reads.
-export async function runCandidateReads({ toRead = [], read }) {
+export async function runCandidateReads({ toRead = [], read, onStop }) {
   const records = {};
   for (const candidate of toRead) {
     const { record, timedOut } = await read(candidate);
     records[candidate.url] = record;
-    if (timedOut) break;
+    const raw = record.raw;
+    if (timedOut || (!record.ok && !raw) || stopSignal(raw) || stopSignal(raw?.render_fallback)) {
+      onStop?.();
+      break;
+    }
   }
   return records;
 }
 
+export function mergeSupplyReports(reports) {
+  const seen = new Set();
+  const searches = [];
+  const host = reports[0]?.gateway_host;
+  if (!host) throw new Error('Missing gateway host');
+  for (const report of reports) {
+    if (report.probe !== 'wag-search-quality-probe' || report.gateway_host !== host ||
+        !Array.isArray(report.searches)) throw new Error('Incompatible probe report');
+    for (const [index, row] of report.searches.entries()) {
+      const id = row.trace_id || JSON.stringify([row.started_at ?? report.started_at, row.params, index]);
+      if (seen.has(id)) throw new Error('Duplicate search trace');
+      seen.add(id);
+      searches.push(row);
+    }
+  }
+  return { gateway_host: host, ...summarizeSupply(searches) };
+}
+
+export function auditSupply(plan, reports, providerMode) {
+  if (providerMode) return hourlyCoverage(summarizeProviderObservations(reports), plan, true);
+  const host = plan?.gateway_host;
+  if (typeof host !== 'string' || !host.trim() || reports.some(report => report.gateway_host !== host)) {
+    throw new Error('Incompatible coverage gateway host');
+  }
+  const hourly = reports.length ? mergeSupplyReports(reports).hourly : [];
+  return { gateway_host: host, ...hourlyCoverage(hourly, plan, false) };
+}
+
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.length) {
+    if (!['--supply', '--provider-supply'].includes(args[0]) || args.length < 2) throw new Error('Expected --supply or --provider-supply REPORT.json [...]');
+    const coverage = args[1] === '--coverage';
+    const read = file => parseProtectionJson(fs.readFileSync(file));
+    const reports = args.slice(coverage ? 3 : 1).map(read);
+    const providerMode = args[0] === '--provider-supply';
+    const summary = coverage ? auditSupply(read(args[2]), reports, providerMode) :
+      providerMode ? summarizeProviderObservations(reports) : mergeSupplyReports(reports);
+    console.log(JSON.stringify(summary, null, 2));
+    return;
+  }
   const token = process.env.GATEWAY_TOKEN ?? '';
   if (token.length < 32) throw new Error('GATEWAY_TOKEN is required (>=32 chars)');
   const gatewayUrl = process.env.GATEWAY_EVAL_URL ?? `http://yosef-server:${process.env.GATEWAY_PORT ?? '8930'}/mcp`;
@@ -303,22 +387,18 @@ async function main() {
   const client = new Client({ name: 'wag-search-quality-probe', version: '1.0.0' });
   await client.connect(transport);
   try {
-    const searches = [];
-    for (const args of queries) {
-      const value = payload(await client.callTool({ name: 'web_search', arguments: args }));
-      searches.push(buildSearchEvidenceRecord({ traceId: value.trace_id, params: args, response: value }));
-    }
-    const reads = [];
+    const { searches, stopped, untested } = await runSearchBatch(queries,
+      args => client.callTool({ name: 'web_search', arguments: args }));
+    const readBudget = stopped ? 0 : maxReads;
+    let readStopped = false;
+    const readBatch = toRead => runCandidateReads({ toRead,
+      read: candidate => readCandidate(client, candidate, readTimeoutMs),
+      onStop: () => { readStopped = true; } });
     // Candidate mode reads only the fixed candidates, so the search-derived reads are skipped: the
     // shared PROBE_MAX_READS budget is never spent twice in a single run.
-    for (const url of planSearchReadUrls({ results: searches, maxReads, candidateMode: Boolean(candidateFixturePath) })) {
-      try {
-        const value = payload(await client.callTool({ name: 'web_read', arguments: { url, render: 'auto', output: 'markdown' } }));
-        reads.push(buildReadEvidenceRecord({ traceId: value.trace_id, url, response: value }));
-      } catch (error) {
-        reads.push({ url, ok: false, error: String(error.message ?? error).slice(0, 160) });
-      }
-    }
+    const urls = planSearchReadUrls({ results: searches, maxReads: readBudget, candidateMode: Boolean(candidateFixturePath) });
+    const reads = Object.values(await readBatch(urls.map(url => ({ url })))).map(({ url, ok, raw, error }) =>
+      ok ? buildReadEvidenceRecord({ url, response: raw }) : { url, ok, error });
 
     // Candidate mode: read a fixed, labelled candidate set under the same bounded budget and emit a
     // complete quality report (denominator = every fixed candidate). It reuses the read budget and the
@@ -328,11 +408,8 @@ async function main() {
     if (candidateFixturePath) {
       const fixture = JSON.parse(fs.readFileSync(path.resolve(candidateFixturePath), 'utf8'));
       const candidates = Array.isArray(fixture?.candidates) ? fixture.candidates : Array.isArray(fixture) ? fixture : [];
-      const { budget, planned, toRead, unread } = selectCandidateReads(candidates, maxReads);
-      const candidateReads = await runCandidateReads({
-        toRead,
-        read: candidate => readCandidate(client, candidate, readTimeoutMs),
-      });
+      const { budget, planned, toRead, unread } = selectCandidateReads(candidates, readBudget);
+      const candidateReads = await readBatch(toRead);
       const window = fixture?.window ?? {
         start: process.env.PROBE_WINDOW_START ?? null,
         end: process.env.PROBE_WINDOW_END ?? null,
@@ -363,10 +440,11 @@ async function main() {
       searches,
       reads,
       candidate_report: candidateReport,
-      summary: summarizeProbe(searches, reads),
+      summary: { ...summarizeProbe(searches, reads), stopped: stopped || readStopped, untested, read_stopped: readStopped },
     };
     fs.mkdirSync(path.dirname(output), { recursive: true });
     fs.writeFileSync(output, `${JSON.stringify(evidence, null, 2)}\n`);
+    if (stopped || readStopped) process.exitCode = 1;
     console.log(JSON.stringify({
       output,
       summary: evidence.summary,

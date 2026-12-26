@@ -7,12 +7,126 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { createSearchProviderRuntime } from './provider-routing.mjs';
 import { createPersistentBudgetLedger } from './provider-budget.mjs';
-import { runProviderCanary } from '../scripts/provider-canary.mjs';
+import { observeProvider, runProviderCanary } from '../scripts/provider-canary.mjs';
+import { summarizeProviderObservations } from './news-quality.mjs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const script = fileURLToPath(new URL('../scripts/provider-canary.mjs', import.meta.url));
 const dummyEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+
+test('fixed provider observation goes through the ledger and makes one HTTP attempt with no retry', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'wag-observe-'));
+  const databasePath = path.join(root, 'budget.sqlite');
+  const ledger = createPersistentBudgetLedger({ databasePath, initialize: true });
+  t.after(() => { ledger.close(); return rm(root, { recursive: true, force: true }); });
+  const args = ['--observe', 'tencent', 'q026', '--confirm-send'];
+  const env = { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1',
+    TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' };
+  let calls = 0;
+  const options = {
+    runtimeFactory: deps => createSearchProviderRuntime({ ...deps, databasePath, env }),
+    request(url, options, callback) {
+      calls++;
+      assert.equal(ledger.snapshot().globalMonthlyCents, 3);
+      const req = new EventEmitter();
+      req.destroy = () => {};
+      req.end = payload => {
+        assert.equal(JSON.parse(payload).Query, '最新科技新闻');
+        const res = Readable.from(['private-body']);
+        res.statusCode = 429;
+        queueMicrotask(() => callback(res));
+      };
+      return req;
+    },
+  };
+  for (const invalid of [args.slice(0, 3), [...args, '--query'], ['--observe', 'tencent', 'q041', '--confirm-send']]) {
+    assert.equal((await observeProvider(invalid, options)).status, 'invalid_arguments');
+  }
+  assert.equal(calls, 0);
+  const row = await observeProvider(args, options);
+  assert.equal(calls, 1);
+  assert.equal(row.status, 'rate_limited');
+  assert.equal(row.reserved_cents, 3);
+  assert.equal(row.response_received, true);
+  assert.ok(!/最新科技新闻|dummy|private|weixin/.test(JSON.stringify(row)));
+  const [bucket] = summarizeProviderObservations([row]);
+  assert.equal(bucket.attempted, 1);
+  assert.equal(bucket.rate_limited_rate, 1);
+  assert.equal(bucket.captcha_rate, null);
+  assert.equal(bucket.p95_ms, row.elapsed_ms);
+  assert.equal(bucket.headers.p95_ms, row.headers_ms);
+  assert.throws(() => summarizeProviderObservations([row, row]), /duplicate/);
+  for (const patch of [{ elapsed_ms: -1 }, { attempted_at: null }, { status: 'cache_hit' }, { response_received: false }]) {
+    assert.throws(() => summarizeProviderObservations([{ ...row, ...patch }]), /Invalid/);
+  }
+});
+
+test('offline provider summary distinguishes timeout, empty response and nonempty response across UTC hours', () => {
+  const rows = ['timeout', 'success', 'empty'].map((status, index) => ({
+    schema: 'wag.provider-observation.v1', provider: 'baidu', query_id: 'q008',
+    observation_id: 'f70ca229-4553-492a-ae07-a1b530986ea' + index, status,
+    started_at: '2026-12-21T00:59:59.020Z',
+    attempted_at: index === 2 ? '2026-12-21T01:00:00.010Z' : '2026-12-21T00:59:59.030Z',
+    elapsed_ms: index ? 100 : 5000, headers_ms: index ? 80 : null, response_received: index !== 0,
+    resultcount: index === 1 ? 2 : 0, reserved_cents: 0,
+  }));
+  const [first, second] = summarizeProviderObservations(rows);
+  assert.equal(first.success_rate, .5);
+  assert.equal(first.responses, 1);
+  assert.equal(first.p95_ms, 5000);
+  assert.equal(first.headers.p95_ms, 80);
+  assert.equal(second.empty, 1);
+  assert.equal(second.success_rate, 0);
+});
+
+test('offline summary CLI reads disabled provider observations without a gateway token', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'wag-provider-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { env: dummyEnv, encoding: 'utf8' };
+  const disabled = spawnSync(process.execPath, [script, '--observe', 'baidu', 'q008', '--confirm-send'], options);
+  assert.equal(disabled.status, 1);
+  assert.equal(JSON.parse(disabled.stdout).status, 'provider_unconfigured');
+  assert.equal(disabled.stdout.includes('OpenAI'), false);
+  const file = path.join(root, 'observation.json');
+  await writeFile(file, disabled.stdout);
+  const probe = fileURLToPath(new URL('./search-quality-probe.mjs', import.meta.url));
+  const summary = spawnSync(process.execPath, [probe, '--provider-supply', file], options);
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.equal(JSON.parse(summary.stdout)[0].other_not_attempted, 1);
+  const plan = path.join(root, 'plan.json');
+  const start = JSON.parse(summary.stdout)[0].hour;
+  const end = new Date(Date.parse(start) + 7200000).toISOString();
+  await writeFile(plan, JSON.stringify({ start, end, series: ['q008', 'q026'].map(query_id => ({ provider: 'baidu', query_id })) }));
+  const audit = spawnSync(process.execPath, [probe, '--provider-supply', '--coverage', plan, file], options);
+  assert.equal(audit.status, 0, audit.stderr);
+  const [disabledQuery, absent] = JSON.parse(audit.stdout).series;
+  assert.equal(disabledQuery.no_confirmed_attempt_hours, 1);
+  assert.equal(disabledQuery.missing_hours, 1);
+  assert.equal(disabledQuery.attempted_hours, 0);
+  assert.deepEqual(absent.missing, [{ start, end }]);
+  assert.deepEqual(absent.hourly, []);
+});
+
+test('cached pages and a retained reservation cannot inflate HTTP success or latency', async () => {
+  const rows = [];
+  for (const status of ['budget_period_changed', 'cache_hit', 'provider_unconfigured']) {
+    rows.push(await observeProvider(['--observe', 'aliyun', 'q008', '--confirm-send'], {
+      runtimeFactory: () => ({ close() {}, dispatch: async () => ({
+        attempts: [{ status }], results: status === 'cache_hit' ? [{}] : [],
+        reserved_cents: status === 'budget_period_changed' ? 1 : 0,
+      }) }),
+    }));
+  }
+  assert.equal(rows[0].reserved_cents, 1);
+  const [bucket] = summarizeProviderObservations(rows.map(row => ({ ...row, started_at: rows[0].started_at })));
+  assert.equal(bucket.attempted, 0);
+  assert.equal(bucket.budget_denied, 1);
+  assert.equal(bucket.cache_hits, 1);
+  assert.equal(bucket.other_not_attempted, 1);
+  assert.equal(bucket.success_rate, null);
+  assert.equal(bucket.p95_ms, null);
+});
 
 test('canary reports missing dependencies and incompatible exports before sending or initializing', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-preflight-'));

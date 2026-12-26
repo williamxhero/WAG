@@ -52,7 +52,7 @@ async function fixture(t, env = {}, injection = null, options = {}) {
   t.after(() => client.close());
   if (injection) t.after(injection.cleanup);
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
-  return { client, queries, search: args => client.callTool({ name: 'web_search', arguments: args }) };
+  return { client, queries, recalled, search: args => client.callTool({ name: 'web_search', arguments: args }) };
 }
 
 async function diagnosticInjection(t, { poison = false, respond = false } = {}) {
@@ -128,6 +128,38 @@ export function createProviderAdapter(options) {
       ...(respond ? { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1',
         TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' } : {}) } };
 }
+
+test('MCP displays reviewed source tiers without exposing the registry or promoting claims', { timeout: 20000 }, async t => {
+  const { search, recalled, queries } = await fixture(t, { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+    WAG_SEARCH_SOURCE_TIERS: 'press.example:T2,unreturned.example:T4' });
+  recalled[0].url = 'https://press.example/articles/report';
+  const result = await search({ query: 'report' });
+  const payload = result.structuredContent;
+  assert.equal(payload.results[0].spec82_evidence.source_tier, 'T2');
+  assert.equal(payload.results[0].state, 'claimed');
+  assert.equal(payload.page_verification.read_attempts, 0);
+  assert.deepEqual(JSON.parse(result.content[0].text), payload);
+  assert.doesNotMatch(JSON.stringify(result) + queries.join(''), /unreturned\.example/);
+});
+
+test('MCP explicit WeChat intent stays internal and uses the budgeted Tencent route', { timeout: 20000 }, async t => {
+  const injection = await diagnosticInjection(t, { respond: true });
+  const { search, queries, client } = await fixture(t, { WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only' }, injection);
+  const schema = (await client.listTools()).tools.find(tool => tool.name === 'web_search').inputSchema;
+  assert.equal(schema.properties.wechat_intent.type, 'boolean');
+  assert.equal((await search({ query: 'report', wechat_intent: 'true' })).isError, true);
+  assert.equal(queries.length, 0);
+  const regular = await search({ query: 'report', wechat_intent: false });
+  assert.deepEqual(regular.structuredContent.provider_attempts, []);
+  await assert.rejects(stat(injection.requestMarker), { code: 'ENOENT' });
+  const explicit = await search({ query: 'report', wechat_intent: true });
+  const payload = explicit.structuredContent;
+  assert.deepEqual(payload.provider_attempts.map(item => item.provider), ['tencent']);
+  assert.equal(payload.provider_attempts[0].diagnostic.auth_success, true);
+  assert.equal(payload.provider_budget.providers.tencent.monthlyCents, 3);
+  assert.deepEqual(queries.map(url => url.searchParams.get('q')), ['report', 'report']);
+  assert.ok(queries.every(url => !url.searchParams.has('wechat_intent')));
+});
 
 test('MCP emits only complete Tencent diagnostics and never promotes provider dates beyond E4', { timeout: 20000 }, async t => {
   const injection = await diagnosticInjection(t, { respond: true });
@@ -213,15 +245,22 @@ test('Fetch-safe provider fixture filters both allocations before real MCP searc
     raw.listen(port, '127.0.0.1');
     await listening;
   };
-  let forbidden = 1719;
-  try { await bindRaw(forbidden); } catch (firstError) {
-    if (firstError.code !== 'EADDRINUSE') throw firstError;
-    t.diagnostic(`1719 unavailable: ${firstError.stack}`);
-    forbidden = 2049;
-    try { await bindRaw(forbidden); } catch (secondError) {
-      throw new AggregateError([firstError, secondError], 'Forbidden-port controls unavailable; no skip');
+  // Keep the original regression ports first. On Windows both can already
+  // be allocated, so allow another Fetch-blocked port for the same control.
+  let forbidden;
+  const occupied = [];
+  for (const port of [1719, 2049, 10080, 6667]) {
+    try {
+      await bindRaw(port);
+      forbidden = port;
+      break;
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
+      occupied.push(error);
+      t.diagnostic(`${port} unavailable: ${error.code}`);
     }
   }
+  if (!forbidden) throw new AggregateError(occupied, 'Forbidden-port controls unavailable; no skip');
   const rawUrl = new URL(`http://127.0.0.1:${forbidden}/mcp`);
   const rawStatus = await new Promise((resolve, reject) => {
     http.get(rawUrl, { agent: false }, response => {

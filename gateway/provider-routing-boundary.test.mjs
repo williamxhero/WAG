@@ -245,15 +245,22 @@ test('Fetch-safe provider fixture filters both allocations before real MCP searc
     raw.listen(port, '127.0.0.1');
     await listening;
   };
-  let forbidden = 1719;
-  try { await bindRaw(forbidden); } catch (firstError) {
-    if (firstError.code !== 'EADDRINUSE') throw firstError;
-    t.diagnostic(`1719 unavailable: ${firstError.stack}`);
-    forbidden = 2049;
-    try { await bindRaw(forbidden); } catch (secondError) {
-      throw new AggregateError([firstError, secondError], 'Forbidden-port controls unavailable; no skip');
+  // Keep the original regression ports first. On Windows both can already
+  // be allocated, so allow another Fetch-blocked port for the same control.
+  let forbidden;
+  const occupied = [];
+  for (const port of [1719, 2049, 10080, 6667]) {
+    try {
+      await bindRaw(port);
+      forbidden = port;
+      break;
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
+      occupied.push(error);
+      t.diagnostic(`${port} unavailable: ${error.code}`);
     }
   }
+  if (!forbidden) throw new AggregateError(occupied, 'Forbidden-port controls unavailable; no skip');
   const rawUrl = new URL(`http://127.0.0.1:${forbidden}/mcp`);
   const rawStatus = await new Promise((resolve, reject) => {
     http.get(rawUrl, { agent: false }, response => {

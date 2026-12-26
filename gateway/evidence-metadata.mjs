@@ -200,7 +200,7 @@ function contextualPublicationTimeSource(node) {
   after.setStartAfter(node);
   after.setEnd(block, block.childNodes.length);
   if (/(?:发布时间|发布日期)\s*[：:]\s*$/.test(before.toString())) return 'html.chinese.publication_label';
-  if (/^\s*来源\s*[：:]/.test(after.toString()) || /来源\s*[：:]\s*[^\s：:]{1,40}\s+$/.test(before.toString())) return 'html.chinese.source_adjacent';
+  if (/^\s*来源\s*[：:]/.test(after.toString()) || /来源\s*[：:]\s*[^\s：:\uFFFC]{1,40}\s+$/.test(before.toString())) return 'html.chinese.source_adjacent';
   return null;
 }
 
@@ -313,6 +313,9 @@ function declaredConflicts(candidates, allowMatchingDay) {
 
 // Opt-in only: do not let clocks or dates in peripheral page regions become article evidence.
 function removePublicationNoise(document, byline) {
+  // A quoted document can declare its own publication metadata. Keep a boundary
+  // so inline text on either side cannot form a new label/date pair.
+  for (const node of document.querySelectorAll('blockquote, q, cite')) node.replaceWith('\uFFFC');
   for (const node of document.querySelectorAll('aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template')) node.remove();
   for (const node of document.querySelectorAll('[style]')) {
     if (/^none$/i.test(node.style?.display) || /^(hidden|collapse)$/i.test(node.style?.visibility)) node.remove();
@@ -354,7 +357,7 @@ const HONG_KONG_DATELINE = /^(\d{4})年(\d{1,2})月(\d{1,2})日（星期[一二�
 const PUBLICATION_PATTERNS = [
   ['publication_label', new RegExp(`(?:发布时间|发布日期)\\s*[：:]\\s*(${CHINESE_DATE})`, 'g')],
   ['source_adjacent', new RegExp(`(${CHINESE_DATE})\\s*[|｜]?\\s*来源\\s*[：:]`, 'g')],
-  ['source_adjacent', new RegExp(`来源\\s*[：:]\\s*[^\\s：:]{1,40}\\s+(${CHINESE_DATE})`, 'g')],
+  ['source_adjacent', new RegExp(`来源\\s*[：:]\\s*[^\\s：:\uFFFC]{1,40}\\s+(${CHINESE_DATE})`, 'g')],
 ];
 
 const MOF_BYLINE = 'div.box_content > div.conbottom > div.docreltime > span';
@@ -475,7 +478,7 @@ const PUBLICATION_BYLINES = {
   'https://news.cctv.com': {
     path: /^\/\d{4}\/\d{2}\/\d{2}\/ARTI[A-Za-z0-9]+\.shtml$/,
     selector: '#title_area > div.info',
-    pattern: ['source_adjacent', new RegExp(`^来源\\s*[：:]\\s*[^|｜]{1,40}[|｜]\\s*(${CHINESE_DATE})$`, 'g')],
+    pattern: ['source_adjacent', new RegExp(`^来源\\s*[：:]\\s*[^|｜\uFFFC]{1,40}[|｜]\\s*(${CHINESE_DATE})$`, 'g')],
   },
   'https://www.chinanews.com.cn': {
     path: /^\/(?:cj|gj|sh|ydyl)\/\d{4}\/\d{2}-\d{2}\/\d+\.shtml$/,

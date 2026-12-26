@@ -715,6 +715,25 @@ test('source-adjacent Chinese dates retain explicit zones or unknown-timezone wi
   }
 });
 
+test('quoted publication dates neither verify a page nor conflict with the article byline', () => {
+  for (const quote of [
+    '<blockquote><p>发布时间：2026年10月13日</p></blockquote>',
+    '<q><time itemprop="datePublished" datetime="2026-10-13T03:30Z"></time></q>',
+    '<cite>2026-10-13 来源：其他报刊</cite>',
+    '<blockquote><script type="application/ld+json">{"@type":"Article","datePublished":"2026-10-13"}</script></blockquote>',
+    '发布时间：<q>引文</q>2026-10-13',
+    '来源：<q>引文</q> 2026-10-13',
+    '来源：<q>引文</q> <time datetime="2026-10-13T03:30Z">上午</time>',
+    '发布时间：<q>引文</q><time datetime="2026-10-13T03:30Z">上午</time>',
+  ]) {
+    const body = `<article><div>${quote}</div><p>合成正文</p></article>`;
+    assert.equal(extract(body).published_on, null, quote);
+    const page = extract('<meta name="pubdate" content="2026-10-12">' + body);
+    assert.equal(page.published_on, '2026-10-12', quote);
+    assert.deepEqual(page.conflicts, [], quote);
+  }
+});
+
 test('publication extraction ignores sidebar, footer, comments, recommendations and today sections', () => {
   const noise = [
     '<aside><p>发布时间：2026年10月13日</p></aside>',

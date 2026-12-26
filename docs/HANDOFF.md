@@ -4,6 +4,19 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-27
 
+### Exact-head CI completion — 2026-12-27
+
+PR #385 head `a13b4396887fd7c56f253b1e31799c69d3072b2d` completed reliability
+run [51988429527](https://github.com/williamxhero/WAG/actions/runs/51988429527)
+successfully on attempt 3. The full `test`, SPEC103 installed-native
+acceptance, and SPEC103 read-only claim-candidate jobs passed. RSSHub offline
+deployment run [51988429510](https://github.com/williamxhero/WAG/actions/runs/51988429510)
+also passed. GitHub reports the PR open, draft, and merge state `CLEAN` at this
+head. These are exact-head engineering receipts. They do not supply the
+target's missing `public_snapshot`, reconcile stopped capture batches, satisfy
+live supply or date-quality gates, or establish production migration and owner
+acceptance. No target deployment or provider request followed this CI run.
+
 ### Read-only target recheck — 2026-12-27
 
 The target still reports `runtime-uy8w6ndi` in `.release-current`, with no

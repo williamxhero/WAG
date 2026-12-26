@@ -188,7 +188,31 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
       }
     }
     return {
-      observe(response, t) {
+      observe(response, t, protection) {
+        // Only use the validated native summary when present. The legacy list
+        // can contain translated text and details that must not reach diagnostics.
+        if (protection) {
+          const timedOut = new Set();
+          const responsive = new Set();
+          const unsuccessful = new Set();
+          for (const { engine, status, outcome } of protection.engines) {
+            if (status === 'skipped') continue;
+            if (status === 'admitted' && (outcome === 'ok' || outcome === 'empty')) {
+              responsive.add(engine);
+            } else {
+              unsuccessful.add(engine);
+              if (status === 'admitted' && outcome === 'timeout') timedOut.add(engine);
+            }
+          }
+          // An engine may have several category entries in the same request.
+          for (const engine of timedOut) recordFailure(engine, 'timeout', t);
+          for (const engine of responsive) {
+            if (!unsuccessful.has(engine) && probes.has(engine) && probes.get(engine) === entries.get(engine)) {
+              recordSuccess(engine);
+            }
+          }
+          return;
+        }
         const failed = new Set();
         for (const item of Array.isArray(response.unresponsive_engines) ? response.unresponsive_engines : []) {
           if (!Array.isArray(item) || !item[0] || failed.has(item[0])) continue;

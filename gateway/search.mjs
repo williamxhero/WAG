@@ -434,7 +434,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
         relaxed, expectedProtection: expected, release,
       });
       stages_ms[relaxed ? 'search_retry_ms' : 'search_ms'] = Date.now() - started;
-      attempt.observe(response.body, healthNow());
+      attempt.observe(response.body, healthNow(), response.protection);
       return response;
     } finally {
       attempt.release();

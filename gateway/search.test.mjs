@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { listenHttp } from './fixtures/safe-listen.mjs';
 import { buildSearchParams, searchSearxng } from './search.mjs';
 import { extractPageEvidence } from './evidence-metadata.mjs';
+import { createEngineHealth } from './engine-health.mjs';
 
 const nativeDescriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
   registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
@@ -15,6 +16,45 @@ function nativeStatus(status, entries) {
       reservations: 0, connection_attempts: null, http_attempts: null, result_count: null, elapsed_s: null,
       deadline_exceeded: false, ...entry })) };
 }
+
+test('native timeout cools only the failed engine and an admitted empty probe clears its backoff', async () => {
+  let t = 0;
+  const engineHealth = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });
+  const selected = [];
+  const responses = [];
+  const search = () => searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query: 'report' }, now: () => t,
+    enginePools: { general: ['bing', 'yandex'] }, engineHealth,
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async url => {
+      selected.push(new URL(url).searchParams.get('engines'));
+      assert.ok(responses.length, 'unexpected retry');
+      return Response.json(responses.shift());
+    },
+  });
+  const ok = { engine: 'yandex', status: 'admitted', outcome: 'ok', result_count: 1 };
+  const hit = { title: 'report', url: 'https://example.org/report', engine: 'yandex' };
+  const timeout = { status: 'admitted', outcome: 'timeout', deadline_exceeded: true };
+  const partial = nativeStatus('partial', [ok, timeout, { ...timeout, category: 'general' }]);
+  responses.push({ results: [hit], outbound_protection: partial,
+    unresponsive_engines: [['yandex', 'timeout'], ['bing', 'sensitive detail timeout']] });
+  const first = await search();
+  assert.deepEqual(first.cooldown_engines, [{ engine: 'bing', reason: 'timeout', failure_class: 'timeout', until_ms: 10 }]);
+  assert.equal(first.retryable, false);
+  assert.equal(first.unresponsive_engines, undefined);
+  t = 9;
+  responses.push({ results: [hit], outbound_protection: nativeStatus('complete', [ok]) });
+  await search();
+  t = 10;
+  responses.push({ results: [hit], outbound_protection: nativeStatus('complete',
+    [ok, { status: 'admitted', outcome: 'empty', result_count: 0 }]) });
+  await search();
+  t = 11;
+  responses.push({ results: [], outbound_protection: nativeStatus('partial', [timeout]) });
+  await assert.rejects(search(), { kind: 'outbound_protection_refused', retryable: false });
+  assert.equal(engineHealth.snapshot(t).cooldown_engines[0].until_ms, 21);
+  assert.deepEqual(selected, ['bing,yandex', 'yandex', 'bing,yandex', 'bing,yandex']);
+});
 
 test('protected partial results never trigger empty retry, provider completion or GDELT', async () => {
   let searches = 0;

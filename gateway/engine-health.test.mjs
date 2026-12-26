@@ -152,6 +152,25 @@ test('a locally-cooled engine is skipped until its cooldown expires, then allowe
   assert.equal(health.shouldSkip('quark', 1000), false);
 });
 
+test('native half-open recovery needs an unambiguous success and cannot clear newer failures', () => {
+  const ok = { engine: 'bing', status: 'admitted', outcome: 'ok' };
+  for (const other of [{ ...ok, outcome: 'captcha' }, { ...ok, outcome: 'runtime_error' },
+    { ...ok, outcome: 'rate_limited' }, { engine: 'bing', status: 'refused', reason: 'cooldown' }]) {
+    const health = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });
+    health.recordFailure('bing', 'timeout', 0);
+    const probe = health.beginAttempt(['bing']);
+    probe.observe({ results: [{ engine: 'bing' }] }, 10, { engines: [ok, other] });
+    probe.release();
+    assert.equal(health.shouldSkip('bing', 11), false);
+    assert.equal(health.recordFailure('bing', 'timeout', 11).failures, 2);
+    const late = health.beginAttempt(['bing']);
+    health.recordFailure('bing', 'timeout', 32);
+    late.observe({}, 33, { engines: [ok] });
+    late.release();
+    assert.equal(health.shouldSkip('bing', 33), true);
+  }
+});
+
 test('the local cooldown is capped and only applies to classes without a SearXNG suspension', () => {
   const clock = { t: 0 };
   const health = createEngineHealth({ cooldownMs: 30000, stateTtlMs: 90000, now: () => clock.t });

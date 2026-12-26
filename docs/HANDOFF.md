@@ -4,6 +4,19 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
+### Installed target adapter capability gap
+
+The target's current snapshot command, invoked with the approved Python 3.12
+interpreter and matching manifest digest, validates the descriptor but returns
+no `public_snapshot`. A read-only attempt to inspect release
+`a34d9d189f0c4dfcbc3671739d36b0eb` with `reconcile-release-claim` was rejected
+by argument parsing. The installed CLI advertises only `snapshot`,
+`check-admission`, and `consume-release-ingress`; it does not contain the
+read-only reconciliation command present in this WAG branch. The rejection
+occurred before opening the ledger. No state changed. Do not infer the claim's
+cause from the absent snapshot, and do not retry its search. The updated adapter
+must pass the approved release and deployment gates before any target rollout.
+
 ### Follow-up exact-head CI and target recheck — 2026-12-26
 
 PR #385 head `43895eabea734ab562a6a6a7724672fca8c8bb33` completed

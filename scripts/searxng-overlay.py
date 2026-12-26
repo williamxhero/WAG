@@ -491,18 +491,12 @@ def healthy(expected_protection=None, allow_operator_hold=False):
                                 "admission": "available", "reason": None,
                                 **{key: expected_protection[key] for key in
                                    ("artifact_digest", "registry_digest", "config_digest")}}
-                    observed = body.get("outbound_protection")
-                    if canonical(observed) != canonical(expected):
-                        held = (allow_operator_hold and isinstance(observed, dict)
-                                and observed.get("enabled") is True
-                                and observed.get("version") == 2
-                                and observed.get("contract") == "wag.outbound.v2"
-                                and observed.get("admission") == "blocked"
-                                and observed.get("reason") == "operator_hold"
-                                and all(observed.get(key) == expected[key]
-                                        for key in ("artifact_digest", "registry_digest", "config_digest")))
-                        if not held:
-                            raise ReleaseError("native rollback protection is unavailable")
+                    observed = canonical(body.get("outbound_protection"))
+                    allowed = [canonical(expected)]
+                    if allow_operator_hold:
+                        allowed.append(canonical(dict(expected, admission="blocked", reason="operator_hold")))
+                    if observed not in allowed:
+                        raise ReleaseError("native rollback protection is unavailable")
                 return
             except (ReleaseError, OSError, ValueError):
                 if attempt + 1 < attempts:

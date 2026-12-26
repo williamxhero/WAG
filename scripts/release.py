@@ -1500,6 +1500,12 @@ def check_current_admission(tx, state, root, unit_dir):
 
 
 def verify_recovery_ready(binding, *, installed_cli=None):
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("duplicate recovery field")
+        return fields
+
     manifest_path = Path(binding["manifest"])
     manifest = load(manifest_path)
     interpreter = manifest.get("python_executable")
@@ -1511,13 +1517,12 @@ def verify_recovery_ready(binding, *, installed_cli=None):
                      "--manifest-digest", binding["manifest_sha256"]],
                     "native recovery snapshot", timeout=30)
     try:
-        result = json.loads(output)
+        result = json.loads(output, object_pairs_hook=unique)
         expected = {"version": 2, "contract": "wag.outbound.v2",
                     "artifact_digest": binding["artifact_digest"],
                     "config_digest": binding["config_digest"],
                     "registry_digest": binding["registry_digest"]}
-        if (result != {"enabled": True, "descriptor": expected, "admission": "available"}
-                or result["enabled"] is not True):
+        if canonical(result) != canonical({"enabled": True, "descriptor": expected, "admission": "available"}):
             raise ValueError("descriptor mismatch")
     except (ValueError, TypeError, KeyError):
         raise ReleaseError("native recovery snapshot is invalid") from None

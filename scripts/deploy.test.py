@@ -352,7 +352,9 @@ if [[ "${FAIL_CONFIG_ONCE:-}" == 1 && ! -f "$TEST_EFFECTS.config-failed" ]]; the
   touch "$TEST_EFFECTS.config-failed"
   printf '%s\\n' '{"categories":null,"authorization":"dummy-sensitive-output"}' > "$out"
 else
-  if [[ -n "${TEST_PROTECTED_CONFIG:-}" ]]; then
+  if [[ -n "${TEST_RESTARTED_CONFIG:-}" && -f "$TEST_EFFECTS.native-started" ]]; then
+    cp "$TEST_RESTARTED_CONFIG" "$out"
+  elif [[ -n "${TEST_PROTECTED_CONFIG:-}" ]]; then
     cp "$TEST_PROTECTED_CONFIG" "$out"
   else
     printf '%s\\n' '{"categories":["general"],"engines":[{"name":"bing"}]}' > "$out"
@@ -472,10 +474,20 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
 
         legacy = json.loads(self.recovery_snapshot())
         del legacy["admission"]
-        result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
-                              TEST_RECOVERY_RESULT=json.dumps(legacy))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "activated_held")
+        valid = self.recovery_snapshot()
+        for malformed in (json.dumps(legacy), valid.replace('"version": 2', '"version": 2.0'),
+                          valid.replace('"admission":', '"admission": "blocked", "admission":'),
+                          valid.replace('"version":', '"version": 1, "version":')):
+            with self.subTest(snapshot=malformed):
+                self.assertNotEqual(malformed, valid)
+                result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
+                                      TEST_RECOVERY_RESULT=malformed)
+                self.assertNotEqual(result.returncode, 0)
+                state = json.loads((tx / "state.json").read_text())
+                self.assertEqual(state["status"], "activated_held")
+                self.assertNotIn("recovery_id", state)
+                self.assertFalse(any(" start " in line or " restart " in line
+                                     for line in self.effects.read_text().splitlines()))
         result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
                               TEST_RECOVERY_RESULT=self.recovery_snapshot())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -752,6 +764,42 @@ fi""")
         config.write_text(valid)
         proof = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=10, check=True)
         self.assertTrue(json.loads(proof.stdout)["protected"])
+
+    def test_operator_hold_exception_requires_exact_native_descriptor(self):
+        import hashlib
+        manifest = self.protected_overlay_fixture()
+        config = Path(self.env["TEST_PROTECTED_CONFIG"])
+        response = json.loads(config.read_text())
+        held = dict(response["outbound_protection"], admission="blocked", reason="operator_hold")
+        command = ["python3", SOURCE / "scripts/searxng-overlay.py", "prove-protection",
+                   "--manifest", manifest, "--manifest-digest", hashlib.sha256(manifest.read_bytes()).hexdigest()]
+        for change, allowed in (({}, True), ({"version": 2.0}, False), ({"extra": "dummy-sensitive-output"}, False),
+                                ({"reason": "lock_busy"}, False), ({"registry_digest": "d" * 64}, False)):
+            with self.subTest(change=change):
+                config.write_text(json.dumps(dict(response, outbound_protection={**held, **change})))
+                proof = subprocess.run([*command, "--allow-operator-hold"], env=self.env, capture_output=True,
+                                       text=True, timeout=10)
+                self.assertEqual(proof.returncode, 0 if allowed else 1, proof.stdout + proof.stderr)
+                self.assertNotIn("dummy-sensitive-output", proof.stdout + proof.stderr)
+
+    def test_malformed_operator_hold_after_native_restart_keeps_gateway_stopped(self):
+        manifest = self.protected_overlay_fixture()
+        self.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        self.activate_protected(manifest)
+        tx = self.activate_protected(manifest)
+        response = json.loads(Path(self.env["TEST_PROTECTED_CONFIG"]).read_text())
+        response["outbound_protection"].update(admission="blocked", reason="operator_hold", version=2.0)
+        restarted = self.base / "restarted.json"
+        restarted.write_text(json.dumps(response))
+        self.effects.write_text("")
+        result = self.command("restore", tx, TEST_RESTARTED_CONFIG=str(restarted))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback_readiness"], "held")
+        effects = self.effects.read_text()
+        self.assertIn("service start searxng.service", effects)
+        self.assertNotIn("service start web-access-gateway.service", effects)
+        for unit in ("searxng.service", "web-access-gateway.service", "web-access-healthcheck.timer"):
+            self.assertTrue((self.units / (unit + ".d") / "90-wag-protection-rollback.conf").is_file())
 
     def test_legacy_provenance_without_manifest_pin_cannot_resume_callers(self):
         manifest = self.protected_overlay_fixture()

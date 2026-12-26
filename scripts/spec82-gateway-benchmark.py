@@ -17,13 +17,7 @@ HERE = Path(__file__).resolve().parent
 GOLDEN = HERE.parent / "eval/spec82-golden-v2.json"
 PIN = "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc"
 DATES = runpy.run_path(str(HERE / "spec82-date-benchmark.py"))
-PROVIDERS = ("baidu", "aliyun", "tencent")
-PROVIDER_STATUSES = {
-    "success", "empty", "cache_hit", "timeout", "provider_unconfigured", "provider_configuration_error",
-    "provider_capacity_exhausted", "verification_budget_exhausted", "budget_exhausted", "authentication",
-    *DATES["PROVIDER_BATCH_STOPS"],
-    "upstream_error", "invalid_response", "transport_error", "response_too_large", "provider_version_mismatch",
-}
+PROVIDERS = DATES["PROVIDERS"]
 
 
 def encode(value):
@@ -60,15 +54,7 @@ def make_plan(rows):
 
 def provider_outcomes(payload, results, ranked, expected, flags):
     # Route decisions include skipped and cached attempts. Never infer billed calls.
-    statuses = {}
-    attempts = payload["provider_attempts"]
-    if not isinstance(attempts, list):
-        raise ValueError("invalid routing decisions")
-    for item in attempts:
-        name = item["provider"]
-        if name not in PROVIDERS or name in statuses or item["status"] not in PROVIDER_STATUSES:
-            raise ValueError("invalid provider or status")
-        statuses[name] = item["status"]
+    statuses = DATES["provider_statuses"](payload)
     attribution = {}
     for result, valid in zip(results[:10], flags):
         if not valid:
@@ -356,11 +342,13 @@ def inspect_stopped(directory):
 
     marker = read("pending-or-stopped.json", 1024)
     intent = json.loads(marker, object_pairs_hook=unique_fields)
-    plan = make_plan(labels())
+    current = intent["plan_sha256"] == DATES["CURRENT_PIN"]
+    raw_plan = DATES["CURRENT_PLAN"].read_bytes() if current else encode(make_plan(labels()))
+    plan = json.loads(raw_plan)
     key = intent["id"]
     planned = next((q for q in plan["queries"] if q["id"] == key and "reference_clock" not in q), None)
     if (not planned or intent["mode"] not in ("live", "synthetic")
-            or intent != {"plan_sha256": digest(encode(plan)), "mode": intent["mode"], "id": key}):
+            or intent != {"plan_sha256": digest(raw_plan), "mode": intent["mode"], "id": key}):
         raise ValueError("invalid batch marker")
     report = {"schema": "wag.spec82.stopped-batch.v1", **intent, "stopped": True,
               "marker_sha256": digest(marker), "receipt": "missing_intent"}
@@ -378,13 +366,19 @@ def inspect_stopped(directory):
     if (batch["mode"] != intent["mode"] or len(batch["attempts"]) != 1
             or batch["attempts"][0]["id"] != key):
         raise ValueError("mismatched receipt")
-    scored = score(raw)
+    scored = DATES["score_strict_bytes"](raw_plan, [raw]) if current else score(raw)
     outcome = next(row for row in scored["outcomes"] if row["id"] == key)
     report.update(receipt="recorded", status=outcome["status"], elapsed_ms=outcome["elapsed_ms"],
-                  protection=outcome["protection"], protection_identity=scored["protection_identity"])
+                  protection=outcome.get("protection"), protection_identity=scored["protection_identity"])
+    if current:
+        report.update(verified=outcome["verified"], nonverified=outcome["nonverified"])
+        if outcome.get("evaluation_day_mismatch"):
+            report["evaluation_day_mismatch"] = True
+        if "provider_statuses" in outcome:
+            report["provider_statuses"] = outcome["provider_statuses"]
     if "provider_outcomes" in outcome:
         report["provider_statuses"] = {name: entry["status"] for name, entry in outcome["provider_outcomes"].items()}
-    if outcome["protection"] is not None:
+    if outcome.get("protection") is not None:
         engines = batch["attempts"][0]["response"]["structuredContent"]["outbound_protection"]["engines"]
         report["engines"] = [{k: entry[k] for k in ("status", "reason", "outcome", "reservations",
                                                     "connection_attempts", "http_attempts")} for entry in engines]

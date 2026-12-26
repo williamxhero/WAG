@@ -330,6 +330,69 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, b"")
 
+    def test_current_strict_latency_uses_the_full_frozen_plan_and_preserves_failed_timings(self):
+        bench = runpy.run_path(str(SCRIPT))
+        plan = bench["CURRENT_PLAN"].read_bytes()
+        queries = json.loads(plan)["queries"]
+        self.assertEqual(len(queries), 30)
+        self.assertEqual(sum(q["arguments"]["language"] == "zh-CN" for q in queries), 21)
+        protection = {"version": 2, "enabled": True, "contract": "wag.outbound.v2", "engines": [],
+                      "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64,
+                      "status": "complete", "retryable": True}
+        start = "2026-10-13T04:00:00Z"
+        end = "2026-10-13T04:00:30Z"
+        items = []
+        for i, row in enumerate(queries):
+            payload = dict(query=row["arguments"]["query"], results=[publisher_result()] if i < 24 else [],
+                           time_range="day", time_window_strict=True, time_range_applied=True, retryable=True,
+                           outbound_protection=dict(protection), evidence_policy="spec82_page_only",
+                           news_verification={"window": "calendar_today", "evaluated_at": start})
+            items.append(dict(row, started_at=start, finished_at=end, elapsed_ms=100,
+                              response={"structuredContent": payload}))
+        items[-1].pop("response")
+        items[-1].update(elapsed_ms=30000, failure="timeout")
+        items[-2]["elapsed_ms"] = 15000
+
+        def encode(rows, mode="live"):
+            return json.dumps(dict(attempts=rows, mode=mode, plan_sha256=bench["CURRENT_PIN"])).encode()
+
+        def score(*records):
+            return bench["score_strict_bytes"](plan, records)
+
+        result = score(encode(items[:20]), encode(items[20:]))
+        self.assertEqual(len(result["input_sha256"]), 2)
+        self.assertTrue(result["thresholds_met"])
+        self.assertEqual(result["latency"], dict(timed=30, max_ms=15000, p95_ms=15000, within_proposal=True))
+        self.assertEqual(result["statuses"], {"returned": 24, "empty": 5, "timeout": 1})
+        self.assertIsNone(score(encode(items[:29]))["latency"]["within_proposal"])
+        self.assertIsNone(score(encode(items, "synthetic"))["latency"]["within_proposal"])
+        failed = [dict(items[-1], **q) for q in queries]
+        self.assertIsNone(score(encode(failed))["latency"]["within_proposal"])
+        first = items[0]["response"]["structuredContent"]
+        first["provider_attempts"] = [dict(provider="baidu", status="rate_limited", diagnostic="private")]
+        stopped = score(encode(items))
+        self.assertFalse(stopped["thresholds_met"])
+        self.assertNotIn("private", str(stopped))
+        self.assertEqual(stopped["outcomes"][0]["provider_statuses"], {"baidu": "rate_limited"})
+        del first["provider_attempts"]
+        items[-2]["elapsed_ms"] += 1
+        self.assertFalse(score(encode(items))["latency"]["within_proposal"])
+        for records in ((encode(items), encode(items[:1])), (encode(items[:1]), encode(items[1:], "synthetic"))):
+            with self.assertRaises(ValueError):
+                score(*records)
+        for bad in (True, None, -1, float("inf")):
+            with self.assertRaises(ValueError):
+                score(encode([dict(items[0], elapsed_ms=bad)]))
+        with self.assertRaises(ValueError):
+            score(encode([dict(items[0], started_at=end, finished_at=start)]))
+        items[0]["response"]["structuredContent"]["news_verification"]["evaluated_at"] = "2026-10-12T04:00:00Z"
+        stale = score(encode(items))
+        self.assertFalse(stale["thresholds_met"])
+        self.assertEqual(stale["queries_with_verified"], 23)
+        self.assertEqual(stale["nonverified_results"], 1)
+        self.assertEqual(stale["outcomes"][0]["status"], "invalid_response")
+        self.assertTrue(stale["outcomes"][0]["evaluation_day_mismatch"])
+
     def test_strict_query_scoring_keeps_denominator_and_detects_unverified_results(self):
         plan = self.directory / "strict-plan.json"
         captures = self.directory / "strict-captures.json"

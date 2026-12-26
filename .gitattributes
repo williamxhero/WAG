@@ -1,5 +1,6 @@
 *.sh text eol=lf
 eval/spec82-golden-v2.json text eol=lf
+eval/spec82-current-strict-v1.json text eol=lf
 reports/spec82-p0-baseline-20261224/*.json text eol=lf
 reports/spec82-p0-ec7caa-20261224/*.json text eol=lf
 

@@ -43,6 +43,26 @@
 
 30 道历史题可用[本地索引回放命令](spec82-subscription-probe.md#replay-the-30-historical-days-offline)单独复算。该计划保留原查询、参考时钟和日期窗口，省略本地索引不支持的外部引擎语言参数。回放耗时只包含本地检索，不能计入线上网关 P95，也不能用回放回执补齐线上分母。
 
+### 单独测量当日严格日期查询
+
+[当日计划](../eval/spec82-current-strict-v1.json) 是独立的 30 题补充样本，含中文 21 题、英文 9 题。全部使用 `calendar_today` 和页面级验证。它不含历史参考时钟或预期网址，不计入 150 题的排名、相关性或历史回放。文件 SHA-256 为 `a36ea892bdb91e393204de0e23d0efe4f727c1007668096758e1581f4d3f6265`。
+
+生产停批期间仅可复算已有回执。下例读取两个文件，可重复传入 `--strict-captures`。每道题只能出现一次。
+
+```sh
+python3 -B scripts/spec82-date-benchmark.py \
+  --strict-plan eval/spec82-current-strict-v1.json \
+  --strict-captures "$PRIVATE/current-zh-01.json" \
+  --strict-captures "$PRIVATE/current-en-01.json"
+```
+
+仅在解除停批并获准当日采样后，单题采集入口为 `node gateway/spec82-gateway-capture.mjs --strict-day-once eval/spec82-current-strict-v1.json current-zh-01 "$PRIVATE"`。沿用既有单题采集的端点、令牌和目录保护规则。采集器调用本机 Python 评分器复核页面证据。出现未验证结果、保护拒绝、降级或复核失败时保留停批标记，按上文的 `--inspect-stopped` 只读核对。不得换题库、换目录或重发来绕过停批。
+
+评分器绑定计划、模式、原始文件摘要和原生工件身份，并核对服务端判定日期落在客户端采集起止时间覆盖的北京时间自然日内。保持两端时钟同步。查看 `strict_day.input_sha256` 核对输入顺序，多文件总摘要取按序拼接的小写十六进制摘要的 SHA-256。
+
+- `strict_day.latency.p95_ms` 以毫秒记录全部已计时尝试的最近秩 P95，包含失败和拒绝。30 题齐全时取第 29 个值。只有 `live` 模式、30 题均有计时且至少一次完整成功时才与 15 秒上限对照。缺失或非法计时会导致评分失败。
+- `strict_day.thresholds_met` 只描述日期指标。全部题均有回执、至少 24 题有 verified 结果且未验证条数为零时为真。合成结果只用于测试。结合 `statuses` 检查拒绝和失败，延迟或日期单项达标均不能证明整体可用性。
+
 ### 分开核算线上题和历史题
 
 用以下命令同时查看两组进度。评分器核对本地回放的固定计划、原始回执、日期证据和零外发计数，重新计算历史指标，不读取已有的 `score.json`。

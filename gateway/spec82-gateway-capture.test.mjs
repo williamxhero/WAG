@@ -12,6 +12,7 @@ const script = fileURLToPath(new URL('../scripts/spec82-gateway-benchmark.py', i
 const raw = execFileSync(python, ['-B', script, '--plan']);
 const queries = JSON.parse(raw).queries;
 const token = 'fixture-only'.repeat(4);
+const currentPlan = fileURLToPath(new URL('../eval/spec82-current-strict-v1.json', import.meta.url));
 function fixture(t, status = 200) {
   const dir = mkdtempSync(join(tmpdir(), 'wag82-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -34,13 +35,49 @@ function fixture(t, status = 200) {
       retryable: true, engines: [] };
     return reply({ content: [{ type: 'text', text: 'retained' }], structuredContent: {
       query: params.arguments.query, results: [], retryable: status !== 'partial',
+      ...(params.arguments.time_window_strict ? {
+        time_range: 'day', time_window_strict: true, time_range_applied: true, evidence_policy: 'spec82_page_only',
+        news_verification: { window: 'calendar_today', evaluated_at: new Date().toISOString() },
+        results: status === 'leak' ? [{ url: 'https://publisher.example/a' }] : [],
+      } : {}),
       ...(typeof status === 'object' ? { provider_attempts: [status] } : {}),
       ...(status === 'degraded' ? { degraded: true } : {}),
       outbound_protection: status === 'partial' ? { ...protection, status, retryable: false } : protection } });
   }
   return { dir, plan, calls, run: id => capture(['--live-once', plan, id, dir], token, send),
+    strict: id => capture(['--strict-day-once', plan, id, dir], token, send),
     record: id => join(dir, id + '.json') };
 }
+
+test('current strict captures require the separate plan and stop on leaked results', async t => {
+  for (const status of [200, 'leak', 429]) {
+    const f = fixture(t, status);
+    const first = 'current-zh-01';
+    await assert.rejects(f.strict(first));
+    writeFileSync(f.plan, readFileSync(currentPlan));
+    await assert.rejects(f.run(first));
+    await assert.rejects(f.strict('strict_day-zh-01'));
+    assert.equal(f.calls.length, 0);
+    if (status === 200) {
+      await f.strict(first);
+      await f.strict('current-en-01');
+      const scorer = fileURLToPath(new URL('../scripts/spec82-date-benchmark.py', import.meta.url));
+      const report = JSON.parse(execFileSync(python, ['-B', scorer, '--strict-plan', f.plan,
+        '--strict-captures', f.record(first), '--strict-captures', f.record('current-en-01')])).strict_day;
+      assert.equal(report.mode, 'synthetic');
+      assert.equal(report.latency.timed, 2);
+      assert.equal(report.latency.within_proposal, null);
+      assert.deepEqual(report.statuses, { empty: 2, not_run: 28 });
+    } else {
+      await assert.rejects(f.strict(first));
+      await assert.rejects(f.strict('current-zh-02'));
+      assert.equal(f.calls.filter(c => c[2] === 'POST').length, 3);
+      const stopped = JSON.parse(execFileSync(python, ['-B', script, '--inspect-stopped', f.dir]));
+      assert.equal(stopped.nonverified, status === 'leak' ? 1 : 0);
+      assert.equal(stopped.status, status === 'leak' ? 'returned' : 'refused');
+    }
+  }
+});
 
 test('SDK envelopes survive collection and multi-file Python scoring', async t => {
   const f = fixture(t);

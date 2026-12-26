@@ -6,6 +6,7 @@ from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 import shutil
@@ -17,6 +18,8 @@ from urllib.parse import urlsplit
 from spec82_index import GATEWAY, NODE
 from spec82_protection import bind_protection_identity, protection_status
 
+CURRENT_PLAN = Path(__file__).resolve().parent.parent / "eval/spec82-current-strict-v1.json"
+CURRENT_PIN = "a36ea892bdb91e393204de0e23d0efe4f727c1007668096758e1581f4d3f6265"
 BRIDGE = GATEWAY / "spec82-subscription-evidence.mjs"
 MAX_HTML_BYTES = 1048576
 DATE_FIELDS = ("published_on", "published_at", "precision")
@@ -500,6 +503,28 @@ PROVIDER_BATCH_STOPS = {"rate_limited", "budget_storage_error", "budget_clock_in
                         "budget_clock_regression", "budget_period_changed"}
 
 
+PROVIDERS = ("baidu", "aliyun", "tencent")
+PROVIDER_STATUSES = {
+    "success", "empty", "cache_hit", "timeout", "provider_unconfigured", "provider_configuration_error",
+    "provider_capacity_exhausted", "verification_budget_exhausted", "budget_exhausted", "authentication",
+    *PROVIDER_BATCH_STOPS,
+    "upstream_error", "invalid_response", "transport_error", "response_too_large", "provider_version_mismatch",
+}
+
+
+def provider_statuses(payload):
+    statuses = {}
+    attempts = payload["provider_attempts"]
+    if not isinstance(attempts, list):
+        raise ValueError("invalid routing decisions")
+    for item in attempts:
+        name = item["provider"]
+        if name not in PROVIDERS or name in statuses or item["status"] not in PROVIDER_STATUSES:
+            raise ValueError("invalid provider or status")
+        statuses[name] = item["status"]
+    return statuses
+
+
 def delivery_status(payload, partial):
     attempts = payload.get("provider_attempts", [])
     if not isinstance(attempts, list) or any(not isinstance(item, dict) for item in attempts):
@@ -649,17 +674,34 @@ def validate_local_capture(attempt, reference):
 
 
 def score_strict_queries(plan, captures, golden=None):
-    plan_bytes = plan.read_bytes()
+    paths = captures if isinstance(captures, list) else [captures]
+    return score_strict_bytes(plan.read_bytes(), [p.read_bytes() for p in paths], golden)
+
+
+def score_strict_bytes(plan_bytes, records, golden=None):
     plan_digest = hashlib.sha256(plan_bytes).hexdigest()
     plan_data = json.loads(plan_bytes, object_pairs_hook=unique_fields)
     queries = plan_data["queries"]
-    capture_bytes = captures.read_bytes()
-    capture = json.loads(capture_bytes, object_pairs_hook=unique_fields)
+    hashes = [hashlib.sha256(raw).hexdigest() for raw in records]
+    capture = json.loads(records[0], object_pairs_hook=unique_fields)
+    current = plan_data.get("schema") == "wag.spec82.current-strict-plan.v1"
+    if current and (plan_digest != CURRENT_PIN or golden or capture.get("mode") not in ("live", "synthetic")):
+        raise ValueError("invalid current strict plan or capture mode")
+    if not isinstance(capture["attempts"], list) or (len(records) > 1 and not current):
+        raise ValueError("invalid strict capture set")
+    for raw in records[1:]:
+        batch = json.loads(raw, object_pairs_hook=unique_fields)
+        if (batch["plan_sha256"] != plan_digest or batch["mode"] != capture["mode"]
+                or not isinstance(batch["attempts"], list)):
+            raise ValueError("incompatible strict captures")
+        capture["attempts"].extend(batch["attempts"])
     mode = capture.get("mode", "unspecified")
     if mode not in ("local_index_replay", "live", "synthetic", "replay", "unspecified"):
         raise ValueError("unknown strict capture mode")
     local = mode == "local_index_replay"
     identity = None
+    if mode == "live" and (golden or any("reference_clock" in row for row in queries)):
+        raise ValueError("historical queries require replay")
     if local or plan_data.get("schema") == "wag.spec82.local-strict-plan.v1":
         if (not local or plan_data.get("schema") != "wag.spec82.local-strict-plan.v1" or not golden
                 or not all(re.fullmatch("[0-9a-f]{64}", capture[key]) for key in ("index_sha256", "publishers_sha256"))):
@@ -674,6 +716,7 @@ def score_strict_queries(plan, captures, golden=None):
 
     golden_digest, references = golden_references(golden, plan_data, queries) if golden else (None, {})
     seen = set()
+    timings = []
     outcomes = []
     for row in queries:
         arguments = row["arguments"]
@@ -683,12 +726,14 @@ def score_strict_queries(plan, captures, golden=None):
                 or arguments.get("news_window") not in WINDOWS):
             raise ValueError("plan requires distinct strict day queries with explicit news windows")
         seen.add(query_key)
-        if local and row["id"] in attempts:
-            validate_local_capture(attempts[row["id"]], references[row["id"]])
-        status, verified, nonverified, expected = score_attempt(arguments, attempts.get(row["id"]), references.get(row["id"]))
+        attempt = attempts.get(row["id"])
+        if local and attempt is not None:
+            validate_local_capture(attempt, references[row["id"]])
+        status, verified, nonverified, expected = score_attempt(arguments, attempt, references.get(row["id"]))
         protection = None
-        if mode == "live" and row["id"] in attempts and "response" in attempts[row["id"]]:
-            payload = attempts[row["id"]]["response"].get("structuredContent") or {}
+        payload = {}
+        if (current or mode == "live") and attempt is not None and "response" in attempt:
+            payload = attempt["response"].get("structuredContent") or {}
             protection = protection_status(payload)
             if protection is not None:
                 identity = bind_protection_identity(identity, payload)
@@ -697,6 +742,25 @@ def score_strict_queries(plan, captures, golden=None):
         if local and status not in ("returned", "empty", "not_run"):
             raise ValueError("failed local replay")
         outcome = {"id": row["id"], "status": status, "verified": verified, "nonverified": nonverified}
+        if current and attempt is not None:
+            started, finished = instant(attempt["started_at"]), instant(attempt["finished_at"])
+            if started is None or finished is None or finished < started:
+                raise ValueError("invalid observation interval")
+            if status in ("returned", "empty"):
+                evaluated = instant(payload["news_verification"]["evaluated_at"])
+                day = evaluated.astimezone(CALENDAR_ZONE).date()
+                if not started.astimezone(CALENDAR_ZONE).date() <= day <= finished.astimezone(CALENDAR_ZONE).date():
+                    status = "invalid_response"
+                    outcome.update(status=status, verified=0, nonverified=len(payload["results"]),
+                                   evaluation_day_mismatch=True)
+            elapsed = attempt["elapsed_ms"]
+            if (type(elapsed) not in (float, int) or not 0 <= elapsed < math.inf
+                    or "reference_clock" in attempt):
+                raise ValueError("invalid current timing")
+            if "response" in attempt and "provider_attempts" in payload:
+                outcome["provider_statuses"] = provider_statuses(payload)
+            timings.append(elapsed)
+            outcome.update(elapsed_ms=elapsed, started_at=attempt["started_at"], finished_at=attempt["finished_at"])
         if protection is not None:
             outcome["protection"] = protection
         if status in ("returned", "empty"):
@@ -716,7 +780,7 @@ def score_strict_queries(plan, captures, golden=None):
     complete = all(row["status"] != "not_run" for row in outcomes)
     result = {
         "plan_sha256": plan_digest,
-        "captures_sha256": hashlib.sha256(capture_bytes).hexdigest(),
+        "captures_sha256": hashes[0] if len(hashes) == 1 else hashlib.sha256("".join(hashes).encode()).hexdigest(),
         "queries": count,
         "queries_with_verified": with_verified,
         "verified_query_rate": with_verified / count,
@@ -731,8 +795,17 @@ def score_strict_queries(plan, captures, golden=None):
         result.update(golden_sha256=golden_digest, queries_with_verified_expected=expected_queries,
                       verified_expected_query_rate=expected_queries / count)
     result["mode"] = mode
-    if mode == "live":
+    if current or mode == "live":
         result["protection_identity"] = identity
+    if current:
+        # Include failures in the nearest-rank P95, independent of date credit.
+        p95 = sorted(timings)[math.ceil(.95 * len(timings)) - 1] if timings else None
+        comparable = complete and mode == "live" and any(
+            row["status"] in ("returned", "empty") and row.get("protection") == "complete" for row in outcomes)
+        result.update(input_sha256=hashes, scope="current_strict_day",
+                      statuses=dict(Counter(row["status"] for row in outcomes)),
+                      latency={"timed": len(timings), "p95_ms": p95, "max_ms": 15000,
+                               "within_proposal": p95 <= 15000 if comparable else None})
     if local:
         result.update({key: capture[key] for key in ("index_sha256", "publishers_sha256")})
         if "expansion_sha256" in capture or "convert_chinese" in capture:
@@ -764,7 +837,8 @@ def main():
                         help="Repeat to score the earliest reviewed capture of each page across batches.")
     parser.add_argument("--target-hosts", type=Path, help="Frozen array of 50 hostnames or monthly date-targets report.")
     parser.add_argument("--strict-plan", type=Path, help="Frozen JSON query plan for strict day scoring.")
-    parser.add_argument("--strict-captures", type=Path, help="Saved MCP envelopes for the frozen strict plan.")
+    parser.add_argument("--strict-captures", type=Path, action="append",
+                        help="Saved MCP envelopes. Repeat for current-day records.")
     parser.add_argument("--strict-golden", type=Path, help="Golden file for strict-day reference clocks and expected publisher matches.")
     args = parser.parse_args()
     prepare = (args.batch or args.pool_batch) and not args.manifest

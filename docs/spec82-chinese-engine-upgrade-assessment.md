@@ -1,12 +1,12 @@
 # SearXNG 版本与中文引擎评估
 
-[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-26
+[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-27
 
-## 2026-12-26 官方候选复核
+## 2026-12-27 官方候选复核
 
-GHCR `latest` 指向 `2026.12.25-9d6818d9a`。上游 GitHub Releases 的 latest 接口返回 404，因此这里只记录镜像候选。与上一候选 [06c57d66c 的源码差异](https://github.com/searxng/searxng/compare/06c57d66c1d1255c68b5c35dccd4a11dd9c7e8fc...9d6818d9a54aaea9a11f0f47c67cc3e2574aa02e) 仅有一次提交，修改了天气引擎 `searx/engines/wttr.py` 的天气代码映射。
+GHCR `latest` 与日期标签 `2026.12.26-34c191342` 指向同一镜像索引。上游 GitHub Releases 的 latest 接口返回 404，因此以官方 GHCR 日期标签和 OCI revision 记录当前候选。与上一评估提交 `9d6818d9a54aaea9a11f0f47c67cc3e2574aa02e` 相比，上游前进 3 个提交，改动涉及工作流、`searx/engines/tiger.py` 和 `searx/settings.yml`。新增的 yioop 通用引擎在随包配置中为 `disabled: true` 且 `inactive: true`。受检的 19 个中文及现有路由引擎条目仍全部默认禁用，仅 ChinaSo news 另为 inactive。
 
-在断网、只读容器内运行 [verify.ps1](../reports/spec82-upstream-20261225/verify.ps1) 的 `-Tag 2026.12.25-9d6818d9a` 核验。[回执](../reports/spec82-upstream-20261225/receipt-9d6818d9a.json) 记录了固定的 Linux amd64 镜像和源码提交。362 个 Python 文件及 settings 与源码匹配。所查 19 个引擎条目均默认禁用，仅 ChinaSo news 还标记为 inactive。镜像使用 Python 3.14.8，现有保护工件依赖 Python 3.12。生产未升级，引擎准入未变。
+在断网、只读容器内运行 [verify.ps1](../reports/spec82-upstream-20261225/verify.ps1) 的 `-Tag 2026.12.26-34c191342` 核验。[回执](../reports/spec82-upstream-20261225/receipt-34c191342.json) 绑定 Linux amd64 manifest `sha256:2d5bd0f63c5be84fa0ee9aed4a6482078d1e0c3914c565e33cd788a4d87636e5` 和源码提交 `34c191342322802232b0769e07c3bf5c48e22a93`。362 个 Python 文件及 settings 与固定源码树匹配。镜像使用 Python 3.14.8 / `cpython-314-x86_64-linux-gnu`，现有保护工件依赖 Python 3.12。生产未升级，引擎准入未变。
 
 ## 2026-12-25 基线
 

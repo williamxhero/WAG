@@ -53,6 +53,28 @@ async function fixture(t, url = 'https://publisher.test/story', { secondaryEngin
     payload, public_snapshot, file, sample };
 }
 
+test('replay rejects duplicate fields even when the file digests match', async t => {
+  for (const target of ['state', 'sample', 'record']) {
+    const { args, sample, file, public_snapshot } = await fixture(t);
+    const stateFile = path.join(args.transaction, 'state.json');
+    const state = await readFile(stateFile, 'utf8');
+    if (target === 'state') {
+      await writeFile(stateFile, state.replace('{', '{"status":"rolled_back",'));
+    } else if (target === 'sample') {
+      const bytes = (await readFile(sample, 'utf8')).replace('{', '{"search":null,');
+      await writeFile(sample, bytes);
+      const parsed = JSON.parse(state);
+      parsed.inventory['eval/samples.json'].sha256 = createHash('sha256').update(bytes).digest('hex');
+      await writeFile(stateFile, JSON.stringify(parsed));
+    } else {
+      const bytes = (await readFile(file, 'utf8')).replace('"payload":{', '"payload":{"backend_transactions":2,');
+      await writeFile(file, bytes);
+      public_snapshot.search.quality_evidence_digest = createHash('sha256').update(bytes).digest('hex');
+    }
+    await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
+  }
+});
+
 test('replay rejects a different manifest path or byte digest before reading a snapshot', async t => {
   const { args } = await fixture(t);
   const reformatted = createHash('sha256').update(JSON.stringify(descriptor) + '\n').digest('hex');

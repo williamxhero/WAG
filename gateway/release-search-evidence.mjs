@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { expectedSearchHostname } from './eval-case.mjs';
-import { isReleaseId, parseSearchProtection, responsiveEngineCount } from './outbound-protection.mjs';
+import { isReleaseId, parseProtectionJson, parseSearchProtection, responsiveEngineCount } from './outbound-protection.mjs';
 
 function unavailable() {
   return Object.assign(new Error('No matching release search evidence is available'), {
@@ -43,7 +43,7 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
         || await fs.realpath(transaction) !== transaction) throw unavailable();
     const stateFile = path.join(transaction, 'state.json');
     const stateBytes = await readBounded(stateFile, 512 * 1024, signal);
-    const state = JSON.parse(stateBytes);
+    const state = parseProtectionJson(stateBytes);
     if (state.schema !== 1 || state.root !== root || state.release_id !== releaseId
         || !['activated', 'committed'].includes(state.status)) throw unavailable();
     const pending = path.join(root, '.release-pending');
@@ -66,7 +66,7 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
     const sampleFile = path.join(root, 'eval/samples.json');
     const samples = await readBounded(sampleFile, 65536, signal);
     if (createHash('sha256').update(samples).digest('hex') !== state.inventory?.['eval/samples.json']?.sha256) throw unavailable();
-    const approvedSearch = JSON.parse(samples).search;
+    const approvedSearch = parseProtectionJson(samples).search;
     const expectedHost = expectedSearchHostname(expectedDomain);
     if (!expectedHost || approvedSearch?.query !== query
         || expectedSearchHostname(approvedSearch.expected_domain) !== expectedHost) throw unavailable();
@@ -87,7 +87,7 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
       state.protection[key] === snapshot.descriptor[key])) throw unavailable();
     const bytes = await readBounded(path.join(transaction, 'search-evidence.json'), 1024 * 1024, signal);
     if (createHash('sha256').update(bytes).digest('hex') !== evidence.search?.quality_evidence_digest) throw unavailable();
-    const record = JSON.parse(bytes);
+    const record = parseProtectionJson(bytes);
     let previous = started;
     function checkAge() {
       const age = now() - Date.parse(record.checked_at);

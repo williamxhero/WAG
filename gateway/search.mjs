@@ -3,7 +3,7 @@ import { createProviderRouting } from './provider-routing.mjs';
 import { filterLowQualityResults, normalizeSearchResults, normalizeUrlForDedup, strictTimeRangeCompliance, timeRangeCompliance } from './evidence-metadata.mjs';
 import { applyEnginePool, createEngineHealth, enginePoolConfig, failureClasses } from './engine-health.mjs';
 import { evaluateResultEvidence, evaluateVerifiedStatus, normalizeNewsMode, normalizeVerifiedParams, resolveNewsWindow, aggregatePublisherEvidence } from './news-verified.mjs';
-import { parseSearchProtection, protectionReason, protectionRefusal } from './outbound-protection.mjs';
+import { parseProtectionJson, parseSearchProtection, protectionReason, protectionRefusal } from './outbound-protection.mjs';
 import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
 
 const searchParameters = ['categories', 'engines', 'language'];
@@ -191,8 +191,13 @@ export function summarizeSourceEvidence(rawResults) {
   };
 }
 
-async function readSearchJson(response) {
-  if (!response.body?.getReader) return response.json();
+async function readSearchJson(response, expectedProtection) {
+  if (!response.body?.getReader) {
+    if (expectedProtection && typeof response.arrayBuffer === 'function') {
+      return parseProtectionJson(Buffer.from(await response.arrayBuffer()));
+    }
+    return response.json();
+  }
   const reader = response.body.getReader();
   const chunks = [];
   let size = 0;
@@ -204,7 +209,8 @@ async function readSearchJson(response) {
       if (size > 2 * 1024 * 1024) throw searchError('SearXNG response exceeds the search limit', 'search_backend_size');
       chunks.push(Buffer.from(value));
     }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const bytes = Buffer.concat(chunks);
+    return expectedProtection ? parseProtectionJson(bytes) : JSON.parse(bytes.toString('utf8'));
   } finally {
     await reader.cancel().catch(() => {});
   }
@@ -225,7 +231,7 @@ async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal
         ...(release ? { redirect: 'error' } : {}),
       });
       let body;
-      try { body = await readSearchJson(response); }
+      try { body = await readSearchJson(response, expectedProtection); }
       catch (error) {
         if (expectedProtection) throw protectionRefusal();
         if (response.ok) throw error;

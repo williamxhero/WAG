@@ -134,6 +134,17 @@ test('native challenge and rate refusals keep usable hits but stop strict page r
   }
 });
 
+test('ambiguous native status cannot turn refusal into an empty retry', async () => {
+  const body = JSON.stringify({ results: [], outbound_protection: nativeStatus('complete', []) })
+    .replace('"status"', '"status":"refused","st\\u0061tus"');
+  let sends = 0;
+  await assert.rejects(searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'q' },
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async () => { sends++; return new Response(body); },
+  }), { kind: 'outbound_protection_refused', blockedReason: 'provenance_error', retryable: false });
+  assert.equal(sends, 1);
+});
+
 test('required native identity rejects missing, malformed or drifted replies before fallback', async () => {
   for (const outbound_protection of [undefined, { ...nativeStatus('complete', []), version: 1 },
     { ...nativeStatus('complete', []), artifact_digest: 'e'.repeat(64) }]) {

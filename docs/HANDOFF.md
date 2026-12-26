@@ -124,6 +124,45 @@ After that commit, one new frozen-plan gateway capture used `general-zh-03` with
 
 This continuation adds production observations only. It does not close the live multi-engine supply, P0 quality, strict-day, RSSHub first-sample, migration/rollback owner-acceptance or final public-readiness gates. The two stopped private capture batches and their pending markers must be reconciled before any future sampling window.
 
+### Read-only target state recheck — 2026-12-26 13:06 UTC
+
+After the owner authorized restart and continued controlled verification, a read-only
+check found the committed release pointer at `runtime-uy8w6ndi`, no
+`.release-pending`, and manifest SHA-256 `0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65`.
+SearXNG, WAG, egress proxy, Crawl4AI, Playwright and both timers were already
+active, so no restart was issued. The healthcheck oneshot remained failed. This
+check made no readiness request, native ledger call, provider request or state
+change. The prior stopped-batch reconciliation and missing `public_snapshot`
+remain unresolved, so live sampling stays stopped.
+
+### Exact-head engineering gate recheck — 2026-12-26 13:12 UTC
+
+WAG PR #385 remains draft/open at exact head
+`764a508e7442f7b3b740cf396c8f7eefb5104539` against base
+`790062e004367a7ce83b7232e83594ea78f64a94`; GitHub reports merge state
+`CLEAN`. Reliability run [51945856213](https://github.com/williamxhero/WAG/actions/runs/51945856213)
+passed the full `test`, `SPEC103 installed native acceptance`, and
+`SPEC103 read-only claim candidate` jobs. Offline RSSHub run
+[51945856242](https://github.com/williamxhero/WAG/actions/runs/51945856242)
+also passed. These are engineering checks for this exact PR head. They do not
+reconcile the stopped private capture batches, create a current `public_snapshot`,
+or satisfy target production migration, live supply/date/quality, and owner
+acceptance gates. No production request or state change followed this CI check.
+
+### Target unit inventory confirmation — 2026-12-26
+
+The follow-up `systemctl list-units --all` read confirmed the exact unit names and
+states: `searxng.service`, `web-access-gateway.service`,
+`web-access-egress-proxy.service`, `web-access-crawl4ai.service`,
+`web-access-playwright.service`, `web-access-healthcheck.timer`, and
+`web-access-artifact-cleanup.timer` are active. The healthcheck oneshot is failed.
+This was a unit inventory read only. It did not query readiness, invoke the native
+adapter, inspect ledger contents, or send provider traffic. The release pointer
+still names `runtime-uy8w6ndi`; the SSH account cannot read the release's private
+SearXNG subtree, so this check does not independently establish its manifest or
+artifact contents. The unresolved `evidence_unknown` recovery and absent
+`public_snapshot` continue to block live sampling.
+
 [PR #385](https://github.com/williamxhero/WAG/pull/385) adds coordinated artifact rotation. See [the rotation checks](../reports/spec103-recovery-20261225/README.md#coordinated-rotation-checks) and [operator procedure](spec103-operations.md#rotate-an-approved-native-artifact). Check the PR's current commit before using any CI receipt. The downstream launcher validation PR #29 is merged to `wag-production` at `2cb32065262d6dbbe32ac93ef7195842abcc8bb5`, and WAG pins its wheel SHA-256 `6bb22beb051e83a01beef7fd309bfdcfa0349586318b0cc6efe52f9d82371822`.
 
 Exact-head CI for PR #385 commit `c9cdab49e62f0d09f14c900a9ed239675ba8b466` completed successfully in reliability run [51785405598](https://github.com/williamxhero/WAG/actions/runs/51785405598). Both the full `test` job and SPEC103 installed-native acceptance passed, and the offline check passed. The commit covers held sender behavior after rotation admission refusal and clean abort of a prepared, unactivated switch. PR #385 remains draft/open. These receipts validate the engineering head only and do not resolve the target's unknown public ledger evidence or authorize sampling, promotion, or hold removal.

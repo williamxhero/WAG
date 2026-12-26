@@ -113,7 +113,14 @@ The pinned handler fetches article bodies before it returns a feed. With
 eight synthetic links and a cold cache, the isolated handler test observes
 one index read and eight article reads both by default and with `limit=3`
 alone. The combined option selects the first three links in source order
-before fetching bodies. These three reads may run concurrently. Redirects,
+before fetching bodies. These three reads may run concurrently. With a
+same-origin script redirect followed by a relative JSON listing, the fixture
+observes 11, 11 and 6 requests respectively. These counts describe the
+fixtures only. The handler applies an eight-hour offset to the unzoned
+`firstpublishedtime` field. On HTTPS www.gov.cn policy content pages WAG
+keeps that field unzoned and checks it against other page declarations.
+The feed conversion cannot establish a rolling-window publication instant.
+Redirects,
 index JSON discovery, transport retries and WAG's separate publisher page
 checks can add requests. Keep `upstream_requests` unknown and verify rate
 limits, terms and upstream controls independently before admission.

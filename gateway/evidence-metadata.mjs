@@ -134,6 +134,8 @@ export function matchingPublisherDay(day, instant) {
 }
 
 const BEIJING_PUBLICATION_META = 'meta[property="bytedance:published_time" i]';
+const POLICY_ARTICLE_PATH = /^\/zhengce\/content\/\d{6}\/content_\d+\.htm$/;
+const POLICY_FIRST_PUBLICATION = 'html.meta[name="firstpublishedtime"]';
 const PUBLISHED_AT_SELECTORS = [
   ['meta[property="article:published_time" i]'],
   ['meta[property="og:published_time" i]'],
@@ -162,6 +164,7 @@ const PUBLISHED_AT_SELECTORS = [
 // SPEC82 is narrower than the legacy extractor: creation/upload and generic page dates are not
 // publication proof. Reuse the actual selector vocabulary, never promote an arbitrary html.* label.
 export function pagePublicationEvidenceLevel(source) {
+  if (source === POLICY_FIRST_PUBLICATION) return 'E1';
   if (/^html\.jsonld\[\d+\]\.datePublished$/.test(source ?? '')) return 'E1';
   if (['html.chinese.publication_label', 'html.chinese.source_adjacent'].includes(source)) return 'E2';
   for (const [selector] of PUBLISHED_AT_SELECTORS) {
@@ -397,7 +400,7 @@ const PUBLICATION_BYLINES = {
       beforeNestedBlocks: true,
     },
     {
-      path: /^\/zhengce\/content\/\d{6}\/content_\d+\.htm$/,
+      path: POLICY_ARTICLE_PATH,
       selector: 'div.abstract.mxxgkabstract > h2 + p',
       previousLabel: /^发布日期\s*[：:]$/,
       pattern: EXACT_BYLINE_DATE,
@@ -610,6 +613,21 @@ export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = 
   // Some site generators attach their homepage creation time as article metadata.
   const publishedCandidates = websiteRoot ? [] : declaredCandidates(document, jsonLd, 'published_at', { all: chinesePublicationDates });
   if (chinesePublicationDates && !websiteRoot) publishedCandidates.push(...chinesePublicationCandidates(document, byline));
+  if (chinesePublicationDates && url.origin === 'https://www.gov.cn' && POLICY_ARTICLE_PATH.test(url.pathname)) {
+    // The policy template supplies a wall clock. RSSHub's offset is not a page declaration.
+    for (const node of document.querySelectorAll('head meta[name="firstpublishedtime" i]')) {
+      const original = text(node.getAttribute('content'));
+      const match = /^(\d{4}-\d{2}-\d{2})-(\d{2}:\d{2}:\d{2})$/.exec(original);
+      if (!match) continue;
+      const raw = match[1] + ' ' + match[2];
+      const normalized = normalizePagePublicationDate(raw);
+      if (!normalized) continue;
+      // An identical clock with its own explicit zone already carries more information.
+      if (publishedCandidates.some(candidate => candidate.precision === 'instant'
+        && pagePublicationDateText(candidate.raw).replace('T', ' ').replace(/(?:\.0+)?(?:Z|[+-]\d{2}:?\d{2})$/i, '') === raw)) continue;
+      publishedCandidates.push({ ...normalized, source: POLICY_FIRST_PUBLICATION, raw, original });
+    }
+  }
   const published = publishedCandidates[0] ?? null;
   const conflicts = declaredConflicts(publishedCandidates, chinesePublicationDates);
   const declaredModified = declaredCandidates(document, jsonLd, 'modified_at')[0] ?? null;

@@ -52,6 +52,17 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(evidence["source"], 'html.meta[property="article:published_time"]')
         self.assertEqual(evidence["diagnostics"][0]["source"], evidence["source"])
 
+    def test_policy_first_publication_keeps_original_unzoned_clock(self):
+        bench = runpy.run_path(str(SCRIPT))
+        html = '<meta name="firstpublishedtime" content="2026-10-13-09:00:00">'
+        sample = self.sample("policy", html, {})
+        sample["url"] = "https://www.gov.cn/zhengce/content/202610/content_123.htm"
+        evidence = bench["evaluate"](bench["NODE"], sample, html)
+        self.assertEqual(evidence["diagnostics"][0]["raw"], "2026-10-13-09:00:00")
+        self.assertEqual(evidence["precision"], "unknown-timezone")
+        self.assertEqual(evidence["status"], "unknown")
+        self.assertIsNone(evidence["published_at"])
+
     def test_capture_cutoff_preserves_extraction_but_disallows_verification(self):
         sample = self.sample('scheduled', '<meta name="pubdate" content="2026-10-13T05:00:00Z">', {
             "status": "unknown", "reason": "publication_after_capture",

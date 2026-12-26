@@ -15,7 +15,7 @@ function rawDate(value) {
     && /\d{4}/.test(value) && !/secret|token|password|bearer|api.?key/i.test(value) ? value : null;
 }
 function dateRecord(record) {
-  const raw = rawDate(record.raw);
+  const raw = rawDate(record.original ?? record.raw);
   const source = record.source;
   const known = typeof source === 'string' && (pagePublicationEvidenceLevel(source)
     || /^(?:html\.|feed\.item\.)[\w.[\]=" -]+$/.test(source));

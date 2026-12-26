@@ -82,7 +82,43 @@ Check service admission separately from public release evidence. With the approv
 
 An `available` result means the read-only service check succeeded. It grants no engine permit and supplies no recovery ID. Missing or expired public evidence alone does not justify maintenance. The terminated-sender command now stops before opening a maintenance session with `no_unfinished_attempt` when admission succeeds. Only an explicit `unfinished_attempt` from the native admission check can proceed to witness validation. Keep holds in place on any refusal. Coordinated resume still requires the audited recovery ID and checks admission again before releasing holds.
 
-Use this only when the canonical snapshot identifies an unfinished attempt whose sender was terminated. Keep the WAG gateway, SearXNG, the healthcheck timer and service, standalone probes, evaluators, release checks, and other writers stopped. Confirm the full systemd sender inventory is inactive before invocation. The installed WAG maintenance CLI and A artifact must be the exact owner-accepted versions bound to the manifest.
+Use recovery only when the canonical snapshot identifies an unfinished attempt whose sender was terminated. Keep the WAG gateway, SearXNG, the healthcheck timer and service, standalone probes, evaluators, release checks, and other writers stopped. Confirm the full systemd sender inventory is inactive before invocation. The installed WAG maintenance CLI and A artifact must be the exact owner-accepted versions bound to the manifest.
+
+### Coordinated held release
+
+For a pending `activate-held` release, use the matching release coordinator under
+the approved maintenance window. Confirm the target transaction, installed files,
+manifest and stopped writers before running the one maintenance command.
+
+```sh
+python3 scripts/release.py recover-held "$TRANSACTION" \
+    --authorization "$MAINTENANCE_REF" --senders-stopped
+python3 scripts/release.py status "$TRANSACTION"
+```
+
+The coordinator journals the release ID, manifest digest and digest of the
+nonsecret window reference before calling the installed terminated-sender CLI.
+It preserves the holds. A successful response records
+`sender_recovery.outcome=confirmed`, the native `recovery_id` and the positive
+terminated count. Review the native audit rows, pause and sender state before
+separately authorizing resume. Only then run
+`python3 scripts/release.py resume "$TRANSACTION" --recovery-id "$RECOVERY_ID"`.
+Resume rechecks the installed inventory, overlay and native admission.
+
+On refusal, lock contention, interruption or an uncertain result, stop. Inspect
+`status` without retrying. An `unconfirmed` intent may already have changed the
+native ledger. Any `reconciliation_reference` is for audit only. An abort after
+the intent preserves sender holds even with a compatible rollback target.
+Never replace the journal, copy an earlier release's ID, or create a new
+transaction to retry maintenance. Older held transactions without a bound
+receipt need operator reconciliation. An available admission check and
+`no_unfinished_attempt` cannot produce a receipt.
+
+### Standalone maintenance
+
+The following command is for separately authorized maintenance outside the
+coordinated held-release path. Its output cannot unlock a held transaction.
+Do not invoke both commands for one interruption.
 
 ```sh
 "$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-ledger-maintenance.py" \

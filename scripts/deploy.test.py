@@ -83,6 +83,11 @@ if [[ "${FAIL_RESTORE:-}" == 1 && "$1" == stop ]]; then printf 'dummy-sensitive-
 # systemctl disable can remove the top-level link as well as wants links.
 if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.stub("python3", '''case " $* " in
+  *"searxng-ledger-maintenance.py --action terminated-sender "*)
+    printf 'maintenance-called\\n' >> "$TEST_EFFECTS"
+    printf '%s\\n' "$TEST_MAINTENANCE_RESULT"
+    exit "${TEST_MAINTENANCE_CODE:-1}"
+    ;;
   *"searxng-protection-state.py check-admission "*)
     [[ "${TEST_RECOVERY_READY:-}" == 1 ]] || exit 1
     printf '%s\\n' "$TEST_RECOVERY_RESULT"
@@ -433,6 +438,17 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr + self.effects.read_text())
         return result
 
+    def recover_held(self, tx, identifier=41):
+        receipt = {"status": "terminated_sender", "recovery_id": identifier, "terminated_count": 1, "senders": "hold"}
+        result = self.command("recover-held", tx, "--authorization", "window-test", "--senders-stopped",
+                              TEST_MAINTENANCE_RESULT=json.dumps(receipt), TEST_MAINTENANCE_CODE="0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "activated_held")
+        self.assertEqual(report["sender_recovery"], {"outcome": "confirmed", "recovery_id": identifier,
+                                                     "terminated_count": 1})
+        self.assertNotIn("window-test", (tx / "state.json").read_text())
+
     def recovery_snapshot(self):
         return json.dumps({"enabled": True, "admission": "available", "descriptor": {
             "version": 2, "contract": "wag.outbound.v2", "artifact_digest": "a" * 64,
@@ -466,6 +482,33 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertNotEqual(rejected_commit.returncode, 0)
         self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "activated_held")
 
+        unbound = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
+                               TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertNotEqual(unbound.returncode, 0)
+        hold = self.units / "searxng.service.d/90-wag-protection-rollback.conf"
+        original_hold = hold.read_bytes()
+        hold.write_bytes(b"unexpected")
+        incomplete = self.command("recover-held", tx, "--authorization", "window-test", "--senders-stopped")
+        self.assertNotEqual(incomplete.returncode, 0)
+        self.assertNotIn("maintenance-called", self.effects.read_text())
+        hold.write_bytes(original_hold)
+        self.recover_held(tx)
+        repeated = self.command("recover-held", tx, "--authorization", "other", "--senders-stopped")
+        self.assertNotEqual(repeated.returncode, 0)
+        self.assertEqual(self.effects.read_text().count("maintenance-called"), 1)
+        stale = self.command("resume", tx, "--recovery-id", "4", TEST_RECOVERY_READY="1",
+                             TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertNotEqual(stale.returncode, 0)
+        journal = tx / "state.json"
+        original_journal = journal.read_bytes()
+        for field in ("release_id", "manifest_sha256"):
+            altered = json.loads(original_journal)
+            altered["sender_recovery"][field] = "0" * len(altered["sender_recovery"][field])
+            journal.write_text(json.dumps(altered))
+            result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
+                                  TEST_RECOVERY_RESULT=self.recovery_snapshot())
+            self.assertNotEqual(result.returncode, 0)
+        journal.write_bytes(original_journal)
         rejected_resume = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="0")
         self.assertIsNone(json.loads(self.command("status", tx).stdout)["recovery_reference"])
         self.assertNotEqual(rejected_resume.returncode, 0)
@@ -505,11 +548,86 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "committed")
 
+    def test_held_recovery_refusal_or_lost_reply_keeps_compatible_rollback_stopped(self):
+        manifest = self.protected_overlay_fixture()
+        previous = self.activate_protected(manifest)
+        tx = self.prepare_protected(manifest)
+        self.activate_held(tx)
+        self.effects.write_text("")
+        failure = json.dumps({"status": "maintenance_refused", "stage": "session_close",
+                              "recovery_reference": 41, "senders": "hold", "schema_version": None})
+        args = ("recover-held", tx, "--authorization", "window-test", "--senders-stopped")
+        result = self.command(*args, TEST_MAINTENANCE_RESULT=failure, TEST_MAINTENANCE_CODE="2")
+        self.assertNotEqual(result.returncode, 0)
+        report = json.loads(self.command("status", tx).stdout)
+        self.assertEqual(report["sender_recovery"], {"outcome": "unconfirmed", "reason": "maintenance_refused",
+                                                     "reconciliation_reference": 41})
+        self.assertIsNone(report["recovery_reference"])
+        self.assertNotEqual(self.command(*args).returncode, 0)
+        self.assertEqual(self.effects.read_text().count("maintenance-called"), 1)
+        refused = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
+                               TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertNotEqual(refused.returncode, 0)
+        result = self.command("abort", tx)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["rollback_target"]["transaction"], str(previous))
+        self.assertEqual(state["rollback_readiness"], "held")
+        self.assertTrue(list(self.units.rglob("90-wag-protection-rollback.conf")))
+        for unit in ("searxng.service", "web-access-gateway.service"):
+            self.assertNotIn("service start " + unit, self.effects.read_text())
+            self.assertNotIn("service restart " + unit, self.effects.read_text())
+
+    def test_held_maintenance_needs_a_complete_unique_success_receipt(self):
+        module = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        recover = module["recover_held"]
+        manifest = self.base / "manifest.json"
+        manifest.write_text(json.dumps({"python_executable": "/approved/python"}))
+        tx = self.base / "tx"
+        tx.mkdir()
+        (self.root / ".release-pending").write_text(str(tx))
+        binding = {"manifest": str(manifest), "manifest_sha256": "a" * 64}
+        receipt = {"status": "terminated_sender", "recovery_id": 41, "terminated_count": 1, "senders": "hold"}
+        cases = [(json.dumps(dict(receipt, **change)), 0) for change in (
+            {"recovery_id": True}, {"terminated_count": 0}, {"senders": "active"},
+            {"status": "clock_reanchored"}, {"unexpected": "private"})]
+        cases += [("", 0), ('{"recovery_id":4,' + json.dumps(receipt)[1:], 0),
+                  (json.dumps(receipt), 2), ('{"status":"no_unfinished_attempt"}', 2),
+                  ('{"status":"lock_busy"}', 2), subprocess.TimeoutExpired("private", 2)]
+        for response in cases:
+            with self.subTest(response=response):
+                state = {"status": "activated_held", "release_id": "b" * 32, "protection": binding,
+                         "searxng": {"active": False}, "inventory": ["scripts/searxng-ledger-maintenance.py",
+                                                                     "scripts/searxng-protection-state.py"]}
+                def invoke(*args, **kwargs):
+                    saved = json.loads((tx / "state.json").read_text())
+                    self.assertEqual(saved["sender_recovery"]["outcome"], "unconfirmed")
+                    if isinstance(response, Exception):
+                        raise response
+                    return response
+                with patch.dict(recover.__globals__, run=invoke, require_sender_holds=Mock(), verify=Mock(),
+                                validate_candidate=Mock(), overlay_command=Mock(return_value=state["searxng"])):
+                    with self.assertRaises((module["ReleaseError"], subprocess.TimeoutExpired)):
+                        recover(tx, state, self.root, self.units, "window-test")
+                    saved = json.loads((tx / "state.json").read_text())
+                    self.assertNotIn("recovery_id", saved["sender_recovery"])
+                    self.assertEqual(saved["status"], "activated_held")
+                    if not isinstance(response, Exception) and response[0] in (
+                            '{"status":"no_unfinished_attempt"}', '{"status":"lock_busy"}'):
+                        self.assertEqual(saved["sender_recovery"]["outcome"], "refused")
+                        self.assertEqual(saved["sender_recovery"]["reason"], json.loads(response[0])["status"])
+                    else:
+                        self.assertEqual(saved["sender_recovery"]["outcome"], "unconfirmed")
+                    self.assertNotIn("private", str(saved))
+                    with self.assertRaises(module["ReleaseError"]):
+                        recover(tx, saved, self.root, self.units, "window-test")
+
     def test_held_resume_failure_restores_with_senders_held(self):
         manifest = self.protected_overlay_fixture()
         original = self.settings.read_bytes()
         tx = self.prepare_protected(manifest)
         self.activate_held(tx)
+        self.recover_held(tx)
         self.effects.write_text("")
 
         result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
@@ -536,6 +654,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         original = self.settings.read_bytes()
         tx = self.prepare_protected(manifest)
         self.activate_held(tx)
+        self.recover_held(tx)
         result = self.command("resume", tx, "--recovery-id", "41", TEST_RECOVERY_READY="1",
                               TEST_RECOVERY_RESULT=self.recovery_snapshot(), INTERRUPT="1")
         self.assertNotEqual(result.returncode, 0)
@@ -553,6 +672,7 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         previous = self.activate_protected(manifest)
         tx = self.prepare_protected(manifest)
         self.activate_held(tx)
+        self.recover_held(tx, 42)
         result = self.command("resume", tx, "--recovery-id", "42", TEST_RECOVERY_READY="1",
                               TEST_RECOVERY_RESULT=self.recovery_snapshot())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

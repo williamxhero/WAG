@@ -11,10 +11,9 @@ activation/commit errors restore both sides, with retryable sanitized diagnostic
 Without that option the #24 runtime-only CLI/contract remains unchanged.
 Snapshots and candidate venvs must be retained: venv scripts are not relocatable.
 For terminated-sender recovery, activate-held installs a coordinated release while
-protected senders stay held. Resume requires an owner-supplied recovery ID and a
-clean native ledger snapshot before the release can pass core readiness and commit.
-Status shows the operator-supplied ID alongside the transaction outcome. This
-historical reference does not authenticate a native maintenance receipt.
+protected senders stay held. Recover-held journals the installed maintenance
+command's receipt under the coordinator lock. Resume requires that transaction's
+ID and a clean native admission check. Historical IDs cannot unlock new releases.
 This offline contract does not authorize deployment or assert #9 acceptance.
 """
 import argparse
@@ -1183,7 +1182,8 @@ def restore_protected(tx, state, root, unit_dir):
         state["restore_errors"] = sorted(set(state.get("restore_errors", []) + ["protected_restore"]))
         write_state(tx, state, "restore_failed")
         raise
-    if target and state.get("rollback_native_verified") and not state.get("recovery_verified"):
+    if (target and state.get("rollback_native_verified") and not state.get("recovery_verified")
+            and "sender_recovery" not in state):
         try:
             resume_compatible(tx, state, root, unit_dir, *target)
             state["rollback_readiness"] = "compatible"
@@ -1506,13 +1506,17 @@ def check_current_admission(tx, state, root, unit_dir):
     verify_recovery_ready(state["protection"], installed_cli=root / helper)
 
 
-def verify_recovery_ready(binding, *, installed_cli=None):
+def recovery_json(output):
     def unique(pairs):
         fields = dict(pairs)
         if len(fields) != len(pairs):
             raise ValueError("duplicate recovery field")
         return fields
 
+    return json.loads(output, object_pairs_hook=unique)
+
+
+def verify_recovery_ready(binding, *, installed_cli=None):
     manifest_path = Path(binding["manifest"])
     manifest = load(manifest_path)
     interpreter = manifest.get("python_executable")
@@ -1524,7 +1528,7 @@ def verify_recovery_ready(binding, *, installed_cli=None):
                      "--manifest-digest", binding["manifest_sha256"]],
                     "native recovery snapshot", timeout=30)
     try:
-        result = json.loads(output, object_pairs_hook=unique)
+        result = recovery_json(output)
         expected = {"version": 2, "contract": "wag.outbound.v2",
                     "artifact_digest": binding["artifact_digest"],
                     "config_digest": binding["config_digest"],
@@ -1535,9 +1539,89 @@ def verify_recovery_ready(binding, *, installed_cli=None):
         raise ReleaseError("native recovery snapshot is invalid") from None
 
 
+def recovery_context(state):
+    return {"release_id": state["release_id"], "manifest_sha256": state["protection"]["manifest_sha256"]}
+
+
+def require_sender_holds(unit_dir):
+    for unit in PROTECTED_SENDERS:
+        file = unit_dir / (unit + ".d") / "90-wag-protection-rollback.conf"
+        check_parents(file, unit_dir)
+        if file.is_symlink() or not file.is_file() or file.read_bytes() != (ROLLBACK_HOLD + "\n").encode():
+            raise ReleaseError("sender recovery requires intact rollback holds")
+
+
+def recover_held(tx, state, root, unit_dir, authorization):
+    pending(root, tx)
+    if (state["status"] != "activated_held" or state.get("switch_from") or not state.get("searxng")
+            or not state.get("protection") or not valid_release_id(state.get("release_id"))
+            or "sender_recovery" in state or "recovery_id" in state):
+        raise ReleaseError("recovery requires an unused coordinated hold")
+    if not authorization.strip() or not authorization.isprintable() or len(authorization.encode()) > 256:
+        raise ReleaseError("invalid maintenance reference")
+    require_sender_holds(unit_dir)
+    validate_candidate(tx, state, root)
+    verify(root, state["inventory"])
+    if overlay_command(tx, "verify", "--hold-native") != state["searxng"]:
+        raise ReleaseError("held native overlay changed")
+    binding = state["protection"]
+    helper = "scripts/searxng-ledger-maintenance.py"
+    interpreter = load(Path(binding["manifest"])).get("python_executable")
+    if (not isinstance(interpreter, str) or not Path(interpreter).is_absolute()
+            or helper not in state["inventory"] or "scripts/searxng-protection-state.py" not in state["inventory"]):
+        raise ReleaseError("missing installed recovery binding")
+    # Save the intent before invoking A. Even an interrupted or malformed reply
+    # may follow a committed ledger update. Never repeat it or restart on abort.
+    record = dict(recovery_context(state), outcome="unconfirmed", authorization_sha256=digest(authorization.encode()))
+    state["sender_recovery"] = record
+    write_state(tx, state, "activated_held")
+    output, code = run([interpreter, "-I", "-S", "-B", root / helper, "--action", "terminated-sender",
+                        "--manifest", binding["manifest"], "--manifest-digest", binding["manifest_sha256"],
+                        "--authorization", authorization, "--senders-stopped"],
+                       "terminated sender recovery", allowed=(0, 2))
+    try:
+        receipt = recovery_json(output)
+        if not isinstance(receipt, dict):
+            raise ValueError()
+        if code:
+            reference = receipt.get("recovery_reference")
+            if type(reference) is int and 0 < reference < 10**18:
+                record["reconciliation_reference"] = reference
+            reason = receipt.get("status")
+            if reason in ("no_unfinished_attempt", "lock_busy", "senders_not_stopped", "maintenance_refused"):
+                record["reason"] = reason
+            if reason in ("no_unfinished_attempt", "lock_busy") and "reconciliation_reference" not in record:
+                record["outcome"] = "refused"
+            write_state(tx, state, "activated_held")
+            if record["outcome"] == "refused":
+                raise ReleaseError(reason + "; sender holds retained")
+            raise ReleaseError("maintenance failed; reconcile before proceeding")
+        identifier, count = receipt["recovery_id"], receipt["terminated_count"]
+        if (type(identifier) is not int or not 0 < identifier < 10**18 or type(count) is not int
+                or not 0 < count < 2**63 or receipt != {"status": "terminated_sender", "recovery_id": identifier,
+                                                       "terminated_count": count, "senders": "hold"}):
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise ReleaseError("invalid terminated sender receipt; sender holds retained") from None
+    require_sender_holds(unit_dir)
+    record.update(outcome="confirmed", recovery_id=identifier, terminated_count=count)
+    write_state(tx, state, "activated_held")
+
+
 def resume_held(tx, state, root, unit_dir, recovery_id):
     if state.get("switch_from") or not isinstance(recovery_id, str) or not re.fullmatch(r"[1-9][0-9]{0,17}", recovery_id):
         raise ReleaseError("a native recovery receipt is required")
+    record = state.get("sender_recovery")
+    if (not isinstance(record, dict) or record.get("outcome") != "confirmed"
+            or type(record.get("recovery_id")) is not int or record["recovery_id"] != int(recovery_id)
+            or type(record.get("terminated_count")) is not int or not 0 < record["terminated_count"] < 2**63
+            or not isinstance(record.get("authorization_sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", record["authorization_sha256"])
+            or "reconciliation_reference" in record or "reason" in record
+            or not state.get("protection") or not valid_release_id(state.get("release_id"))
+            or any(record.get(k) != v for k, v in recovery_context(state).items())):
+        raise ReleaseError("no matching confirmed recovery for this release")
+    require_sender_holds(unit_dir)
     start_held(tx, state, root, unit_dir, recovery_id)
 
 
@@ -1555,11 +1639,8 @@ def start_held(tx, state, root, unit_dir, recovery_id):
     observed = overlay_command(tx, "verify", "--hold-native")
     if observed != state["searxng"]:
         raise ReleaseError("held native overlay changed")
-    if state.get("switch_from"):
-        verify(root, state["inventory"])
-        verify_recovery_ready(binding, installed_cli=root / "scripts/searxng-protection-state.py")
-    else:
-        verify_recovery_ready(binding)
+    verify(root, state["inventory"])
+    verify_recovery_ready(binding, installed_cli=root / "scripts/searxng-protection-state.py")
     stage = "resume_holds"
     try:
         if recovery_id is not None:
@@ -1638,6 +1719,10 @@ def main():
         sub.add_parser(name).add_argument("transaction")
     held = sub.add_parser("activate-held", help="install coordinated files while protected senders remain held")
     held.add_argument("transaction")
+    recover = sub.add_parser("recover-held", help="perform one audited terminated-sender recovery without restarting")
+    recover.add_argument("transaction")
+    recover.add_argument("--authorization", required=True, help="approved nonsecret maintenance window reference")
+    recover.add_argument("--senders-stopped", action="store_true", required=True)
     resume = sub.add_parser("resume")
     resume.add_argument("transaction")
     resume.add_argument("--recovery-id", required=True,
@@ -1707,6 +1792,8 @@ def main():
                 activation(tx, state, root, unit_dir)
             elif args.command == "activate-held":
                 held_activation(tx, state, root, unit_dir)
+            elif args.command == "recover-held":
+                recover_held(tx, state, root, unit_dir, args.authorization)
             elif args.command == "resume":
                 resume_held(tx, state, root, unit_dir, args.recovery_id)
             elif args.command == "bootstrap":
@@ -1744,6 +1831,10 @@ def main():
                     raise ReleaseError("use restore for a committed release")
                 restore(tx, state, root, unit_dir)
     history = {}
+    if args.command in {"recover-held", "status"} and "sender_recovery" in state:
+        record = state["sender_recovery"]
+        history["sender_recovery"] = {k: record[k] for k in (
+            "outcome", "reason", "recovery_id", "terminated_count", "reconciliation_reference") if k in record}
     if args.command == "status":
         supplied = state.get("recovery_id")
         history["recovery_reference"] = (

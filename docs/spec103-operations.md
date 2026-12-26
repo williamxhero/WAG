@@ -8,6 +8,13 @@ When `core_ok` is true and public connectivity is unknown, inspect `lookup_reaso
 
 ## Inspect one release claim without changing the ledger
 
+If the release helper reports `status=unknown`, `reason=storage_error` and
+`backend_transactions=0` while claiming an ID, keep the reported `release_id`.
+SQLite may already have committed the claim before a directory sync or lock
+close failed. Zero counts only the backend searches in that invocation.
+Stop the release and preserve the transaction for review. Do not retry the
+search with the same or a new ID.
+
 When an owner audit needs to distinguish an unknown claim from a clean record,
 use the installed adapter with the exact release, manifest and manifest digest.
 The command is read-only and requires the canonical A method

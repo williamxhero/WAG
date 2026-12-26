@@ -114,6 +114,32 @@ class ReleaseCheckTests(unittest.TestCase):
             self.assertNotIn("release_id", observed)
             store.claim_release.assert_not_called()
 
+    def test_only_uncertain_claim_storage_keeps_the_attempt_for_read_only_audit(self):
+        for reason in ("storage_error", "lock_busy", "release_consumed"):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                state, store, patches, refusal = self.release_fixture(root)
+                receipt = refusal()
+                receipt.reason = reason
+                store.claim_release.return_value = receipt
+                patches["one_search"] = Mock(side_effect=AssertionError("unexpected dispatch"))
+                output = StringIO()
+                with (patch.dict(self.scope, patches),
+                      patch("sys.argv", [str(CHECK), str(root), "--synthetic", "--check-egress"]),
+                      patch("signal.signal"), patch("signal.setitimer"), redirect_stdout(output)):
+                    self.assertEqual(self.scope["main"](), 1)
+                result = json.loads(output.getvalue())
+                uncertain = reason == "storage_error"
+                self.assertEqual(result["status"], "unknown" if uncertain else "refused")
+                self.assertEqual(result.get("release_id"), state["release_id"] if uncertain else None)
+                self.assertEqual(result["reason"], reason)
+                self.assertEqual(result["backend_transactions"], 0)
+                store.claim_release.assert_called_once()
+                store.run_release_check.assert_not_called()
+                patches["one_search"].assert_not_called()
+                patches["egress_diagnostic"].assert_not_called()
+                patches["write_evidence"].assert_not_called()
+
     def test_deadline_reports_search_count_at_each_native_boundary(self):
         expired = self.scope["DeadlineExceeded"]
         for phase, expected_status, expected_count in (

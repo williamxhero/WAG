@@ -286,6 +286,10 @@ def check(args, deadline, observed):
         observed['release_id'] = attempt
         receipt = store.claim_release(attempt, artifact, config, deadline)
         if isinstance(receipt, package.Refusal):
+            # A can report storage_error after SQLite commits, during directory
+            # sync or lock cleanup. Retain the ID for a separate read-only audit.
+            if receipt.reason == 'storage_error':
+                return {'status': 'unknown', 'reason': receipt.reason}
             observed.pop('release_id')
             return {'status': 'refused', 'reason': receipt.reason}
 

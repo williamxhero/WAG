@@ -37,6 +37,10 @@ def verify_outcomes(native, migration, pin, wheel_files):
     require_fields(native.get("release_mcp"), status="passed", backend_searches=1, sealed_results=2,
                    ledger_rows=2, concurrent_transactions=0, duplicate_mcp_transactions=0,
                    same_id_repeat_transactions=0, replay_transactions=0)
+    require_fields(native["release_mcp"].get("storage_claim_fixture"),
+                   status="unknown", reason="storage_error", backend_searches=0,
+                   repeat_reason="release_consumed", same_id_repeat_transactions=0,
+                   ledger_state="claimed", ingress_used=0)
     lifecycle = native.get("release_lifecycle")
     require_fields(lifecycle, backend_searches=1, connection_attempts=2, ledger_rows=2,
                    egress_connects=1, egress_heads=1, replay_transactions=0, repeat_reason="release_consumed",

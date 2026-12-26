@@ -99,6 +99,17 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(result["engines"]["bing"]["arms"]["direct"]["outcomes"], {"forbidden": 1})
         self.assertEqual(result["sources"][0]["outcomes"], {"direct": "forbidden", "proxy": "forbidden"})
 
+    def test_environment_report_statuses_are_retained(self):
+        for status in ("runtime_unavailable", "unsafe_interpreter"):
+            with self.subTest(status=status):
+                item = fixed(1, "bing", status=status)
+                for row in item["samples"]:
+                    row.update(status="aborted", attempted=False, reserved=False, result_count=None)
+                item["partial"] = True
+                item["counts"] = report(item["samples"])["counts"]
+                result = batch(item)
+                self.assertEqual(result["sources"][0]["status"], status)
+
     def test_saved_baseline_reproduces_batch_and_source_digests(self):
         reports = Path(__file__).resolve().parents[1] / "reports"
         for name in ("spec82-p0-baseline-20261224", "spec82-p0-ec7caa-20261224"):

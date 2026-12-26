@@ -60,6 +60,8 @@ try {
   }
   const denied = { allowed: false, reason: 'budget_exhausted' };
   assert.throws(() => budget.reserve('baidu', 1), TypeError);
+  for (let calls = 1; calls < 50; calls++) assert.equal(budget.reserve('baidu').allowed, true);
+  assert.deepEqual(budget.reserve('baidu'), denied);
   assert.equal(budget.reserve('aliyun', 499).allowed, true);
   assert.deepEqual(budget.reserve('aliyun', 1), denied);
   assert.equal(budget.reserve('tencent', 497).allowed, true);
@@ -86,7 +88,10 @@ try {
   assert.equal(december.reserved_cents, 1000);
   assert.equal(december.providers.aliyun.reserved_cents, 500);
   assert.equal(december.providers.tencent.reserved_cents, 500);
-  assert.equal(december.providers.baidu.reservations, 1);
+  assert.equal(december.providers.baidu.reservations, 50);
+  assert.equal(december.providers.baidu.peak_daily_reservations, 50);
+  assert.equal(december.providers.baidu.monthly_call_limit, 1500);
+  assert.equal(december.providers.baidu.within_call_limits, true);
   assert.equal(budget.reserve('tencent', 3).allowed, true);
   assert.deepEqual(budget.reserve('tencent', 3), denied);
   assert.deepEqual(budget.reserve('aliyun', 1), denied);

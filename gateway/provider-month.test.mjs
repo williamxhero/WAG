@@ -26,12 +26,12 @@ function fixture(t) {
     assert.equal(ledger.reserve('aliyun', 100).allowed, true);
   } finally { ledger.close(); }
   const csv = path.join(directory, 'settled.csv');
-  function bills(amounts = [0, 1, 2]) {
+  function bills(amounts = [0, 1, 2], month = '2024-02') {
     const lines = ['utc_month,provider,settled_cny_cents,statement_sha256'];
     for (const [i, name] of ['baidu', 'aliyun', 'tencent'].entries()) {
       const doc = 'private statement ' + name + ' ' + amounts[i];
       writeFileSync(path.join(directory, name + '.statement'), doc);
-      lines.push(['2024-02', name, amounts[i], createHash('sha256').update(doc).digest('hex')].join(','));
+      lines.push([month, name, amounts[i], createHash('sha256').update(doc).digest('hex')].join(','));
     }
     writeFileSync(csv, lines.join('\r\n') + '\r\n');
   }
@@ -56,6 +56,55 @@ test('closed leap month excludes March and preserves ledger bytes and private st
   for (const month of ['2024-03', '2024-04', '2024-13', '2024-2']) {
     assert.throws(() => readClosedProviderMonth(month, f.options));
   }
+});
+
+test('zero settlement does not conceal historical daily reservations over the current free limit', t => {
+  const f = fixture(t);
+  const db = new DatabaseSync(f.databasePath);
+  try {
+    db.exec(`INSERT INTO daily_usage VALUES ('baidu','2024-02-01',100), ('baidu','2024-02-02',51);
+             UPDATE monthly_usage SET calls=152 WHERE provider='baidu' AND month='2024-02'`);
+  } finally { db.close(); }
+  const before = readFileSync(f.databasePath);
+  const report = f.run();
+  assert.equal(report.within_limit, true);
+  assert.equal(report.covered_by_reservations, true);
+  assert.equal(report.within_call_limits, false);
+  assert.equal(report.providers.baidu.peak_daily_reservations, 100);
+  assert.equal(report.providers.baidu.days_over_limit, 2);
+  assert.equal(report.providers.baidu.daily_call_limit, 50);
+  assert.equal(report.providers.baidu.within_call_limits, false);
+  assert.equal(report.providers.aliyun.within_call_limits, true);
+  assert.equal(report.providers.aliyun.monthly_call_limit, null);
+  assert.equal(report.next_allocation.reason, 'review_discrepancy');
+  assert.equal(report.next_allocation.limits_cents, null);
+  assert.deepEqual(readFileSync(f.databasePath), before);
+});
+
+test('31-day month can exceed Baidu monthly reservations without any daily overage', t => {
+  const f = fixture(t);
+  const db = new DatabaseSync(f.databasePath);
+  try {
+    const add = db.prepare("INSERT INTO daily_usage VALUES ('baidu',?,50)");
+    for (let day = 1; day <= 30; day++) add.run('2024-01-' + String(day).padStart(2, '0'));
+    db.exec("INSERT INTO monthly_usage VALUES ('baidu','2024-01',1500,0)");
+    f.bills([0, 0, 0], '2024-01');
+    const run = () => reconcile(f.directory, '2024-01', f.options);
+    const exact = run();
+    assert.equal(exact.within_call_limits, true);
+    assert.equal(exact.providers.baidu.monthly_call_limit, 1500);
+    assert.equal(exact.providers.tencent.peak_daily_reservations, 0);
+    assert.equal(exact.next_allocation.reason, 'retain_split');
+    db.exec(`INSERT INTO daily_usage VALUES ('baidu','2024-01-31',1);
+             UPDATE monthly_usage SET calls=1501 WHERE provider='baidu' AND month='2024-01'`);
+    const report = run();
+    assert.equal(report.providers.baidu.days_over_limit, 0);
+    assert.equal(report.providers.baidu.within_call_limits, false);
+    assert.equal(report.within_call_limits, false);
+    assert.equal(report.within_limit, true);
+    assert.equal(report.settled_cents, 0);
+    assert.equal(report.next_allocation.limits_cents, null);
+  } finally { db.close(); }
 });
 
 test('closed Tencent totals below the current tariff remain reviewable without approving the shortfall', t => {

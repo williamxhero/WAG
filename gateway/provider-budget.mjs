@@ -92,6 +92,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
     // quick_check cannot detect a missing counter row. Reconcile retained daily totals before
     // authorizing anything, including an unrelated provider in the same month.
     const dailyTotals = new Map();
+    const dailyStats = closedMonth ? new Map() : null;
     for (const row of db.prepare('SELECT * FROM daily_usage WHERE substr(day,1,7)=?').all(month)) {
       if (!Object.hasOwn(COST_CENTS, row.provider)) throw budgetError();
       const calls = integer(row.calls);
@@ -99,6 +100,12 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
           || !/^\d{4}-\d\d-\d\d$/.test(row.day) || new Date(row.day).toISOString().slice(0, 10) !== row.day
           || row.day > day) throw budgetError();
       dailyTotals.set(row.provider, integer((dailyTotals.get(row.provider) ?? 0) + calls));
+      if (dailyStats) {
+        const stats = dailyStats.get(row.provider) ?? { peak: 0, over: 0 };
+        stats.peak = Math.max(stats.peak, calls);
+        if (calls > DEFAULT_PROVIDER_LIMITS[row.provider].dailyCalls) stats.over++;
+        dailyStats.set(row.provider, stats);
+      }
     }
     for (const row of db.prepare('SELECT * FROM monthly_usage WHERE month=?').all(month)) {
       if (!Object.hasOwn(COST_CENTS, row.provider)) throw budgetError();
@@ -116,7 +123,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       providers[row.provider] = { day, month, dailyCalls, monthlyCalls, monthlyCents };
     }
     if (dailyTotals.size || globalMonthlyCents > DEFAULT_GLOBAL_MONTHLY_CENTS) throw budgetError();
-    return { month, globalMonthlyCents, providers };
+    return { month, globalMonthlyCents, providers, ...(dailyStats ? { dailyStats } : {}) };
   }
   return Object.freeze({
     kind: 'persistent_sqlite',
@@ -170,7 +177,12 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
           const row = totals.providers[name];
           const reservations = row?.monthlyCalls ?? 0;
           const reserved = row?.monthlyCents ?? 0;
+          const stats = totals.dailyStats.get(name) ?? { peak: 0, over: 0 };
+          const limits = DEFAULT_PROVIDER_LIMITS[name];
           return [name, { reservations, reserved_cents: reserved,
+            peak_daily_reservations: stats.peak, days_over_limit: stats.over,
+            daily_call_limit: limits.dailyCalls, monthly_call_limit: limits.monthlyCalls ?? null,
+            within_call_limits: stats.over === 0 && reservations <= (limits.monthlyCalls ?? Infinity),
             reservation_shortfall_cents: Math.max(0, reservations * COST_CENTS[name] - reserved) }];
         }));
         return { month, providers, reserved_cents: totals.globalMonthlyCents };

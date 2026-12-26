@@ -21,7 +21,8 @@ changed receipts prevent promotion. Prepare a new candidate for earlier
 transactions that lack this receipt.
 
 `monthly_cents` covers the three synthetic adapter calls. The separate
-`budget_checks` exercise exact exhaustion of each 500-cent paid allowance,
+`budget_checks` exercise Baidu's 50th daily reservation and refusal of the
+51st, exact exhaustion of each 500-cent paid allowance,
 reopening the temporary ledger before midnight UTC, and starting the next
 month with zero usage. A three-cent aggregate cap in the new month tests
 cross-provider refusal while both providers have remaining allowance.
@@ -58,13 +59,23 @@ provider's original statement. The command checks these file bindings.
 It relies on the reviewer for authenticity, completeness and the amounts.
 
 Exit 0 means each extracted charge fits both the provider and global limits
-and its own reservations, and reserved totals cover the current minimum
-per call. Exit 2 returns a report with a discrepancy. Check
+and its own reservations, reserved totals cover the current minimum per call,
+and reservation counts fit the current UTC day and month limits.
+Exit 2 returns a report with a discrepancy. Check
 `within_limit` separately from `covered_by_reservations`. A positive
 `difference_cents` means settlement exceeded reservations for that provider.
 Negative differences can occur after failed calls or conservative rounding.
 Exit 1 means the evidence or ledger could not be evaluated. Missing evidence
 must never be replaced with a zero charge.
+
+`within_call_limits` compares retained reservations with current call limits
+independently of the settled amount. Review each provider's
+`peak_daily_reservations`, `days_over_limit`, `daily_call_limit` and
+`monthly_call_limit`. A null monthly call limit leaves the spending cap in
+force. Historical Baidu records can exceed 50 reservations on a UTC day or
+1,500 in a UTC month even with a zero bill. Either discrepancy requires
+review and suppresses the proposed allocation. Counts include failed calls
+and do not establish the number of requests billed by the provider.
 
 The read-only `next_allocation` section identifies the following UTC month.
 If any statement exceeds its limit or its reservations, the proposal is null.

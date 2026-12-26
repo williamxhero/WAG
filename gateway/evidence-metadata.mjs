@@ -199,6 +199,18 @@ function contextualPublicationTimeSource(node) {
   const after = node.ownerDocument.createRange();
   after.setStartAfter(node);
   after.setEnd(block, block.childNodes.length);
+  // Range.toString() concatenates the text of adjacent paragraphs. Restrict
+  // the context to inline content on each side of this time element.
+  for (const [direction, range] of [['previousElementSibling', before], ['nextElementSibling', after]]) {
+    outer: for (let cursor = node; cursor !== block; cursor = cursor.parentElement) {
+      for (let sibling = cursor[direction]; sibling; sibling = sibling[direction]) {
+        if (!sibling.matches(PUBLICATION_BLOCKS) && !sibling.querySelector(PUBLICATION_BLOCKS)) continue;
+        if (range === before) range.setStartAfter(sibling);
+        else range.setEndBefore(sibling);
+        break outer;
+      }
+    }
+  }
   if (/(?:发布时间|发布日期)\s*[：:]\s*$/.test(before.toString())) return 'html.chinese.publication_label';
   if (/^\s*来源\s*[：:]/.test(after.toString()) || /来源\s*[：:]\s*[^\s：:\uFFFC]{1,40}\s+$/.test(before.toString())) return 'html.chinese.source_adjacent';
   return null;
@@ -315,14 +327,13 @@ function declaredConflicts(candidates, allowMatchingDay) {
 function removePublicationNoise(document, byline) {
   // A quoted document can declare its own publication metadata. Keep a boundary
   // so inline text on either side cannot form a new label/date pair.
-  for (const node of document.querySelectorAll('blockquote, q, cite')) node.replaceWith('\uFFFC');
-  for (const node of document.querySelectorAll('aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template')) node.remove();
+  for (const node of document.querySelectorAll('blockquote, q, cite, aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template, noscript')) node.replaceWith('\uFFFC');
   for (const node of document.querySelectorAll('[style]')) {
-    if (/^none$/i.test(node.style?.display) || /^(hidden|collapse)$/i.test(node.style?.visibility)) node.remove();
+    if (/^none$/i.test(node.style?.display) || /^(hidden|collapse)$/i.test(node.style?.visibility)) node.replaceWith('\uFFFC');
   }
   for (const node of document.querySelectorAll('[class], [id], [role]')) {
     const hook = `${node.id} ${node.className} ${node.getAttribute('role') ?? ''}`;
-    if (/sidebar|comment|recommend|related|today|侧栏|评论|推荐|今日/i.test(hook)) node.remove();
+    if (/sidebar|comment|recommend|related|today|侧栏|评论|推荐|今日/i.test(hook)) node.replaceWith('\uFFFC');
   }
   for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
     if (!heading.isConnected || !/今日|今天|相关推荐|评论/.test(heading.textContent)) continue;
@@ -345,11 +356,12 @@ function removePublicationNoise(document, byline) {
       if (/^H[1-6]$/.test(next.nodeName) && next.nodeName <= heading.nodeName) break;
       next.remove();
     }
-    start.remove();
+    start.replaceWith('\uFFFC');
   }
 }
 
 const PUBLICATION_BLOCKS = 'p, div, li, header, section, article, main';
+const PUBLICATION_BOUNDARIES = 'h1, h2, h3, h4, h5, h6, td, th, dt, dd, figure, figcaption, pre';
 const CHINESE_DATE = String.raw`(?:\d{4}年\s*\d{1,2}月\s*\d{1,2}日|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})(?:[T\s]+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?(?![\dA-Za-z:+./-]|\s+\d)`;
 const EXACT_BYLINE_DATE = ['publication_label', new RegExp(`^(${CHINESE_DATE})$`, 'g')];
 const EXACT_LOCAL_DATE = ['publication_label', /^((?:\d{4}\/\d{1,2}\/\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}) \d{1,2}:\d{2}(?::\d{2})?)$/g];
@@ -539,9 +551,10 @@ function visibleWechatByline(document, selector) {
   const article = node.parentElement.parentElement;
   const bodies = article.querySelectorAll(':scope > #js_content');
   const headings = article.querySelectorAll(':scope > h1#activity-name');
-  if (bodies.length !== 1 || headings.length !== 1 || !text(headings[0].textContent)
+  const hasVisibleText = element => /[^\s\uFFFC]/.test(element.textContent);
+  if (bodies.length !== 1 || headings.length !== 1 || !hasVisibleText(headings[0])
       || !(node.compareDocumentPosition(bodies[0]) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING)
-      || !text(bodies[0].textContent) || node.childElementCount) return null;
+      || !hasVisibleText(bodies[0]) || node.childElementCount) return null;
   return node;
 }
 
@@ -613,6 +626,14 @@ export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = 
   const byline = chinesePublicationDates ? articlePublicationByline(document) : null;
   if (chinesePublicationDates) removePublicationNoise(document, byline);
   const jsonLd = jsonLdValues(document);
+  // Retain structured declarations above, but never scan script strings as a visible byline.
+  if (chinesePublicationDates) {
+    for (const script of document.querySelectorAll('script[type="application/ld+json"]')) script.replaceWith('\uFFFC');
+    for (const boundary of document.querySelectorAll(PUBLICATION_BOUNDARIES)) {
+      boundary.before('\uFFFC');
+      boundary.after('\uFFFC');
+    }
+  }
   // Some site generators attach their homepage creation time as article metadata.
   const publishedCandidates = websiteRoot ? [] : declaredCandidates(document, jsonLd, 'published_at', { all: chinesePublicationDates });
   if (chinesePublicationDates && !websiteRoot) publishedCandidates.push(...chinesePublicationCandidates(document, byline));

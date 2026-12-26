@@ -69,6 +69,8 @@ test('WeChat publication byline is scoped to the article header and retains its 
   for (const content of [html('昨天'), html('2026-02-30'), html('2026-10-13 修改于'),
     html('').concat('<script>var ct = "1791856800";</script>'),
     html('2026-10-13').replace('正文', ''),
+    html('2026-10-13').replace('正文', '<span hidden>无正文</span>'),
+    html('2026-10-13').replace('今日发布', '<script>title()</script>'),
     html('2026-10-13').replace('今日发布', ''),
     html('2026-10-13').replace('</em>', '</em><em id="publish_time">2026-10-12</em>'),
     html('2026-10-13').replace('meta_content', 'comments'),
@@ -732,6 +734,29 @@ test('quoted publication dates neither verify a page nor conflict with the artic
     assert.equal(page.published_on, '2026-10-12', quote);
     assert.deepEqual(page.conflicts, [], quote);
   }
+});
+
+test('publication context cannot cross blocks or reuse embedded descriptions as visible bylines', () => {
+  const time = '<time datetime="2026-10-13T03:30Z">活动时间</time>';
+  for (const body of [
+    '<p>发布时间：</p>' + time,
+    time + '<div>来源：活动方</div>',
+    '<h2>发布时间：</h2>2026-10-13',
+    '<span>发布时间：</span><span hidden>无</span>2026-10-13',
+    '发布时间：<span class="related">其他报道</span>' + time,
+    '<script type="application/ld+json">{"@type":"Event","description":"发布时间：2026-10-13"}</script>',
+    '<noscript>发布时间：2026-10-13</noscript>',
+  ]) {
+    assert.equal(extract(`<article><div>${body}</div></article>`).published_on, null, body);
+  }
+  const inline = '<article><div><h2>新闻</h2><span>发布时间：</span><b>' + time + '</b></div></article>';
+  assert.equal(extract(inline).published_at, '2026-10-13T03:30:00.000Z');
+  assert.equal(extract('<article><h1>新闻</h1>发布时间：2026-10-13</article>').published_on, '2026-10-13');
+  const structured = '<article><script type="application/ld+json">{"@type":"Article",'
+    + '"datePublished":"2026-10-12","description":"发布时间：2026-10-13"}</script></article>';
+  const page = extract(structured);
+  assert.equal(page.published_on, '2026-10-12');
+  assert.deepEqual(page.conflicts, []);
 });
 
 test('publication extraction ignores sidebar, footer, comments, recommendations and today sections', () => {

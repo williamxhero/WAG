@@ -148,6 +148,24 @@ Both handlers start with an HTTP index in the pinned image.
 | `/gov/zhengce/wenjian` | Requests 20 rows by default. With `limit=3`, it asks the index for three rows but reads every article returned. Three and eight returned rows produced four and nine requests respectively. |
 | `/gov/zhengce/zhengceku/bmwj` | Reads the index once for UTF-8 and twice for GBK. With `limit=3` the handler still returns all eight fixture links without fetching article bodies. |
 
+### Additional government routes
+
+The pinned image's [offline handler test](../runtime/rsshub/policy-route.test.mjs)
+also runs four news routes with synthetic responses and a cold cache. In each
+case the default request and `limit=3` produce the same reads. The preview
+includes these warnings in `offline_registry.routes[route].handler_notes`
+and binds them to the selection digest.
+
+| Route | Fixture | Reads and peak concurrent article loads |
+| --- | --- | --- |
+| `/gov/cn/news/yw` and `/gov/cn/news/bm` | 24 JSON entries each | Each reads one index and the first 20 articles, with three article loads in flight. |
+| `/gov/npc/c12435` | Eight HTML articles and one PDF | One HTTP index and eight articles, with three in flight. The PDF is an enclosure only. |
+| `/gov/moe/newest_file` | Eight documents and one live event | One index and eight documents, all eight in flight together. The handler uses the listing for the live event and has no article concurrency cap of its own. |
+
+These are handler calls with stubbed transports. Network retries, concurrent
+subscriptions on a shared host and separate WAG page checks require their own
+rate review. Keep a route disabled when upstream rate limits cannot be met.
+
 ### Run and resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies

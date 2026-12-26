@@ -110,3 +110,65 @@ for (const charset of ['utf-8', 'gbk']) {
   assert.deepEqual(feed.item.map(item => item.link), links);
   console.log(JSON.stringify({ route: '/gov/zhengce/zhengceku/bmwj', charset, syntheticRequests: calls.length }));
 }
+
+// The three WAG sample slots do not limit the handler's own cold-cache work.
+async function exercise(route, parameter, value, discovery, articles, fixture) {
+  for (const limit of [undefined, '3']) {
+    calls.length = 0;
+    let active = 0;
+    let peak = 0;
+    const request = async input => {
+      const url = typeof input === 'string' ? input : input.url;
+      calls.push(url);
+      if (url === discovery) return fixture.index;
+      assert(articles.includes(url), url);
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return { data: fixture.body };
+    };
+    globalThis.fixtureRequest = globalThis.fixtureJson = request;
+    const feed = await route.handler({ req: {
+      param: key => key === parameter ? value : undefined,
+      query: key => key === 'limit' ? limit : undefined,
+    } });
+    assert.deepEqual(calls, [discovery, ...articles]);
+    assert.deepEqual(feed.item.map(item => item.link), fixture.links ?? articles);
+    assert.equal(peak, fixture.peak);
+    console.log(JSON.stringify({ route: fixture.route, limit: limit ?? null, peak, syntheticRequests: calls.length }));
+  }
+}
+
+const { route: news } = await import('./dist/gov-news-BtO-rGaA.mjs');
+assert.equal(news.path, '/news/:uid');
+for (const [uid, path] of [['yw', '/yaowen/liebiao/'], ['bm', '/lianbo/']]) {
+  const base = origin + path;
+  const entries = Array.from({ length: 24 }, (_, i) => ({ URL: 'article-' + i + '.htm', TITLE: 'Sample' }));
+  await exercise(news, 'uid', uid, base + 'YAOWENLIEBIAO.json',
+    entries.slice(0, 20).map(entry => base + entry.URL), {
+      route: '/gov/cn/news/' + uid, index: entries, peak: 3,
+      body: '<meta name="firstpublishedtime" content="2026-12-01-09:00:00"><div id="UCAP-CONTENT">Article</div>',
+    });
+}
+
+const { route: npc } = await import('./dist/gov-npc-DHzJvjQ-.mjs');
+const npcBase = 'http://www.npc.gov.cn/npc/c2/c12435/';
+const npcLinks = links.map((_, i) => npcBase + i + '.html');
+const withPdf = [npcBase + 'notice.pdf', ...npcLinks];
+await exercise(npc, 'caty', 'c12435', npcBase, npcLinks, {
+  route: '/gov/npc/c12435', links: withPdf, peak: 3,
+  index: { data: '<div class="clist">' + withPdf.map(url =>
+    '<a href="' + url + '">Item</a><span>2026-12-01</span>').join('') + '</div>' },
+  body: '<title>Notice</title><script>var fbrq = "2026年12月01日 09:00";</script><div id="Zoom">Text</div>',
+});
+
+const { route: moe } = await import('./dist/gov-moe-oVp7oSVk.mjs');
+const moeBase = 'https://www.moe.gov.cn/';
+const moeLinks = links.map((_, i) => moeBase + 'srcsite/' + i + '.html');
+const withLive = [moeBase + 'live/event', ...moeLinks];
+await exercise(moe, 'type', 'newest_file', moeBase, moeLinks, {
+  route: '/gov/moe/newest_file', links: withLive, peak: moeLinks.length,
+  index: { data: '<div id="nine_con1"><ul>' + withLive.map(url =>
+    '<li><a href="' + url + '">Document</a></li>').join('') + '</ul></div>' },
+  body: '<div id="content_body_xxgk">Document</div>',
+});

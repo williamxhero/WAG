@@ -145,6 +145,12 @@ HANDLER_NOTES = {
     POLICY_ROUTE: ["article_reads_before_feed", "limit_alone_does_not_bound_reads"],
     "/gov/zhengce/wenjian": ["http_index", "article_reads_before_feed", "upstream_may_ignore_limit"],
     "/gov/zhengce/zhengceku/bmwj": ["http_index", "non_utf8_index_refetch"],
+    **{"/gov/cn/news/" + uid: ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
+                              "first_20_entries", "article_concurrency_3"] for uid in ("yw", "bm")},
+    "/gov/npc/c12435": ["http_index", "article_reads_before_feed", "limit_alone_does_not_bound_reads",
+                        "pdf_enclosure_only", "article_concurrency_3"],
+    "/gov/moe/newest_file": ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
+                             "no_handler_concurrency_cap"],
 }
 
 

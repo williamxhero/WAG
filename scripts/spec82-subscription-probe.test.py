@@ -417,6 +417,7 @@ class ProbeTests(unittest.TestCase):
     def test_registry_warnings_follow_first_match_and_are_bound_to_selection(self):
         rows = probe.load_catalog(CATALOG)
         paths = ["/gov/zhengce/wenjian", "/gov/zhengce/zhengceku/bmwj", "/bilibili/hot-search", "/zhihu/hot"]
+        paths.extend(["/gov/cn/news/yw", "/gov/cn/news/bm", "/gov/npc/c12435", "/gov/moe/newest_file"])
         routes = {route: dict(source_id=str(i), host="news.example", tier="T1", publisher="news")
                   for i, route in enumerate(paths)}
         args = (rows, "http://127.0.0.1:18081", "a" * 64, routes, "b" * 64, False)
@@ -427,6 +428,15 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("non_utf8_index_refetch", registry[paths[1]]["handler_notes"])
         self.assertEqual(registry[paths[2]]["warnings"], ["browser"])
         self.assertEqual(registry[paths[3]]["warnings"], ["antiCrawler"])
+        for path in paths[4:]:
+            self.assertIn("limit_alone_does_not_bound_reads", registry[path]["handler_notes"])
+        for path in paths[4:6]:
+            self.assertIn("first_20_entries", registry[path]["handler_notes"])
+            self.assertIn("article_concurrency_3", registry[path]["handler_notes"])
+        self.assertIn("http_index", registry["/gov/npc/c12435"]["handler_notes"])
+        self.assertIn("pdf_enclosure_only", registry["/gov/npc/c12435"]["handler_notes"])
+        self.assertIn("no_handler_concurrency_cap", registry["/gov/moe/newest_file"]["handler_notes"])
+        self.assertIsNone(report["upstream_requests"])
         self.assertEqual(registry[paths[0]]["other_patterns"], ["/gov/zhengce/:category{.+}?"])
         with patch.object(probe, "HANDLER_NOTES", {}):
             self.assertNotEqual(probe.selection_report(*args)["selection_sha256"], report["selection_sha256"])

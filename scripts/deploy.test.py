@@ -1107,7 +1107,7 @@ fi""")
         provenance = json.loads((tx / "provenance.json").read_text())
         import hashlib
         installed = {module: self.root / "runtime/gateway" / (module + ".mjs")
-                     for module in ("search", "evidence-metadata")}
+                     for module in ("search", "evidence-metadata", "engine-health")}
         listener = (SOURCE / "gateway/fixtures/safe-listen.mjs").as_uri()
         tests = []
         for module, implementation in installed.items():
@@ -1123,6 +1123,8 @@ fi""")
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("fallback diagnostics do not inherit failures", result.stdout)
+        self.assertIn("native timeout cools only the failed engine", result.stdout)
+        self.assertIn("native half-open recovery needs an unambiguous success", result.stdout)
         self.assertIn("page evidence keeps publisher time separate", result.stdout)
         self.assertEqual(self.command("restore", tx).returncode, 0)
         self.assertEqual(self.settings.read_bytes(), original)

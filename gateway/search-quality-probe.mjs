@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { evaluateNewsQuality, hasPublisherInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
 import { failureClasses } from './engine-health.mjs';
+import { parseProtectionJson } from './outbound-protection.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
 // candidate-driven quality verification layer (SPEC issue #67).
@@ -266,7 +267,7 @@ function toolText(result) {
 // JSON body alone would drop that verdict, so `isError` is returned alongside the parsed value.
 function parseToolResult(result) {
   try {
-    return { value: JSON.parse(toolText(result)), isError: result?.isError === true };
+    return { value: parseProtectionJson(Buffer.from(toolText(result))), isError: result?.isError === true };
   } catch (error) {
     return { value: null, isError: result?.isError === true, parseError: error };
   }
@@ -373,7 +374,7 @@ async function main() {
   if (args.length) {
     if (!['--supply', '--provider-supply'].includes(args[0]) || args.length < 2) throw new Error('Expected --supply or --provider-supply REPORT.json [...]');
     const coverage = args[1] === '--coverage';
-    const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const read = file => parseProtectionJson(fs.readFileSync(file));
     const reports = args.slice(coverage ? 3 : 1).map(read);
     const providerMode = args[0] === '--provider-supply';
     const summary = coverage ? auditSupply(read(args[2]), reports, providerMode) :

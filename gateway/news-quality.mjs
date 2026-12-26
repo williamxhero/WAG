@@ -1,5 +1,6 @@
 import { publisherPublicationInstant } from './evidence-metadata.mjs';
 import { verifiedPublisherPage } from './spec82-evidence.mjs';
+import { parseSearchProtection } from './outbound-protection.mjs';
 import { createHash } from 'node:crypto';
 
 function latency(values) {
@@ -151,8 +152,24 @@ function nativeOutcome(row) {
   return 'unknown';
 }
 
+// Saved reports can contain useful partial hits. Only a complete response
+// with matching native production evidence contributes to the targets.
+function confirmedProducerCount(row) {
+  if (!successfulSearch(row) || row.degraded === true || row.retryable === false) return 0;
+  let summary;
+  try { summary = parseSearchProtection(row); }
+  catch { return 0; }
+  if (summary?.status !== 'complete') return 0;
+  const returned = nativeEngines(row);
+  return new Set(summary.engines.filter(entry => entry.status === 'admitted' && entry.outcome === 'ok'
+    && entry.connection_attempts > 0 && entry.result_count > 0 && returned.has(entry.engine))
+    .map(entry => entry.engine)).size;
+}
+
 // Numerical comparisons only. Order, sampling policy and cooldown evidence need independent review.
-function supplyTargets(params, calls, missing, multi, timed) {
+function supplyTargets(rows, timed) {
+  const params = rows[0].params ?? {};
+  const calls = rows.length;
   const language = { 'zh-CN': 'zh', zh: 'zh', en: 'en', 'en-US': 'en' }[params.language];
   const category = params.categories ?? 'general';
   const day = params.time_range === 'day';
@@ -161,7 +178,11 @@ function supplyTargets(params, calls, missing, multi, timed) {
       || (!day && params.time_range !== undefined) || typeof params.query !== 'string' || !params.query.trim()) return null;
   const zeroPercent = day ? 20 : language === 'zh' ? 5 : 10;
   const multiPercent = day ? 50 : 80;
+  const counts = rows.map(confirmedProducerCount);
+  const missing = counts.filter(count => count === 0).length;
+  const multi = counts.filter(count => count >= 2).length;
   return { query_class: [language, category, ...(day ? ['day'] : [])].join('_'),
+    confirmed_native_calls: calls - missing, multi_engine_calls: multi,
     minimum_calls: 20, remaining_calls: Math.max(0, 20 - calls),
     without_native_below_percent: zeroPercent, multi_engine_min_percent: multiPercent, p95_limit_ms: 4000,
     without_native_below_target: calls >= 20 ? missing * 100 < calls * zeroPercent : null,
@@ -213,7 +234,7 @@ function supplyWindow(rows, identity) {
   const publisher = results.filter(hasPublisherInstant).length;
   return { ...identity, calls, successful: successful.length, native_outcomes: outcomes,
     cooldown_audit: cooldownAudit(rows),
-    spec74_comparison: supplyTargets(rows[0].params ?? {}, calls, missing, multi, timed),
+    spec74_comparison: supplyTargets(rows, timed),
     without_native_results: missing, without_native_rate: missing / calls, multi_engine_rate: multi / calls,
     ...timed, results: results.length, published_at: published, publisher_instants: publisher,
     published_at_rate: results.length ? published / results.length : null,

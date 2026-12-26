@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -326,6 +327,20 @@ test('a limited read stops all following candidates and leaves them unread', asy
   }
 });
 
+test('ambiguous protection status stops the probe before another call', async () => {
+  const params = { query: 'q' };
+  let calls = 0;
+  const batch = await runSearchBatch([params, params], async () => {
+    calls++;
+    const text = '{"query":"q","results":[],"outbound_protection":{"status":"refused","status":"complete"}}';
+    return { content: [{ type: 'text', text }] };
+  });
+  assert.equal(calls, 1);
+  assert.equal(batch.stopped, true);
+  assert.equal(batch.untested, 1);
+  assert.equal(batch.searches[0].error_kind, 'invalid_response');
+});
+
 test('stop the batch on a refusal, partial result, rate limit, challenge or transport error', async () => {
   for (const extra of [
     { error: { kind: 'outbound_protection_refused' } },
@@ -397,11 +412,71 @@ test('native supply distinguishes empty, failed, unobserved and filtered recall 
   assert.ok(!JSON.stringify(summary).includes('private'));
 });
 
+function protectedSupply(engines = ['a', 'b']) {
+  return { version: 2, contract: 'wag.outbound.v2', enabled: true, status: 'complete', retryable: true,
+    config_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), registry_digest: 'c'.repeat(64),
+    engines: engines.map(engine => ({ engine, category: 'general', status: 'admitted', reason: null, outcome: 'ok',
+      connection_attempts: 1, http_attempts: 1, reservations: 1, elapsed_s: .5, result_count: 1, deadline_exceeded: false })) };
+}
+
+test('offline supply CLI validates saved JSON before comparing native deliveries', t => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'wag-supply-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'report.json');
+  const row = { params: { query: 'private', language: 'en' }, results: [{ engine: 'a' }],
+    query_echo_ok: true, outbound_protection: protectedSupply() };
+  const report = JSON.stringify({ gateway_host: 'fixture', probe: 'wag-search-quality-probe', searches: [row] });
+  const run = bytes => {
+    fs.writeFileSync(file, bytes);
+    return spawnSync(process.execPath, [path.join(moduleDir, 'search-quality-probe.mjs'), '--supply', file],
+      { encoding: 'utf8', timeout: 10000, env: { ...process.env, GATEWAY_TOKEN: '' } });
+  };
+  const ok = run(report);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).native_supply[0].spec74_comparison.confirmed_native_calls, 1);
+  const ambiguous = run(report.replace('"status":"complete"', '"status":"partial","st\\u0061tus":"complete"'));
+  assert.notEqual(ambiguous.status, 0);
+  assert.match(ambiguous.stderr, /Duplicate JSON key/);
+  assert.equal(ambiguous.stdout, '');
+});
+
+test('SPEC74 comparisons require complete native delivery and matching producers without dropping observations', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    params: { query: 'private', language: 'zh-CN' }, elapsed_ms: 100,
+    results: i < 4 ? [{ engine: 'a' }] : [{ engine: 'a' }, { engine: 'b' }],
+    query_echo_ok: true, outbound_protection: protectedSupply(),
+  }));
+  const summarize = () => summarizeProbe(rows).supply.native_supply[0];
+  const original = rows[19];
+  const partial = protectedSupply(['a', 'b', 'c']);
+  Object.assign(partial, { status: 'partial', retryable: false });
+  Object.assign(partial.engines[2], { outcome: 'timeout', result_count: 0 });
+  for (const patch of [{ degraded: true }, { retryable: false }, { outbound_protection: partial },
+    { outbound_protection: { ...protectedSupply(), version: 1 } }]) {
+    rows[19] = { ...original, ...patch };
+    const group = summarize();
+    assert.equal(group.native_outcomes.returned, 20);
+    assert.equal(group.multi_engine_rate, .8);
+    assert.equal(group.spec74_comparison.without_native_below_target, false);
+    assert.equal(group.spec74_comparison.multi_engine_at_target, false);
+    assert.equal(group.spec74_comparison.latency_at_target, true);
+  }
+  for (const patch of [{ outcome: 'empty', result_count: 0 }, { connection_attempts: 0 },
+    { engine: 'a' }, { result_count: null }]) {
+    rows[19] = { ...original, outbound_protection: protectedSupply() };
+    Object.assign(rows[19].outbound_protection.engines[1], patch);
+    const comparison = summarize().spec74_comparison;
+    assert.equal(comparison.without_native_below_target, true);
+    assert.equal(comparison.multi_engine_at_target, false);
+    assert.equal(comparison.multi_engine_calls, 15);
+  }
+});
+
 test('SPEC74 comparisons respect strict boundaries, full latency denominator and configuration separation', () => {
   const rows = Array.from({ length: 20 }, (_, i) => ({
     trace_id: String(i), params: { query: 'private', language: 'zh-CN' }, elapsed_ms: i === 19 ? 8000 : 4000,
     results: i === 0 ? [] : i < 4 ? [{ engine: 'a' }] : [{ engine: 'a' }, { engine: 'b' }],
-    query_echo_ok: true, outbound_protection: { config_digest: 'a', status: 'complete' },
+    query_echo_ok: true, outbound_protection: protectedSupply(),
   }));
   const compare = () => summarizeProbe(rows).supply.native_supply[0].spec74_comparison;
   assert.equal(compare().query_class, 'zh_general');

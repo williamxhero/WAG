@@ -105,6 +105,12 @@ separately authorizing resume. Only then run
 `python3 scripts/release.py resume "$TRANSACTION" --recovery-id "$RECOVERY_ID"`.
 Resume rechecks the installed inventory, overlay and native admission.
 
+CI records synthetic results in `held-recovery.json` in the
+`wag-spec103-native-evidence` artifact. It exercises the coordinator, CLI
+and pinned ledger together on disposable search, probe and empty ledgers.
+The host checks and clock are simulated. This evidence cannot authorize
+resume or establish that production senders stopped.
+
 On refusal, lock contention, interruption or an uncertain result, stop. Inspect
 `status` without retrying. An `unconfirmed` intent may already have changed the
 native ledger. Any `reconciliation_reference` is for audit only. An abort after

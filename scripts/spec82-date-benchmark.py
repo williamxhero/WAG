@@ -444,8 +444,16 @@ def verified_result(row, window, evaluated_at, normalized=None, levels=None):
     )
 
 
+PROVIDER_BATCH_STOPS = {"rate_limited", "budget_storage_error", "budget_clock_invalid",
+                        "budget_clock_regression", "budget_period_changed"}
+
+
 def delivery_status(payload, partial):
-    if not partial and (payload.get("degraded") is True or payload.get("retryable") is False):
+    attempts = payload.get("provider_attempts", [])
+    if not isinstance(attempts, list) or any(not isinstance(item, dict) for item in attempts):
+        raise ValueError("invalid provider attempts")
+    stopped = any(item["status"] in PROVIDER_BATCH_STOPS for item in attempts)
+    if not partial and (stopped or payload.get("degraded") is True or payload.get("retryable") is False):
         return "degraded"
     return "returned" if payload["results"] else "empty"
 

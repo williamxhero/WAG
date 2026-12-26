@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, unlinkSync, mkdirSync, lstatSync, openSync, closeSync, fsyncSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { stopsProviderBatch } from './provider-contract.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { parseSearchProtection } from './outbound-protection.mjs';
@@ -98,6 +99,7 @@ export async function capture(argv, token, send = fetch) {
   }
   const payload = result.response?.structuredContent;
   if (result.response?.isError || payload?.query !== item.arguments.query || !Array.isArray(payload.results)
+      || stopsProviderBatch(payload.provider_attempts)
       || payload.degraded === true || payload.retryable !== true || parseSearchProtection(payload)?.status !== 'complete') throw new Error();
   unlinkSync(lock);
 }

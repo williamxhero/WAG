@@ -338,6 +338,12 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["nonverified_results"], 1)
         self.assertFalse(report["thresholds_met"])
 
+        for status in ("rate_limited", "budget_clock_regression", "budget_storage_error"):
+            payload["provider_attempts"] = [{"provider": "baidu", "status": status}]
+            report = score(complete)
+            self.assertEqual(report["verified_query_rate"], 0.6)
+            self.assertEqual(report["nonverified_results"], 1)
+        del payload["provider_attempts"]
         payload["time_range_applied"] = False
         report = score(complete)
         self.assertEqual(report["outcomes"][0]["status"], "invalid_response")

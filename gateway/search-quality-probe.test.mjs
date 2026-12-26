@@ -346,7 +346,8 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
     { error: { kind: 'outbound_protection_refused' } },
     { outbound_protection: { status: 'partial' } },
     { unresponsive_engines: [['bing', '暂停服务: 验证码']] },
-    { provider_attempts: [{ provider: 'baidu', status: 'rate_limited', secret: 'private' }] },
+    ...['rate_limited', 'budget_clock_invalid', 'budget_clock_regression', 'budget_period_changed', 'budget_storage_error']
+      .map(status => ({ provider_attempts: [{ provider: 'baidu', status, secret: 'private' }] })),
     { http_status: 429 }, { retryable: false }, { degraded: true }, null,
   ]) {
     let calls = 0;

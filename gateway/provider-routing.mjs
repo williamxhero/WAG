@@ -5,7 +5,7 @@ import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
 import { createBudgetedProviderSearch, createPersistentBudgetLedger, isSharedBudgetFailure,
   privateDirectory, PROVIDER_BUDGET_PATH } from './provider-budget.mjs';
-import { isTencentResponseVersion, projectProviderDiagnostic } from './provider-contract.mjs';
+import { stopsProviderBatch, isTencentResponseVersion, projectProviderDiagnostic } from './provider-contract.mjs';
 import { createProviderHttpTransport } from './provider-http-transport.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
 import { lstatSync, realpathSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
@@ -544,7 +544,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       try { providerBudget = budget?.snapshot() ?? null; } catch { /* Unknown is not zero. */ }
       // A provider's throttle permits independent fallback, but callers must
       // not replay this query or continue an automated sampling batch.
-      const degraded = ledgerFailed() || attempts.some(item => item.status === 'rate_limited');
+      const degraded = stopsProviderBatch(attempts);
       return { ...(degraded ? { degraded: true, retryable: false } : {}),
         provider_budget: providerBudget, results: strict ? all.filter(item => item.state === 'verified') : all, evidence_policy: evidencePolicy, provider_attempts: attempts,
         ...(evidencePolicy === 'spec82_page_only' && input.time_range ? { time_range_enforced: verifiedCount() > 0 && (strict || all.every(item => item.state === 'verified')),

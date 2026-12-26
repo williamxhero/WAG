@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { stopsProviderBatch } from './provider-contract.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { evaluateNewsQuality, hasPublisherInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
@@ -229,7 +230,7 @@ export async function runSearchBatch(queries, call) {
     if (response.error || !row.query_echo_ok || row.degraded || row.retryable === false || response.http_status === 429 ||
         (protection && protection.status !== 'complete') ||
         row.failure_classes.captcha || row.failure_classes.rate_limited ||
-        row.provider_attempts?.some(item => item.status === 'rate_limited')) {
+        stopsProviderBatch(row.provider_attempts)) {
       return { searches, stopped: true, untested: queries.length - searches.length };
     }
   }

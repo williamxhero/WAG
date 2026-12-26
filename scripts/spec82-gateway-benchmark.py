@@ -31,8 +31,8 @@ PROTECTION_REASONS = {"engine_rate", "domestic_rate", "cooldown", "operator_hold
                       "invalid_response", "output_too_large", "unsafe_interpreter", "cancelled"}
 PROVIDER_STATUSES = {
     "success", "empty", "cache_hit", "timeout", "provider_unconfigured", "provider_configuration_error",
-    "provider_capacity_exhausted", "verification_budget_exhausted", "budget_exhausted", "budget_storage_error",
-    "budget_clock_regression", "budget_clock_invalid", "budget_period_changed", "authentication", "rate_limited",
+    "provider_capacity_exhausted", "verification_budget_exhausted", "budget_exhausted", "authentication",
+    *DATES["PROVIDER_BATCH_STOPS"],
     "upstream_error", "invalid_response", "transport_error", "response_too_large", "provider_version_mismatch",
 }
 
@@ -106,6 +106,7 @@ def complete_response(row):
 
 def provider_summary(rows):
     routed = [r["provider_outcomes"] for r in rows if "provider_outcomes" in r and complete_response(r)]
+    excluded = [r["provider_outcomes"] for r in rows if "provider_outcomes" in r and not complete_response(r)]
     summary = {}
     for name in PROVIDERS:
         entries = [route[name] for route in routed if name in route]
@@ -114,7 +115,9 @@ def provider_summary(rows):
                          "queries_with_expected_at_10": sum(e["expected_at_10"] > 0 for e in entries),
                          "queries_with_exclusive_expected_at_10": sum(e["exclusive_expected_at_10"] > 0 for e in entries)}
     return {"responses_with_routing": len(routed),
-            "excluded_routing_responses": sum("provider_outcomes" in r for r in rows) - len(routed),
+            "excluded_routing_responses": len(excluded),
+            "excluded_statuses": {name: dict(Counter(route[name]["status"] for route in excluded if name in route))
+                                  for name in PROVIDERS},
             "providers": summary}
 
 
@@ -440,6 +443,8 @@ def inspect_stopped(directory):
     outcome = next(row for row in scored["outcomes"] if row["id"] == key)
     report.update(receipt="recorded", status=outcome["status"], elapsed_ms=outcome["elapsed_ms"],
                   protection=outcome["protection"], protection_identity=scored["protection_identity"])
+    if "provider_outcomes" in outcome:
+        report["provider_statuses"] = {name: entry["status"] for name, entry in outcome["provider_outcomes"].items()}
     if outcome["protection"] is not None:
         engines = batch["attempts"][0]["response"]["structuredContent"]["outbound_protection"]["engines"]
         report["engines"] = [{k: entry[k] for k in ("status", "reason", "outcome", "reservations",

@@ -31,6 +31,8 @@
 
 每题保留独占意图文件和同名 JSON 回执。若留下 `pending-or-stopped.json`，停止整批并核对账本与回执，不得换目录重发。
 
+采集器和质量探针独立检查 `provider_attempts`。即使顶层仍标记可重试，任一供应商报告 `rate_limited`、`budget_storage_error`、`budget_period_changed`、`budget_clock_invalid` 或 `budget_clock_regression` 都会停批。单家 `budget_exhausted` 和普通超时本身不触发此规则。网关和严格日期评分均排除停批响应的正向贡献，仍记录未验证结果泄漏。停批检查的 `provider_statuses` 仅列出通过校验的供应商及状态。`official_api.excluded_statuses` 按供应商统计被排除响应中的全部决策，包括同题其他供应商的成功回退。
+
 在原目录运行 `python scripts/spec82-gateway-benchmark.py --inspect-stopped PRIVATE_DIR`。命令只读检查停批标记、意图文件和单题回执是否匹配冻结计划。缺失意图、缺失回执和空文件分别返回 `missing_intent`、`missing_record` 和 `empty_record`。不一致或损坏的文件会导致命令失败。`recorded` 仅表示读到了匹配的回执，具体结果见 `status` 和 `protection`。连接失败不能证明后端零发送。所有结果均保留停批标记，仍需独立核对原生账本。示例见[停批核对记录](HANDOFF.md#stopped-gateway-batches)。
 
 用 `python scripts/spec82-gateway-benchmark.py --captures PRIVATE_DIR/general-zh-01.json PRIVATE_DIR/news-zh-01.json` 合并指定回执。多文件报告保留各文件摘要和规范化合并摘要。禁止合并不同模式，线上模式最多覆盖 120 题。30 道历史题需单独在固定时钟下回放，全量分母始终保留未测项。

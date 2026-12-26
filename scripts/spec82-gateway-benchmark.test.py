@@ -419,6 +419,22 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["outcomes"][1]["result_count"], len(rows[1]["expected"]))
         self.assertEqual(bench["rank_change"](*report["outcomes"][:2]), "excluded")
 
+    def test_provider_stop_excludes_fallback_hits_even_when_marked_retryable(self):
+        target = dict(rows[0]["expected"][0], providers=["aliyun"])
+        item = attempt(rows[0]["id"], [target])
+        payload = item["response"]["structuredContent"]
+        payload.update(retryable=True, provider_attempts=[
+            {"provider": "baidu", "status": "rate_limited", "diagnostic": "private"},
+            {"provider": "aliyun", "status": "success"}])
+        report = bench["score"](capture([item]))
+        self.assertEqual(report["overall"]["first_expected_rate"], 0)
+        self.assertTrue(report["outcomes"][0]["first_expected"])
+        summary = report["official_api"]
+        self.assertEqual(summary["excluded_statuses"]["baidu"], {"rate_limited": 1})
+        self.assertEqual(summary["excluded_statuses"]["aliyun"], {"success": 1})
+        self.assertEqual(summary["providers"]["aliyun"]["decisions"], 0)
+        self.assertNotIn("private", str(report))
+
     def test_date_target_audit_keeps_golden_and_unfiltered_live_hosts_separate(self):
         with tempfile.TemporaryDirectory() as folder:
             targets = Path(folder) / "hosts.json"

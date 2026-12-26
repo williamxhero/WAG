@@ -34,6 +34,7 @@ function fixture(t, status = 200) {
       retryable: true, engines: [] };
     return reply({ content: [{ type: 'text', text: 'retained' }], structuredContent: {
       query: params.arguments.query, results: [], retryable: status !== 'partial',
+      ...(typeof status === 'object' ? { provider_attempts: [status] } : {}),
       ...(status === 'degraded' ? { degraded: true } : {}),
       outbound_protection: status === 'partial' ? { ...protection, status, retryable: false } : protection } });
   }
@@ -82,6 +83,27 @@ for (const status of [302, 429, 503, 'partial', 'degraded']) test('stops batch o
   else assert.equal(attempt.failure, status === 503 ? 'upstream_error' : 'refused');
   assert.equal(f.calls.filter(c => c[2] === 'POST').length, 3);
   assert.ok(f.calls.every(c => c[0] === 'http://127.0.0.1:8930/mcp' && c[1] === 'manual'));
+});
+
+for (const status of ['rate_limited', 'budget_storage_error', 'budget_clock_invalid',
+  'budget_clock_regression', 'budget_period_changed']) test('provider stop despite retryable envelope: ' + status, async t => {
+  const f = fixture(t, { provider: 'baidu', status, diagnostic: 'private diagnostic' });
+  await assert.rejects(f.run(queries[0].id));
+  await assert.rejects(f.run(queries[1].id));
+  assert.equal(f.calls.filter(c => c[2] === 'POST').length, 3);
+  const raw = execFileSync(python, ['-B', script, '--inspect-stopped', f.dir], { encoding: 'utf8' });
+  assert.equal(raw.includes('private diagnostic'), false);
+  const report = JSON.parse(raw);
+  assert.equal(report.status, 'degraded');
+  assert.deepEqual(report.provider_statuses, { baidu: status });
+});
+
+test('local quota and timeout permit an otherwise complete batch', async t => {
+  for (const status of ['budget_exhausted', 'timeout']) {
+    const f = fixture(t, { provider: 'baidu', status });
+    await f.run(queries[0].id);
+    await f.run(queries[1].id);
+  }
 });
 
 test('operator endpoint override is restricted and reaches the named WAG host', async t => {

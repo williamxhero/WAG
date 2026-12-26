@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { closeSync, lstatSync, openSync } from 'node:fs';
 import path from 'node:path';
-import { cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, DEFAULT_PROVIDER_LIMITS, DEFAULT_GLOBAL_MONTHLY_CENTS } from './provider-contract.mjs';
+export { isSharedBudgetFailure } from './provider-contract.mjs';
+import { isSharedBudgetFailure, cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, DEFAULT_PROVIDER_LIMITS, DEFAULT_GLOBAL_MONTHLY_CENTS } from './provider-contract.mjs';
 
 // Tencent is reserved at the documented maximum tariff before dispatch.
 // Keep the durable default aligned with the router's explicit estimate.
@@ -25,11 +26,6 @@ export function readClosedProviderMonth(month, { databasePath = PROVIDER_BUDGET_
 // those counts for reconciliation without granting the old allowance.
 const retainedDailyLimit = provider => provider === 'baidu' ? 100 : DEFAULT_PROVIDER_LIMITS[provider].dailyCalls;
 class InvalidBudgetClock extends TypeError {}
-// These failures affect every provider sharing the ledger. Quota refusals
-// remain local to the attempted reservation, including its estimated cost.
-export function isSharedBudgetFailure(status) {
-  return ['budget_period_changed', 'budget_clock_invalid', 'budget_clock_regression', 'budget_storage_error'].includes(status);
-}
 function budgetError(kind = 'budget_storage_error') {
   return Object.assign(new Error(`Provider budget failed: ${kind}`), { kind });
 }

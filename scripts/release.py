@@ -19,7 +19,6 @@ This offline contract does not authorize deployment or assert #9 acceptance.
 """
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -505,22 +504,28 @@ def safe_configuration(root, candidate, env):
     return result
 
 
-def provider_gate(node, candidate):
+def validate_provider_receipt(output):
     def unique(pairs):
         fields = dict(pairs)
         if len(fields) != len(pairs):
             raise ReleaseError("duplicate provider contract gate field")
         return fields
 
-    output, _ = run([node, candidate / "scripts/provider-release-gate.mjs"], "provider contract gate",
-                    env={"WAG_ROOT": str(candidate)}, timeout=20)
     expected = {"schema": "wag.provider-release-gate.v1", "status": "passed", "network": "disabled",
                 "tests": 3, "skipped": 0, "monthly_cents": 4,
+                "settlement": {"settled_cents": 1000, "offset_rejected": True,
+                               "missing_free_statement_rejected": True, "ledger_unchanged": True},
                 "budget_checks": {"exhausted_cents": 1000, "reopened_exhausted": True,
                                   "rollover_month": "2027-01", "aggregate_limit_cents": 3}}
     if canonical(json.loads(output, object_pairs_hook=unique)) != canonical(expected):
         raise ReleaseError("provider contract gate evidence mismatch")
     return expected
+
+
+def provider_gate(node, candidate):
+    output, _ = run([node, candidate / "scripts/provider-release-gate.mjs"], "provider contract gate",
+                    env={"WAG_ROOT": str(candidate)}, timeout=20)
+    return validate_provider_receipt(output)
 
 
 def prerequisites(root, candidate, entries):
@@ -786,6 +791,7 @@ def prior_protection(root, state):
 
 @contextlib.contextmanager
 def root_lock(root):
+    import fcntl
     file = root / ".release-lock"
     if file.is_symlink():
         raise ReleaseError("unsafe release lock")

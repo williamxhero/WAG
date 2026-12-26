@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readClosedProviderMonth } from './provider-routing.mjs';
+import { readClosedProviderMonth } from './provider-budget.mjs';
 import { DEFAULT_GLOBAL_MONTHLY_CENTS, DEFAULT_PROVIDER_LIMITS } from './provider-contract.mjs';
 
 const names = Object.keys(DEFAULT_PROVIDER_LIMITS);
@@ -71,14 +71,18 @@ export function reconcile(directory, month, options) {
     covered_by_reservations: Object.values(providers).every(p => p.covered_by_reservations) };
 }
 
+export function settlementExitCode(report) {
+  return report.within_limit && report.within_call_limits && report.covered_by_reservations
+    && report.reservation_shortfall_cents === 0 ? 0 : 2;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [month, directory] = process.argv.slice(2);
     if (process.argv.length !== 4 || !path.isAbsolute(directory)) throw new Error();
     const report = reconcile(directory, month);
     console.log(JSON.stringify(report));
-    if (!report.within_limit || !report.within_call_limits || !report.covered_by_reservations
-        || report.reservation_shortfall_cents > 0) process.exitCode = 2;
+    process.exitCode = settlementExitCode(report);
   } catch {
     console.error('Cannot reconcile provider month. Check closed UTC month, private statements and ledger.');
     process.exitCode = 1;

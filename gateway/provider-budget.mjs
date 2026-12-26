@@ -6,6 +6,21 @@ import { cacheEntryIsFresh, normalizeProviderResult, projectProviderDiagnostic, 
 // Tencent is reserved at the documented maximum tariff before dispatch.
 // Keep the durable default aligned with the router's explicit estimate.
 const COST_CENTS = Object.freeze({ baidu: 0, aliyun: 1, tencent: 3 });
+export const PROVIDER_BUDGET_PATH = '/data/web-access-gateway/data/provider-budget/budget.sqlite';
+
+export function privateDirectory(directory) {
+  const info = lstatSync(directory);
+  if (!info.isDirectory() || info.isSymbolicLink() || (process.platform !== 'win32' &&
+      ((info.mode & 0o077) !== 0 || info.uid !== process.getuid()))) throw new Error('unsafe provider directory');
+}
+
+export function readClosedProviderMonth(month, { databasePath = PROVIDER_BUDGET_PATH, now = Date.now } = {}) {
+  privateDirectory(path.dirname(databasePath));
+  const ledger = createPersistentBudgetLedger({ databasePath, now,
+    openDatabase: filename => new DatabaseSync(filename, { readOnly: true }) });
+  try { return ledger.closedMonth(month); } finally { ledger.close(); }
+}
+
 // The previous ledger format permitted 100 Baidu calls per day. Preserve
 // those counts for reconciliation without granting the old allowance.
 const retainedDailyLimit = provider => provider === 'baidu' ? 100 : DEFAULT_PROVIDER_LIMITS[provider].dailyCalls;

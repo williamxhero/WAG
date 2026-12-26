@@ -2,7 +2,8 @@
 // Deterministic provider contract and budget gate for offline release evaluation.
 // Every transport below is an in-memory function. This command must never call a
 // network client or read provider credentials.
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -18,6 +19,7 @@ const moduleRoot = existsSync(gateway) ? gateway : sourceGateway;
 const load = name => import(pathToFileURL(path.join(moduleRoot, name)).href);
 const gatewayDir = await load('provider-adapters.mjs');
 const budgetDir = await load('provider-budget.mjs');
+const { reconcile, settlementExitCode } = await load('provider-month.mjs');
 const { createProviderAdapter } = gatewayDir;
 const { createPersistentBudgetLedger, createBudgetedProviderSearch } = budgetDir;
 
@@ -33,6 +35,43 @@ const databasePath = path.join(temp, 'budget.sqlite');
 let budget;
 let clock = NOW;
 const open = options => createPersistentBudgetLedger({ databasePath, now: () => clock, ...options });
+
+async function checkSettlement() {
+  const before = await readFile(databasePath);
+  const month = '2026-12';
+  const hashes = {};
+  for (const name of Object.keys(fixture)) {
+    const statement = Buffer.from('offline settlement fixture ' + name);
+    await writeFile(path.join(temp, name + '.statement'), statement);
+    hashes[name] = createHash('sha256').update(statement).digest('hex');
+  }
+  const settle = () => reconcile(temp, month, { databasePath, now: () => clock });
+  async function extract(aliyun, tencent) {
+    const rows = ['utc_month,provider,settled_cny_cents,statement_sha256'];
+    for (const [name, cents] of Object.entries({ baidu: 0, aliyun, tencent })) {
+      rows.push([month, name, cents, hashes[name]].join(','));
+    }
+    await writeFile(path.join(temp, 'settled.csv'), rows.join('\n'));
+    return settle();
+  }
+  const exact = await extract(500, 500);
+  assert.equal(exact.settled_cents, 1000);
+  assert.equal(exact.reserved_cents, 1000);
+  assert.equal(settlementExitCode(exact), 0);
+  assert.equal(exact.next_allocation.applied, false);
+  const shifted = await extract(501, 499);
+  assert.equal(shifted.settled_cents, 1000);
+  assert.equal(shifted.providers.aliyun.within_limit, false);
+  assert.equal(shifted.providers.aliyun.covered_by_reservations, false);
+  assert.equal(shifted.next_allocation.limits_cents, null);
+  assert.equal(settlementExitCode(shifted), 2);
+  await rm(path.join(temp, 'baidu.statement'));
+  assert.throws(settle, { code: 'ENOENT' });
+  assert.deepEqual(await readFile(databasePath), before);
+  return { settled_cents: exact.settled_cents, offset_rejected: true, missing_free_statement_rejected: true,
+    ledger_unchanged: true };
+}
+
 try {
   budget = open({ initialize: true });
   const providers = ['baidu', 'aliyun', 'tencent'].map(name => createProviderAdapter({
@@ -97,8 +136,9 @@ try {
   assert.deepEqual(budget.reserve('aliyun', 1), denied);
   assert.equal(budget.reserve('baidu', 0).allowed, true);
   assert.equal(budget.snapshot().globalMonthlyCents, 3);
+  const settlement = await checkSettlement();
   process.stdout.write(JSON.stringify({ schema: 'wag.provider-release-gate.v1', status: 'passed', network: 'disabled',
-    tests: 3, skipped: 0, monthly_cents: total, budget_checks: { exhausted_cents: exhausted.globalMonthlyCents,
+    tests: 3, skipped: 0, monthly_cents: total, settlement, budget_checks: { exhausted_cents: exhausted.globalMonthlyCents,
       reopened_exhausted: true, rollover_month: rollover.month, aggregate_limit_cents: 3 } }) + '\n');
 } catch (error) {
   process.stderr.write(`provider release gate failed: ${error.message}\n`);

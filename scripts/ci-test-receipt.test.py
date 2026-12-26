@@ -12,15 +12,26 @@ import unittest
 SCRIPT = Path(__file__).with_name("ci-test-receipt.py").resolve()
 gate = runpy.run_path(str(SCRIPT))
 counts = gate["counts"]
+PROVIDER = dict(schema="wag.provider-release-gate.v1", status="passed", network="disabled",
+                tests=3, skipped=0, monthly_cents=4,
+                budget_checks=dict(exhausted_cents=1000, reopened_exhausted=True,
+                                   rollover_month="2027-01", aggregate_limit_cents=3),
+                settlement=dict(settled_cents=1000, offset_rejected=True,
+                                missing_free_statement_rejected=True, ledger_unchanged=True))
 
 
 class SuiteTests(unittest.TestCase):
     def test_provider_requires_all_three_offline_arms(self):
-        value = dict(schema="wag.provider-release-gate.v1", status="passed", network="disabled", tests=3, skipped=0)
+        value = PROVIDER
         self.assertEqual(counts("provider", json.dumps(value))["passed"], 3)
-        for change in (dict(tests=2), dict(skipped=False), dict(network="enabled")):
+        for change in (dict(tests=2), dict(skipped=False), dict(network="enabled"), dict(monthly_cents=0),
+                       dict(budget_checks={}), dict(settlement={}),
+                       dict(settlement=dict(value["settlement"], ledger_unchanged=1))):
             with self.assertRaises(ValueError):
                 counts("provider", json.dumps({**value, **change}))
+        with self.assertRaises(ValueError):
+            counts("provider", json.dumps(value).replace('"offset_rejected": true',
+                                                        '"offset_rejected": false, "offset_rejected": true'))
 
     def test_only_named_live_skip_and_complete_positive_tap(self):
         text = (f"ok 1 - test\nok 2 - {gate['LIVE']} # SKIP\n"
@@ -65,14 +76,16 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(receipt["tested_commit"], head)
             self.assertEqual(receipt["candidate_commit"], "a" * 40)
             self.assertNotIn("private diagnostic", file.read_text())
-            provider = dict(schema="wag.provider-release-gate.v1", status="passed", network="disabled",
-                            tests=3, skipped=0)
+            provider = PROVIDER
             warning = "ExperimentalWarning: SQLite is an experimental feature"
             code = f"import sys; print({warning!r}, file=sys.stderr); print({json.dumps(provider)!r})"
             result = subprocess.run([sys.executable, SCRIPT, "provider", sys.executable, "-c", code],
                                     env=env, cwd=tmp, check=True, capture_output=True, text=True)
             self.assertIn(warning, result.stderr)
-            self.assertEqual(json.loads(file.with_name("provider.json").read_bytes())["passed"], 3)
+            saved = json.loads(file.with_name("provider.json").read_bytes())
+            self.assertEqual(saved["passed"], 3)
+            self.assertEqual(saved["provider_gate"], PROVIDER)
+            self.assertNotIn(warning, str(saved))
 
 
 if __name__ == "__main__":

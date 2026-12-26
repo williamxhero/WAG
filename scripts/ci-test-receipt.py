@@ -1,8 +1,9 @@
-"""Run a Linux suite, check its summary and retain counts only."""
+"""Retain suite counts and the validated offline provider receipt, without raw logs."""
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
@@ -22,11 +23,11 @@ DEFERRED = {
 def counts(suite, output):
     expected = DEFERRED.get(suite, [])
     if suite == "provider":
-        gate = json.loads(output)
-        if (gate["schema"] != "wag.provider-release-gate.v1" or gate["status"] != "passed"
-                or gate["network"] != "disabled" or type(gate["tests"]) is not int or gate["tests"] != 3
-                or type(gate["skipped"]) is not int or gate["skipped"] != 0):
-            raise ValueError("incomplete provider contract gate")
+        release = runpy.run_path(str(Path(__file__).with_name("release.py")))
+        try:
+            gate = release["validate_provider_receipt"](output)
+        except release["ReleaseError"] as error:
+            raise ValueError("incomplete provider contract gate") from error
         ran = passed = gate["tests"]
         skipped, names = 0, []
     elif suite == "node":
@@ -44,7 +45,10 @@ def counts(suite, output):
         names = re.findall(r"^\w+ \(__main__\.(\w+\.\w+)\) \.\.\. skipped ", output, re.M)
     if passed <= 0 or ran != passed + skipped or skipped != len(expected) or sorted(names) != sorted(expected):
         raise ValueError("empty suite, inconsistent counts or unexpected skip")
-    return {"suite": suite, "tests": ran, "passed": passed, "skipped": names}
+    receipt = {"suite": suite, "tests": ran, "passed": passed, "skipped": names}
+    if suite == "provider":
+        receipt["provider_gate"] = gate
+    return receipt
 
 
 def main(suite, *command):

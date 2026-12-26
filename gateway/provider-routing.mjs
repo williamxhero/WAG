@@ -3,15 +3,15 @@ import { reciprocalRankScore } from './spec82-rrf.mjs';
 import { publisherReprints, TIER_WEIGHT } from './spec82-reprint-fusion.mjs';
 import { resolveNewsWindow, evaluateVerifiedStatus } from './news-verified.mjs';
 import { normalizeUrlForDedup, filterLowQualityResults } from './evidence-metadata.mjs';
-import { createBudgetedProviderSearch, createPersistentBudgetLedger, isSharedBudgetFailure } from './provider-budget.mjs';
+import { createBudgetedProviderSearch, createPersistentBudgetLedger, isSharedBudgetFailure,
+  privateDirectory, PROVIDER_BUDGET_PATH } from './provider-budget.mjs';
 import { isTencentResponseVersion, projectProviderDiagnostic } from './provider-contract.mjs';
 import { createProviderHttpTransport } from './provider-http-transport.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
 import { lstatSync, realpathSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 
-export const PROVIDER_BUDGET_PATH = '/data/web-access-gateway/data/provider-budget/budget.sqlite';
+export { PROVIDER_BUDGET_PATH, readClosedProviderMonth } from './provider-budget.mjs';
 export const PROVIDER_SECRET_PATH = '/data/web-access-gateway/secrets/search-providers.env';
 const NAMES = ['baidu', 'aliyun', 'tencent'];
 
@@ -25,24 +25,11 @@ function abortable(operation, signal) {
   });
 }
 
-function privateDirectory(directory) {
-  const info = lstatSync(directory);
-  if (!info.isDirectory() || info.isSymbolicLink() || (process.platform !== 'win32' &&
-      ((info.mode & 0o077) !== 0 || info.uid !== process.getuid()))) throw new Error('unsafe provider directory');
-}
-
 // Explicit operator-only initialization: private pre-existing parent, exclusive create, no provider construction.
 export function initializeSearchProviderBudget({ databasePath = PROVIDER_BUDGET_PATH, now = Date.now } = {}) {
   privateDirectory(path.dirname(databasePath));
   const budget = createPersistentBudgetLedger({ databasePath, initialize: true, now });
   try { return budget.snapshot(); } finally { budget.close(); }
-}
-
-export function readClosedProviderMonth(month, { databasePath = PROVIDER_BUDGET_PATH, now = Date.now } = {}) {
-  privateDirectory(path.dirname(databasePath));
-  const ledger = createPersistentBudgetLedger({ databasePath, now,
-    openDatabase: filename => new DatabaseSync(filename, { readOnly: true }) });
-  try { return ledger.closedMonth(month); } finally { ledger.close(); }
 }
 
 const CREDENTIAL_KEYS = ['APPBUILDER_API_KEY', 'IQS_API_KEY', 'TENCENTCLOUD_SECRET_ID', 'TENCENTCLOUD_SECRET_KEY'];

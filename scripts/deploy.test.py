@@ -1486,6 +1486,8 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         tx = self.prepare()
         receipt = json.loads((tx / "provenance.json").read_text())["versions"]["provider_gate"]
         self.assertEqual(receipt["budget_checks"]["exhausted_cents"], 1000)
+        self.assertEqual(receipt["settlement"], {"settled_cents": 1000, "offset_rejected": True,
+                                               "missing_free_statement_rejected": True, "ledger_unchanged": True})
         candidate = tx / "candidate"
         for name in ("runtime/gateway/search.mjs", "runtime/gateway/public/evals.html",
                      "runtime/gateway/eval-runner.mjs", "runtime/crawl4ai-service/app.py",

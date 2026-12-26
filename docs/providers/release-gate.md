@@ -27,6 +27,15 @@ reopening the temporary ledger before midnight UTC, and starting the next
 month with zero usage. A three-cent aggregate cap in the new month tests
 cross-provider refusal while both providers have remaining allowance.
 
+The `settlement` check uses the same temporary ledger and three synthetic
+statements. It reconciles 500 cents for each paid provider, then shifts
+one cent from Tencent to Aliyun. This second extract must require review
+even though the total remains 1,000 cents. A missing Baidu statement must
+also stop reconciliation. The gate compares ledger bytes before and after
+these checks. CI and the release coordinator validate the same receipt,
+including field types and duplicate fields. The CI artifact retains the
+validated fields under `provider_gate` in `suites/provider.json`.
+
 The gate performs no network request and reads no credentials. Its output is
 offline engineering evidence. It does not prove live provider supply, account
 billing, page-level publication evidence, or production acceptance.

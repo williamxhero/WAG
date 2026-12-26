@@ -483,6 +483,10 @@ A page label may include `expected.reason` to check that the verdict has the spe
 
 Freeze the query plan before collecting responses. The plan contains a `queries` array. Each entry has a distinct `id` and the exact `web_search` `arguments`, including `query`, `time_range` set to `day`, `time_window_strict` set to `true`, `news_mode` set to `verified`, and an explicit `news_window`. Capture JSON supplies the SHA-256 of the plan bytes as `plan_sha256` and an `attempts` array. Each attempt repeats the query `id` and `arguments` and includes the returned MCP envelope in `response` or one transport `failure` code (`connection`, `timeout`, `refused`, `upstream_error`, `invalid_response`).
 
+Set `mode` to `live` on the capture file for a live strict-day run. The scorer checks the native protection summary against engine outcomes and binds the artifact, registry and configuration digests in `protection_identity`. Mixing identities stops scoring. A successful envelope with missing or inconsistent protection evidence earns no credit and all its rows count as unverified. Transport failures remain in the denominator without establishing an identity.
+
+The report preserves the capture mode. Older captures without a mode are labelled `unspecified`. Keep those scores, synthetic tests and replays separate from live measurements. The mode alone cannot attest how a run was conducted.
+
 The report counts every planned query, including refusals, empty results and missing captures. Coverage requires at least one returned publisher-verified result per qualifying query. The numerical gate requires a complete capture, at least 80% coverage, and zero non-verified results. The report contains counts and query IDs. Keep captures and independent annotations as evidence of how the queries were selected and run.
 
 Save the original result URL, publication fields, and both evidence records in each strict capture. The scorer requires those records to agree with the returned publisher URL and publication date. It checks that date against the response's recorded evaluation time and requested window. Result rows inside a tool error count as non-verified.

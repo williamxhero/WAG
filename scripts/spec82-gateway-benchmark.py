@@ -8,27 +8,16 @@ import os
 import stat
 from pathlib import Path
 import runpy
-import re
 import sys
 from urllib.parse import urlsplit
 
-
+from spec82_protection import bind_protection_identity, protection_status
 
 HERE = Path(__file__).resolve().parent
 GOLDEN = HERE.parent / "eval/spec82-golden-v2.json"
 PIN = "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc"
 DATES = runpy.run_path(str(HERE / "spec82-date-benchmark.py"))
 PROVIDERS = ("baidu", "aliyun", "tencent")
-PROTECTION_DIGESTS = ("artifact_digest", "registry_digest", "config_digest")
-ENGINE_OUTCOMES = {"ok", "empty", "captcha", "access_denied", "rate_limited", "challenge_unknown", "timeout", "error",
-                   "parser_error", "response_limit", "redirect_refused", "protocol_retry_refused", "helper_refused",
-                   "interrupted", "runtime_error", "request_refused", "cancelled", "not_sent", "unknown_terminated"}
-PROTECTION_REASONS = {"engine_rate", "domestic_rate", "cooldown", "operator_hold", "lock_busy", "storage_error",
-                      "clock_error", "unfinished_attempt", "identity_error", "schema_error", "import_error",
-                      "provenance_error", "capability_refused", "route_unsupported", "deadline_exceeded",
-                      "helper_refused", "redirect_refused", "protocol_retry_refused", "challenge_unknown",
-                      "release_consumed", "evidence_unknown", "invalid_root", "invalid_release_id", "manifest_required",
-                      "invalid_response", "output_too_large", "unsafe_interpreter", "cancelled"}
 PROVIDER_STATUSES = {
     "success", "empty", "cache_hit", "timeout", "provider_unconfigured", "provider_configuration_error",
     "provider_capacity_exhausted", "verification_budget_exhausted", "budget_exhausted", "authentication",
@@ -119,56 +108,6 @@ def provider_summary(rows):
             "excluded_statuses": {name: dict(Counter(route[name]["status"] for route in excluded if name in route))
                                   for name in PROVIDERS},
             "providers": summary}
-
-
-def protection_status(payload):
-    """Validate the public protection summary and derive its status independently."""
-    summary = payload.get("outbound_protection")
-    if not isinstance(summary, dict):
-        return None
-    required = {"version", "enabled", "contract", "artifact_digest", "registry_digest", "config_digest",
-                "status", "retryable", "engines"}
-    if (set(summary) != required or type(summary["version"]) is not int or summary["version"] != 2
-            or summary["enabled"] is not True
-            or summary["contract"] != "wag.outbound.v2" or not isinstance(summary["engines"], list)
-            or len(summary["engines"]) > 64 or not isinstance(summary["status"], str)
-            or type(summary["retryable"]) is not bool):
-        return None
-    for key in PROTECTION_DIGESTS:
-        value = summary[key]
-        if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
-            return None
-    engines = summary["engines"]
-    for entry in engines:
-        if not isinstance(entry, dict) or set(entry) != {
-                "engine", "category", "status", "reason", "outcome", "reservations", "connection_attempts",
-                "http_attempts", "result_count", "elapsed_s", "deadline_exceeded"}:
-            return None
-        label = r"(?:[^\W_]|[ .'()&+-]){1,64}"
-        if (any(not isinstance(value, str) or not re.fullmatch(label, value) or value != value.strip()
-                for value in (entry["engine"], entry["category"]))
-                or entry["status"] not in ("admitted", "refused", "unfinished", "skipped")
-                or entry["reason"] is not None and entry["reason"] not in PROTECTION_REASONS
-                or type(entry["reservations"]) is not int or not 0 <= entry["reservations"] < 2**53
-                or any(value is not None and (type(value) is not int or not 0 <= value < 2**53)
-                       for value in (entry["connection_attempts"], entry["http_attempts"], entry["result_count"]))
-                or entry["elapsed_s"] is not None and (type(entry["elapsed_s"]) not in (int, float)
-                                                        or not math.isfinite(entry["elapsed_s"])
-                                                        or entry["elapsed_s"] < 0)
-                or type(entry["deadline_exceeded"]) is not bool):
-            return None
-        if (entry["status"] == "admitted" and (entry["outcome"] not in ENGINE_OUTCOMES or entry["reason"] is not None)
-                or entry["status"] != "admitted" and entry["outcome"] is not None
-                or entry["status"] == "skipped" and entry["reason"] is not None
-                or entry["status"] in ("refused", "unfinished") and entry["reason"] is None):
-            return None
-    complete = all(entry["status"] == "skipped" or entry["status"] == "admitted"
-                   and entry["outcome"] in ("ok", "empty") for entry in engines)
-    derived = "complete" if complete else "unfinished" if any(e["status"] == "unfinished" for e in engines) \
-        else "partial" if any(e["status"] == "admitted" for e in engines) else "refused"
-    if summary["status"] != derived or summary["retryable"] is not (derived == "complete"):
-        return None
-    return derived
 
 
 def evaluate(row, planned, attempt, require_protection=True):
@@ -511,11 +450,7 @@ def score(raw, *more, template=False, review=None, local_replay=None, date_targe
         # Only a validated native summary establishes identity. Transport
         # failures stay in the denominator without inventing a descriptor.
         if outcome["protection"] is not None:
-            summary = attempt["response"]["structuredContent"]["outbound_protection"]
-            current_identity = {key: summary[key] for key in PROTECTION_DIGESTS}
-            if identity is not None and identity != current_identity:
-                raise ValueError("mixed protection identities in gateway captures")
-            identity = current_identity
+            identity = bind_protection_identity(identity, attempt["response"]["structuredContent"])
     strict = [r for r in outcomes if r["category"] == "strict_day"]
     current = [r for r in outcomes if r["category"] != "strict_day"]
     wechat = [r for r, label in zip(outcomes, rows) if any(

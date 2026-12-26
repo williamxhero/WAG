@@ -287,8 +287,8 @@ class DateBenchmarkTests(unittest.TestCase):
         plan.write_text(json.dumps({"queries": queries}), encoding="utf-8")
         digest = hashlib.sha256(plan.read_bytes()).hexdigest()
 
-        def capture(attempts, plan_sha=digest):
-            captures.write_text(json.dumps({"plan_sha256": plan_sha, "attempts": attempts}), encoding="utf-8")
+        def capture(attempts, plan_sha=digest, **metadata):
+            captures.write_text(json.dumps({"plan_sha256": plan_sha, "attempts": attempts, **metadata}), encoding="utf-8")
             return subprocess.run([sys.executable, str(SCRIPT), "--strict-plan", str(plan),
                                    "--strict-captures", str(captures)], capture_output=True, timeout=30)
 
@@ -316,6 +316,31 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["outcomes"][-1]["status"], "refused")
         self.assertEqual(report["diagnostics"], {"results": 4, "invalid_results": 4,
                          "issues": {"provider": 4, "cluster_representative": 4}, "complete_rate": 0})
+
+        self.assertEqual(report["mode"], "unspecified")
+        live = json.loads(json.dumps(complete))
+        summary = {"version": 2, "enabled": True, "contract": "wag.outbound.v2", "engines": [],
+                   "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64,
+                   "status": "complete", "retryable": True}
+        for item in live[:4]:
+            item["response"]["structuredContent"]["outbound_protection"] = dict(summary)
+        result = json.loads(capture(live, mode="live").stdout)["strict_day"]
+        self.assertEqual(result["mode"], "live")
+        self.assertTrue(result["thresholds_met"])
+        self.assertEqual(result["protection_identity"]["artifact_digest"], "a" * 64)
+        first = live[0]["response"]["structuredContent"]
+        first["outbound_protection"]["config_digest"] = "d" * 64
+        self.assertNotEqual(capture(live, mode="live").returncode, 0)
+        for invalid in ({"status": "complete"}, dict(summary, retryable=False), None):
+            if invalid is None:
+                del first["outbound_protection"]
+            else:
+                first["outbound_protection"] = invalid
+            result = json.loads(capture(live, mode="live").stdout)["strict_day"]
+            self.assertFalse(result["thresholds_met"])
+            self.assertEqual(result["outcomes"][0]["status"], "invalid_response")
+            self.assertEqual(result["nonverified_results"], 1)
+            self.assertEqual(result["verified_query_rate"], 0.6)
 
         payload = complete[0]["response"]["structuredContent"]
         payload["outbound_protection"] = {"status": "partial"}

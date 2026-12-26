@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 
 from spec82_index import GATEWAY, NODE
+from spec82_protection import bind_protection_identity, protection_status
 
 BRIDGE = GATEWAY / "spec82-subscription-evidence.mjs"
 MAX_HTML_BYTES = 1048576
@@ -603,7 +604,11 @@ def score_strict_queries(plan, captures, golden=None):
     queries = plan_data["queries"]
     capture_bytes = captures.read_bytes()
     capture = json.loads(capture_bytes, object_pairs_hook=unique_fields)
-    local = capture.get("mode") == "local_index_replay"
+    mode = capture.get("mode", "unspecified")
+    if mode not in ("local_index_replay", "live", "synthetic", "replay", "unspecified"):
+        raise ValueError("unknown strict capture mode")
+    local = mode == "local_index_replay"
+    identity = None
     if local or plan_data.get("schema") == "wag.spec82.local-strict-plan.v1":
         if (not local or plan_data.get("schema") != "wag.spec82.local-strict-plan.v1" or not golden
                 or not all(re.fullmatch("[0-9a-f]{64}", capture[key]) for key in ("index_sha256", "publishers_sha256"))):
@@ -630,9 +635,19 @@ def score_strict_queries(plan, captures, golden=None):
         if local and row["id"] in attempts:
             validate_local_capture(attempts[row["id"]], references[row["id"]])
         status, verified, nonverified, expected = score_attempt(arguments, attempts.get(row["id"]), references.get(row["id"]))
+        protection = None
+        if mode == "live" and row["id"] in attempts and "response" in attempts[row["id"]]:
+            payload = attempts[row["id"]]["response"].get("structuredContent") or {}
+            protection = protection_status(payload)
+            if protection is not None:
+                identity = bind_protection_identity(identity, payload)
+            elif status in ("returned", "empty"):
+                status, verified, nonverified, expected = "invalid_response", 0, len(payload["results"]), 0
         if local and status not in ("returned", "empty", "not_run"):
             raise ValueError("failed local replay")
         outcome = {"id": row["id"], "status": status, "verified": verified, "nonverified": nonverified}
+        if protection is not None:
+            outcome["protection"] = protection
         if status in ("returned", "empty"):
             payload = attempts[row["id"]]["response"]["structuredContent"]
             if status == "returned":
@@ -664,8 +679,11 @@ def score_strict_queries(plan, captures, golden=None):
         expected_queries = sum(row["verified_expected"] > 0 for row in outcomes if earns_verified_credit(row))
         result.update(golden_sha256=golden_digest, queries_with_verified_expected=expected_queries,
                       verified_expected_query_rate=expected_queries / count)
+    result["mode"] = mode
+    if mode == "live":
+        result["protection_identity"] = identity
     if local:
-        result.update({key: capture[key] for key in ("mode", "index_sha256", "publishers_sha256")})
+        result.update({key: capture[key] for key in ("index_sha256", "publishers_sha256")})
         if "expansion_sha256" in capture or "convert_chinese" in capture:
             vocabulary = capture.get("expansion_sha256")
             if ("expansion_sha256" not in capture or type(capture.get("convert_chinese")) is not bool

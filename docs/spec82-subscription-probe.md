@@ -244,6 +244,16 @@ can each earn a hit, while `observed_unique_pages` counts its final URL
 once across batches. Accuracy still requires independent labels. Keep the
 report private and retain the original evidence for review.
 
+Each source and the first-pass total include `short_sample_causes`. The
+counts measure missing slots, so one feed returning HTTP 429 contributes
+three `feed_http_429` slots. A blocked article contributes one
+`page_http_429` slot for each affected source. `feed_not_checked` means no
+feed outcome was recorded. `no_selected_link` counts slots left empty by
+link selection, while `sample_not_recorded` counts selected links without
+a sample record. `duplicate_final_url` counts repeated destinations within
+one source. Together these counts and `observed_source_samples` must cover
+all 273 slots. A missing record cannot establish whether a request was sent.
+
 ## Bounds and stop policy
 
 - Serial, concurrency 1. One logical feed attempt per route; no retry or alternate-address retry.

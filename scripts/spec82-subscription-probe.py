@@ -1,5 +1,6 @@
 """SPEC82 isolated subscription validation; never a production subscription list."""
 import argparse
+from collections import Counter
 from contextlib import ExitStack, closing
 import datetime
 import hashlib
@@ -608,13 +609,20 @@ def aggregate(events, catalog):
     reports = []
     for row in catalog:
         observed, classifications, seen = 0, {}, set()
+        causes = Counter()
+        sampled = 0
         levels = {"E1": 0, "E2": 0}
         for event in events:
             if event["type"] != "sample" or event["route"] != row["route"]:
                 continue
             page = pages[event["page_id"]]
             final = page.get("final_url")
-            if page["status"] != "ok" or not final or final in seen:
+            sampled += 1
+            if page["status"] != "ok":
+                causes["page_" + (page["cause"] or page["status"])] += 1
+                continue
+            if not final or final in seen:
+                causes["duplicate_final_url" if final else "missing_final_url"] += 1
                 continue
             seen.add(final)
             observed += 1
@@ -624,7 +632,19 @@ def aggregate(events, catalog):
             if level:
                 levels[level] += 1
         feed = feeds.get(row["route"], {})
-        reports.append({"source": row, "feed_status": feed.get("status", "not_checked"), "cause": feed.get("cause"),
+        remaining = 3 - sampled
+        if remaining:
+            if not feed:
+                causes["feed_not_checked"] += remaining
+            elif feed["status"] != "ok":
+                causes["feed_" + (feed["cause"] or feed["status"])] += remaining
+            else:
+                pending = len(feed["items"]) - sampled
+                if pending:
+                    causes["sample_not_recorded"] += pending
+                if remaining > pending:
+                    causes["no_selected_link"] += remaining - pending
+        reports.append({"source": row, "short_sample_causes": dict(causes), "feed_status": feed.get("status", "not_checked"), "cause": feed.get("cause"),
                         "format": feed.get("format"), "item_count": feed.get("item_count"),
                         "pubdate_items": feed.get("pubdate_items"), "rejected_urls": feed.get("rejected_urls"),
                         "page_date_hits": levels, "page_date_hit_rate": sum(levels.values()) / 3,
@@ -926,7 +946,13 @@ def first_pass(args):
             for key in ("observed_source_samples", "verified_pages"):
                 report[key] += subset[key]
     hits = {level: sum(row["page_date_hits"][level] for row in report["sources"]) for level in ("E1", "E2")}
+    causes = Counter()
+    for row in report["sources"]:
+        causes.update(row["short_sample_causes"])
+    if sum(causes.values()) + report["observed_source_samples"] != report["sample_denominator"]:
+        raise ValueError("inconsistent sample accounting")
     report.update(schema="wag.spec82.subscription-first-pass.v1", catalog_sha256=checksum,
+                  short_sample_causes=dict(causes),
                   page_date_hits=hits, page_date_hit_rate=sum(hits.values()) / report["sample_denominator"],
                   batches=receipts, selected_routes=len(selected), observed_unique_pages=len(pages),
                   unchecked_routes=[route for route, row in by_route.items() if row["feed_status"] == "not_checked"])

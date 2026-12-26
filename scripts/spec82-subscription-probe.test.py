@@ -748,6 +748,20 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "journal_schema"):
                 probe.validate_event({**feed, "pubdate_items": count}, events[:1])
 
+    def test_short_samples_separate_blocked_duplicate_and_unrecorded_slots(self):
+        row = probe.load_catalog(CATALOG)[0]
+        feed = dict(type="feed", source=row, status="ok", items=[{}, {}, {}])
+        page = dict(type="page", id="a", final_url="https://synthetic.example/a", status="ok",
+                    classification="unknown")
+        sample = dict(type="sample", route=row["route"], page_id="a")
+        events = [dict(type="run", binding={}), feed, page, sample, dict(page, id="b"), dict(sample, page_id="b")]
+        def source():
+            return probe.aggregate(events, [row])["sources"][0]
+        self.assertEqual(source()["short_sample_causes"], {"duplicate_final_url": 1, "sample_not_recorded": 1})
+        events.extend([dict(type="page", id="c", status="blocked", cause="http_429"), dict(sample, page_id="c")])
+        self.assertEqual(source()["short_sample_causes"], {"duplicate_final_url": 1, "page_http_429": 1})
+        self.assertEqual(source()["observed_unique_pages"], 1)
+
     def test_run_three_unique_global_dedupe_durable_resume_and_raw_aggregate(self):
         rows = probe.load_catalog(CATALOG)[:2]
         items = ''.join(f'<item><link>http://synthetic.example/{path}</link></item>' for path in ['a', 'a', 'b', 'c'])
@@ -1205,6 +1219,7 @@ class ProbeTests(unittest.TestCase):
         report = json.loads(subprocess.check_output(command, timeout=20))
         self.assertEqual((report["observed_unique_pages"], report["observed_source_samples"]), (1, 2))
         self.assertEqual(report["verified_pages"], 2)
+        self.assertEqual(report["short_sample_causes"], {"feed_not_checked": 267, "no_selected_link": 4})
         self.assertEqual(report["page_date_hit_rate"], 2 / 273)
         self.assertEqual(report["page_date_hits"], {"E1": 2, "E2": 0})
         self.assertNotIn(url, str(report))
@@ -1234,6 +1249,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual((len(report["sources"]), report["sample_denominator"]), (91, 273))
             self.assertEqual((report["selected_routes"], len(report["unchecked_routes"])), (2, 89))
             self.assertEqual([row["cause"] for row in report["sources"][:2]], ["http_429"] * 2)
+            self.assertEqual(report["short_sample_causes"], {"feed_http_429": 6, "feed_not_checked": 267})
             self.assertEqual(report["raw_event_counts"]["request"], 2)
             self.assertEqual([r["retain_html"] for r in report["batches"]], [False, True])
             self.assertIsNone(report["accuracy"])

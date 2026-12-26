@@ -758,6 +758,31 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "journal_schema"):
                 probe.validate_event({**feed, "pubdate_items": count}, events[:1])
 
+    def test_saved_verified_label_requires_bound_window_and_valid_capture(self):
+        row = probe.load_catalog(CATALOG)[0]
+        result = self.evidence('<meta name="pubdate" content="2026-10-13T03:30Z">')
+        page = dict(result, type="page", id="a", status="ok", retrieved_at=CLOCK,
+                    final_url="https://synthetic.example/a")
+        def report(**changes):
+            events = [dict(type="run", binding={"window": result["window"]}),
+                      dict(type="feed", source=row, status="ok", items=[{}]), {**page, **changes},
+                      dict(type="sample", route=row["route"], page_id="a")]
+            return probe.aggregate(events, [row])
+        self.assertEqual(report()["verified_pages"], 1)
+        proof = result["evidence"]
+        for changes in [
+            dict(evidence=None), dict(evidence=dict(proof, checked_at="2026-10-13T03:59:59Z")),
+            dict(evidence=dict(proof, published_at="2026-10-13X03:30:00Z")),
+            dict(evidence=dict(proof, published_at="2026-10-13T04:30:00+00:60")),
+            dict(evidence=dict(proof, published_at="2026-10-12T03:30:00Z", published_on="2026-10-12")),
+            dict(evidence=dict(proof, precision="day", published_at=None)),
+            dict(window=dict(result["window"], window="calendar_today")),
+        ]:
+            data = report(**changes)
+            self.assertEqual((data["verified_pages"], data["observed_source_samples"], data["sample_denominator"]),
+                             (0, 1, 3), changes)
+            self.assertEqual(data["sources"][0]["classifications"], {"unknown": 1})
+
     def test_short_samples_separate_blocked_duplicate_and_unrecorded_slots(self):
         row = probe.load_catalog(CATALOG)[0]
         feed = dict(type="feed", source=row, status="ok", items=[{}, {}, {}])

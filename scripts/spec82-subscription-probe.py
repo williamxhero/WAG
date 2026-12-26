@@ -20,7 +20,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from spec82_index import GATEWAY, NODE
+from spec82_index import CALENDAR_ZONE, GATEWAY, NODE, clock, publication_in_window
 from spec82_snapshot_batch import (SnapshotBatch, permitted, private_directory, read_policy,
                                    unique_fields, validate_source_identities)
 from spec82_subscription_health import SubscriptionHealth
@@ -586,22 +586,20 @@ def page_date_hit(page):
             or proof.get("conflicts") != [] or proof.get("evidence_url") != page["final_url"]):
         return None
     # A calendar date can be extracted even when rolling_24h needs an instant.
-    beijing = datetime.timezone(datetime.timedelta(hours=8))
-    def instant(value):
-        stamp = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if stamp.tzinfo is None:
-            raise ValueError
-        return stamp.astimezone(datetime.timezone.utc)
     try:
-        cutoff = min(instant(page["retrieved_at"]), instant(page["window"]["evaluated_at"]))
+        captured = clock(page["retrieved_at"])
+        evaluated = clock(page["window"]["evaluated_at"])
+        if clock(proof["checked_at"]) != captured:
+            return None
+        cutoff = min(captured, evaluated)
         day = datetime.date.fromisoformat(proof["published_on"])
         if day.isoformat() != proof["published_on"]:
             return None
         if proof["precision"] == "instant" and page["classification"] in ("verified", "out_of_window"):
-            published = instant(proof["published_at"])
+            published = clock(proof["published_at"])
             if published <= cutoff and published.date() == day:
                 return proof["evidence_level"]
-        if (proof["precision"] == "day" and day <= cutoff.astimezone(beijing).date() and proof.get("published_at") is None
+        if (proof["precision"] == "day" and day <= cutoff.astimezone(CALENDAR_ZONE).date() and proof.get("published_at") is None
                 and page["classification"] in ("unknown", "verified", "out_of_window")):
             return proof["evidence_level"]
     except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
@@ -633,10 +631,17 @@ def aggregate(events, catalog):
             seen.add(final)
             observed += 1
             label = page["classification"]
-            classifications[label] = classifications.get(label, 0) + 1
             level = page_date_hit(page)
             if level:
                 levels[level] += 1
+            # Verify the saved label against the run window, independently of extraction coverage.
+            if label == "verified":
+                window = page.get("window")
+                bound = events[0]["binding"].get("window", window)
+                if (not level or window != bound or window.get("window") not in ("calendar_today", "rolling_24h")
+                        or not publication_in_window(page["evidence"], window["window"], clock(window["evaluated_at"]))):
+                    label = "unknown"
+            classifications[label] = classifications.get(label, 0) + 1
         feed = feeds.get(row["route"], {})
         remaining = 3 - sampled
         if remaining:

@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter
 from functools import lru_cache
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import math
@@ -15,7 +15,7 @@ import sys
 from urllib.parse import urlsplit
 
 
-from spec82_index import GATEWAY, NODE
+from spec82_index import CALENDAR_ZONE, GATEWAY, NODE, instant, publication_in_window
 from spec82_protection import bind_protection_identity, protection_status
 
 CURRENT_PLAN = Path(__file__).resolve().parent.parent / "eval/spec82-current-strict-v1.json"
@@ -30,7 +30,6 @@ UNKNOWN_REASONS = FAIL_CLOSED_REASONS | {"publication_after_capture", "invalid_s
 WINDOWS = {"calendar_today", "rolling_24h"}
 PRECISIONS = {"day", "instant", "month", "unknown-timezone"}
 CAPTURE_FAILURES = {"connection", "timeout", "refused", "upstream_error", "invalid_response"}
-CALENDAR_ZONE = timezone(timedelta(hours=8))
 
 
 def unique_fields(pairs):
@@ -372,43 +371,6 @@ def score_pages(pages, node, target_hosts, provenance):
         "false_verified": sum(row["status"] == "verified" and row["expected_status"] != "verified" for row in outcomes),
         "outcomes": outcomes,
     }
-
-
-def instant(value):
-    # fromisoformat accepts arbitrary date/time separators and normalizes
-    # overflowing offset minutes. Neither is valid publisher or capture evidence.
-    if not isinstance(value, str) or not re.fullmatch(
-            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?"
-            r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])", value):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.upper())
-        return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
-    except (ValueError, OverflowError):
-        return None
-
-
-def publication_in_window(row, window, evaluated_at):
-    published_on = row.get("published_on")
-    if not isinstance(published_on, str):
-        return False
-    try:
-        civil_date = date.fromisoformat(published_on)
-    except ValueError:
-        return False
-    if civil_date.isoformat() != published_on:
-        return False
-    local = evaluated_at.astimezone(CALENDAR_ZONE)
-    if row.get("precision") == "day":
-        return window == "calendar_today" and row.get("published_at") is None and civil_date == local.date()
-    published = instant(row.get("published_at"))
-    # temporalValue derives an instant's published_on from its UTC ISO string.
-    # The UTC+8 calendar boundary applies only to window membership.
-    if row.get("precision") != "instant" or published is None or civil_date != published.date():
-        return False
-    start = (evaluated_at - timedelta(days=1) if window == "rolling_24h"
-             else local.replace(hour=0, minute=0, second=0, microsecond=0))
-    return start <= published <= evaluated_at
 
 
 def publisher_url(url):

@@ -85,11 +85,51 @@ def bridge(operation, records, now, window="rolling_24h"):
     return json.loads(result.stdout)
 
 
+CALENDAR_ZONE = timezone(timedelta(hours=8))
+
+
+def instant(value):
+    # fromisoformat accepts arbitrary date/time separators and normalizes
+    # overflowing offset minutes. Neither is valid publisher or capture evidence.
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?"
+            r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])", value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.upper())
+        return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def publication_in_window(row, window, evaluated_at):
+    published_on = row.get("published_on")
+    if not isinstance(published_on, str):
+        return False
+    try:
+        civil_date = date.fromisoformat(published_on)
+    except ValueError:
+        return False
+    if civil_date.isoformat() != published_on:
+        return False
+    local = evaluated_at.astimezone(CALENDAR_ZONE)
+    if row.get("precision") == "day":
+        return window == "calendar_today" and row.get("published_at") is None and civil_date == local.date()
+    published = instant(row.get("published_at"))
+    # temporalValue derives an instant's published_on from its UTC ISO string.
+    # The UTC+8 calendar boundary applies only to window membership.
+    if row.get("precision") != "instant" or published is None or civil_date != published.date():
+        return False
+    start = (evaluated_at - timedelta(days=1) if window == "rolling_24h"
+             else local.replace(hour=0, minute=0, second=0, microsecond=0))
+    return start <= published <= evaluated_at
+
+
 def clock(value):
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("clock requires timezone")
-    return parsed.astimezone(timezone.utc)
+    parsed = instant(value)
+    if parsed is None:
+        raise ValueError("clock requires a valid timestamp with timezone")
+    return parsed
 
 
 def timestamp(value):

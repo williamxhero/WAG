@@ -86,7 +86,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       throw budgetError();
     }
   }
-  function usage({ day, month }) {
+  function usage({ day, month }, { closedMonth = false } = {}) {
     const providers = {};
     let globalMonthlyCents = 0;
     // quick_check cannot detect a missing counter row. Reconcile retained daily totals before
@@ -105,7 +105,12 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       const monthlyCents = integer(row.cents);
       const monthlyCalls = integer(row.calls);
       const dailyCalls = integer(db.prepare('SELECT calls FROM daily_usage WHERE provider=? AND day=?').get(row.provider, day)?.calls ?? 0);
-      if (monthlyCalls === 0 || monthlyCalls !== dailyTotals.get(row.provider) || monthlyCents > DEFAULT_PROVIDER_LIMITS[row.provider].monthlyCents || dailyCalls > retainedDailyLimit(row.provider) || monthlyCents < COST_CENTS[row.provider] * monthlyCalls) throw budgetError();
+      // Older ledgers accepted two cents for Tencent. Only closed-month
+      // reconciliation may inspect such totals, never snapshot or dispatch.
+      const minimum = closedMonth && row.provider === 'tencent' ? 2 : COST_CENTS[row.provider];
+      if (monthlyCalls === 0 || monthlyCalls !== dailyTotals.get(row.provider)
+          || monthlyCents > DEFAULT_PROVIDER_LIMITS[row.provider].monthlyCents
+          || dailyCalls > retainedDailyLimit(row.provider) || monthlyCents < minimum * monthlyCalls) throw budgetError();
       dailyTotals.delete(row.provider);
       globalMonthlyCents = integer(globalMonthlyCents + monthlyCents);
       providers[row.provider] = { day, month, dailyCalls, monthlyCalls, monthlyCents };
@@ -160,10 +165,13 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
         if (month >= current.month) throw budgetError();
         const day = new Date(month + '-01T00:00:00Z');
         day.setUTCMonth(day.getUTCMonth() + 1, 0);
-        const totals = usage({ month, day: day.toISOString().slice(0, 10) });
+        const totals = usage({ month, day: day.toISOString().slice(0, 10) }, { closedMonth: true });
         const providers = Object.fromEntries(Object.keys(COST_CENTS).map(name => {
           const row = totals.providers[name];
-          return [name, { reservations: row?.monthlyCalls ?? 0, reserved_cents: row?.monthlyCents ?? 0 }];
+          const reservations = row?.monthlyCalls ?? 0;
+          const reserved = row?.monthlyCents ?? 0;
+          return [name, { reservations, reserved_cents: reserved,
+            reservation_shortfall_cents: Math.max(0, reservations * COST_CENTS[name] - reserved) }];
         }));
         return { month, providers, reserved_cents: totals.globalMonthlyCents };
       }).result;

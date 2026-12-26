@@ -13,7 +13,8 @@ function nextAllocation(month, providers) {
   const next = new Date(month + '-01T00:00:00Z');
   next.setUTCMonth(next.getUTCMonth() + 1);
   const plan = { month: next.toISOString().slice(0, 7), applied: false, reason: 'review_discrepancy', limits_cents: null };
-  if (Object.values(providers).some(p => !p.within_limit || !p.covered_by_reservations)) return plan;
+  if (Object.values(providers).some(p => !p.within_limit || !p.covered_by_reservations
+      || p.reservation_shortfall_cents > 0)) return plan;
   const costs = { aliyun: 1, tencent: 3 };
   const paid = Object.keys(costs);
   const limits = Object.fromEntries(names.map(name => [name, providers[name].limit_cents]));
@@ -62,6 +63,7 @@ export function reconcile(directory, month, options) {
   }
   return { schema: 'wag.provider-month.v1', month, currency: 'CNY', basis: 'operator_reviewed_extract',
     extract_sha256: manifest.hash, providers, reserved_cents: ledger.reserved_cents, settled_cents: total,
+    reservation_shortfall_cents: Object.values(providers).reduce((sum, p) => sum + p.reservation_shortfall_cents, 0),
     next_allocation: nextAllocation(month, providers),
     limit_cents: DEFAULT_GLOBAL_MONTHLY_CENTS, within_limit: total <= DEFAULT_GLOBAL_MONTHLY_CENTS
       && Object.values(providers).every(p => p.within_limit),
@@ -74,7 +76,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (process.argv.length !== 4 || !path.isAbsolute(directory)) throw new Error();
     const report = reconcile(directory, month);
     console.log(JSON.stringify(report));
-    if (!report.within_limit || !report.covered_by_reservations) process.exitCode = 2;
+    if (!report.within_limit || !report.covered_by_reservations || report.reservation_shortfall_cents > 0) process.exitCode = 2;
   } catch {
     console.error('Cannot reconcile provider month. Check closed UTC month, private statements and ledger.');
     process.exitCode = 1;

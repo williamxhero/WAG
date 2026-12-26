@@ -107,6 +107,22 @@ test('historical Baidu counts remain readable but cannot authorize another send 
   } finally { db.close(); }
 });
 
+test('a two-cent Tencent reservation still blocks active-month dispatch across all providers', t => {
+  const fixture = database(t);
+  const budget = fixture.open({ initialize: true });
+  assert.throws(() => budget.reserve('tencent', 2), TypeError);
+  assert.equal(budget.reserve('tencent').allowed, true);
+  const db = new DatabaseSync(fixture.databasePath);
+  try {
+    db.exec("UPDATE monthly_usage SET cents=2 WHERE provider='tencent'");
+    assert.throws(() => budget.snapshot(), { kind: 'budget_storage_error' });
+    for (const provider of ['baidu', 'aliyun', 'tencent']) {
+      assert.throws(() => budget.reserve(provider), { kind: 'budget_storage_error' });
+    }
+    assert.equal(db.prepare('SELECT sum(calls) AS calls FROM monthly_usage').get().calls, 1);
+  } finally { db.close(); }
+});
+
 test('paid provider/global monthly limits and conservative costs cannot be bypassed by reopening', t => {
   const fixture = database(t);
   let now = NOW;

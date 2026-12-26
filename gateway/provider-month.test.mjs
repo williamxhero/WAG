@@ -58,6 +58,29 @@ test('closed leap month excludes March and preserves ledger bytes and private st
   }
 });
 
+test('closed Tencent totals below the current tariff remain reviewable without approving the shortfall', t => {
+  const f = fixture(t);
+  const db = new DatabaseSync(f.databasePath);
+  try {
+    db.exec("UPDATE monthly_usage SET cents=2 WHERE provider='tencent'");
+    const before = readFileSync(f.databasePath);
+    const result = f.run();
+    assert.equal(result.providers.tencent.reserved_cents, 2);
+    assert.equal(result.providers.tencent.reservation_shortfall_cents, 1);
+    assert.equal(result.providers.tencent.difference_cents, 0);
+    assert.equal(result.covered_by_reservations, true);
+    assert.equal(result.within_limit, true);
+    assert.equal(result.reservation_shortfall_cents, 1);
+    assert.equal(result.next_allocation.reason, 'review_discrepancy');
+    assert.equal(result.next_allocation.limits_cents, null);
+    assert.deepEqual(readFileSync(f.databasePath), before);
+    f.bills([0, 1, 3]);
+    assert.equal(f.run().covered_by_reservations, false);
+    db.exec("UPDATE monthly_usage SET cents=1 WHERE provider='tencent'");
+    assert.throws(f.run, { kind: 'budget_storage_error' });
+  } finally { db.close(); }
+});
+
 test('no cross-provider offsets, no tolerance for paid Baidu or exceeding individual limits', t => {
   const f = fixture(t);
   for (const [amounts, within] of [[[0, 2, 0], true], [[1, 0, 0], false], [[0, 501, 0], false],

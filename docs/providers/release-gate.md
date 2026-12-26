@@ -58,7 +58,8 @@ provider's original statement. The command checks these file bindings.
 It relies on the reviewer for authenticity, completeness and the amounts.
 
 Exit 0 means each extracted charge fits both the provider and global limits
-and its own reservations. Exit 2 returns a report with a discrepancy. Check
+and its own reservations, and reserved totals cover the current minimum
+per call. Exit 2 returns a report with a discrepancy. Check
 `within_limit` separately from `covered_by_reservations`. A positive
 `difference_cents` means settlement exceeded reservations for that provider.
 Negative differences can occur after failed calls or conservative rounding.
@@ -67,6 +68,12 @@ must never be replaced with a zero charge.
 
 The read-only `next_allocation` section identifies the following UTC month.
 If any statement exceeds its limit or its reservations, the proposal is null.
+The same applies to a positive `reservation_shortfall_cents`. This field
+compares each provider's monthly total with the current per-call minimum.
+Older Tencent records can contain two cents per call. Closed months retain
+those amounts and report any gap against three cents per call, even when
+settlement fits the original reservation. Totals cannot establish individual
+call prices. An active month below this minimum still blocks all dispatches.
 Otherwise the report retains the CNY 5 ceiling for each paid provider and
 zero for Baidu. The combined ceiling is CNY 10. When a paid provider has too
 little left for one more reservation, `exhausted_providers` lists it for review.

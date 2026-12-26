@@ -241,6 +241,30 @@ function supplyWindow(rows, identity) {
     publisher_instant_rate: results.length ? publisher / results.length : null };
 }
 
+// Reports can be supplied in any order. Check all recorded intervals together,
+// including failures and calls in other parameter or artifact groups.
+function serialSampling(searches) {
+  const intervals = [];
+  for (const { started_at, finished_at, elapsed_ms } of searches) {
+    if (!instant(started_at) || !instant(finished_at) || !Number.isFinite(elapsed_ms) || elapsed_ms < 0) continue;
+    const start = Date.parse(started_at);
+    const end = Date.parse(finished_at);
+    // The wall clock is truncated to milliseconds, the monotonic duration rounded.
+    if (end <= start || Math.abs(end - start - elapsed_ms) > 1) continue;
+    intervals.push({ start, end });
+  }
+  intervals.sort((a, b) => a.start - b.start);
+  let latestEnd = -Infinity;
+  let overlaps = 0;
+  for (const { start, end } of intervals) {
+    if (start < latestEnd) overlaps++;
+    latestEnd = Math.max(latestEnd, end);
+  }
+  const unknown = searches.length - intervals.length;
+  return { calls: searches.length, unknown_intervals: unknown, overlapping_starts: overlaps,
+    serial: overlaps ? false : unknown || !intervals.length ? null : true };
+}
+
 // Use only returned native engines for diversity. A responsive empty engine is not a contributor.
 export function summarizeSupply(searches) {
   const groups = new Map();
@@ -283,6 +307,7 @@ export function summarizeSupply(searches) {
     }
   }
   return {
+    serial_sampling: serialSampling(searches),
     queries: Array.from(groups, ([params_sha256, rows]) => {
       const successful = rows.filter(successfulSearch);
       const multi = successful.filter(row => nativeEngines(row).size >= 2).length;

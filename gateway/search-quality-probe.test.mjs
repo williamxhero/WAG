@@ -420,6 +420,40 @@ function protectedSupply(engines = ['a', 'b']) {
       connection_attempts: 1, http_attempts: 1, reservations: 1, elapsed_s: .5, result_count: 1, deadline_exceeded: false })) };
 }
 
+test('invalid complete protection stops sampling and cannot contribute a successful call', async () => {
+  const params = { query: 'sample' };
+  const protection = protectedSupply();
+  protection.engines[0].outcome = 'captcha';
+  const batch = await runSearchBatch([params, params], async () => ({
+    content: [{ type: 'text', text: JSON.stringify({ ...params, results: [], outbound_protection: protection }) }],
+  }));
+  assert.equal(batch.stopped, true);
+  assert.equal(batch.untested, 1);
+  assert.equal(batch.searches[0].error_kind, 'invalid_response');
+  assert.equal(batch.searches[0].outbound_protection, null);
+  assert.ok(Date.parse(batch.searches[0].finished_at) >= Date.parse(batch.searches[0].started_at));
+  assert.equal(summarizeProbe(batch.searches).supply.native_supply[0].successful, 0);
+});
+
+test('serial sampling checks nested overlaps across reports, failures and distinct queries', () => {
+  const report = (...searches) => ({ probe: 'wag-search-quality-probe', gateway_host: 'fixture', searches });
+  const row = (id, start, end) => ({ trace_id: id, params: { query: id },
+    started_at: new Date(start).toISOString(), finished_at: new Date(end).toISOString(), elapsed_ms: end - start });
+  const first = row('a', 0, 100);
+  const next = row('b', 100, 200);
+  const check = (...reports) => mergeSupplyReports(reports).serial_sampling;
+  assert.deepEqual(check(report(next), report(first)),
+    { calls: 2, unknown_intervals: 0, overlapping_starts: 0, serial: true });
+  const failed = { ...row('c', 10, 20), error_kind: 'transport_error' };
+  const old = { trace_id: 'old', started_at: first.started_at, elapsed_ms: 10 };
+  assert.deepEqual(check(report(first), report(failed, row('d', 30, 40), old)),
+    { calls: 4, unknown_intervals: 1, overlapping_starts: 2, serial: false });
+  for (const bad of [old, row('e', 100, 100), row('f', 100, 50), { ...next, elapsed_ms: 150 }]) {
+    assert.equal(check(report(first, bad)).serial, null);
+  }
+  assert.equal(check(report()).serial, null);
+});
+
 test('offline supply CLI validates saved JSON before comparing native deliveries', t => {
   const dir = fs.mkdtempSync(path.join(tmpdir(), 'wag-supply-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

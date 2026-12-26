@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { evaluateNewsQuality, hasPublisherInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
 import { failureClasses } from './engine-health.mjs';
-import { parseProtectionJson } from './outbound-protection.mjs';
+import { parseProtectionJson, parseSearchProtection } from './outbound-protection.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
 // candidate-driven quality verification layer (SPEC issue #67).
@@ -225,9 +225,17 @@ export async function runSearchBatch(queries, call) {
       response = { error: { kind: 'transport_error' } };
     }
     const row = buildSearchEvidenceRecord({ params, response });
-    searches.push({ ...row, started_at, elapsed_ms: Math.round(performance.now() - start) });
+    const elapsed_ms = Math.round(performance.now() - start);
+    const finished_at = new Date().toISOString();
+    if (row.outbound_protection != null) {
+      try { parseSearchProtection(row); } catch {
+        row.error_kind ??= 'invalid_response';
+        row.outbound_protection = null;
+      }
+    }
+    searches.push({ ...row, started_at, finished_at, elapsed_ms });
     const protection = row.outbound_protection;
-    if (response.error || !row.query_echo_ok || row.degraded || row.retryable === false || response.http_status === 429 ||
+    if (response.error || row.error_kind || !row.query_echo_ok || row.degraded || row.retryable === false || response.http_status === 429 ||
         (protection && protection.status !== 'complete') ||
         row.failure_classes.captcha || row.failure_classes.rate_limited ||
         stopsProviderBatch(row.provider_attempts)) {

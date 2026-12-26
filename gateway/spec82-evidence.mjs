@@ -27,6 +27,11 @@ export function verifiedPublisherPage(row) {
   if (Object.hasOwn(row, 'news_evidence') && (!consistentProof(news, row)
       || news.verified_eligible !== true || news.source_kind !== 'page_publisher'
       || news.source !== proof.source || news.evidence_url !== proof.evidence_url)) return null;
+  if (row.provider === 'local_index' || row.engine === 'local_index' || row.source?.search_engine === 'local_index') {
+    if (row.provider !== 'local_index' || row.engine !== 'local_index' || row.source?.search_engine !== 'local_index'
+        || proof.checked_at !== row.retrieved_at || (news && news.checked_at !== row.retrieved_at)
+        || captureFailure(proof, row.retrieved_at)) return null;
+  }
   try {
     const url = new URL(proof.evidence_url);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
@@ -56,14 +61,17 @@ export function verifiedHostAudit(search, now = Date.now()) {
 export function evaluateIndexedEvidence(page, window, options) {
   const evidence = evaluateSpec82Evidence(page, window, options);
   if (!['verified', 'out_of_window'].includes(evidence.status)) return evidence;
-  const observed = normalizePagePublicationDate(page.retrieved_at);
-  if (observed?.precision !== 'instant') {
-    return { ...evidence, status: 'unknown', reason: 'invalid_snapshot_time' };
-  }
+  const reason = captureFailure(evidence, page.retrieved_at);
+  return reason ? { ...evidence, status: 'unknown', reason } : evidence;
+}
+
+function captureFailure(evidence, retrievedAt) {
+  const observed = normalizePagePublicationDate(retrievedAt);
+  if (observed?.precision !== 'instant') return 'invalid_snapshot_time';
   const afterCapture = evidence.precision === 'instant'
     ? Date.parse(evidence.published_at) > Date.parse(observed.value)
     : evidence.published_on > resolveNewsWindow({ now: observed.value, window: 'calendar_today' }).window_date;
-  return afterCapture ? { ...evidence, status: 'unknown', reason: 'publication_after_capture' } : evidence;
+  return afterCapture ? 'publication_after_capture' : null;
 }
 
 function evidenceLevel(record, allowPage) {

@@ -126,8 +126,19 @@ test('publisher audit excludes contradictory diagnostics and limits URL normaliz
   const original = url + '?utm_source=feed';
   const tracked = { spec82_evidence: { ...proof, evidence_url: original }, news_evidence: { ...news, evidence_url: original } };
   assert.deepEqual(audit(tracked), []);
-  assert.deepEqual(audit({ ...tracked, engine: 'local_index', provider: 'local_index',
-    source: { url, search_engine: 'local_index' } }), ['news.example.org']);
+  const indexed = (retrieved_at, fields = {}) => ({
+    ...fields, engine: 'local_index', provider: 'local_index', retrieved_at,
+    source: { url, search_engine: 'local_index' },
+    spec82_evidence: { ...tracked.spec82_evidence, ...fields, checked_at: retrieved_at },
+    news_evidence: { ...tracked.news_evidence, ...fields, checked_at: retrieved_at },
+  });
+  assert.deepEqual(audit(indexed('2026-10-12T16:00:00Z')), ['news.example.org']);
+  assert.deepEqual(audit(indexed('2026-10-12T15:59:59Z')), []);
+  assert.deepEqual(audit(indexed(undefined)), []);
+  assert.deepEqual(audit({ ...indexed(CLOCK), retrieved_at: '2026-10-13T05:00:00Z' }), []);
+  const precise = { ...instant, published_on: '2026-10-12' };
+  assert.deepEqual(audit(indexed('2026-10-12T17:00:00Z', precise)), ['news.example.org']);
+  assert.deepEqual(audit(indexed('2026-10-12T16:59:59Z', precise)), []);
 });
 
 test('a published day can coexist with one same-day unzoned time without proving an instant', () => {

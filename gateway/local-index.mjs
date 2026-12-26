@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeUrlForDedup } from './evidence-metadata.mjs';
+import { verifiedPublisherPage } from './spec82-evidence.mjs';
 import { classifyVerifiedWindow, evaluateVerifiedStatus, resolveNewsWindow } from './news-verified.mjs';
 
 const parent = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -67,7 +68,7 @@ function localResult({ url, title, content, retrieved_at, publisher, source_tier
     throw new Error('invalid indexed publication');
   }
   const evidence = { ...publication, checked_at: retrieved_at };
-  return {
+  const result = {
     title, content, url, retrieved_at, engine: 'local_index', provider: 'local_index', providers: ['local_index'],
     source: { url, host: page.hostname, search_engine: 'local_index' },
     temporal_evidence: [{ kind: 'published_at', source, precision, value: published_at, on: published_on },
@@ -78,6 +79,8 @@ function localResult({ url, title, content, retrieved_at, publisher, source_tier
     spec82_evidence: { ...evidence, publisher, source_tier, reprint_count },
     ...(verified ? { news_evidence: { ...evidence, source_kind: 'page_publisher', verified_eligible: true } } : {}),
   };
+  if (!verifiedPublisherPage(result)) throw new Error('inconsistent local evidence');
+  return result;
 }
 
 export function createLocalIndex(evidencePolicy, directory = process.env.WAG_SEARCH_LOCAL_INDEX_DIR,

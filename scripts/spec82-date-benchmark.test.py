@@ -587,12 +587,13 @@ class DateBenchmarkTests(unittest.TestCase):
 
     def test_local_index_preserves_original_proof_on_canonical_result(self):
         bench = runpy.run_path(str(SCRIPT))
-        def local(raw):
-            row = publisher_result()
-            row.update(provider="local_index", engine="local_index",
+        def local(raw, observed="2026-10-14T04:00:00Z", **dates):
+            row = publisher_result(**dates)
+            row.update(provider="local_index", engine="local_index", retrieved_at=observed,
                        source={"url": row["url"], "search_engine": "local_index"})
             for key in ("news_evidence", "spec82_evidence"):
                 row[key]["evidence_url"] = raw
+                row[key]["checked_at"] = observed
             return row
         url = "https://publisher.example/report"
         raw = url + "?utm_source=archive#intro"
@@ -603,6 +604,15 @@ class DateBenchmarkTests(unittest.TestCase):
         rows[-1]["spec82_evidence"]["conflict_count"] = False
         self.assertEqual(bench["verified_flags"](rows, "calendar_today", bench["instant"]("2026-10-13T04:00:00Z")),
                          [True] + [False] * 8)
+        precise = dict(precision="instant", published_at="2026-10-13T01:00:00Z")
+        rows = [local(url), local(url, "2026-10-12T16:00:00Z"), local(raw, precise["published_at"], **precise),
+                local(url, "2026-10-12T15:59:59Z"), local(raw, "2026-10-13T00:59:59Z", **precise),
+                local(url, None), local(url, "invalid"), local(url, "9999-12-31T23:00:00Z"),
+                dict(local(url), provider="other"), local(url), local(raw)]
+        rows[-2]["news_evidence"].pop("checked_at")
+        rows[-1]["spec82_evidence"]["checked_at"] = "2026-10-13T04:00:00Z"
+        self.assertEqual(bench["verified_flags"](rows, "calendar_today", bench["instant"]("2026-10-13T04:00:00Z")),
+                         [True] * 3 + [False] * 8)
 
     def test_failed_envelopes_never_contribute_verified_hits(self):
         score = runpy.run_path(str(SCRIPT))["score_attempt"]

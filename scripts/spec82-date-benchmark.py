@@ -482,13 +482,28 @@ def verified_result(row, window, evaluated_at, normalized=None, levels=None):
     if ("final_url" in row and row["final_url"] != url) or (
             "source" in row and (not isinstance(row["source"], dict) or row["source"].get("url") != url)):
         return False
-    if raw != url:
-        origin = row.get("source")
+    origin = row.get("source")
+    if (raw != url or row.get("provider") == "local_index" or row.get("engine") == "local_index"
+            or (isinstance(origin, dict) and origin.get("search_engine") == "local_index")):
         if (row.get("provider") != "local_index" or row.get("engine") != "local_index"
                 or not isinstance(origin, dict) or origin.get("url") != url
                 or origin.get("search_engine") != "local_index"):
             return False
-        if (normalized if normalized is not None else local_urls((raw,))).get(raw) != url:
+        if raw != url and (normalized if normalized is not None else local_urls((raw,))).get(raw) != url:
+            return False
+        # An archive may be newer than the replay clock, but cannot prove a later publication.
+        retrieved = row.get("retrieved_at")
+        observed = instant(retrieved)
+        if observed is None or evidence.get("checked_at") != retrieved or news.get("checked_at") != retrieved:
+            return False
+        if row.get("precision") == "day":
+            try:
+                captured_day = observed.astimezone(CALENDAR_ZONE).date().isoformat()
+            except OverflowError:
+                return False
+            if not isinstance(row.get("published_on"), str) or row["published_on"] > captured_day:
+                return False
+        elif (published := instant(row.get("published_at"))) is None or published > observed:
             return False
     return (
         row.get("state") == "verified"

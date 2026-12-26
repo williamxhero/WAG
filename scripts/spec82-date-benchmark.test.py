@@ -498,9 +498,16 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(result["mode"], "live")
         self.assertTrue(result["thresholds_met"])
         self.assertEqual(result["protection_identity"]["artifact_digest"], "a" * 64)
+        replay = json.loads(capture(live, mode="replay").stdout)["strict_day"]
+        self.assertEqual(replay["protection_identity"], result["protection_identity"])
         first = live[0]["response"]["structuredContent"]
         first["outbound_protection"]["config_digest"] = "d" * 64
         self.assertNotEqual(capture(live, mode="live").returncode, 0)
+        self.assertNotEqual(capture(live, mode="replay").returncode, 0)
+        first["outbound_protection"] = {"status": "complete"}
+        replay = json.loads(capture(live, mode="replay").stdout)["strict_day"]
+        self.assertEqual(replay["nonverified_results"], 1)
+        self.assertFalse(replay["thresholds_met"])
         for invalid in ({"status": "complete"}, dict(summary, retryable=False), None):
             if invalid is None:
                 del first["outbound_protection"]
@@ -519,6 +526,13 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["outcomes"][0]["verified"], 1)
         self.assertFalse(report["thresholds_met"])
         del payload["outbound_protection"]
+        for key, value in (("degraded", 1), ("retryable", "false")):
+            payload[key] = value
+            report = score(complete)
+            self.assertEqual(report["outcomes"][0]["status"], "invalid_response")
+            self.assertEqual(report["nonverified_results"], 1)
+            self.assertFalse(report["thresholds_met"])
+            del payload[key]
         for key, value in (("degraded", True), ("retryable", False), ("reason", "access_denied")):
             payload[key] = value
             report = score(complete)

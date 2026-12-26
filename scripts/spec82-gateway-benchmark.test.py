@@ -53,6 +53,34 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_replay_honors_present_protection_and_binds_identity(self):
+        def replay(*items):
+            return bench["score"](capture(items).replace(b'"synthetic"', b'"replay"'))
+
+        row = next(r for r in rows if r["id"] == "general-zh-04")
+        item = attempt(row["id"], [row["expected"][0]])
+        payload = item["response"]["structuredContent"]
+        del payload["outbound_protection"]
+        self.assertEqual(replay(item)["overall"]["first_expected_rate"], 1 / 150)
+        for summary, status in [(protection("partial"), "returned"), (protection("refused"), "refused"),
+                                (None, "invalid_response"), ({"status": "complete"}, "invalid_response")]:
+            payload["outbound_protection"] = summary
+            group = replay(item)["overall"]
+            self.assertEqual(group["statuses"][status], 1)
+            self.assertEqual(group["first_expected_rate"], 0)
+            self.assertEqual(group["partial_responses"], int(status == "returned"))
+        payload["outbound_protection"] = dict(protection(), config_digest="d" * 64)
+        with self.assertRaisesRegex(ValueError, "mixed protection"):
+            replay(item, attempt("general-zh-03", []))
+
+    def test_malformed_delivery_flags_do_not_count_as_success(self):
+        item = attempt("general-zh-04", [])
+        for key, value in (("degraded", 1), ("retryable", 0), ("retryable", "false"), ("degraded", None)):
+            payload = item["response"]["structuredContent"]
+            payload[key] = value
+            self.assertEqual(bench["score"](capture([item]))["overall"]["statuses"]["invalid_response"], 1)
+            del payload[key]
+
     def test_engine_limits_exclude_hits_from_complete_delivery(self):
         key = "general-zh-04"
         row = next(r for r in rows if r["id"] == key)

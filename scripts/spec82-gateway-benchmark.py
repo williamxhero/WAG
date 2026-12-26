@@ -125,11 +125,13 @@ def evaluate(row, planned, attempt, require_protection=True):
     outcome["status"] = "tool_error" if response.get("isError") is True else "invalid_response"
     if strict:
         outcome["nonverified"] = len(results)
-    if require_protection:
+    # Legacy replays may omit the summary, but cannot override one that exists.
+    check_protection = require_protection or "outbound_protection" in payload
+    if check_protection:
         outcome["protection"] = protection_status(payload)
     if response.get("isError") is True and payload.get("error", {}).get("kind") == "outbound_protection_refused":
         return dict(outcome, status="refused")
-    if require_protection:
+    if check_protection:
         status = outcome["protection"]
         if status is None:
             return outcome

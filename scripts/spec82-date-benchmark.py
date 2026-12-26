@@ -562,6 +562,8 @@ def earns_verified_credit(row):
 
 def consistent_success(response, payload):
     """Check both WAG representations when present. Older fixtures only kept structuredContent."""
+    if any(type(payload[key]) is not bool for key in ("retryable", "degraded") if key in payload):
+        return False
     codes = [payload[key] for key in ("http_status", "status") if key in payload]
     if (payload.get("blocked_reason") is not None or
             any(type(code) is not int or not 200 <= code < 300 or code != codes[0] for code in codes)):
@@ -773,12 +775,15 @@ def score_strict_bytes(plan_bytes, records, golden=None):
         status, verified, nonverified, expected = score_attempt(arguments, attempt, references.get(row["id"]))
         protection = None
         payload = {}
-        if (current or mode == "live") and attempt is not None and "response" in attempt:
+        if attempt is not None and "response" in attempt:
             payload = attempt["response"].get("structuredContent") or {}
             protection = protection_status(payload)
             if protection is not None:
                 identity = bind_protection_identity(identity, payload)
-            elif status in ("returned", "empty"):
+            elif status in ("returned", "empty") and (current or mode == "live"
+                    or "outbound_protection" in payload and payload["outbound_protection"]["status"] == "complete"):
+                # A legacy partial still records page evidence without earning credit.
+                # A purported complete response needs a valid native summary.
                 status, verified, nonverified, expected = "invalid_response", 0, len(payload["results"]), 0
         if local and status not in ("returned", "empty", "not_run"):
             raise ValueError("failed local replay")
@@ -836,7 +841,7 @@ def score_strict_bytes(plan_bytes, records, golden=None):
         result.update(golden_sha256=golden_digest, queries_with_verified_expected=expected_queries,
                       verified_expected_query_rate=expected_queries / count)
     result["mode"] = mode
-    if current or mode == "live":
+    if current or mode == "live" or identity is not None:
         result["protection_identity"] = identity
     if current:
         # Include failures in the nearest-rank P95, independent of date credit.

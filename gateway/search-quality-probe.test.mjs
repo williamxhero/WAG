@@ -313,8 +313,53 @@ test('the probe still refuses to run without a token even in candidate mode', as
   assert.match(stderr, /GATEWAY_TOKEN is required/);
 });
 
+test('ambiguous MCP envelopes stop both searches and reads without recording untrusted content', async () => {
+  const value = { query: 'q', results: [], markdown: 'private' };
+  const text = { type: 'text', text: JSON.stringify(value) };
+  for (const result of [
+    { content: [text], structuredContent: { error: { kind: 'outbound_protection_refused' } } },
+    { content: [text], isError: 'false' },
+    { content: [text, { type: 'image' }] },
+    { content: [text, { type: 'text', text: '' }] },
+    ...['null', '[]', '1', '"private"', 'private', '{"markdown":"private","markdown":"other"}']
+      .map(body => ({ content: [{ type: 'text', text: body }] })),
+  ]) {
+    const batch = await runSearchBatch([{ query: 'q' }, { query: 'q' }], async () => result);
+    assert.equal(batch.untested, 1);
+    assert.equal(batch.searches[0].error_kind, 'invalid_response');
+    const records = await runCandidateReads({
+      toRead: [{ url: 'https://a/' }, { url: 'https://b/' }],
+      read: async candidate => ({ record: buildCandidateReadFromToolResult({ candidate, result }) }),
+    });
+    assert.deepEqual(Object.keys(records), ['https://a/']);
+    assert.equal(records['https://a/'].error, 'Invalid MCP tool response');
+    assert.ok(!JSON.stringify({ records, batch }).includes('private'));
+  }
+  for (const result of [{ content: [text] }, { content: [text], isError: false,
+    structuredContent: { markdown: 'private', results: [], query: 'q' } }]) {
+    assert.equal((await runSearchBatch([{ query: 'q' }], async () => result)).stopped, false);
+    assert.equal(buildCandidateReadFromToolResult({ candidate: { url: 'https://a/' }, result }).ok, true);
+  }
+});
+
+test('markdown reads require a body and consistent optional success statuses', () => {
+  const candidate = { url: 'https://a/' };
+  for (const response of [{}, { markdown: ' ' }, { markdown: 1 },
+    ...[null, 0, 199, 200.1, '200', 301, 403, 600].map(status => ({ markdown: 'body', status })),
+    { markdown: 'body', http_status: 200, status: 201 }]) {
+    const record = buildCandidateReadRecord({ candidate, response });
+    assert.equal(record.ok, false);
+    assert.deepEqual(record.raw, response);
+  }
+  const response = { markdown: 'body', http_status: 200, status: 200 };
+  assert.equal(buildCandidateReadRecord({ candidate, response }).ok, true);
+});
+
 test('a limited read stops all following candidates and leaves them unread', async () => {
-  for (const raw of [{ http_status: 429 }, { error: { kind: 'lock_busy' } }, { blocked_reason: 'captcha' }]) {
+  for (const raw of [{ http_status: 429 }, { error: { kind: 'lock_busy' } }, { blocked_reason: 'captcha' },
+    { markdown: 'body', http_status: 200, status: 429 }, { blocked_reason: 'lock_busy' },
+    { blocked_reason: 'upstream_rate_limited' }, { render_fallback: { http_status: 429 }, http_status: 502 },
+    { markdown: 'body', outbound_protection: { status: 'refused' } }]) {
     let stopped = false;
     const records = await runCandidateReads({
       toRead: [{ url: 'https://a/' }, { url: 'https://b/' }],
@@ -325,6 +370,17 @@ test('a limited read stops all following candidates and leaves them unread', asy
     assert.deepEqual(Object.keys(records), ['https://a/']);
     assert.equal(records['https://a/'].ok, false);
   }
+});
+
+test('successful rendering preserves the page but a prior 429 still stops the batch', async () => {
+  const response = { markdown: 'body', http_status: 200, render_fallback: { occurred: true, http_status: 429 } };
+  const records = await runCandidateReads({
+    toRead: [{ url: 'https://a/' }, { url: 'https://b/' }],
+    read: async candidate => ({ record: buildCandidateReadRecord({ candidate, response }) }),
+  });
+  assert.deepEqual(Object.keys(records), ['https://a/']);
+  assert.equal(records['https://a/'].ok, true);
+  assert.deepEqual(records['https://a/'].raw, response);
 });
 
 test('ambiguous protection status stops the probe before another call', async () => {
@@ -346,6 +402,9 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
     { error: { kind: 'outbound_protection_refused' } },
     { outbound_protection: { status: 'partial' } },
     { unresponsive_engines: [['bing', '暂停服务: 验证码']] },
+    { unresponsive_engines: [['bing', '暂停服务: 验证码']], failure_classes: { captcha: 0 } },
+    { http_status: 200, status: 429 }, { status: 429 }, { blocked_reason: 'captcha' },
+    { provider_attempts: [null] }, { provider_attempts: {} },
     ...['rate_limited', 'budget_clock_invalid', 'budget_clock_regression', 'budget_period_changed', 'budget_storage_error']
       .map(status => ({ provider_attempts: [{ provider: 'baidu', status, secret: 'private' }] })),
     { http_status: 429 }, { retryable: false }, { degraded: true }, null,

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { stopsProviderBatch } from './provider-contract.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -67,6 +68,10 @@ function projectResult(result) {
 }
 
 export function buildSearchEvidenceRecord({ traceId, params, response }) {
+  const failures = { ...response?.failure_classes };
+  for (const [kind, count] of Object.entries(failureClasses(response?.unresponsive_engines))) {
+    failures[kind] = Math.max(Number.isSafeInteger(failures[kind]) ? failures[kind] : 0, count);
+  }
   return {
     trace_id: traceId ?? response?.trace_id ?? null,
     params: { ...params },
@@ -81,7 +86,7 @@ export function buildSearchEvidenceRecord({ traceId, params, response }) {
     filtered_out: response?.filtered_out ?? null,
     filtered_reasons: response?.filtered_reasons ?? null,
     unresponsive_engines: response?.unresponsive_engines ?? null,
-    failure_classes: response?.failure_classes ?? failureClasses(response?.unresponsive_engines),
+    failure_classes: failures,
     ...(response?.engine_pool?.source === 'config' && Array.isArray(response.engine_pool.engines)
       ? { engine_pool: { source: 'config', layer: response.engine_pool.layer, engines: response.engine_pool.engines,
           cooling: response.engine_pool.cooling ?? [] } } : {}),
@@ -144,18 +149,30 @@ export function planSearchReadUrls({ results = [], maxReads = 0, candidateMode =
   return [...new Set(urls)].slice(0, Math.min(maxReads, Number.isFinite(hardCap) ? hardCap : PROBE_READ_HARD_CAP));
 }
 
-// One candidate read record. A successful read preserves the *complete* raw MCP payload (`raw`) so no
-// publisher field is lost; a failed read keeps the reason and the raw payload and is never promoted to
-// a success. A read counts as a failure when the call threw, when MCP flagged it with `isError: true`,
-// or when the payload itself is a typed error (`error` / non-null `blocked_reason` / 4xx-5xx
-// `http_status`) — the exact shape of the HTTP 403 → renderer fallback → 502 `render_fallback_failed`
-// case. A successful read always reports a 2xx `http_status`.
+// Renderers may omit the status, but any reported statuses must agree.
+function invalidStatus(response) {
+  const codes = ['http_status', 'status'].filter(key => Object.hasOwn(response ?? {}, key)).map(key => response[key]);
+  return codes.some(code => !Number.isInteger(code) || code < 100 || code > 599 || code !== codes[0]);
+}
+
+const stopReasons = new Set(['outbound_protection_refused', 'rate_limited', 'upstream_rate_limited',
+  'token_rate_limit', 'captcha', 'lock_busy', 'challenge_unknown']);
+
+function stopSignal(raw) {
+  return raw?.retryable === false || invalidStatus(raw) || (raw?.http_status ?? raw?.status) === 429 ||
+    (raw?.outbound_protection != null && raw.outbound_protection.status !== 'complete') ||
+    stopReasons.has(raw?.error?.kind) || stopReasons.has(raw?.blocked_reason) || stopReasons.has(raw?.reason);
+}
+
 function readFailureDetail(response, isError) {
   const status = response?.http_status ?? response?.status ?? null;
-  const failed = isError === true || Boolean(response?.error) || Boolean(response?.blocked_reason) || Number(status) >= 400;
+  const failed = isError === true || response?.error != null || response?.blocked_reason != null ||
+    stopSignal(response) || (status != null && (status < 200 || status >= 300)) ||
+    typeof response?.markdown !== 'string' || !response.markdown.trim();
   if (!failed) return null;
   const parts = [response?.error?.message ?? response?.error?.kind ?? (isError ? 'MCP tool reported an error' : 'read unsuccessful')];
-  if (status != null) parts.push(`http_status=${status}`);
+  if (invalidStatus(response)) parts.push('invalid HTTP status');
+  else if (status != null) parts.push(`http_status=${status}`);
   if (response?.blocked_reason) parts.push(`blocked_reason=${response.blocked_reason}`);
   return parts.join(' ');
 }
@@ -218,8 +235,13 @@ export async function runSearchBatch(queries, call) {
     try {
       const parsed = parseToolResult(await call(params));
       response = parsed.value;
-      if (!response || (!response.error && (parsed.isError || !Array.isArray(response.results)))) {
-        response = { ...response, error: { kind: 'invalid_response' } };
+      const status = response?.http_status ?? response?.status;
+      if (!response || (response.provider_attempts != null && (!Array.isArray(response.provider_attempts) ||
+          response.provider_attempts.some(item => typeof item?.status !== 'string')))) {
+        response = { error: { kind: 'invalid_response' } };
+      } else if (!response.error?.kind && (response.error != null || parsed.isError || !Array.isArray(response.results) ||
+          response.blocked_reason != null || invalidStatus(response) || (status != null && (status < 200 || status >= 300)))) {
+        response = { ...response, error: { kind: status === 429 ? 'rate_limited' : 'invalid_response' } };
       }
     } catch {
       response = { error: { kind: 'transport_error' } };
@@ -234,9 +256,7 @@ export async function runSearchBatch(queries, call) {
       }
     }
     searches.push({ ...row, started_at, finished_at, elapsed_ms });
-    const protection = row.outbound_protection;
-    if (response.error || row.error_kind || !row.query_echo_ok || row.degraded || row.retryable === false || response.http_status === 429 ||
-        (protection && protection.status !== 'complete') ||
+    if (response.error || row.error_kind || !row.query_echo_ok || row.degraded || stopSignal(response) ||
         row.failure_classes.captcha || row.failure_classes.rate_limited ||
         stopsProviderBatch(row.provider_attempts)) {
       return { searches, stopped: true, untested: queries.length - searches.length };
@@ -267,18 +287,24 @@ export const DEFAULT_QUERIES = [
   { query: '全球 市场 最新 新闻', language: 'zh-CN', time_range: 'day', time_window_strict: true },
 ];
 
-function toolText(result) {
-  return (result?.content ?? []).filter(item => item?.type === 'text').map(item => item.text).join('\n');
-}
-
 // MCP flags a failed tool call with `isError: true` and/or a typed `error` payload — for example an
 // HTTP 403 that falls back to the renderer and ends at HTTP 502 `render_fallback_failed`. Parsing the
 // JSON body alone would drop that verdict, so `isError` is returned alongside the parsed value.
 function parseToolResult(result) {
   try {
-    return { value: parseProtectionJson(Buffer.from(toolText(result))), isError: result?.isError === true };
-  } catch (error) {
-    return { value: null, isError: result?.isError === true, parseError: error };
+    const { content } = result;
+    if (!Array.isArray(content) || content.length !== 1 || content[0]?.type !== 'text' ||
+        typeof content[0].text !== 'string' || (Object.hasOwn(result, 'isError') && typeof result.isError !== 'boolean')) {
+      throw new Error();
+    }
+    const value = parseProtectionJson(Buffer.from(content[0].text));
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
+        (Object.hasOwn(result, 'structuredContent') && !isDeepStrictEqual(value, result.structuredContent))) {
+      throw new Error();
+    }
+    return { value, isError: result.isError === true };
+  } catch {
+    return { value: null, isError: true, parseError: new Error('Invalid MCP tool response') };
   }
 }
 
@@ -339,10 +365,7 @@ export async function runCandidateReads({ toRead = [], read, onStop }) {
     const { record, timedOut } = await read(candidate);
     records[candidate.url] = record;
     const raw = record.raw;
-    if (timedOut || (!record.ok && !raw) || raw?.retryable === false ||
-        Number(raw?.http_status ?? raw?.status) === 429 ||
-        ['outbound_protection_refused', 'rate_limited', 'captcha', 'lock_busy'].includes(raw?.error?.kind) ||
-        ['rate_limited', 'captcha', 'outbound_protection_refused'].includes(raw?.blocked_reason)) {
+    if (timedOut || (!record.ok && !raw) || stopSignal(raw) || stopSignal(raw?.render_fallback)) {
       onStop?.();
       break;
     }

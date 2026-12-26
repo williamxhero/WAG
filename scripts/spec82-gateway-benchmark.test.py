@@ -419,6 +419,40 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["outcomes"][1]["result_count"], len(rows[1]["expected"]))
         self.assertEqual(bench["rank_change"](*report["outcomes"][:2]), "excluded")
 
+    def test_date_target_audit_keeps_golden_and_unfiltered_live_hosts_separate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            targets = Path(folder) / "hosts.json"
+            targets.write_text(json.dumps(["www.news.example.com"] + [f"h{i}.com" for i in range(49)]))
+            command = [sys.executable, SCRIPT, "--audit-date-targets", targets]
+            plan = json.loads(subprocess.check_output([*command, "--plan"]))
+            self.assertEqual((plan["planned"], plan["golden"]["distinct_hosts"]), (84, 36))
+            self.assertNotIn("live", plan)
+            items = []
+            for row in rows:
+                if row["category"] == "strict_day":
+                    continue
+                results = [{"url": "https://english.example.com/private"}] if row["language"] != "zh" else []
+                items.append(attempt(row["id"], results))
+            items[0] = attempt(items[0]["id"], [{"url": f"https://{prefix}news.example.com/private?x=1"}
+                                                  for prefix in ("", "www.")])
+            items[1] = attempt(items[1]["id"], [{"url": "https://excluded.example.com/private"}])
+            items[1]["response"]["structuredContent"]["outbound_protection"] = protection("partial")
+            raw = capture(items).replace(b"synthetic", b"live")
+            path = Path(folder) / "capture.json"
+            path.write_bytes(raw)
+            output = subprocess.check_output([*command, "--captures", path])
+            self.assertNotIn(b"private", output)
+            result = json.loads(output)
+            live = result.pop("live")
+            self.assertEqual(result, plan)
+            self.assertEqual((live["usable"], live["excluded"]), (83, 1))
+            self.assertEqual(live["top_50"], [{"host": "news.example.com", "queries": 1, "in_targets": True}])
+            self.assertEqual(len(live["unseen_targets"]), 49)
+            self.assertEqual(live["input_sha256"], [hashlib.sha256(raw).hexdigest()])
+            for bad in (capture(items), capture(items[:-1]).replace(b"synthetic", b"live")):
+                with self.assertRaises(ValueError):
+                    bench["score"](bad, date_targets=targets)
+
     def test_nonhistorical_coverage_distinguishes_degraded_results_from_normal_empty_and_refusal(self):
         items = [attempt(key, []) for key, q in queries.items() if "reference_clock" not in q]
         items[0] = attempt(items[0]["id"], rows[0]["expected"])

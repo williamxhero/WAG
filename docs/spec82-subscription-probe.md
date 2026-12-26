@@ -382,6 +382,26 @@ ranking with independent usage data before freezing it. Keep an independently
 selected array when the audit underrepresents common sites. Sample WeChat
 articles separately if they fall outside the top 50.
 
+Cross-check a frozen list offline against the 84 nonhistorical Chinese
+queries. The first command uses only the pinned reference answers. They
+cover 36 distinct hosts. The second requires captures for all 120 live
+queries and adds a separate ranking of returned hosts regardless of date
+evidence. Keep both reports private.
+
+```sh
+python3 -B "$WAG_ROOT/scripts/spec82-gateway-benchmark.py" --plan \
+  --audit-date-targets "$PRIVATE/common-hosts.json" > "$PRIVATE/reference-hosts.json"
+python3 -B "$WAG_ROOT/scripts/spec82-gateway-benchmark.py" --captures "$PRIVATE"/live/*.json \
+  --audit-date-targets "$PRIVATE/common-hosts.json" > "$PRIVATE/live-hosts.json"
+```
+
+Each hostname counts once per query after merging www aliases. Empty
+successful responses count toward `usable`. Failed, partial and degraded
+responses count toward `excluded`. Review `unseen_targets` and entries
+with `in_targets=false` in each ranking. These comparisons describe a fixed
+query set and cannot establish monthly popularity. They leave the target
+list and subscription registry unchanged.
+
 To evaluate several independently reviewed runs together, keep each batch beside its labels and snapshots. Supply one pair per run.
 
 ```sh

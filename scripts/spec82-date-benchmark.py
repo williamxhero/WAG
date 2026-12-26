@@ -134,7 +134,7 @@ def label_template(batch):
     return {"batch_sha256": hashlib.sha256(raw).hexdigest(), "samples": samples}
 
 
-def host_coverage(path, hosts):
+def read_target_hosts(path):
     raw = path.read_bytes()
     names = json.loads(raw, object_pairs_hook=unique_fields)
     source = {}
@@ -161,9 +161,14 @@ def host_coverage(path, hosts):
     if len(targets) != 50 or any(len(name) > 253 or not re.fullmatch(
             r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}", name) for name in targets):
         raise ValueError("invalid or duplicate target hosts")
+    return targets, {"target_hosts_sha256": hashlib.sha256(raw).hexdigest(),
+                     **({"target_host_audit": source} if source else {})}
+
+
+def host_coverage(path, hosts):
+    targets, provenance = read_target_hosts(path)
     missing = sorted(name for name in targets if not hosts.get(name, {}).get("dated"))
-    return {"target_hosts_sha256": hashlib.sha256(raw).hexdigest(),
-            **({"target_host_audit": source} if source else {}),
+    return {**provenance,
             "dated_target_hosts": 50 - len(missing), "missing_dated_target_hosts": missing}
 
 

@@ -447,7 +447,37 @@ def inspect_stopped(directory):
     return report
 
 
-def score(raw, *more, template=False, review=None, local_replay=None):
+def audit_date_targets(path, rows, report=None, attempts=None):
+    """Compare frozen targets with Chinese queries without filtering by publication evidence."""
+    targets, provenance = DATES["read_target_hosts"](path)
+    scope = [row for row in rows if row["language"] == "zh" and row["category"] != "strict_day"]
+
+    def distribution(groups):
+        counts = Counter()
+        for results in groups:
+            hosts = {urlsplit(r["url"]).hostname.lower().rstrip(".").removeprefix("www.") for r in results}
+            counts.update(hosts)
+        ranked = sorted(counts, key=lambda host: (-counts[host], host))[:50]
+        return {"distinct_hosts": len(counts), "unseen_targets": sorted(targets - counts.keys()),
+                "top_50": [{"host": host, "queries": counts[host], "in_targets": host in targets}
+                           for host in ranked]}
+
+    result = {"schema": "wag.spec82.date-target-audit.v1", **provenance, "golden_sha256": PIN,
+              "scope": "zh_nonhistorical", "planned": len(scope),
+              "golden": distribution(row["expected"] for row in scope)}
+    if report is not None:
+        if report["mode"] != "live" or not report["nonhistorical"]["capture_complete"]:
+            raise ValueError("date target comparison requires the full live slice")
+        outcomes = {r["id"]: r for r in report["outcomes"]}
+        usable = [row["id"] for row in scope if complete_response(outcomes[row["id"]])]
+        result["live"] = {"input_sha256": report["input_sha256"], "usable": len(usable),
+                          "excluded": len(scope) - len(usable),
+                          **distribution(attempts[key]["response"]["structuredContent"]["results"]
+                                         for key in usable)}
+    return result
+
+
+def score(raw, *more, template=False, review=None, local_replay=None, date_targets=None):
     rows = labels()
     plan = make_plan(rows)
     capture = json.loads(raw, object_pairs_hook=unique_fields)
@@ -503,6 +533,8 @@ def score(raw, *more, template=False, review=None, local_replay=None):
                            "nonverified_results": sum(r["nonverified"] for r in strict)},
             "unmeasured": ["independent_publishers", "reprint_clusters", "date_extraction_accuracy",
                            "monthly_cost", "human_first_result_relevance"], "outcomes": outcomes}
+    if date_targets is not None:
+        return audit_date_targets(date_targets, rows, report, attempts)
     review_scope = report
     if local_replay is not None:
         local = attach_local_replay(report, local_replay)
@@ -638,9 +670,13 @@ if __name__ == "__main__":
     judgement = parser.add_mutually_exclusive_group()
     judgement.add_argument("--review-template", action="store_true")
     judgement.add_argument("--review", type=Path)
+    judgement.add_argument("--audit-date-targets", type=Path,
+                           help="Privately compare 50 frozen hosts with Chinese golden or live results.")
     judgement.add_argument("--baseline-captures", type=Path, nargs="+",
                            help="Compare candidate captures with the same golden plan in a separate run.")
     args = parser.parse_args()
+    if args.audit_date_targets and (args.local_replay or args.inspect_stopped):
+        parser.error("date target audit requires --plan or --captures without replay")
     if args.local_replay and (not args.captures or args.baseline_captures):
         parser.error("local replay requires a live score report")
     if not args.captures and (args.review_template or args.review or args.baseline_captures):
@@ -649,9 +685,13 @@ if __name__ == "__main__":
         if args.inspect_stopped:
             sys.stdout.buffer.write(encode(inspect_stopped(args.inspect_stopped)))
             sys.exit(0)
+        if args.plan and args.audit_date_targets:
+            sys.stdout.buffer.write(encode(audit_date_targets(args.audit_date_targets, labels())))
+            sys.exit(0)
         result = make_plan(labels()) if args.plan else score(
             *(p.read_bytes() for p in args.captures), template=args.review_template,
-            review=args.review.read_bytes() if args.review else None, local_replay=args.local_replay)
+            review=args.review.read_bytes() if args.review else None, local_replay=args.local_replay,
+            date_targets=args.audit_date_targets)
         if args.baseline_captures:
             result = compare(score(*(p.read_bytes() for p in args.baseline_captures)), result)
         sys.stdout.buffer.write(encode(result))

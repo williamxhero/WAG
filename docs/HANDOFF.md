@@ -4,6 +4,17 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
+### Exact-head CI completion
+
+PR #385 head `a6f3aa1678dbf60df776dbefbfb1384f645e47bb` completed
+WAG reliability run [51968138155](https://github.com/williamxhero/WAG/actions/runs/51968138155)
+successfully. The full `test`, SPEC103 installed-native acceptance, and read-only
+claim-candidate jobs all passed. RSSHub offline deployment run
+[51968138218](https://github.com/williamxhero/WAG/actions/runs/51968138218)
+also passed. The PR merge state is clean and the PR remains draft. These exact-head
+engineering checks do not resolve the missing production `public_snapshot`, stopped
+sample batches, live supply and strict-date quality gates, or final owner acceptance.
+
 ### Additional evaluation work on PR #385
 
 The [current-day plan](spec82-p0-threshold-calibration.md#单独测量当日严格日期查询)

@@ -33,7 +33,7 @@ function fixture(t, status = 200) {
     const protection = { version: 2, enabled: true, contract: 'wag.outbound.v2', status: 'complete',
       artifact_digest: 'a'.repeat(64), registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64),
       retryable: true, engines: [] };
-    return reply({ content: [{ type: 'text', text: 'retained' }], structuredContent: {
+    const structuredContent = {
       query: params.arguments.query, results: [], retryable: status !== 'partial',
       ...(params.arguments.time_window_strict ? {
         time_range: 'day', time_window_strict: true, time_range_applied: true, evidence_policy: 'spec82_page_only',
@@ -42,7 +42,11 @@ function fixture(t, status = 200) {
       } : {}),
       ...(typeof status === 'object' ? { provider_attempts: [status] } : {}),
       ...(status === 'degraded' ? { degraded: true } : {}),
-      outbound_protection: status === 'partial' ? { ...protection, status, retryable: false } : protection } });
+      ...(status === 'masked' ? { failure_classes: {}, unresponsive_engines: [['bing', 'captcha']] } : {}),
+      ...(status === 'limited' ? { http_status: 200, status: 429 } : {}),
+      outbound_protection: status === 'partial' ? { ...protection, status, retryable: false } : protection };
+    const text = JSON.stringify(status === 'conflict' ? { error: { kind: 'lock_busy' } } : structuredContent);
+    return reply({ content: [{ type: 'text', text }], structuredContent });
   }
   return { dir, plan, calls, run: id => capture(['--live-once', plan, id, dir], token, send),
     strict: id => capture(['--strict-day-once', plan, id, dir], token, send),
@@ -88,11 +92,26 @@ test('SDK envelopes survive collection and multi-file Python scoring', async t =
   assert.equal(report.mode, 'synthetic');
   assert.deepEqual(report.overall.statuses, { empty: 120, not_run: 30 });
   assert.equal(report.input_sha256.length, 120);
-  assert.equal(JSON.parse(readFileSync(f.record(ids[0]))).attempts[0].response.content[0].text, 'retained');
+  const { response } = JSON.parse(readFileSync(f.record(ids[0]))).attempts[0];
+  assert.deepEqual(JSON.parse(response.content[0].text), response.structuredContent);
   assert.equal(f.calls.filter(c => c[2] === 'DELETE').length, 120);
   const count = f.calls.length;
   await assert.rejects(f.run(ids[0]));
   assert.equal(f.calls.length, count);
+});
+
+test('conflicts and masked limits leave the batch stopped before any subsequent SDK request', async t => {
+  for (const status of ['conflict', 'limited', 'masked']) {
+    const f = fixture(t, status);
+    await assert.rejects(f.run(queries[0].id));
+    const count = f.calls.length;
+    assert.ok(count > 0);
+    await assert.rejects(f.run(queries[1].id));
+    assert.equal(f.calls.length, count);
+    const [attempt] = JSON.parse(readFileSync(f.record(queries[0].id))).attempts;
+    if (status === 'conflict') assert.equal(attempt.failure, 'invalid_response');
+    else assert.ok(attempt.response);
+  }
 });
 
 test('historical, unknown, altered and preexisting records cause no traffic', async t => {

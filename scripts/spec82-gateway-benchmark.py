@@ -138,7 +138,7 @@ def evaluate(row, planned, attempt, require_protection=True):
     if outcome["protection"] == "partial" and not results:
         return outcome
     if (response.get("isError", False) is not False or "error" in payload or "error" in response
-            or payload.get("query") != row["query"]
+            or not DATES["consistent_success"](response, payload) or payload.get("query") != row["query"]
             or "results" not in payload or any(not DATES["publisher_url"](r.get("url")) for r in results)):
         return outcome
     expected = {e["url"] for e in row["expected"]}

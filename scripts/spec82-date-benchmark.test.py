@@ -626,6 +626,9 @@ class DateBenchmarkTests(unittest.TestCase):
             ("unfinished", {"outbound_protection": {"status": "unfinished"}}, {}),
             ("refused", {"error": {"kind": "outbound_protection_refused"}}, {"isError": True}),
             ("invalid_response", {"outbound_protection": None}, {}),
+            ("invalid_response", {"status": 429, "http_status": 200}, {}),
+            ("invalid_response", {"blocked_reason": "lock_busy"}, {}),
+            ("invalid_response", {}, {"content": [{"type": "text", "text": '{"error":{"kind":"captcha"}}'}]}),
             ("invalid_response", {}, {"isError": 0}), ("tool_error", {"error": {}}, {}),
         ]:
             attempt = {"arguments": args, "response": {"structuredContent": {**payload, **extra}, **envelope}}

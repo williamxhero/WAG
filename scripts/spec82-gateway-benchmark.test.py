@@ -53,6 +53,20 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_conflicting_success_cannot_count_toward_recall(self):
+        row = next(r for r in rows if r["id"] == "general-zh-04")
+        item = attempt(row["id"], [row["expected"][0]])
+        response = item["response"]
+        payload = response["structuredContent"]
+        payload["retryable"] = True
+        for body in [json.dumps(dict(payload, retryable=1)), '{"error":{"kind":"lock_busy"}}',
+                     '{"status":429,' + json.dumps(dict(payload, status=200))[1:]]:
+            response["content"] = [{"type": "text", "text": body}]
+            result = bench["evaluate"](row, queries[row["id"]], item)
+            self.assertEqual((result["status"], result["recall_at_10"]), ("invalid_response", 0))
+        response["content"] = [{"type": "text", "text": json.dumps(payload, sort_keys=True)}]
+        self.assertEqual(bench["evaluate"](row, queries[row["id"]], item)["status"], "returned")
+
     def test_stopped_batch_binds_intent_and_redacts_refusal_without_unlocking(self):
         key = "general-zh-04"
         item = attempt(key, [])

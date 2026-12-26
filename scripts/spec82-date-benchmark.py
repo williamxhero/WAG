@@ -566,6 +566,26 @@ def earns_verified_credit(row):
     return row["status"] == "returned" and row.get("protection") != "partial"
 
 
+def consistent_success(response, payload):
+    """Check both WAG representations when present. Older fixtures only kept structuredContent."""
+    codes = [payload[key] for key in ("http_status", "status") if key in payload]
+    if (payload.get("blocked_reason") is not None or
+            any(type(code) is not int or not 200 <= code < 300 or code != codes[0] for code in codes)):
+        return False
+    if "content" not in response:
+        return True
+    content = response["content"]
+    if (not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict)
+            or content[0].get("type") != "text" or not isinstance(content[0].get("text"), str)):
+        return False
+    try:
+        value = json.loads(content[0]["text"], object_pairs_hook=unique_fields)
+        # Plain dict equality conflates booleans with numeric values.
+        return json.dumps(value, sort_keys=True, allow_nan=False) == json.dumps(payload, sort_keys=True, allow_nan=False)
+    except (ValueError, RecursionError):
+        return False
+
+
 def score_attempt(arguments, attempt, reference=None):
     if attempt is None:
         return "not_run", 0, 0, 0
@@ -593,7 +613,7 @@ def score_attempt(arguments, attempt, reference=None):
         return "refused", 0, len(rows), 0
     if response.get("isError") is True or "error" in payload or "error" in response:
         return "tool_error", 0, len(rows), 0
-    if response.get("isError", False) is not False:
+    if response.get("isError", False) is not False or not consistent_success(response, payload):
         return "invalid_response", 0, len(rows), 0
     window = arguments["news_window"]
     verification = payload.get("news_verification") or {}

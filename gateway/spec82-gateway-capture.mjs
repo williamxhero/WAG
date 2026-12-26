@@ -7,6 +7,7 @@ import { stopsProviderBatch } from './provider-contract.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { parseSearchProtection } from './outbound-protection.mjs';
+import { parseToolResult, probeFailureClasses, stopSignal } from './probe-response.mjs';
 
 const strictPin = 'a36ea892bdb91e393204de0e23d0efe4f727c1007668096758e1581f4d3f6265';
 const goldenPin = '745d0edf2659980caca68dd92a045d35574dc56cf7440c29485d3f2e1b28c9ed';
@@ -61,7 +62,9 @@ async function search(args, token, send, endpoint) {
     started = performance.now();
     failure = 'invalid_response';
     const response = await client.callTool({ name: 'web_search', arguments: args }, undefined, { signal: deadline });
-    if (JSON.stringify(response).includes(token)) throw new Error();
+    if (JSON.stringify(response).includes(token) || !response.structuredContent || parseToolResult(response).parseError) {
+      throw new Error();
+    }
     return { response, elapsed_ms: performance.now() - started };
   } catch {
     return { failure: deadline.aborted ? 'timeout' : failure, elapsed_ms: performance.now() - started };
@@ -104,7 +107,11 @@ export async function capture(argv, token, send = fetch) {
     closeSync(fd);
   }
   const payload = result.response?.structuredContent;
+  const failures = probeFailureClasses(payload);
+  const status = payload?.http_status ?? payload?.status;
   if (result.response?.isError || payload?.query !== item.arguments.query || !Array.isArray(payload.results)
+      || payload.error != null || payload.blocked_reason != null || stopSignal(payload)
+      || (status != null && (status < 200 || status >= 300)) || failures.captcha || failures.rate_limited
       || stopsProviderBatch(payload.provider_attempts)
       || payload.degraded === true || payload.retryable !== true || parseSearchProtection(payload)?.status !== 'complete') throw new Error();
   if (strict) {

@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { stopsProviderBatch } from './provider-contract.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { evaluateNewsQuality, hasPublisherInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
-import { failureClasses } from './engine-health.mjs';
+import { invalidStatus, parseToolResult, probeFailureClasses, stopSignal } from './probe-response.mjs';
 import { parseProtectionJson, parseSearchProtection } from './outbound-protection.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
@@ -68,10 +67,6 @@ function projectResult(result) {
 }
 
 export function buildSearchEvidenceRecord({ traceId, params, response }) {
-  const failures = { ...response?.failure_classes };
-  for (const [kind, count] of Object.entries(failureClasses(response?.unresponsive_engines))) {
-    failures[kind] = Math.max(Number.isSafeInteger(failures[kind]) ? failures[kind] : 0, count);
-  }
   return {
     trace_id: traceId ?? response?.trace_id ?? null,
     params: { ...params },
@@ -86,7 +81,7 @@ export function buildSearchEvidenceRecord({ traceId, params, response }) {
     filtered_out: response?.filtered_out ?? null,
     filtered_reasons: response?.filtered_reasons ?? null,
     unresponsive_engines: response?.unresponsive_engines ?? null,
-    failure_classes: failures,
+    failure_classes: probeFailureClasses(response),
     ...(response?.engine_pool?.source === 'config' && Array.isArray(response.engine_pool.engines)
       ? { engine_pool: { source: 'config', layer: response.engine_pool.layer, engines: response.engine_pool.engines,
           cooling: response.engine_pool.cooling ?? [] } } : {}),
@@ -147,21 +142,6 @@ export function planSearchReadUrls({ results = [], maxReads = 0, candidateMode =
   if (!Number.isFinite(maxReads) || maxReads <= 0) return [];
   const urls = results.flatMap(search => (search.results ?? []).map(result => result.url)).filter(url => /^https?:\/\//.test(url ?? ''));
   return [...new Set(urls)].slice(0, Math.min(maxReads, Number.isFinite(hardCap) ? hardCap : PROBE_READ_HARD_CAP));
-}
-
-// Renderers may omit the status, but any reported statuses must agree.
-function invalidStatus(response) {
-  const codes = ['http_status', 'status'].filter(key => Object.hasOwn(response ?? {}, key)).map(key => response[key]);
-  return codes.some(code => !Number.isInteger(code) || code < 100 || code > 599 || code !== codes[0]);
-}
-
-const stopReasons = new Set(['outbound_protection_refused', 'rate_limited', 'upstream_rate_limited',
-  'token_rate_limit', 'captcha', 'lock_busy', 'challenge_unknown']);
-
-function stopSignal(raw) {
-  return raw?.retryable === false || invalidStatus(raw) || (raw?.http_status ?? raw?.status) === 429 ||
-    (raw?.outbound_protection != null && raw.outbound_protection.status !== 'complete') ||
-    stopReasons.has(raw?.error?.kind) || stopReasons.has(raw?.blocked_reason) || stopReasons.has(raw?.reason);
 }
 
 function readFailureDetail(response, isError) {
@@ -286,27 +266,6 @@ export const DEFAULT_QUERIES = [
   { query: 'SearXNG documentation', language: 'en' },
   { query: '全球 市场 最新 新闻', language: 'zh-CN', time_range: 'day', time_window_strict: true },
 ];
-
-// MCP flags a failed tool call with `isError: true` and/or a typed `error` payload — for example an
-// HTTP 403 that falls back to the renderer and ends at HTTP 502 `render_fallback_failed`. Parsing the
-// JSON body alone would drop that verdict, so `isError` is returned alongside the parsed value.
-function parseToolResult(result) {
-  try {
-    const { content } = result;
-    if (!Array.isArray(content) || content.length !== 1 || content[0]?.type !== 'text' ||
-        typeof content[0].text !== 'string' || (Object.hasOwn(result, 'isError') && typeof result.isError !== 'boolean')) {
-      throw new Error();
-    }
-    const value = parseProtectionJson(Buffer.from(content[0].text));
-    if (!value || typeof value !== 'object' || Array.isArray(value) ||
-        (Object.hasOwn(result, 'structuredContent') && !isDeepStrictEqual(value, result.structuredContent))) {
-      throw new Error();
-    }
-    return { value, isError: result.isError === true };
-  } catch {
-    return { value: null, isError: true, parseError: new Error('Invalid MCP tool response') };
-  }
-}
 
 // Await a promise with a hard timeout. On timeout the in-flight call is cancelled via `controller`
 // before rejecting: a bare `Promise.race` would leave the request running, so the next read would

@@ -426,15 +426,17 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
 });
 
 test('access denied stops a supply batch after the current response', async () => {
-  let calls = 0;
-  const result = await runSearchBatch([{ query: 'first' }, { query: 'second' }], async () => {
+  for (const classification of ['access_denied', 'forbidden']) {
+    let calls = 0;
+    const result = await runSearchBatch([{ query: 'first' }, { query: 'second' }], async () => {
       calls++;
       return { query: 'first', results: [{ title: 'x', url: 'https://example.org/x' }],
-        failure_classes: { access_denied: 1 }, http_status: 200 };
-  });
-  assert.equal(calls, 1);
-  assert.equal(result.stopped, true);
-  assert.equal(result.untested, 1);
+        failure_classes: { [classification]: 1 }, http_status: 200 };
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.stopped, true);
+    assert.equal(result.untested, 1);
+  }
 });
 
 test('cooldown audit uses the selected pool and native attempts, excluding new post-search failures', () => {

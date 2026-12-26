@@ -418,10 +418,11 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertFalse(stopped["thresholds_met"])
         self.assertEqual(stopped["queries_with_verified"], 23)
         del first["reason"]
-        first["failure_classes"] = {"access_denied": 1}
-        stopped = score(encode(items))
-        self.assertFalse(stopped["thresholds_met"])
-        self.assertEqual(stopped["queries_with_verified"], 23)
+        for classification in ("access_denied", "forbidden"):
+            first["failure_classes"] = {classification: 1}
+            stopped = score(encode(items))
+            self.assertFalse(stopped["thresholds_met"])
+            self.assertEqual(stopped["queries_with_verified"], 23)
         del first["failure_classes"]
         first["unresponsive_engines"] = [["private", "Access denied"]]
         stopped = score(encode(items))

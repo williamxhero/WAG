@@ -524,7 +524,7 @@ ENGINE_FORBIDDEN = re.compile(r"拒绝访问|forbidden|access denied|blocked", r
 
 def engine_stops(payload):
     counts = payload.get("failure_classes") or {}
-    stops = {key for key in ("captcha", "access_denied", "rate_limited")
+    stops = {key for key in ("captcha", "access_denied", "forbidden", "rate_limited")
              if isinstance(counts, dict) and counts.get(key)}
     reason = payload.get("reason")
     if reason in ("captcha", "access_denied", "rate_limited", "challenge_unknown",

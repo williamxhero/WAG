@@ -4,6 +4,23 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
+### Follow-up exact-head CI and target recheck — 2026-12-26
+
+PR #385 head `43895eabea734ab562a6a6a7724672fca8c8bb33` completed
+WAG reliability run [51970123405](https://github.com/williamxhero/WAG/actions/runs/51970123405)
+successfully. The full `test`, SPEC103 installed-native acceptance, and read-only
+claim-candidate jobs passed. RSSHub offline run
+[51970123367](https://github.com/williamxhero/WAG/actions/runs/51970123367)
+also passed. The PR remains draft.
+
+At approximately 15:53 UTC, a read-only target recheck found the seven gateway,
+SearXNG, crawler, browser, proxy and timer units active, with the healthcheck
+oneshot failed. The installed native snapshot validated artifact
+`ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c` and its
+config and registry digests, but returned no `public_snapshot`. No search,
+recovery, release claim or ledger write was performed. Live sampling remains
+stopped while public evidence is unknown.
+
 ### Exact-head CI completion
 
 PR #385 head `a6f3aa1678dbf60df776dbefbfb1384f645e47bb` completed

@@ -381,8 +381,11 @@ def inspect_stopped(directory):
             report["provider_statuses"] = outcome["provider_statuses"]
     if "provider_outcomes" in outcome:
         report["provider_statuses"] = {name: entry["status"] for name, entry in outcome["provider_outcomes"].items()}
+    payload = batch["attempts"][0].get("response", {}).get("structuredContent") or {}
+    if stops := DATES["engine_stops"](payload):
+        report["engine_stops"] = stops
     if outcome.get("protection") is not None:
-        engines = batch["attempts"][0]["response"]["structuredContent"]["outbound_protection"]["engines"]
+        engines = payload["outbound_protection"]["engines"]
         report["engines"] = [{k: entry[k] for k in ("status", "reason", "outcome", "reservations",
                                                     "connection_attempts", "http_attempts")} for entry in engines]
     return report

@@ -53,6 +53,25 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_engine_limits_exclude_hits_from_complete_delivery(self):
+        key = "general-zh-04"
+        row = next(r for r in rows if r["id"] == key)
+        for signal in [
+            {"failure_classes": {"rate_limited": 1}},
+            {"reason": "lock_busy"},
+            *[{"failure_classes": {}, "unresponsive_engines": [["fixture", text]]} for text in
+              ("验证码", "CAPTCHA", "访问频繁", "限流", "too many requests", "rate_limit",
+               "HTTP/1.1 429", "status code: 429", "429")],
+        ]:
+            item = attempt(key, [row["expected"][0]])
+            item["response"]["structuredContent"].update(signal)
+            outcome = bench["evaluate"](row, queries[key], item)
+            self.assertEqual(outcome["status"], "degraded", signal)
+            self.assertEqual(bench["summarize"]([outcome])["successful"], 0)
+        item = attempt(key, [])
+        item["response"]["structuredContent"].update(unresponsive_engines=[["fixture", "timeout after 429 ms"]])
+        self.assertEqual(bench["evaluate"](row, queries[key], item)["status"], "empty")
+
     def test_conflicting_success_cannot_count_toward_recall(self):
         row = next(r for r in rows if r["id"] == "general-zh-04")
         item = attempt(row["id"], [row["expected"][0]])

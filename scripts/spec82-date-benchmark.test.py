@@ -405,6 +405,14 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertNotIn("private", str(stopped))
         self.assertEqual(stopped["outcomes"][0]["provider_statuses"], {"baidu": "rate_limited"})
         del first["provider_attempts"]
+        first.update(failure_classes={"captcha": 0}, unresponsive_engines=[["private", "暂停服务: 验证码"]])
+        stopped = score(encode(items))
+        self.assertFalse(stopped["thresholds_met"])
+        self.assertEqual(stopped["queries_with_verified"], 23)
+        self.assertEqual(stopped["outcomes"][0]["verified"], 1)
+        self.assertEqual(stopped["latency"]["verified_timed"], 23)
+        self.assertNotIn("private", str(stopped))
+        del first["failure_classes"], first["unresponsive_engines"]
         items[-2]["elapsed_ms"] += 1
         self.assertFalse(score(encode(items))["latency"]["within_proposal"])
         for records in ((encode(items), encode(items[:1])), (encode(items[:1]), encode(items[1:], "synthetic"))):

@@ -552,12 +552,39 @@ def provider_statuses(payload):
     return statuses
 
 
+# Match the capture stop signals in gateway/engine-health.mjs even when a
+# historical response omitted or undercounted its failure_classes summary.
+ENGINE_LIMIT = re.compile(
+    r"频繁|限流|too many requests|rate[\s_-]?limit|^429$|"
+    r"\b(?:http(?:/\d(?:\.\d)?)?|status(?: code)?)[:\s=]+429\b", re.I | re.ASCII)
+
+
+def engine_stops(payload):
+    counts = payload.get("failure_classes") or {}
+    stops = {key for key in ("captcha", "rate_limited") if isinstance(counts, dict) and counts.get(key)}
+    reason = payload.get("reason")
+    if reason in ("captcha", "rate_limited", "challenge_unknown", "outbound_protection_refused", "lock_busy"):
+        stops.add(reason)
+    elif reason in ("upstream_rate_limited", "token_rate_limit"):
+        stops.add("rate_limited")
+    failures = payload.get("unresponsive_engines")
+    for entry in failures if isinstance(failures, list) else []:
+        if not isinstance(entry, list) or len(entry) < 2 or not isinstance(entry[1], str):
+            continue
+        text = entry[1].strip()
+        if "验证码" in text or "captcha" in text.lower():
+            stops.add("captcha")
+        elif ENGINE_LIMIT.search(text):
+            stops.add("rate_limited")
+    return sorted(stops)
+
+
 def delivery_status(payload, partial):
     attempts = payload.get("provider_attempts", [])
     if not isinstance(attempts, list) or any(not isinstance(item, dict) for item in attempts):
         raise ValueError("invalid provider attempts")
     stopped = any(item["status"] in PROVIDER_BATCH_STOPS for item in attempts)
-    if not partial and (stopped or payload.get("degraded") is True or payload.get("retryable") is False):
+    if not partial and (stopped or engine_stops(payload) or payload.get("degraded") is True or payload.get("retryable") is False):
         return "degraded"
     return "returned" if payload["results"] else "empty"
 

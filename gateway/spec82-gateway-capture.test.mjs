@@ -111,6 +111,9 @@ test('conflicts and masked limits leave the batch stopped before any subsequent 
     const [attempt] = JSON.parse(readFileSync(f.record(queries[0].id))).attempts;
     if (status === 'conflict') assert.equal(attempt.failure, 'invalid_response');
     else assert.ok(attempt.response);
+    const stopped = JSON.parse(execFileSync(python, ['-B', script, '--inspect-stopped', f.dir]));
+    assert.equal(stopped.status, status === 'masked' ? 'degraded' : 'invalid_response');
+    if (status === 'masked') assert.deepEqual(stopped.engine_stops, ['captcha']);
   }
 });
 

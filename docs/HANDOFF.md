@@ -163,6 +163,17 @@ SearXNG subtree, so this check does not independently establish its manifest or
 artifact contents. The unresolved `evidence_unknown` recovery and absent
 `public_snapshot` continue to block live sampling.
 
+### Native read-only recheck — 2026-12-26 13:44 UTC
+
+The target's exact unit inventory remained active with the healthcheck oneshot
+failed. Using the installed `runtime-uy8w6ndi` helper as root with the approved
+Python 3.12 interpreter and manifest digest, `check-admission` returned
+`available` for artifact `ec7caa...` and the pinned config and registry digests.
+The subsequent read-only `snapshot` returned the matching descriptor and omitted
+`public_snapshot`. No release claim, maintenance session, provider query, ledger
+write, or service operation was performed. Admission availability does not
+resolve public ledger evidence, so live sampling remains stopped.
+
 [PR #385](https://github.com/williamxhero/WAG/pull/385) adds coordinated artifact rotation. See [the rotation checks](../reports/spec103-recovery-20261225/README.md#coordinated-rotation-checks) and [operator procedure](spec103-operations.md#rotate-an-approved-native-artifact). Check the PR's current commit before using any CI receipt. The downstream launcher validation PR #29 is merged to `wag-production` at `2cb32065262d6dbbe32ac93ef7195842abcc8bb5`, and WAG pins its wheel SHA-256 `6bb22beb051e83a01beef7fd309bfdcfa0349586318b0cc6efe52f9d82371822`.
 
 Exact-head CI for PR #385 commit `c9cdab49e62f0d09f14c900a9ed239675ba8b466` completed successfully in reliability run [51785405598](https://github.com/williamxhero/WAG/actions/runs/51785405598). Both the full `test` job and SPEC103 installed-native acceptance passed, and the offline check passed. The commit covers held sender behavior after rotation admission refusal and clean abort of a prepared, unactivated switch. PR #385 remains draft/open. These receipts validate the engineering head only and do not resolve the target's unknown public ledger evidence or authorize sampling, promotion, or hold removal.

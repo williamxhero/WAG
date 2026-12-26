@@ -138,6 +138,12 @@ POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
 
 POLICY_ROUTE = "/gov/zhengce/zuixin"
 POLICY_QUERY = "sorted=false&limit=3"
+REGISTRY = Path(__file__).with_name("spec82-rsshub-registry.json")
+HANDLER_NOTES = {
+    POLICY_ROUTE: ["article_reads_before_feed", "limit_alone_does_not_bound_reads"],
+    "/gov/zhengce/wenjian": ["http_index", "article_reads_before_feed", "upstream_may_ignore_limit"],
+    "/gov/zhengce/zhengceku/bmwj": ["http_index", "non_utf8_index_refetch"],
+}
 
 
 def coverage_options(routes, retain):
@@ -806,7 +812,7 @@ def make_binding(catalog_path, origin, now, window, *, publisher_rows=None):
     rows = parse_catalog(content) if publisher_rows is None else publisher_rows
     resolved = evidence_bridge({"operation": "window", "now": now, "window": window})
     implementation = ["scripts/spec82-subscription-probe.py", "scripts/spec82_snapshot_batch.py", "scripts/spec82_index.py",
-                      "scripts/spec82_subscription_health.py",
+                      "scripts/spec82_subscription_health.py", "scripts/spec82-rsshub-registry.json",
                       "gateway/spec82-subscription-evidence.mjs",
                       "gateway/spec82-page-identity.mjs",
                       "gateway/evidence-metadata.mjs", "gateway/spec82-evidence.mjs", "gateway/news-verified.mjs"]
@@ -845,7 +851,14 @@ def selection_report(rows, origin, checksum, routes, approval, retain):
     selected = [{"route": row["route"], "source_id": entry["source_id"], "host": entry["host"],
                  "tier": entry["tier"], "catalog_tier": row["tier"], "publisher": entry["publisher"]}
                 for row in rows if (entry := routes.get(row["route"]))]
+    registry = json.loads(REGISTRY.read_bytes(), object_pairs_hook=unique_fields)
+    if set(registry["routes"]) != {row["route"] for row in rows}:
+        raise ValueError("unmatched RSSHub registry")
+    reference = {"image": registry["image"], "routes": {
+        route: {**registry["routes"][route], "handler_notes": HANDLER_NOTES.get(route, [])}
+        for route in routes}}
     report = {"schema": "wag.spec82.subscription-preview.v1", "origin": origin, "catalog_sha256": checksum,
+              "offline_registry": reference,
               "policy_sha256": approval, "retain_html": retain, "routes": selected,
               "feed_count": len(selected), "sample_slots": 3 * len(selected),
               "probe_limits": POLICY, "upstream_requests": None, **coverage_options(routes, retain)}

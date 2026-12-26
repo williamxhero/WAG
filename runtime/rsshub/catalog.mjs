@@ -42,6 +42,8 @@ for (const path of paths) {
 }
 assert.equal(rows.find(row => row.path === '/zhihu/hot').selected, '/zhihu/hot/:category?');
 assert.equal(rows.find(row => row.path === '/gov/zhengce/zuixin').selected, '/gov/zhengce/zuixin');
+assert.equal(rows.find(row => row.path === '/gov/zhengce/wenjian').selected, '/gov/zhengce/wenjian/:pcodeJiguan?');
+assert.equal(rows.find(row => row.path === '/gov/zhengce/zhengceku/bmwj').selected, '/gov/zhengce/zhengceku/:department');
 assert.equal(rows.find(row => row.path === '/chinanews').selected, '/chinanews');
 assert.deepEqual(rows.find(row => row.path === '/nytimes/daily_briefing_chinese').matches.map(
   ({ pattern, browser }) => [pattern, browser]),

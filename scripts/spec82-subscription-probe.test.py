@@ -414,6 +414,25 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(health.monthly("2024-03")[0]["reason"], "no_new_content")
         self.assertNotIn(b"synthetic.example", (self.directory / "subscription-health.sqlite").read_bytes())
 
+    def test_registry_warnings_follow_first_match_and_are_bound_to_selection(self):
+        rows = probe.load_catalog(CATALOG)
+        paths = ["/gov/zhengce/wenjian", "/gov/zhengce/zhengceku/bmwj", "/bilibili/hot-search", "/zhihu/hot"]
+        routes = {route: dict(source_id=str(i), host="news.example", tier="T1", publisher="news")
+                  for i, route in enumerate(paths)}
+        args = (rows, "http://127.0.0.1:18081", "a" * 64, routes, "b" * 64, False)
+        report = probe.selection_report(*args)
+        registry = report["offline_registry"]["routes"]
+        self.assertEqual(set(registry), set(paths))
+        self.assertIn("upstream_may_ignore_limit", registry[paths[0]]["handler_notes"])
+        self.assertIn("non_utf8_index_refetch", registry[paths[1]]["handler_notes"])
+        self.assertEqual(registry[paths[2]]["warnings"], ["browser"])
+        self.assertEqual(registry[paths[3]]["warnings"], ["antiCrawler"])
+        self.assertEqual(registry[paths[0]]["other_patterns"], ["/gov/zhengce/:category{.+}?"])
+        with patch.object(probe, "HANDLER_NOTES", {}):
+            self.assertNotEqual(probe.selection_report(*args)["selection_sha256"], report["selection_sha256"])
+        with self.assertRaisesRegex(ValueError, "unmatched RSSHub registry"):
+            probe.selection_report(rows[:-1], *args[1:])
+
     def test_preview_binds_private_selection_without_requests_or_journal(self):
         origin = "http://127.0.0.1:18081"
         policy = self.directory / "policy.json"
@@ -432,6 +451,10 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report["catalog_sha256"], data["catalog_sha256"])
             self.assertEqual((report["feed_count"], report["sample_slots"]), (1, 3))
             self.assertIsNone(report["upstream_requests"])
+            reference = report["offline_registry"]
+            self.assertIn(reference["image"], (ROOT / "runtime/rsshub/compose.yaml").read_text())
+            self.assertEqual(list(reference["routes"]), [route])
+            self.assertIn("article_reads_before_feed", reference["routes"][route]["handler_notes"])
             self.assertEqual(report["routes"], [dict(route=route, catalog_tier="T1", source_id="example",
                                                        publisher="publisher", tier="T2", host="news.example")])
             self.assertNotIn("private-selector", str(report))

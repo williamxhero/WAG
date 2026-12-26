@@ -29,9 +29,10 @@ globalThis.fixtureJson = async url => {
     .map(URL => ({ TITLE: 'Sample', URL }));
 };
 const replacements = new Map([
-  ['./got-BQQP4KR4.mjs', 'export const t = globalThis.fixtureRequest'],
+  ['./got-BQQP4KR4.mjs', 'export const t = (...args) => globalThis.fixtureRequest(...args)'],
   ['./cache-DIaaetMW.mjs', 'export const t = {tryGet: (_, load) => load()}'],
-  ['./ofetch-BqCpylTu.mjs', 'export const t = globalThis.fixtureJson'],
+  ['./ofetch-BqCpylTu.mjs', 'export const t = Object.assign((...args) => globalThis.fixtureJson(...args), ' +
+    '{ raw: (...args) => globalThis.fixtureRaw(...args) })'],
 ]);
 registerHooks({
   resolve(specifier, context, next) {
@@ -57,4 +58,55 @@ for (useJson of [false, true]) {
   await check({}, 8);
   await check({ limit: '3' }, 8);
   await check({ sorted: 'false', limit: '3' }, 3);
+}
+
+// The file search handler passes n to the upstream index. It does not
+// truncate the table locally before reading each listed article.
+const search = 'http://sousuo.gov.cn/list.htm';
+const { route: documents } = await import('./dist/gov-wenjian-Ij_syds4.mjs');
+assert.equal(documents.path, '/wenjian/:pcodeJiguan?');
+for (const [query, requested, returned] of [[{}, 20, 8], [{ limit: '3' }, 3, 3], [{ limit: '3' }, 3, 8]]) {
+  calls.length = 0;
+  const articles = links.slice(0, returned);
+  globalThis.fixtureRequest = async (url, options) => {
+    calls.push(url);
+    if (url !== search) {
+      assert(articles.includes(url));
+      return { data: '<div id="UCAP-CONTENT">Example</div>' };
+    }
+    assert.deepEqual(options.searchParams, { n: requested, sort: 'pubtime', t: 'paper', pcodeJiguan: '' });
+    const rows = articles.map(link => '<tr><td></td><td><a href="' + link +
+      '">Document</a></td><td></td><td></td><td>2026-12-01</td></tr>');
+    return { url, data: '<div class="dataBox"><table><tr><th>Title</th></tr>' + rows.join('') + '</table></div>' };
+  };
+  const feed = await documents.handler({ req: { param: () => undefined, query: key => query[key] } });
+  assert.deepEqual(calls, [search, ...articles]);
+  assert.deepEqual(feed.item.map(item => item.link), articles);
+  assert(feed.item.every(item => item.description === 'Example'));
+  console.log(JSON.stringify({ route: '/gov/zhengce/wenjian', requested, returned, syntheticRequests: calls.length }));
+}
+
+const department = 'http://www.gov.cn/zhengce/zhengceku/bmwj/';
+const { route: library } = await import('./dist/gov-zhengceku-D-0S4jko.mjs');
+assert.equal(library.path, '/zhengceku/:department');
+const html = '<div class="news_box"><div class="list"><ul>' + links.map(link =>
+  '<li><h4><a href="' + link + '">Document</a><span class="date">2026-12-01</span></h4></li>'
+).join('') + '</ul></div></div>';
+for (const charset of ['utf-8', 'gbk']) {
+  calls.length = 0;
+  globalThis.fixtureRaw = async url => {
+    calls.push(url);
+    return { headers: new Headers({ 'content-type': 'text/html; charset=' + charset }),
+      _data: charset === 'utf-8' ? html : '' };
+  };
+  globalThis.fixtureJson = async (url, options) => {
+    calls.push(url);
+    assert.equal(options.responseType, 'arrayBuffer');
+    return Buffer.from(html, 'ascii');
+  };
+  const feed = await library.handler({ req: { param: key => key === 'department' ? 'bmwj' : undefined,
+    query: key => key === 'limit' ? '3' : undefined } });
+  assert.deepEqual(calls, charset === 'utf-8' ? [department] : [department, department]);
+  assert.deepEqual(feed.item.map(item => item.link), links);
+  console.log(JSON.stringify({ route: '/gov/zhengce/zhengceku/bmwj', charset, syntheticRequests: calls.length }));
 }

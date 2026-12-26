@@ -97,6 +97,21 @@ python3 -B scripts/spec82-subscription-probe.py preview \
 
 Review the selected routes, publisher hosts, source identities and any difference between catalog and publisher tiers. Use `--snapshot-policy` instead if HTML retention is part of the review. Each feed has three sample slots. The request cap covers probe traffic only. The preview leaves RSSHub upstream traffic unknown. Keep this output private.
 
+The preview's `offline_registry` shows the reference image, first matching
+pattern, alternative patterns and first-match feature warnings for each
+selected route. Check the actual deployment digest independently. An empty
+warnings list gives no assurance about access restrictions or browser use.
+Only the three policy routes have additional `handler_notes`. These notes
+describe synthetic tests in the pinned image.
+
+The selection digest includes this information. Generate a fresh preview
+before a new collection. Preserve existing journals with the version that
+created them. The offline RSSHub workflow checks all 91 paths against
+`scripts/spec82-rsshub-registry.json`. To review an image change, run
+`python3 -I -B runtime/rsshub/catalog.py --preview-registry` with the pinned
+image already present, compare the output with the tracked file, and rerun
+the handler checks before adopting any changes.
+
 To bind a later authorized run to the review, pass the returned `selection_sha256` as `--selection-sha256` alongside the same policy option and origin. The probe checks this value before opening the journal. The digest covers catalog and policy bytes, origin, retention choice, selected sources and probe limits. It does not replace `--operator-approved`. The same check is available on `aggregate`. A policy may pin `catalog_sha256` and `origin` directly. Duplicate JSON fields, conflicting pins or an explicit denial of route terms stop processing.
 
 ### Limit article reads for the latest policy feed
@@ -124,6 +139,14 @@ Redirects,
 index JSON discovery, transport retries and WAG's separate publisher page
 checks can add requests. Keep `upstream_requests` unknown and verify rate
 limits, terms and upstream controls independently before admission.
+
+Do not extend this option to the other two government policy routes.
+Both handlers start with an HTTP index in the pinned image.
+
+| Route | Observed behavior in the isolated handler test |
+| --- | --- |
+| `/gov/zhengce/wenjian` | Requests 20 rows by default. With `limit=3`, it asks the index for three rows but reads every article returned. Three and eight returned rows produced four and nine requests respectively. |
+| `/gov/zhengce/zhengceku/bmwj` | Reads the index once for UTF-8 and twice for GBK. With `limit=3` the handler still returns all eight fixture links without fetching article bodies. |
 
 ### Run and resume
 

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 
 HERE = Path(__file__).resolve().parent
@@ -30,8 +31,26 @@ def inspect():
     return result
 
 
+def preview_registry(report):
+    routes = {}
+    for row in report["rows"]:
+        first = row["matches"][0]
+        routes[row["path"]] = {"pattern": first["pattern"],
+                               "warnings": [key for key in ("browser", "config", "antiCrawler") if first[key]],
+                               "other_patterns": [m["pattern"] for m in row["matches"][1:]]}
+    return {"image": report["image"], "routes": routes}
+
+
 if __name__ == "__main__":
     report = inspect()
-    print(json.dumps(report, sort_keys=True))
     if report["missing"]:
         raise SystemExit("Review unmatched candidate patterns")
+    projection = preview_registry(report)
+    if sys.argv[1:] == ["--preview-registry"]:
+        print(json.dumps(projection, sort_keys=True, ensure_ascii=True, indent=2))
+    else:
+        if sys.argv[1:]:
+            raise SystemExit("Unknown option")
+        if projection != json.loads((HERE.parents[1] / "scripts/spec82-rsshub-registry.json").read_bytes()):
+            raise SystemExit("Review stale subscription preview registry")
+        print(json.dumps(report, sort_keys=True))

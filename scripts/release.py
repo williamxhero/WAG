@@ -63,6 +63,7 @@ LOCAL_INDEX_RUNTIME = ("runtime/gateway/local-index.mjs", "runtime/gateway/spec8
                        "scripts/spec82-index-maintenance.sh", "scripts/spec82-index-ingest.py",
                        "scripts/spec82-subscription-poll.py", "scripts/spec82-subscription-probe.py",
                        "scripts/spec82_snapshot_batch.py", "scripts/spec82_subscription_health.py",
+                       "scripts/spec82-rsshub-registry.json",
                        "runtime/gateway/spec82-subscription-evidence.mjs")
 REQUIRED = ("runtime/gateway/server.mjs", "runtime/gateway/search.mjs",
             "runtime/gateway/provider-routing.mjs", "runtime/gateway/provider-budget.mjs",

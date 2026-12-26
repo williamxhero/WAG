@@ -27,6 +27,28 @@ function database(t) {
   } };
 }
 
+test('an HTTP 200 throttle with results consumes its reservation without poisoning the cache', async t => {
+  const budget = database(t).open({ initialize: true });
+  let sends = 0;
+  const provider = createProviderAdapter({ name: 'aliyun', enabled: true, transport: async () => {
+    sends++;
+    const pageItems = [{ title: 'fixture', link: 'https://example.org/article' }];
+    const body = sends === 1 ? { pageItems, error: { code: 'Throttling.User' } } : { pageItems };
+    return { status: 200, body: JSON.stringify(body) };
+  } });
+  const dispatch = createBudgetedProviderSearch({ providers: [provider], budget, now: () => NOW });
+  const input = { query: 'offline fixture' };
+  const refused = await dispatch(input);
+  assert.deepEqual(refused.results, []);
+  assert.equal(refused.attempts[0].status, 'rate_limited');
+  assert.equal(refused.reserved_cents, 1);
+  assert.equal(sends, 1);
+  assert.equal((await dispatch(input)).attempts[0].status, 'success');
+  assert.equal((await dispatch(input)).attempts[0].status, 'cache_hit');
+  assert.equal(sends, 2);
+  assert.equal(budget.snapshot().globalMonthlyCents, 2);
+});
+
 test('committed reservations survive close/reopen and another ledger instance', t => {
   const fixture = database(t);
   const first = fixture.open({ initialize: true });

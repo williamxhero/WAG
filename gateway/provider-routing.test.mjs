@@ -327,8 +327,8 @@ test('RRF interleaves specialty recall and gives one vote per source to a shared
       };
       return req;
     } });
-  t.after(() => runtime.close());
-  const result = await runtime.search({ input: { query: 'report', wechat_intent: true }, results: free });
+  const result = await runtime.search({ input: { query: 'report', wechat_intent: true }, results: free })
+    .finally(() => runtime.close());
   assert.deepEqual(result.results.slice(0, 4).map(item => item.url), [shared, free[0].url, specialty, free[1].url]);
   assert.deepEqual(result.results[0].providers, ['searxng', 'tencent']);
   assert.equal(result.results.length, 11);

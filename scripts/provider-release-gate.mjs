@@ -73,6 +73,15 @@ async function checkSettlement() {
 }
 
 try {
+  for (const name of Object.keys(fixture)) {
+    const payload = JSON.parse(fixture[name]);
+    if (name === 'baidu') payload.error = { code: 'RateLimitExceeded' };
+    if (name === 'aliyun') payload.Error = { Code: 'Throttling.User' };
+    if (name === 'tencent') payload.Response.Error = { Code: 'RequestLimitExceeded' };
+    const body = JSON.stringify(payload);
+    const adapter = createProviderAdapter({ name, enabled: true, transport: async () => ({ status: 200, body }) });
+    await assert.rejects(adapter.search({ query: 'offline throttle' }), { kind: 'rate_limited' });
+  }
   budget = open({ initialize: true });
   const providers = ['baidu', 'aliyun', 'tencent'].map(name => createProviderAdapter({
     name,

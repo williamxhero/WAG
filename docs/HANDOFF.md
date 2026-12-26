@@ -4,6 +4,19 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
+### Exact-head CI completion — 2026-12-26 16:38 UTC
+
+PR #385 exact head `7762549c1cdaacf2a9661b135299fa89a78c48e1` completed
+WAG reliability run [51974956830](https://github.com/williamxhero/WAG/actions/runs/51974956830)
+successfully. The full `test`, SPEC103 installed-native acceptance, and
+SPEC103 read-only claim-candidate jobs passed. RSSHub offline deployment run
+[51974956809](https://github.com/williamxhero/WAG/actions/runs/51974956809)
+also passed. GitHub reports the PR open, draft, and merge state `CLEAN` at this
+head. These exact-head engineering results do not satisfy the missing target
+`public_snapshot`, protected recovery reconciliation, stopped capture-batch
+review, live supply/date/quality gates, production migration, or owner
+acceptance. No production request or state change followed the CI completion.
+
 ### Installed target adapter capability gap
 
 The target's current snapshot command, invoked with the approved Python 3.12

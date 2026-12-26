@@ -91,6 +91,14 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(direct["parsed"], 0)
         self.assertNotIn("private-detail", json.dumps(result))
 
+    def test_forbidden_is_retained_as_a_recognized_engine_outcome(self):
+        item = fixed(1, "bing")
+        for row in item["samples"]:
+            row.update(status="forbidden", result_count=None)
+        result = batch(item)
+        self.assertEqual(result["engines"]["bing"]["arms"]["direct"]["outcomes"], {"forbidden": 1})
+        self.assertEqual(result["sources"][0]["outcomes"], {"direct": "forbidden", "proxy": "forbidden"})
+
     def test_saved_baseline_reproduces_batch_and_source_digests(self):
         reports = Path(__file__).resolve().parents[1] / "reports"
         for name in ("spec82-p0-baseline-20261224", "spec82-p0-ec7caa-20261224"):

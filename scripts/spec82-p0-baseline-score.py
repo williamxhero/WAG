@@ -15,7 +15,7 @@ ENGINES = {"quark", "chinaso news", "yandex", "bing"}
 CASES = {"general", "news", "day", "news-day"}
 WIRE_COUNTERS = ("reservations", "connection_attempts", "http_attempts")
 PARSED = {"ok", "empty"}
-RECOGNIZED = PARSED | {"captcha", "challenge_unknown", "access_denied", "rate_limited", "timeout", "error",
+RECOGNIZED = PARSED | {"captcha", "challenge_unknown", "access_denied", "forbidden", "rate_limited", "timeout", "error",
                        "parser_error", "response_limit", "unfinished_attempt", "disabled", "aborted", "cooldown",
                        "unsupported_category", "unsupported_time_range", "engine_rate", "domestic_rate", "operator_hold",
                        "lock_busy", "storage_error", "clock_error", "deadline_exceeded", "runtime_error",

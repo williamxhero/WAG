@@ -102,8 +102,29 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["reason_denominator"], 3)
         self.assertEqual(report["reasons_correct"], 2)
         self.assertEqual(report["false_verified"], 1)
+        self.assertEqual(report["verified_without_reference_date"], 1)
+        self.assertEqual(report["unscored_publications"], 3)
+        self.assertEqual(report["dates_missing"], 1)
+        self.assertEqual(report["dates_rejected"], 0)
+        self.assertEqual(report["dates_mismatched"], 0)
         self.assertEqual(report["outcomes"][-1]["reason"], "conflicting_evidence")
         self.assertFalse(report["outcomes"][-2]["reason_match"])
+
+    def test_wrong_date_and_conflicting_evidence_are_not_missing_dates(self):
+        publication = {"published_on": "2026-10-12", "published_at": None, "precision": "day"}
+        expected = {"status": "out_of_window", "publication": publication}
+        today = '<meta name="pubdate" content="2026-10-13">'
+        result = self.run_benchmark([
+            self.sample("wrong", today, expected),
+            self.sample("conflict", '<meta name="pubdate" content="2026-10-12">' + today, expected),
+        ])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual([row["extraction"] for row in report["outcomes"]], ["mismatch", "rejected"])
+        self.assertEqual((report["dates_missing"], report["dates_mismatched"], report["dates_rejected"]), (0, 1, 1))
+        self.assertEqual((report["false_verified"], report["verified_without_reference_date"]), (1, 0))
+        self.assertEqual(report["date_denominator"], 2)
+        self.assertEqual(report["date_accuracy"], 0)
 
     def test_coverage_distinguishes_unlabelled_domains_and_wechat(self):
         publication = {"published_on": "2026-10-13", "published_at": None, "precision": "day"}

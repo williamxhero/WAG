@@ -309,10 +309,15 @@ def score_pages(pages, node, target_hosts, provenance):
         actual = {key: result[key] for key in DATE_FIELDS}
         publication = expected["publication"]
         reason = result.get("reason")
-        date_match = (
-            actual == publication and reason not in FAIL_CLOSED_REASONS
-            if publication is not None else None
-        )
+        if publication is None:
+            extraction = "unscored"
+        elif reason in FAIL_CLOSED_REASONS:
+            extraction = "rejected"
+        elif actual["published_on"] is None:
+            extraction = "missing"
+        else:
+            extraction = "correct" if actual == publication else "mismatch"
+        date_match = extraction == "correct" if publication is not None else None
         if date_match is not None:
             stats["dated"] += 1
             stats["correct"] += int(date_match)
@@ -322,7 +327,7 @@ def score_pages(pages, node, target_hosts, provenance):
                 wechat_correct += int(date_match)
         outcomes.append({
             **({"batch_sha256": digest} if digest else {}),
-            "id": sample["id"], "date_match": date_match,
+            "id": sample["id"], "date_match": date_match, "extraction": extraction,
             "expected_status": expected["status"], "status": result["status"],
             "reason": reason, "publication": actual,
             **({"expected_reason": expected["reason"], "reason_match": reason == expected["reason"]}
@@ -331,6 +336,7 @@ def score_pages(pages, node, target_hosts, provenance):
 
     date_samples = [row for row in outcomes if row["date_match"] is not None]
     dates_correct = sum(row["date_match"] for row in date_samples)
+    extraction_counts = Counter(row["extraction"] for row in outcomes)
     duplicates = [{"sample_ids": [key for key, _ in group],
                    "publication_labels_differ": any(label != group[0][1] for _, label in group)}
                   for group in bodies.values() if len(group) > 1]
@@ -352,6 +358,12 @@ def score_pages(pages, node, target_hosts, provenance):
         },
         "date_denominator": len(date_samples),
         "dates_correct": dates_correct,
+        "dates_missing": extraction_counts["missing"],
+        "dates_mismatched": extraction_counts["mismatch"],
+        "dates_rejected": extraction_counts["rejected"],
+        "unscored_publications": extraction_counts["unscored"],
+        "verified_without_reference_date": sum(row["status"] == "verified" and row["date_match"] is None
+                                                for row in outcomes),
         "date_accuracy": dates_correct / len(date_samples) if date_samples else None,
         "date_accuracy_at_least_95_percent": bool(date_samples) and 20 * dates_correct >= 19 * len(date_samples),
         "status_correct": sum(row["status"] == row["expected_status"] for row in outcomes),

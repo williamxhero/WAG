@@ -164,11 +164,11 @@ def exercise(folder, fixtures, api, caller):
                 maintenance_calls=calls.count("searxng-ledger-maintenance.py"))
 
 
-def main(fork, evidence, wheel):
+def main(fork, evidence, wheel, profile="native"):
     require(sys.flags.isolated and sys.dont_write_bytecode and {name for _, name in socket.if_nameindex()} == {"lo"},
             "requires isolated Python and a loopback-only namespace")
-    pin = json.loads((HERE.parent / "config/searxng/native-ci-artifact.json").read_text())
     verifier = runpy.run_path(str(HERE / "spec103-wheel.py"))
+    pin = verifier["ci_pin"](profile)
     verifier["verify_wheel"](wheel, pin["wheel_sha256"])
     fork_commit = subprocess.check_output(["git", "-C", fork, "rev-parse", "HEAD"], text=True).strip()
     require(fork_commit == pin["fork_commit"], "unexpected fixture commit")
@@ -196,4 +196,4 @@ def main(fork, evidence, wheel):
 
 
 if __name__ == "__main__":
-    main(*map(Path, sys.argv[1:]))
+    main(*map(Path, sys.argv[1:4]), *sys.argv[4:])

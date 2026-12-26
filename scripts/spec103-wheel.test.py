@@ -17,6 +17,33 @@ verify = checks["verify_wheel"]
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_candidate_checks_require_matching_claim_receipt(self):
+        with self.assertRaises(ValueError):
+            checks["ci_pin"]("../native")
+        pin = checks["ci_pin"]("claim")
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            version = ".".join(checks["runtime_identity"]()["python"].split(".")[:2])
+            cross = stage / f"wag-native-cross-uid.test/runtime/lib/python{version}/site-packages"
+            common = {**checks["runtime_identity"](), "wag_commit": "a" * 40, "verified_wheel_files": 614,
+                      **{k: pin[k] for k in ("fork_commit", "wheel_sha256", "dependency_lock_sha256")}}
+            (stage / "native-evidence.json").write_text(json.dumps(common))
+            (stage / "native-ledger-migration.json").write_text(json.dumps(dict(common, module_root=str(cross))))
+            path = stage / "claim-evidence.json"
+            claim = dict(common, fork_tree=pin["fork_tree"], scope="offline-synthetic",
+                         ledger_unchanged_on_inspection=True, absent_refused=True, claimed=True,
+                         interrupted_before_ingress=True, interrupted_after_ingress=True,
+                         fresh_complete=True, historical_claim_isolated=True)
+            args = stage, common["wag_commit"], stage, "claim"
+            with self.assertRaises(FileNotFoundError):
+                checks["verify_receipts"](*args)
+            path.write_text(json.dumps(claim))
+            checks["verify_receipts"](*args)
+            for key in claim:
+                with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, key):
+                    path.write_text(json.dumps(dict(claim, **{key: None})))
+                    checks["verify_receipts"](*args)
+
     def test_outcomes_require_actual_execution_and_no_repeat_dispatch(self):
         ready = dict(backend_searches=0, upstream_connections=0, upstream_headers=0, proxy_connections=0,
                      core_only_exit=0, full_exit=0, http_status=200, search_status="passed", egress_status="passed")

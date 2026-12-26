@@ -358,14 +358,14 @@ def git_head(path, revision="HEAD"):
     return run("git", "-C", path, "rev-parse", revision, capture_output=True, text=True).stdout.strip()
 
 
-def run_gate(fork, wheel, evidence):
-    pinned = json.loads((HERE.parent / "config/searxng/native-ci-artifact.json").read_text())
+def run_gate(fork, wheel, evidence, profile="native"):
+    checks = runpy.run_path(str(HERE / "spec103-wheel.py"))
+    pinned = checks["ci_pin"](profile)
     lock = digest(fork / "requirements-protection.lock")
     tree = git_head(fork, "HEAD^{tree}")
     if (git_head(fork) != pinned["fork_commit"] or tree != pinned["fork_tree"]
             or lock != pinned["dependency_lock_sha256"]):
         raise RuntimeError("fork or lock differs from the pinned native acceptance input")
-    checks = runpy.run_path(str(HERE / "spec103-wheel.py"))
     verified = checks["verify_wheel"](wheel, pinned["wheel_sha256"])
     run("git", "-C", fork, "diff", "--quiet", "HEAD", "--")
     evidence = evidence.absolute()
@@ -423,8 +423,9 @@ def main():
     parser.add_argument("--fork-source", type=Path, required=True)
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--profile", choices=("native", "claim"), default="native")
     args = parser.parse_args()
-    run_gate(args.fork_source.resolve(strict=True), args.wheel.resolve(strict=True), args.evidence)
+    run_gate(args.fork_source.resolve(strict=True), args.wheel.resolve(strict=True), args.evidence, args.profile)
 
 
 if __name__ == "__main__":

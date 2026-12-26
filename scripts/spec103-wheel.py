@@ -94,8 +94,15 @@ def unique_fields(pairs):
     return result
 
 
-def verify_receipts(stage, wag_commit, migration_base):
-    pin = json.loads((Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json").read_text(encoding="utf-8"))
+def ci_pin(profile):
+    if profile not in ("native", "claim"):
+        raise ValueError("unknown native CI profile")
+    path = Path(__file__).resolve().parents[1] / "config/searxng" / f"{profile}-ci-artifact.json"
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+
+
+def verify_receipts(stage, wag_commit, migration_base, profile="native"):
+    pin = ci_pin(profile)
     expected = {**runtime_identity(), "wag_commit": wag_commit,
                 "fork_commit": pin["fork_commit"], "wheel_sha256": pin["wheel_sha256"],
                 "dependency_lock_sha256": pin["dependency_lock_sha256"]}
@@ -127,6 +134,13 @@ def verify_receipts(stage, wag_commit, migration_base):
                     module_root.parts[-3:-1] != ("lib", f"python{version}") or not under_cross_uid_venv):
                 raise RuntimeError(
                     f"{name} install path is outside the pinned cross-UID Python {version} venv: module_root={module_root}")
+    if profile == "claim":
+        claim = json.loads((stage / "claim-evidence.json").read_bytes(), object_pairs_hook=unique_fields)
+        require_fields(claim, **expected, fork_tree=pin["fork_tree"], scope="offline-synthetic",
+                       verified_wheel_files=receipts[0]["verified_wheel_files"],
+                       ledger_unchanged_on_inspection=True, absent_refused=True, claimed=True,
+                       interrupted_before_ingress=True, interrupted_after_ingress=True,
+                       fresh_complete=True, historical_claim_isolated=True)
     return receipts
 
 
@@ -157,8 +171,9 @@ def verify_wheel(wheel, expected_sha256):
 
 if __name__ == "__main__":
     stage = Path(sys.argv[1])
-    native, migration = verify_receipts(stage, sys.argv[2], Path(sys.argv[3]))
-    pin = json.loads((Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json").read_text())
+    profile = sys.argv[4] if len(sys.argv) == 5 else "native"
+    native, migration = verify_receipts(stage, sys.argv[2], Path(sys.argv[3]), profile)
+    pin = ci_pin(profile)
     wheel, = (stage / "wheels").glob("*.whl")
     verify_outcomes(native, migration, pin, verify_wheel(wheel, pin["wheel_sha256"]))
     verify_baseline(native)

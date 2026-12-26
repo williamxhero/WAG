@@ -100,8 +100,12 @@ def provider_outcomes(payload, results, ranked, expected, flags):
             for name, status in statuses.items()}
 
 
+def complete_response(row):
+    return row["status"] in ("returned", "empty") and row["protection"] != "partial"
+
+
 def provider_summary(rows):
-    routed = [r["provider_outcomes"] for r in rows if "provider_outcomes" in r]
+    routed = [r["provider_outcomes"] for r in rows if "provider_outcomes" in r and complete_response(r)]
     summary = {}
     for name in PROVIDERS:
         entries = [route[name] for route in routed if name in route]
@@ -109,7 +113,9 @@ def provider_summary(rows):
                          "queries_with_url_at_10": sum(e["urls_at_10"] > 0 for e in entries),
                          "queries_with_expected_at_10": sum(e["expected_at_10"] > 0 for e in entries),
                          "queries_with_exclusive_expected_at_10": sum(e["exclusive_expected_at_10"] > 0 for e in entries)}
-    return {"responses_with_routing": len(routed), "providers": summary}
+    return {"responses_with_routing": len(routed),
+            "excluded_routing_responses": sum("provider_outcomes" in r for r in rows) - len(routed),
+            "providers": summary}
 
 
 def protection_status(payload):
@@ -235,7 +241,7 @@ def evaluate(row, planned, attempt, require_protection=True):
 
 def summarize(rows):
     successful = [r for r in rows if r["status"] in ("returned", "empty")]
-    complete = [r for r in successful if r["protection"] != "partial"]
+    complete = [r for r in successful if complete_response(r)]
     times = sorted(r["elapsed_ms"] for r in rows if r["elapsed_ms"] is not None)
     nonempty = sorted(r["elapsed_ms"] for r in successful if r["status"] == "returned")
     total = len(rows)
@@ -252,9 +258,9 @@ def summarize(rows):
             "nonempty_p95_ms": nonempty[math.ceil(.95 * len(nonempty)) - 1] if nonempty else None,
             "zero_rate_among_successes": (sum(r["status"] == "empty" for r in successful) / len(successful)
                                           if successful else None),
-            "mean_recall_at_10": sum(r["recall_at_10"] for r in rows) / total,
-            "first_expected_rate": sum(r["first_expected"] for r in rows) / total,
-            "two_host_rate": sum((r["distinct_hosts"] or 0) >= 2 for r in rows) / total}
+            "mean_recall_at_10": sum(r["recall_at_10"] for r in complete) / total,
+            "first_expected_rate": sum(r["first_expected"] for r in complete) / total,
+            "two_host_rate": sum((r["distinct_hosts"] or 0) >= 2 for r in complete) / total}
 
 
 def unique_fields(pairs):
@@ -552,7 +558,7 @@ def combined_quality(report, rows, local):
         historical = key in plans
         value = evaluate(row, plans[key], local.get(key), require_protection=False) if historical else live
         outcomes.append({**{field: value[field] for field in (
-            "id", "status", "recall_at_10", "first_expected", "first_expected_rank_at_10")},
+            "id", "status", "protection", "recall_at_10", "first_expected", "first_expected_rank_at_10")},
             **({"reference_clock": row["reference_clock"]} if historical else {}),
             "mode": "local_index_replay" if historical else "live"})
     inputs = {"live": report["captures_sha256"], "live_files": report["input_sha256"],
@@ -560,13 +566,13 @@ def combined_quality(report, rows, local):
               "golden": report["golden_sha256"]}
     return {"mode": "live_with_local_replay", "captures_sha256": digest(encode(inputs)),
             "inputs": inputs, "planned": len(rows),
-            "mean_recall_at_10": sum(r["recall_at_10"] for r in outcomes) / len(rows),
-            "first_expected_rate": sum(r["first_expected"] for r in outcomes) / len(rows),
+            "mean_recall_at_10": sum(r["recall_at_10"] for r in outcomes if complete_response(r)) / len(rows),
+            "first_expected_rate": sum(r["first_expected"] for r in outcomes if complete_response(r)) / len(rows),
             "unmeasured": list(report["unmeasured"]), "outcomes": outcomes}
 
 
 def rank_change(a, b):
-    if any(r["status"] not in ("returned", "empty") or r["protection"] == "partial" for r in (a, b)):
+    if not all(complete_response(r) for r in (a, b)):
         return "excluded"
     before, after = a["first_expected_rank_at_10"], b["first_expected_rank_at_10"]
     if before == after:

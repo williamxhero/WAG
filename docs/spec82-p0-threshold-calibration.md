@@ -93,6 +93,8 @@ python scripts/spec82-gateway-benchmark.py --captures p1/general.json p1/news.js
 
 ### P1 官方 API 对标注结果的贡献
 
+自动评分保留每题原始排名、命中和路由记录。总体、分组和合并回放的前十召回率与首位标注命中率，以及总体和分组的双主机名覆盖率（`two_host_rate`），均以对应范围的全部计划题为分母。保护状态为 `partial`、顶层 `degraded=true` 或 `retryable=false` 的响应不贡献这些指标的分子。`official_api.excluded_routing_responses` 单列因这些原因未计入 API 贡献汇总的响应数，逐题路由记录仍可复核。
+
 同一评分命令会生成 `official_api`。其中 `responses_with_routing` 只统计携带 `provider_attempts` 的成功响应，空数组表示没有官方 API 路由决策。缺少该字段的历史回执仍参与整体评分，不能据此推断三家 API 均未使用。各家 `statuses` 区分成功、空结果、缓存、超时、未配置和预算拒绝等状态。决策次数不能换算成账单，实际月费用另按[月结流程](providers/release-gate.md#reconcile-a-closed-utc-month)核对。
 
 按原始前十名逐题统计每家 API 返回网址、命中标注网址和独家命中标注网址的题数。同题相同网址合并来源。与 SearXNG 或其他 API 共同命中时，各家均计入命中，均不计入独家命中。独家只描述本次回执中的来源，不能推断禁用该 API 后的表现。严格日期题只计通过验证的结果，标注命中还要求发布日期一致。逐题明细见 `outcomes[].provider_outcomes`。

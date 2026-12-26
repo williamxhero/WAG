@@ -350,6 +350,37 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(overall["mean_recall_at_10"], 0)
         self.assertIsNone(overall["zero_rate_among_successes"])
 
+    def test_incomplete_delivery_keeps_raw_ranks_but_not_automatic_quality_credit(self):
+        items = []
+        for i, row in enumerate(rows[:4]):
+            results = [dict(row["expected"][0], providers=["baidu"]),
+                       {"url": "https://second.example/test", "providers": ["baidu"]}]
+            item = attempt(row["id"], results)
+            payload = item["response"]["structuredContent"]
+            payload["provider_attempts"] = [{"provider": "baidu", "status": "success"}]
+            if i == 0:
+                payload["outbound_protection"] = protection("partial")
+            elif i == 1:
+                payload["degraded"] = True
+            elif i == 2:
+                payload["retryable"] = False
+            items.append(item)
+        report = bench["score"](capture(items))
+        for outcome in report["outcomes"][:4]:
+            self.assertEqual(outcome["first_expected_rank_at_10"], 1)
+            self.assertEqual(outcome["provider_outcomes"]["baidu"]["expected_at_10"], 1)
+        for metric in ("mean_recall_at_10", "first_expected_rate", "two_host_rate"):
+            self.assertEqual(report["overall"][metric], 1 / len(rows))
+        summary = report["official_api"]
+        self.assertEqual(summary["responses_with_routing"], 1)
+        self.assertEqual(summary["excluded_routing_responses"], 3)
+        self.assertEqual(summary["providers"]["baidu"]["queries_with_expected_at_10"], 1)
+        report["historical_replay"] = {"captures_sha256": "a" * 64}
+        combined = bench["combined_quality"](report, rows, {})
+        self.assertEqual(combined["outcomes"][0]["protection"], "partial")
+        self.assertEqual(combined["mean_recall_at_10"], 1 / len(rows))
+        self.assertEqual(combined["first_expected_rate"], 1 / len(rows))
+
     def test_degraded_provider_replies_keep_evidence_without_counting_as_healthy(self):
         items = [attempt(rows[0]["id"], []), attempt(rows[1]["id"], rows[1]["expected"])]
         items[0]["response"]["structuredContent"].update(degraded=True, retryable=True,
@@ -428,12 +459,14 @@ class GatewayBenchmarkTests(unittest.TestCase):
         self.assertEqual(next(r for r in partial["outcomes"] if r["id"] == label["id"])["verified"], 1)
         self.assertEqual(partial["strict_day"]["verified_query_rate"], 0)
         self.assertEqual(partial["strict_day"]["nonverified_results"], 1)
+        self.assertEqual(partial["categories"]["strict_day"]["mean_recall_at_10"], 0)
         payload["outbound_protection"] = protection()
         payload.update(degraded=True, retryable=False)
         degraded = bench["score"](capture([item]))
         evidence = next(r for r in degraded["outcomes"] if r["id"] == label["id"])
         self.assertEqual((evidence["status"], evidence["verified"]), ("degraded", 1))
         self.assertEqual(degraded["strict_day"], {"verified_query_rate": 0, "nonverified_results": 1})
+        self.assertEqual(degraded["categories"]["strict_day"]["mean_recall_at_10"], 0)
         del payload["degraded"], payload["retryable"]
         self.assertEqual(next(r for r in result["outcomes"] if r["id"] == label["id"])["first_expected_rank_at_10"], 2)
         self.assertEqual(result["strict_day"], {"verified_query_rate": 1 / 30, "nonverified_results": 1})

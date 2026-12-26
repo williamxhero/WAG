@@ -4,6 +4,21 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-26
 
+### Additional evaluation work on PR #385
+
+The [current-day plan](spec82-p0-threshold-calibration.md#单独测量当日严格日期查询)
+adds 30 independent strict queries. Keep the original 150-query golden set and its 30 historical
+replays separate. Synthetic regression covers all-attempt, nonempty and verified P95, failed calls,
+wrong-day evaluations and stop-marker inspection. No live requests were made for this plan.
+The production stop remains in force. Do not start another batch in a new directory or switch plans.
+
+The date benchmark can pool reviewed snapshot batches before labeling. The simulated 200-page
+exercise validates the scorer only. The RSSHub coverage report likewise describes missing samples,
+and the provider ledger reconciliation still needs the actual monthly statement. None of these
+offline results satisfies the live acceptance gates.
+
+### Earlier checkpoints
+
 The implementation head before this documentation update is commit 3123bfe2658b0e6669cb313c91971a063af61046. Since the prior handoff,
 the RSSHub one-shot probe rejects disabled and proxy-only direct selections, the strict-day scorer rejects malformed
 timestamps and excludes partial-protection responses from verified-query credit while retaining their non-verified

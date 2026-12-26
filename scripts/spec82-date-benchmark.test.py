@@ -362,16 +362,25 @@ class DateBenchmarkTests(unittest.TestCase):
         result = score(encode(items[:20]), encode(items[20:]))
         self.assertEqual(len(result["input_sha256"]), 2)
         self.assertTrue(result["thresholds_met"])
-        self.assertEqual(result["latency"], dict(timed=30, max_ms=15000, p95_ms=15000, within_proposal=True))
+        self.assertEqual(result["latency"], dict(timed=30, max_ms=15000, p95_ms=15000, within_proposal=True,
+                                                 nonempty_timed=24, nonempty_p95_ms=100,
+                                                 verified_timed=24, verified_p95_ms=100))
         self.assertEqual(result["statuses"], {"returned": 24, "empty": 5, "timeout": 1})
         self.assertIsNone(score(encode(items[:29]))["latency"]["within_proposal"])
         self.assertIsNone(score(encode(items, "synthetic"))["latency"]["within_proposal"])
         failed = [dict(items[-1], **q) for q in queries]
-        self.assertIsNone(score(encode(failed))["latency"]["within_proposal"])
+        failed_latency = score(encode(failed))["latency"]
+        for key in ("within_proposal", "nonempty_p95_ms", "verified_p95_ms"):
+            self.assertIsNone(failed_latency[key])
+        leaked = json.loads(encode(items))["attempts"]
+        leaked[0]["response"]["structuredContent"]["results"] = [{}]
+        timings = score(encode(leaked))["latency"]
+        self.assertEqual((timings["nonempty_timed"], timings["verified_timed"]), (24, 23))
         first = items[0]["response"]["structuredContent"]
         first["provider_attempts"] = [dict(provider="baidu", status="rate_limited", diagnostic="private")]
         stopped = score(encode(items))
         self.assertFalse(stopped["thresholds_met"])
+        self.assertEqual(stopped["latency"]["nonempty_timed"], 23)
         self.assertNotIn("private", str(stopped))
         self.assertEqual(stopped["outcomes"][0]["provider_statuses"], {"baidu": "rate_limited"})
         del first["provider_attempts"]

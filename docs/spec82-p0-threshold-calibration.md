@@ -61,6 +61,7 @@ python3 -B scripts/spec82-date-benchmark.py \
 评分器绑定计划、模式、原始文件摘要和原生工件身份，并核对服务端判定日期落在客户端采集起止时间覆盖的北京时间自然日内。保持两端时钟同步。查看 `strict_day.input_sha256` 核对输入顺序，多文件总摘要取按序拼接的小写十六进制摘要的 SHA-256。
 
 - `strict_day.latency.p95_ms` 以毫秒记录全部已计时尝试的最近秩 P95，包含失败和拒绝。30 题齐全时取第 29 个值。只有 `live` 模式、30 题均有计时且至少一次完整成功时才与 15 秒上限对照。缺失或非法计时会导致评分失败。
+- `latency.nonempty_p95_ms` 统计状态为 `returned` 的非空响应，含部分保护响应。`latency.verified_p95_ms` 只统计获得 verified 命中分的查询。各组样本量分别见 `nonempty_timed` 和 `verified_timed`，没有样本时对应 P95 为 `null`。这两组用于诊断，15 秒上限仍按全部尝试核对。
 - `strict_day.thresholds_met` 只描述日期指标。全部题均有回执、至少 24 题有 verified 结果且未验证条数为零时为真。合成结果只用于测试。结合 `statuses` 检查拒绝和失败，延迟或日期单项达标均不能证明整体可用性。
 
 ### 分开核算线上题和历史题

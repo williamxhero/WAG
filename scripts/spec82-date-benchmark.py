@@ -799,12 +799,20 @@ def score_strict_bytes(plan_bytes, records, golden=None):
         result["protection_identity"] = identity
     if current:
         # Include failures in the nearest-rank P95, independent of date credit.
-        p95 = sorted(timings)[math.ceil(.95 * len(timings)) - 1] if timings else None
+        def nearest_p95(values):
+            return sorted(values)[math.ceil(.95 * len(values)) - 1] if values else None
+
+        p95 = nearest_p95(timings)
+        nonempty = [row["elapsed_ms"] for row in outcomes if row["status"] == "returned"]
+        verified_times = [row["elapsed_ms"] for row in outcomes
+                          if earns_verified_credit(row) and row["verified"] > 0]
         comparable = complete and mode == "live" and any(
             row["status"] in ("returned", "empty") and row.get("protection") == "complete" for row in outcomes)
         result.update(input_sha256=hashes, scope="current_strict_day",
                       statuses=dict(Counter(row["status"] for row in outcomes)),
                       latency={"timed": len(timings), "p95_ms": p95, "max_ms": 15000,
+                               "nonempty_timed": len(nonempty), "nonempty_p95_ms": nearest_p95(nonempty),
+                               "verified_timed": len(verified_times), "verified_p95_ms": nearest_p95(verified_times),
                                "within_proposal": p95 <= 15000 if comparable else None})
     if local:
         result.update({key: capture[key] for key in ("index_sha256", "publishers_sha256")})

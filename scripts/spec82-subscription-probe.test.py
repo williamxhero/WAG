@@ -1180,6 +1180,72 @@ class ProbeTests(unittest.TestCase):
                 probe.Journal(journal.path, {**binding, "rsshub_queries": {}})
 
     @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
+    def test_first_pass_counts_shared_page_once_and_credits_each_source_slot(self):
+        origin = "http://127.0.0.1:18081"
+        command = [sys.executable, "-B", probe.__file__, "first-pass", "--origin", origin]
+        url = "https://synthetic.example/a"
+        result = self.evidence('<meta name="pubdate" content="2026-10-13T03:00:00Z">')
+        for i, row in enumerate(probe.load_catalog(CATALOG)[:2]):
+            route = row["route"]
+            policy = self.directory / f"policy{i}.json"
+            path = self.directory / f"sample{i}.jsonl"
+            source = dict(source_id=f"source{i}", publisher="test", tier="T1", host="synthetic.example")
+            policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+            selection = probe.preview(CATALOG, origin, policy, False)["selection_sha256"]
+            binding = probe.make_binding(CATALOG, origin, CLOCK, "rolling_24h")
+            probe.bind_selection(binding, path, policy, False, selection, True)
+            with probe.Journal(path, binding) as journal:
+                journal.append(dict(type="feed", source=row, source_url=origin + route, status="ok", cause=None,
+                                    items=[dict(page_url=url, feed_dates=[])], item_count=1, format="rss", pubdate_items=0))
+                journal.append(dict(type="page", id="page:a", page_url=url, status="ok", cause=None,
+                                    final_url=url, retrieved_at=CLOCK, **result))
+                journal.append(dict(type="sample", route=route, source_url=origin + route, page_url=url,
+                                    page_id="page:a", feed_dates=[]))
+            command.extend(["--coverage-batch", path, policy, CLOCK, selection])
+        report = json.loads(subprocess.check_output(command, timeout=20))
+        self.assertEqual((report["observed_unique_pages"], report["observed_source_samples"]), (1, 2))
+        self.assertEqual(report["verified_pages"], 2)
+        self.assertEqual(report["page_date_hit_rate"], 2 / 273)
+        self.assertEqual(report["page_date_hits"], {"E1": 2, "E2": 0})
+        self.assertNotIn(url, str(report))
+
+    @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
+    def test_first_pass_replays_disjoint_selections_without_mutating_or_reissuing(self):
+        command = [sys.executable, "-B", probe.__file__]
+        with fixture(lambda h: reply(h, status=429)) as (port, requests):
+            origin = f"http://127.0.0.1:{port}"
+            batches = []
+            for i, mode in enumerate(("coverage", "snapshot")):
+                policy = self.directory / f"source{i}.json"
+                journal = self.directory / f"sample{i}.jsonl"
+                route = probe.load_catalog(CATALOG)[i]["route"]
+                entry = dict(source_id=f"source{i}", publisher="test", tier="T1", host="synthetic.example")
+                policy.write_bytes(probe.canonical(dict(version=1, routes={route: entry})))
+                sha = probe.preview(CATALOG, origin, policy, mode == "snapshot")["selection_sha256"]
+                subprocess.check_output([*command, "run", "--operator-approved", "--origin", origin,
+                                         "--now", CLOCK, "--artifact", journal, f"--{mode}-policy", policy,
+                                         "--selection-sha256", sha], timeout=20)
+                batches.append([f"--{mode}-batch", journal, policy, CLOCK, sha])
+            base = [*command, "first-pass", "--origin", origin]
+            def files():
+                return {p: p.read_bytes() for p in self.directory.iterdir() if p.is_file()}
+            before = files()
+            report = json.loads(subprocess.check_output([*base, *batches[1], *batches[0]], timeout=20))
+            self.assertEqual((len(report["sources"]), report["sample_denominator"]), (91, 273))
+            self.assertEqual((report["selected_routes"], len(report["unchecked_routes"])), (2, 89))
+            self.assertEqual([row["cause"] for row in report["sources"][:2]], ["http_429"] * 2)
+            self.assertEqual(report["raw_event_counts"]["request"], 2)
+            self.assertEqual([r["retain_html"] for r in report["batches"]], [False, True])
+            self.assertIsNone(report["accuracy"])
+            for args in ([], batches[0] * 2, [*batches[0][:-1], "0" * 64],
+                         ["--snapshot-batch", *batches[0][1:]], [*batches[1], "--operator-approved"]):
+                result = subprocess.run([*base, *args], capture_output=True, timeout=20)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+            self.assertEqual(files(), before)
+            self.assertEqual(len(requests), 2)
+
+    @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
     def test_bounded_coverage_cli_checks_selection_before_request_and_replays(self):
         policy = self.directory / "limited.json"
         route = "/gov/zhengce/zuixin"

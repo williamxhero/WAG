@@ -215,6 +215,35 @@ python scripts/spec82-subscription-probe.py aggregate \
 Do not point a new binary at an old journal and claim it resumed successfully.
 Failures emit fixed stderr tokens, never raw exceptions, response headers, credentials or HTML.
 
+### Reconcile the first sample across separate approvals
+
+Use `first-pass` on POSIX to combine disjoint one-shot selections from
+the same catalog, implementation, loopback origin and window type. Each
+batch takes its original journal, policy, observation clock and preview
+digest. Repeat either batch option as needed. Keep the original lock files
+beside the journals. This command reads the journals under their existing
+locks, performs no collection and does not open snapshot HTML.
+
+```sh
+python3 -B scripts/spec82-subscription-probe.py first-pass \
+  --origin http://127.0.0.1:18081 --window rolling_24h \
+  --coverage-batch "$PRIVATE/a.jsonl" "$PRIVATE/a-policy.json" "$NOW_A" "$SELECTION_A" \
+  --snapshot-batch "$PRIVATE/b.jsonl" "$PRIVATE/b-policy.json" "$NOW_B" "$SELECTION_B" \
+  > "$PRIVATE/first-pass.json"
+```
+
+The report keeps 91 sources and 273 sample slots. `unchecked_routes` lists
+routes with no feed result, including unselected routes. A recorded failure
+or block retains its cause. Compare these with the selected routes and
+journal chain heads in `batches`. The report rejects overlapping routes,
+duplicate source IDs, inconsistent publisher tiers and changed bindings.
+It cannot establish that the operator supplied every existing journal.
+
+The overall E1/E2 hit rate counts source slots. Two sources sharing a page
+can each earn a hit, while `observed_unique_pages` counts its final URL
+once across batches. Accuracy still requires independent labels. Keep the
+report private and retain the original evidence for review.
+
 ## Bounds and stop policy
 
 - Serial, concurrency 1. One logical feed attempt per route; no retry or alternate-address retry.

@@ -20,7 +20,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from spec82_index import GATEWAY, NODE
-from spec82_snapshot_batch import SnapshotBatch, permitted, private_directory, read_policy, unique_fields
+from spec82_snapshot_batch import (SnapshotBatch, permitted, private_directory, read_policy,
+                                   unique_fields, validate_source_identities)
 from spec82_subscription_health import SubscriptionHealth
 
 
@@ -631,7 +632,7 @@ def aggregate(events, catalog):
                         "classifications": classifications, "verified_coverage": classifications.get("verified", 0) / 3,
                         "accuracy": None})
     counts = {kind: sum(event["type"] == kind for event in events) for kind in ("attempt", "request", "response", "feed", "page", "sample", "stop")}
-    return {"kind": "coverage_only_not_accuracy", "synthetic": events[0]["binding"].get("synthetic", False),
+    return {"kind": "coverage_only_not_accuracy", "synthetic": bool(events) and events[0]["binding"].get("synthetic", False),
             "sources": reports, "sample_denominator": 3 * len(catalog), "raw_event_counts": counts,
             "observed_unique_pages": len({page["final_url"] for page in pages.values() if page["status"] == "ok"}),
             "observed_source_samples": sum(row["observed_unique_pages"] for row in reports),
@@ -717,7 +718,9 @@ def validate_event(event, events):
     if kind == "sample":
         feed = next((old for old in events if old["type"] == "feed" and old["source"]["route"] == event["route"]), None)
         prior = [old for old in events if old["type"] == "sample" and old["route"] == event["route"]]
-        if not feed or len(prior) >= 3 or any(old["page_url"] == event["page_url"] for old in prior) or not any(old["type"] == "page" and old["id"] == event["page_id"] for old in events):
+        page = next((old for old in events if old["type"] == "page" and old["id"] == event["page_id"]), None)
+        if (not feed or len(prior) >= 3 or any(old["page_url"] == event["page_url"] for old in prior)
+                or not page or event["page_url"] not in (page["page_url"], page.get("final_url"))):
             raise ValueError("journal_state")
         if {"page_url": event["page_url"], "feed_dates": event["feed_dates"]} not in feed["items"] or event["source_url"] != feed["source_url"]:
             raise ValueError("journal_state")
@@ -725,7 +728,7 @@ def validate_event(event, events):
 
 class Journal:
     """One writer; incomplete lines or changed run identity never permit more requests."""
-    def __init__(self, path, binding):
+    def __init__(self, path, binding, *, readonly=False):
         self.path = Path(path)
         self.events = []
         self.previous = "0" * 64
@@ -734,7 +737,7 @@ class Journal:
         try:
             if self.path.is_symlink() or self.path.with_suffix(".lock").is_symlink():
                 raise ValueError("unsafe_artifact")
-            self.lock = self.path.with_suffix(".lock").open("a+b")
+            self.lock = self.path.with_suffix(".lock").open("rb" if readonly else "a+b")
             self.lock.seek(0)
             if os.name == "nt":
                 import msvcrt
@@ -753,7 +756,7 @@ class Journal:
                     for line in stored:
                         if not line.endswith(b"\n"):
                             raise ValueError("journal_corrupt")
-                        envelope = json.loads(line)
+                        envelope = json.loads(line, object_pairs_hook=unique_fields)
                         event = envelope["event"]
                         expected = digest(canonical({"seq": len(self.events), "previous": self.previous, "event": event}))
                         if envelope != {"seq": len(self.events), "previous": self.previous, "event": event, "hash": expected}:
@@ -763,7 +766,10 @@ class Journal:
                         self.previous = expected
                 if not self.events or self.events[0] != {"type": "run", "binding": binding}:
                     raise ValueError("resume_mismatch")
-                self.file = self.path.open("ab")
+                if not readonly:
+                    self.file = self.path.open("ab")
+            elif readonly:
+                raise ValueError("missing_artifact")
             else:
                 self.file = self.path.open("xb")
                 self.append({"type": "run", "binding": binding})
@@ -865,9 +871,74 @@ def selection_report(rows, origin, checksum, routes, approval, retain):
     return {**report, "selection_sha256": digest(canonical(report))}
 
 
+def bind_selection(binding, path, policy_path, retain, selection, direct):
+    if os.name != "posix":
+        raise ValueError("snapshot handoff requires a private POSIX spool")
+    private_directory(path.parent)
+    routes, sources, approval = read_policy(policy_path, binding["catalog"], origin=binding["origin"],
+                                             catalog_sha256=binding["catalog_sha256"])
+    binding.update(coverage_options(routes, retain))
+    if direct:
+        check_direct_selection(binding["catalog"], routes)
+    if selection is not None:
+        report = selection_report(binding["catalog"], binding["origin"], binding["catalog_sha256"],
+                                  routes, approval, retain)
+        if report["selection_sha256"] != selection:
+            raise ValueError("selection changed")
+    binding["snapshot_policy_sha256" if retain else "coverage_policy_sha256"] = approval
+    binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
+    return routes, sources
+
+
+def first_pass(args):
+    """Recompute disjoint selections, keeping the complete catalog denominator."""
+    content = args.catalog.read_bytes()
+    catalog, checksum = parse_catalog(content), digest(content)
+    report = aggregate([], catalog)
+    by_route = {row["source"]["route"]: row for row in report["sources"]}
+    selected, pages, receipts = {}, set(), []
+    for retain, batches in ((False, args.coverage_batch), (True, args.snapshot_batch)):
+        for artifact, policy, now, selection in batches:
+            path = Path(artifact).absolute()
+            if path.suffix != ".jsonl" or not path.is_file() or path.resolve().is_relative_to(ROOT.resolve()):
+                raise ValueError("invalid_artifact")
+            binding = make_binding(args.catalog, args.origin, now, args.window)
+            if binding["catalog_sha256"] != checksum:
+                raise ValueError("catalog changed")
+            routes, _ = bind_selection(binding, path, policy, retain, selection, True)
+            if selected.keys() & routes.keys():
+                raise ValueError("repeated first-pass route")
+            selected.update(routes)
+            validate_source_identities(selected)
+            with Journal(path, binding, readonly=True) as journal:
+                for event in journal.events:
+                    if event["type"] == "feed" and event["source"] not in binding["catalog"]:
+                        raise ValueError("unselected feed")
+                    if event["type"] == "page" and event["status"] == "ok":
+                        pages.add(event["final_url"])
+                subset = aggregate(journal.events, binding["catalog"])
+                receipts.append({"journal_head": journal.previous, "selection_sha256": selection,
+                                 "retain_html": retain, "now": binding["now"], "routes": sorted(routes)})
+            for row in subset["sources"]:
+                by_route[row["source"]["route"]].update(row)
+            for key, count in subset["raw_event_counts"].items():
+                report["raw_event_counts"][key] += count
+            for key in ("observed_source_samples", "verified_pages"):
+                report[key] += subset[key]
+    hits = {level: sum(row["page_date_hits"][level] for row in report["sources"]) for level in ("E1", "E2")}
+    report.update(schema="wag.spec82.subscription-first-pass.v1", catalog_sha256=checksum,
+                  page_date_hits=hits, page_date_hit_rate=sum(hits.values()) / report["sample_denominator"],
+                  batches=receipts, selected_routes=len(selected), observed_unique_pages=len(pages),
+                  unchecked_routes=[route for route, row in by_route.items() if row["feed_status"] == "not_checked"])
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Isolated SPEC82 coverage only; no retries, no accuracy claim.")
-    parser.add_argument("operation", choices=["run", "aggregate", "preview"])
+    parser.add_argument("operation", choices=["run", "aggregate", "preview", "first-pass"])
+    for mode in ("coverage", "snapshot"):
+        parser.add_argument("--" + mode + "-batch", action="append", default=[], nargs=4,
+                            metavar=("JOURNAL", "POLICY", "NOW", "SELECTION_SHA256"))
     parser.add_argument("--artifact")
     parser.add_argument("--origin", required=True)
     parser.add_argument("--now", help="Fixed ISO clock; reuse exactly on resume.")
@@ -881,6 +952,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         policy_path = args.snapshot_policy or args.coverage_policy
+        if args.operation == "first-pass" or args.coverage_batch or args.snapshot_batch:
+            if (args.operation != "first-pass" or not (args.coverage_batch or args.snapshot_batch)
+                    or policy_path or args.artifact or args.operator_approved or args.now or args.selection_sha256):
+                raise ValueError("invalid first-pass arguments")
+            sys.stdout.buffer.write(canonical(first_pass(args)) + b"\n")
+            return 0
         if args.selection_sha256 is not None and (not policy_path or args.operation == "preview"):
             raise ValueError("selection digest needs a policy-bound run or aggregate")
         if args.operation == "preview":
@@ -901,21 +978,8 @@ def main(argv=None):
         binding = make_binding(args.catalog, args.origin, args.now, args.window)
         snapshots = None
         if policy_path:
-            if os.name != "posix":
-                raise ValueError("snapshot handoff requires a private POSIX spool")
-            private_directory(path.parent)
-            routes, sources, approval_sha = read_policy(policy_path, binding["catalog"], origin=binding["origin"],
-                                                        catalog_sha256=binding["catalog_sha256"])
-            binding.update(coverage_options(routes, bool(args.snapshot_policy)))
-            if args.operation == "run":
-                check_direct_selection(binding["catalog"], routes)
-            if args.selection_sha256 is not None:
-                report = selection_report(binding["catalog"], binding["origin"], binding["catalog_sha256"],
-                                          routes, approval_sha, bool(args.snapshot_policy))
-                if report["selection_sha256"] != args.selection_sha256:
-                    raise ValueError("selection changed")
-            binding["snapshot_policy_sha256" if args.snapshot_policy else "coverage_policy_sha256"] = approval_sha
-            binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
+            routes, sources = bind_selection(binding, path, policy_path, bool(args.snapshot_policy),
+                                             args.selection_sha256, args.operation == "run")
         with Journal(path, binding) as journal, ExitStack() as stack:
             if args.operation == "run":
                 health = stack.enter_context(closing(SubscriptionHealth(path.parent))) if policy_path else None

@@ -112,6 +112,8 @@ python scripts/spec82-gateway-benchmark.py --captures captures.json --review rev
 
 复核沿用网关 URL 去重规则。仅片段、跟踪参数或参数顺序不同的链接在同题内须归入同一稿件，全批须归属同一原发出版者。评分保留每条返回记录的原始名次，重复链接仍占用前十名额。
 
+单组和联合复核都要标注部分返回或降级的有效非空响应。若旧模板缺少降级题，需重新生成并补齐。逐题 `eligible_for_rates=false` 表示保留人工判断和转载簇违规，但不计入首条相关率或双出版者比例的分子。`excluded_from_rates` 统计这类已复核题数。
+
 `review.first_relevant_rate` 和 `review.two_publisher_rate` 均以 150 题为分母。后者统计所有返回结果中有至少两个不同原发出版者的查询。严格日期题只有通过日期证据校验的结果可计入这两个指标。按原始前十位统计同稿最多出现次数，`cluster_violations` 列出超过两条的题号。未测题不产生排名，不能凭空的违规列表判定整批达标。
 
 ### 旧引擎池实验

@@ -273,7 +273,7 @@ def unique_fields(pairs):
 def review_template(report, attempts):
     items = []
     for outcome in report["outcomes"]:
-        if outcome["status"] != "returned":
+        if outcome["status"] not in ("returned", "degraded") or not outcome["result_count"]:
             continue
         attempt = attempts[outcome["id"]]
         results = attempt["response"]["structuredContent"]["results"]
@@ -294,6 +294,7 @@ def apply_review(report, attempts, rows, review):
     if not template["items"] or not isinstance(supplied["items"], list):
         raise ValueError("no reviewable results")
     labels_by_id = {row["id"]: row for row in rows}
+    eligible_ids = {row["id"] for row in report["outcomes"] if complete_response(row)}
     decisions = {}
     publisher_by_url = {}
     urls = tuple(dict.fromkeys(slot["url"] for item in template["items"] for slot in item["results"]))
@@ -327,15 +328,18 @@ def apply_review(report, attempts, rows, review):
             publishers.add(publisher)
             if slot["rank"] == 1:
                 first = item["first_relevant"]
-        decisions[item["id"]] = {"first_relevant": first, "independent_publishers": len(publishers),
+        decisions[item["id"]] = {"eligible_for_rates": item["id"] in eligible_ids,
+                                 "first_relevant": first, "independent_publishers": len(publishers),
                                  "max_cluster_at_10": max(top.values())}
     if encode(template) != encode(supplied):
         raise ValueError("review does not match captures")
     total = len(rows)
+    eligible = [d for d in decisions.values() if d["eligible_for_rates"]]
     report["review"] = {
         "sha256": digest(review), "reviewed_queries": len(decisions),
-        "first_relevant_rate": sum(d["first_relevant"] for d in decisions.values()) / total,
-        "two_publisher_rate": sum(d["independent_publishers"] >= 2 for d in decisions.values()) / total,
+        "excluded_from_rates": len(decisions) - len(eligible),
+        "first_relevant_rate": sum(d["first_relevant"] for d in eligible) / total,
+        "two_publisher_rate": sum(d["independent_publishers"] >= 2 for d in eligible) / total,
         "max_cluster_at_10": max(d["max_cluster_at_10"] for d in decisions.values()),
         "cluster_violations": [key for key, d in decisions.items() if d["max_cluster_at_10"] > 2],
         "by_query": decisions,
@@ -558,7 +562,7 @@ def combined_quality(report, rows, local):
         historical = key in plans
         value = evaluate(row, plans[key], local.get(key), require_protection=False) if historical else live
         outcomes.append({**{field: value[field] for field in (
-            "id", "status", "protection", "recall_at_10", "first_expected", "first_expected_rank_at_10")},
+            "id", "status", "protection", "result_count", "recall_at_10", "first_expected", "first_expected_rank_at_10")},
             **({"reference_clock": row["reference_clock"]} if historical else {}),
             "mode": "local_index_replay" if historical else "live"})
     inputs = {"live": report["captures_sha256"], "live_files": report["input_sha256"],

@@ -133,6 +133,15 @@ class StrictReplayTests(unittest.TestCase):
             self.assertEqual(quality["review"]["two_publisher_rate"], 0)
             self.assertNotIn("review", reviewed)
             self.assertNotIn(target, str(reviewed))
+            item["response"]["structuredContent"]["degraded"] = True
+            degraded = replay["encode"]({**json.loads(original_live), "attempts": attempts})
+            updated = benchmark["score"](degraded, local_replay=output, template=True)
+            self.assertEqual([r["id"] for r in updated["items"]], [r["id"] for r in template["items"]])
+            updated["items"] = template["items"]
+            rescored = benchmark["score"](degraded, local_replay=output, review=replay["encode"](updated))
+            self.assertEqual(rescored["combined_quality"]["review"]["excluded_from_rates"], 1)
+            self.assertEqual(rescored["calibration"]["checks"]["first_relevant_rate"]["observed"], 1 / 150)
+            del item["response"]["structuredContent"]["degraded"]
             previous = records.read_bytes()
             records.write_bytes(previous + b" ")
             self.assertNotEqual(subprocess.run([*combine, "--review", review], capture_output=True).returncode, 0)

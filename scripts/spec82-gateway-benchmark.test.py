@@ -291,6 +291,32 @@ class GatewayBenchmarkTests(unittest.TestCase):
             self.assertEqual(report["review"]["first_relevant_rate"], 2 / 150)
             self.assertFalse(report["capture_complete"])
 
+    def test_review_excludes_incomplete_credit_but_counts_reprint_violations(self):
+        items = []
+        for i, changes in enumerate(({"outbound_protection": protection("partial")},
+                                     {"degraded": True}, {"retryable": False}, {}, {"degraded": True})):
+            results = [{"url": f"https://example.org/{i}/{n}"} for n in range(4)] if i < 4 else []
+            item = attempt(rows[i]["id"], results)
+            item["response"]["structuredContent"].update(changes)
+            items.append(item)
+        raw = capture(items)
+        template = annotate(raw)
+        self.assertEqual(len(template["items"]), 4)
+        for i, answer in enumerate(template["items"]):
+            answer["results"][-1]["original_publisher"] = "publisher-b"
+            if i < 3:
+                for slot in answer["results"][:3]:
+                    slot["cluster"] = "reprint"
+        review = bench["score"](raw, review=bench["encode"](template))["review"]
+        self.assertEqual(review["excluded_from_rates"], 3)
+        self.assertEqual(review["first_relevant_rate"], 1 / 150)
+        self.assertEqual(review["two_publisher_rate"], 1 / 150)
+        self.assertEqual(review["cluster_violations"], [r["id"] for r in rows[:3]])
+        for i, decision in enumerate(review["by_query"].values()):
+            self.assertEqual(decision["eligible_for_rates"], i == 3)
+            self.assertTrue(decision["first_relevant"])
+            self.assertEqual(decision["independent_publishers"], 2)
+
     def test_review_rejects_stale_partial_or_contradictory_attribution(self):
         raw = capture([attempt("general-zh-01", [{"url": "https://one.example"}, {"url": "https://two.example"}])])
         for change in (lambda r: r["items"].clear(), lambda r: r["items"][0].update(first_relevant=1),

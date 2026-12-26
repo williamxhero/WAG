@@ -232,13 +232,16 @@ def score_pages(pages, node, target_hosts, provenance):
     evidence_urls = set()
     hosts = {}
     bodies = {}
+    wechat_articles = 0
+    wechat_correct = 0
     for directory, sample, digest in pages:
         expected = sample["expected"]
         result = evaluate(node, sample, read_snapshot(directory, sample))
         if result["evidence_url"] in evidence_urls:
             raise ValueError("duplicate normalized page URL")
         evidence_urls.add(result["evidence_url"])
-        host = urlsplit(result["evidence_url"]).hostname.lower().rstrip(".").removeprefix("www.")
+        page_url = urlsplit(result["evidence_url"])
+        host = page_url.hostname.lower().rstrip(".").removeprefix("www.")
         stats = hosts.setdefault(host, {"pages": 0, "dated": 0, "correct": 0})
         stats["pages"] += 1
         bodies.setdefault(sample["sha256"], []).append((sample["id"], expected["publication"]))
@@ -252,6 +255,11 @@ def score_pages(pages, node, target_hosts, provenance):
         if date_match is not None:
             stats["dated"] += 1
             stats["correct"] += int(date_match)
+            # Match the publisher byline scope before grouping www aliases for host coverage.
+            if (page_url.scheme == "https" and page_url.netloc == "mp.weixin.qq.com"
+                    and re.fullmatch(r"/s/[A-Za-z0-9_-]+", page_url.path)):
+                wechat_articles += 1
+                wechat_correct += int(date_match)
         outcomes.append({
             **({"batch_sha256": digest} if digest else {}),
             "id": sample["id"], "date_match": date_match,
@@ -278,6 +286,8 @@ def score_pages(pages, node, target_hosts, provenance):
             "hosts": len(hosts),
             "dated_hosts": sum(stats["dated"] > 0 for stats in hosts.values()),
             "wechat_dated_pages": hosts.get("mp.weixin.qq.com", {}).get("dated", 0),
+            "wechat_dated_articles": wechat_articles,
+            "wechat_dates_correct": wechat_correct,
             "by_host": dict(sorted(hosts.items())),
         },
         "date_denominator": len(date_samples),

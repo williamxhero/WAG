@@ -397,6 +397,10 @@ For a local index hit, both evidence records must identify the same original URL
 
 Review `coverage.by_host` alongside the accuracy figure. It separates all pages, pages with an annotated publication date and correct extractions. Hostnames combine the www prefix and bare host. The report counts distinct HTML digests, hosts with dated samples and dated pages from mp.weixin.qq.com. Check repeated snapshots and compare the hosts against the intended 50 common domains before using the roughly 200-page set for acceptance. Host counts alone cannot establish popularity or publisher independence. Keep reports private because they include source hostnames.
 
+Check `coverage.wechat_dated_articles` and `coverage.wechat_dates_correct` for labelled HTTPS articles at
+`mp.weixin.qq.com/s/<id>` and their correct date extractions. Missed dates stay in the article denominator.
+The broader `wechat_dated_pages` host count also includes profiles and www aliases.
+
 Use YYYY-MM for month labels and YYYY-MM-DD for other publication dates. Instant labels also require a UTC timestamp with milliseconds, such as `2026-10-13T05:00:00.000Z`. For instants, use the UTC date of that timestamp in `published_on`. The UTC+8 boundary applies when deciding calendar window membership. An invalid label stops scoring the manifest.
 
 Before scoring, the evaluator checks that a manually assigned `verified` or `out_of_window` verdict agrees with both the observation time and the evaluation window. A rolling 24-hour verdict requires an instant. Day precision works only for the UTC+8 calendar window. A publication later than capture cannot support either verdict.

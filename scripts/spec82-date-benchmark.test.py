@@ -132,8 +132,25 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["coverage"]["by_host"]["mp.weixin.qq.com"], {"pages": 1, "dated": 1, "correct": 1})
+        self.assertEqual(report["coverage"]["wechat_dated_articles"], 1)
+        self.assertEqual(report["coverage"]["wechat_dates_correct"], 1)
         self.assertEqual(report["status_correct"], 1)
         self.assertNotIn("公开正文", str(report))
+
+    def test_wechat_article_coverage_excludes_profiles_and_aliases_but_counts_misses(self):
+        samples = []
+        for i, url in enumerate(["https://mp.weixin.qq.com/profile", "https://www.mp.weixin.qq.com/s/a",
+                                 "http://mp.weixin.qq.com/s/b", "https://mp.weixin.qq.com/s/c_d-1"]):
+            sample = self.sample(str(i), "<article></article>", {"status": "unknown", "publication": {
+                "published_on": "2026-10-13", "published_at": None, "precision": "day"}})
+            sample["url"] = url
+            samples.append(sample)
+        result = self.run_benchmark(samples)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        coverage = json.loads(result.stdout)["coverage"]
+        self.assertEqual(coverage["wechat_dated_pages"], 4)
+        self.assertEqual(coverage["wechat_dated_articles"], 1)
+        self.assertEqual(coverage["wechat_dates_correct"], 0)
 
     def test_batch_labels_require_review_and_preserve_the_input_population(self):
         sample = self.sample("article", '<meta name="pubdate" content="2026-10-13">', {})

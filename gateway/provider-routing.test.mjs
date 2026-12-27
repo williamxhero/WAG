@@ -999,15 +999,19 @@ test('a short paid waiter times out independently while the shared request stays
 test('a response after the last deadline cannot populate the paid cache before timers run', async t => {
   const { budget } = await ledgerFixture(t);
   const calls = [];
-  const deadlineAt = performance.now() + 100;
+  let clock = performance.now();
+  t.mock.method(performance, 'now', () => clock);
+  const deadlineAt = clock + 100;
   const adapter = createProviderAdapter({ name: 'aliyun', enabled: true, transport: () => {
     calls.push('send');
-    while (performance.now() <= deadlineAt) { /* Hold timer delivery until the response microtask. */ }
+    // Cross the caller deadline inside transport, after reservation and before timer delivery.
+    if (calls.length === 1) clock = deadlineAt + 1;
     return { status: 200, body: '{"pageItems":[]}' };
   } });
   const router = createProviderRouting({ now: () => NOW, budget, providers: [adapter] });
   const input = { provider: 'aliyun', query: 'late' };
   const expired = await router.dispatch({ ...input, deadlineAt });
+  assert.equal(calls.length, 1);
   assert.equal(expired.attempts[0].status, 'timeout');
   assert.equal(expired.reserved_cents, 1);
   assert.equal((await router.dispatch(input)).attempts[0].status, 'empty');

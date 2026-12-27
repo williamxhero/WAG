@@ -18,6 +18,8 @@ ROUTE_POLICY_PATH = ROOT / "docs/spec82-rsshub-route-source-robots-followup-2026
 ROUTE_POLICY_MD_PATH = ROOT / "docs/spec82-rsshub-route-source-robots-followup-20261228.md"
 REMAINING_LINKS_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.json"
 REMAINING_LINKS_MD_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.md"
+HANDLER_HOSTS_PATH = ROOT / "docs/spec82-rsshub-handler-host-inventory-20261228.json"
+HANDLER_HOSTS_MD_PATH = ROOT / "docs/spec82-rsshub-handler-host-inventory-20261228.md"
 
 
 def canonical_digest(path):
@@ -35,6 +37,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.terms = json.loads(TERMS_PATH.read_text(encoding="utf-8"))
         cls.route_policy = json.loads(ROUTE_POLICY_PATH.read_text(encoding="utf-8"))
         cls.remaining_links = json.loads(REMAINING_LINKS_PATH.read_text(encoding="utf-8"))
+        cls.handler_hosts = json.loads(HANDLER_HOSTS_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -266,6 +269,21 @@ class RSSHubEvidenceTests(unittest.TestCase):
         summary = REMAINING_LINKS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("leads only", summary)
         self.assertIn("all 91 routes remain disabled", summary)
+
+    def test_handler_host_inventory_is_bound_to_all_pinned_routes(self):
+        digest = canonical_digest(MAP_PATH)
+        self.assertEqual(self.handler_hosts["source_map_sha256"], digest)
+        self.assertEqual(self.handler_hosts["rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(self.handler_hosts["route_count"], 91)
+        self.assertEqual(len(self.handler_hosts["routes"]), 91)
+        mapped = {row["route"]: row for row in self.source_map["routes"]}
+        for row in self.handler_hosts["routes"]:
+            self.assertIn(row["route"], mapped)
+            self.assertEqual(row["handler_source"], mapped[row["route"]]["route_handler_source"])
+            self.assertEqual(len(row["handler_sha256"]), 64)
+            self.assertTrue(all(host and " " not in host for host in row["literal_request_hosts"]))
+        summary = HANDLER_HOSTS_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("does not complete that issue", summary)
 
 
 if __name__ == "__main__":

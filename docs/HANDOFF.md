@@ -710,11 +710,11 @@ The CLI now rejects any candidate or baseline capture whose resolved parent has
 that marker, including a dangling marker symlink, and checks marker presence
 again after reading. Resolving the capture path also prevents an unlocked-path
 symlink from exposing a stopped receipt. The check is read-only. Regressions
-prove direct and symlinked records are rejected, with the direct-path test also
-checking no output or file changes. The same unmarked receipt remains scoreable.
-SPEC82 instructions now document this boundary. The scorer suite passed 34/34
-and `git diff --check` passed. No target batch or service was accessed or
-changed for this fix.
+prove direct, symlinked and hardlinked records are rejected, with the direct-
+path test also checking no output or file changes. The same unmarked receipt
+remains scoreable. SPEC82 instructions now document this boundary. The scorer
+suite passed 35/35 and `git diff --check` passed. No target batch or service
+was accessed or changed for this fix.
 
 The nine SPEC82 Python test files were also rerun on Windows. Combined results
 were 172 tests, 154 passed, 18 existing skips, and 0 failures. The subscription

@@ -35,7 +35,7 @@
 
 在原目录运行 `python scripts/spec82-gateway-benchmark.py --inspect-stopped PRIVATE_DIR`。命令只读检查停批标记、意图文件和单题回执是否匹配冻结计划。缺失 intent 副本时返回 `receipt=missing_intent`，若旁边仍有结构合法的单题记录，会附带其只读状态和哈希，并标记 `record_authenticated=false`。有匹配 intent 但缺少回执和空文件分别返回 `missing_record` 和 `empty_record`，完整匹配的回执才返回 `recorded`。不一致或损坏的文件会导致命令失败。`recorded` 仅表示读到了匹配的回执，具体结果见 `status` 和 `protection`。连接失败不能证明后端零发送。所有结果均保留停批标记，仍需独立核对原生账本。示例见[停批核对记录](HANDOFF.md#stopped-spec82-batch-reconciliation--2026-12-27)。
 
-用 `python scripts/spec82-gateway-benchmark.py --captures PRIVATE_DIR/general-zh-01.json PRIVATE_DIR/news-zh-01.json` 合并指定回执。若任一候选或基线回执的直接父目录存在 `pending-or-stopped.json`，评分器会拒绝整次评分，且不会改变标记或回执。检查停批批次请使用 `--inspect-stopped`，不要移走或复制停批回执来参与普通评分。多文件报告保留各文件摘要和规范化合并摘要。禁止合并不同模式，线上模式最多覆盖 120 题。30 道历史题需单独在固定时钟下回放，全量分母始终保留未测项。
+用 `python scripts/spec82-gateway-benchmark.py --captures PRIVATE_DIR/general-zh-01.json PRIVATE_DIR/news-zh-01.json` 合并指定回执。若任一候选或基线回执的解析后父目录存在 `pending-or-stopped.json`，或回执不是独占链接的常规文件，评分器会拒绝整次评分，且不会改变标记或回执。检查停批批次请使用 `--inspect-stopped`，不要移走或复制停批回执来参与普通评分。多文件报告保留各文件摘要和规范化合并摘要。禁止合并不同模式，线上模式最多覆盖 120 题。30 道历史题需单独在固定时钟下回放，全量分母始终保留未测项。
 
 用 `python scripts/spec82-gateway-benchmark.py --captures captures.json` 对私有回执评分。回执的 `mode` 为 `live`、`replay` 或 `synthetic`，`plan_sha256` 为上述计划摘要，`attempts` 为逐条记录。每条保留原 `id`、原 `arguments`、客户端耗时 `elapsed_ms` 和完整 MCP `response`。若未收到响应则用 `failure` 记录 `connection`、`timeout`、`refused`、`upstream_error` 或 `invalid_response`。同一批次禁止重复 ID。历史日期的 `reference_clock` 只用于核验响应时钟，不能作为工具参数发送。回放和线上回执分别统计。
 

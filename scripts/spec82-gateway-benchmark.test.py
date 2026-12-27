@@ -1,6 +1,7 @@
 """Offline gateway benchmark checks with synthetic MCP responses."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -798,6 +799,26 @@ class GatewayBenchmarkTests(unittest.TestCase):
                 alias.symlink_to(path)
             except (NotImplementedError, OSError) as error:
                 self.skipTest(f"symlinks unavailable: {type(error).__name__}")
+            result = subprocess.run([sys.executable, SCRIPT, "--captures", alias], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
+
+    def test_cli_quarantines_stopped_record_reached_through_hardlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stopped = root / "stopped"
+            stopped.mkdir()
+            source = stopped / "general-zh-01.json"
+            source.write_bytes(capture([attempt("general-zh-01", [])]))
+            (stopped / "pending-or-stopped.json").write_bytes(
+                bench["encode"]({"id": "general-zh-01", "mode": "synthetic", "plan_sha256": pin}))
+            alias_dir = root / "unlocked"
+            alias_dir.mkdir()
+            alias = alias_dir / source.name
+            try:
+                os.link(source, alias)
+            except (NotImplementedError, OSError) as error:
+                self.skipTest(f"hardlinks unavailable: {type(error).__name__}")
             result = subprocess.run([sys.executable, SCRIPT, "--captures", alias], capture_output=True)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(result.stdout, b"")

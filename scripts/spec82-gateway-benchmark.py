@@ -510,6 +510,9 @@ def read_unstopped_capture(path):
     # Resolve aliases first so an unlocked-looking symlink cannot expose a
     # receipt that is physically beside a stop marker.
     path = path.resolve(strict=True)
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError("capture is not a private regular file")
     marker = path.parent / "pending-or-stopped.json"
     # lexists also rejects a dangling symlink. A marker is deliberately kept
     # after uncertain/failed sampling, so its mere presence quarantines every
@@ -517,6 +520,10 @@ def read_unstopped_capture(path):
     if os.path.lexists(marker):
         raise ValueError("capture belongs to a stopped batch")
     raw = path.read_bytes()
+    after = path.stat()
+    if (not stat.S_ISREG(after.st_mode) or after.st_nlink != 1 or after.st_ino != info.st_ino
+            or after.st_dev != info.st_dev or len(raw) != after.st_size):
+        raise ValueError("capture changed while reading")
     # Detect a capture operation that created the stop marker during the read.
     if os.path.lexists(marker):
         raise ValueError("capture belongs to a stopped batch")

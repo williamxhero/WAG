@@ -3,6 +3,8 @@
 Run with /usr/bin/python3.12 -I -S -B. The output is local staging only.
 """
 import argparse
+import re
+from email.parser import BytesParser
 import base64
 import csv
 import hashlib
@@ -71,6 +73,45 @@ def install_scripts(contract, wheel, root, files, python):
     files[record] = digest((root / record).read_bytes())
 
 
+def locked_dependencies(lock, directory, pin):
+    """Resolve the complete pinned, hash-locked wheel set before staging."""
+    data = checked(lock, pin["dependency_lock_sha256"]).decode("utf-8").replace("\r\n", "\n")
+    requirements = {}
+    for line in data.replace("\\\n", " ").splitlines():
+        line = line.partition("#")[0].strip()
+        if not line:
+            continue
+        match = re.fullmatch(r"([a-zA-Z0-9_.-]+)(?:\[[\w,.-]+\])?==([\w.+!-]+)((?:\s+--hash=sha256:[0-9a-f]{64})+)", line)
+        if not match:
+            raise ValueError("unsupported requirement in protection lock")
+        key = re.sub(r"[-_.]+", "-", match[1]).lower()
+        if key in requirements or key == "searxng":
+            raise ValueError("duplicate or reserved dependency")
+        requirements[key] = (match[2], set(re.findall(r"sha256:([0-9a-f]{64})", match[3])))
+    versions, hashes = {}, {}
+    for path in sorted(directory.iterdir()):
+        if path.is_symlink() or not path.is_file() or path.suffix != ".whl":
+            raise ValueError("unexpected dependency entry")
+        parts = path.name.split("-")
+        key = re.sub(r"[-_.]+", "-", parts[0]).lower()
+        if len(parts) not in (5, 6) or key not in requirements or key in versions:
+            raise ValueError(f"unexpected or duplicate dependency {path.name}")
+        version, allowed = requirements[key]
+        actual = digest(path.read_bytes())
+        if parts[1] != version or actual not in allowed:
+            raise ValueError(f"unapproved dependency {path.name}")
+        with zipfile.ZipFile(path) as archive:
+            metadata, = [n for n in archive.namelist() if n.endswith(".dist-info/METADATA")]
+            fields = BytesParser().parsebytes(archive.read(metadata), headersonly=True)
+            if re.sub(r"[-_.]+", "-", fields["Name"]).lower() != key or fields["Version"] != version:
+                raise ValueError(f"dependency metadata mismatch {path.name}")
+        versions[key] = version
+        hashes[path.name] = actual
+    if not versions or versions.keys() != requirements.keys():
+        raise ValueError(f"incomplete dependency set {sorted(requirements.keys() - versions.keys())}")
+    return versions, hashes
+
+
 def build(args):
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         raise RuntimeError("use isolated Python with -I -S -B")
@@ -87,7 +128,13 @@ def build(args):
     version = name.split("-")[1]
     if not version.endswith("+" + pin["fork_commit"][:7]):
         raise ValueError("wheel version differs from fork commit")
-    del manifest["wheels"][old]
+    if (args.dependency_lock is None) != (args.dependency_dir is None):
+        raise ValueError("supply both dependency lock and wheel directory")
+    if args.dependency_lock is not None:
+        manifest["distributions"], manifest["wheels"] = locked_dependencies(
+            args.dependency_lock, args.dependency_dir, pin)
+    else:
+        del manifest["wheels"][old]
     manifest["wheels"][name] = pin["wheel_sha256"]
     manifest["fork_commit"] = pin["fork_commit"]
     manifest["distributions"]["searxng"] = version
@@ -99,7 +146,8 @@ def build(args):
         if Path(filename).name != filename or not filename.endswith(".whl"):
             raise ValueError("invalid wheel filename")
         relative = "review_wheels/" + filename
-        source = args.wheel if filename == name else args.baseline / SITE / relative
+        source = args.wheel if filename == name else (
+            args.dependency_dir / filename if args.dependency_dir is not None else args.baseline / SITE / relative)
         target = root / relative
         write(target, checked(source, expected))
         files[relative] = expected
@@ -136,4 +184,6 @@ if __name__ == "__main__":
     parser.add_argument("pin", type=Path)
     parser.add_argument("wheel", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--dependency-lock", type=Path)
+    parser.add_argument("--dependency-dir", type=Path)
     build(parser.parse_args())

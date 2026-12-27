@@ -773,6 +773,8 @@ class Journal:
             if os.name == "nt":
                 import msvcrt
                 if self.lock.read(1) == b"":
+                    if readonly:
+                        raise ValueError("missing_lock_byte")
                     self.lock.write(b"0")
                     self.lock.flush()
                 self.lock.seek(0)
@@ -1017,7 +1019,7 @@ def main(argv=None):
         if policy_path:
             routes, sources = bind_selection(binding, path, policy_path, bool(args.snapshot_policy),
                                              args.selection_sha256, args.operation == "run")
-        with Journal(path, binding) as journal, ExitStack() as stack:
+        with Journal(path, binding, readonly=args.operation == "aggregate") as journal, ExitStack() as stack:
             if args.operation == "run":
                 health = stack.enter_context(closing(SubscriptionHealth(path.parent))) if policy_path else None
                 if args.snapshot_policy:

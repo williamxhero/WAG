@@ -229,7 +229,9 @@ python scripts/spec82-subscription-probe.py aggregate \
   --now 2026-10-13T04:00:00.000Z --window rolling_24h
 ```
 
-`aggregate` still requires the matching implementation and Node offline window resolver.
+`aggregate` opens the original journal and its sibling `.lock` file read-only.
+Keep both files together. A missing lock fails validation without creating a replacement.
+The matching implementation and Node offline window resolver are still required.
 Do not point a new binary at an old journal and claim it resumed successfully.
 Failures emit fixed stderr tokens, never raw exceptions, response headers, credentials or HTML.
 

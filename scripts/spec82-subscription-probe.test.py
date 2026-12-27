@@ -1179,6 +1179,14 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(mismatch.returncode, 1)
         self.assertEqual(mismatch.stdout, b'')
         self.assertEqual(mismatch.stderr.splitlines(), [b'subscription_probe_failed_closed'])
+        original = path.read_bytes()
+        lock = path.with_suffix(".lock")
+        lock.unlink()
+        missing = subprocess.run([*command, 'aggregate', *args], capture_output=True, timeout=20)
+        self.assertEqual(missing.returncode, 1)
+        self.assertEqual(missing.stdout, b'')
+        self.assertFalse(lock.exists())
+        self.assertEqual(path.read_bytes(), original)
         for origin in ['http://localhost:18081', 'http://127.0.0.1:8000', 'http://127.0.0.1:8080', 'http://127.0.0.1:8317',
                        'https://127.0.0.1:18081', 'http://127.0.0.1:18081/', 'http://user:SECRET@127.0.0.1:18081']:
             with self.subTest(origin=origin), self.assertRaises(ValueError):

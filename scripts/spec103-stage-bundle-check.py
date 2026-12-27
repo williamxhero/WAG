@@ -1,6 +1,8 @@
 """Verify a disposable staged bundle with the gateway's isolated import policy."""
 import hashlib
 import importlib.machinery
+import os
+from unittest.mock import patch
 import json
 from pathlib import Path
 import runpy
@@ -9,6 +11,29 @@ import unittest
 
 
 class BundleTest(unittest.TestCase):
+    def check_engine_imports(self, root, manifest):
+        # Load only staged modules and bundled defaults, without host settings.
+        with patch.dict(os.environ, {"SEARXNG_DISABLE_ETC_SETTINGS": "1"}):
+            os.environ.pop("SEARXNG_SETTINGS_PATH", None)
+            from searx.network import protected
+            from searx.search.processors import online
+            self.assertTrue(callable(protected.GuardedTransport))
+            self.assertTrue(callable(online.OnlineProcessor))
+            for module in (protected, online):
+                self.assertTrue(Path(module.__file__).resolve().is_relative_to(root))
+            for entry in manifest["registry"]:
+                with self.subTest(engine=entry["engine"]):
+                    name = entry["module"]
+                    engine = importlib.import_module("searx.engines." + name)
+                    path = Path(engine.__file__).resolve()
+                    self.assertEqual(path, root / "searx" / "engines" / (name + ".py"))
+                    self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), entry["source_digest"])
+                    self.assertTrue(callable(engine.request))
+                    self.assertTrue(callable(engine.response))
+            if "curl-cffi" in manifest["distributions"]:
+                response = protected.GuardedResponse(200, text="<p>\u4e2d\u6587</p>")
+                self.assertEqual(response.html().text_content(), "\u4e2d\u6587")
+
     def test_staged_provenance(self):
         adapter = runpy.run_path(str(Path(__file__).with_name("searxng-protection-state.py")))
         manifest = json.loads((bundle / "review.json").read_bytes())
@@ -29,6 +54,7 @@ class BundleTest(unittest.TestCase):
         contract.validate_manifest(manifest, manifest["root"], "production")
         import httpx
         self.assertTrue(Path(httpx.__file__).is_relative_to(root))
+        self.check_engine_imports(root, manifest)
         scripts = sorted(name for name in files if name.startswith("review_launchers/"))
         self.assertGreater(len(scripts), 1)
         del files[scripts[0]]

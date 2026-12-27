@@ -782,6 +782,26 @@ class GatewayBenchmarkTests(unittest.TestCase):
             self.assertEqual(report["overall"]["captured"], 1)
             self.assertEqual(report["overall"]["statuses"], {"empty": 1, "not_run": 149})
 
+    def test_cli_quarantines_stopped_record_reached_through_symlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stopped = root / "stopped"
+            stopped.mkdir()
+            path = stopped / "general-zh-01.json"
+            path.write_bytes(capture([attempt("general-zh-01", [])]))
+            (stopped / "pending-or-stopped.json").write_bytes(
+                bench["encode"]({"id": "general-zh-01", "mode": "synthetic", "plan_sha256": pin}))
+            alias_dir = root / "unlocked"
+            alias_dir.mkdir()
+            alias = alias_dir / path.name
+            try:
+                alias.symlink_to(path)
+            except (NotImplementedError, OSError) as error:
+                self.skipTest(f"symlinks unavailable: {type(error).__name__}")
+            result = subprocess.run([sys.executable, SCRIPT, "--captures", alias], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
+
 
 if __name__ == "__main__":
     unittest.main()

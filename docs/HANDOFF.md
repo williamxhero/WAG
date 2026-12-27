@@ -706,16 +706,18 @@ fail-closed. The focused verifier suite remains 32/32.
 An audit found that ordinary `--captures` scoring did not inspect the record's
 directory for `pending-or-stopped.json`. A valid-looking single-query receipt
 could therefore contribute to a normal report while its batch remained stopped.
-The CLI now rejects any candidate or baseline capture whose direct parent has
+The CLI now rejects any candidate or baseline capture whose resolved parent has
 that marker, including a dangling marker symlink, and checks marker presence
-again after reading. The check is read-only. A regression proves a valid receipt
-beside the marker is rejected with no output or file changes, while the same
-receipt in an unlocked directory remains scoreable. SPEC82 instructions now
-document this boundary. The scorer suite passed 33/33 and `git diff --check`
-passed. No target batch or service was accessed or changed for this fix.
+again after reading. Resolving the capture path also prevents an unlocked-path
+symlink from exposing a stopped receipt. The check is read-only. Regressions
+prove direct and symlinked records are rejected, with the direct-path test also
+checking no output or file changes. The same unmarked receipt remains scoreable.
+SPEC82 instructions now document this boundary. The scorer suite passed 34/34
+and `git diff --check` passed. No target batch or service was accessed or
+changed for this fix.
 
 The nine SPEC82 Python test files were also rerun on Windows. Combined results
-were 171 tests, 153 passed, 18 existing skips, and 0 failures. The subscription
+were 172 tests, 154 passed, 18 existing skips, and 0 failures. The subscription
 probe's first invocation lacked OpenSSL on PATH and failed its required TLS
 fixture check. It was rerun successfully with the already-installed Git for
 Windows `usr/bin` added to that process's PATH only. No system PATH or service

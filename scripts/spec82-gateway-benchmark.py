@@ -507,6 +507,9 @@ def score(raw, *more, template=False, review=None, local_replay=None, date_targe
 
 def read_unstopped_capture(path):
     """Read a capture only when its batch directory is not still stopped."""
+    # Resolve aliases first so an unlocked-looking symlink cannot expose a
+    # receipt that is physically beside a stop marker.
+    path = path.resolve(strict=True)
     marker = path.parent / "pending-or-stopped.json"
     # lexists also rejects a dangling symlink. A marker is deliberately kept
     # after uncertain/failed sampling, so its mere presence quarantines every

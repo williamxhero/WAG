@@ -4,6 +4,45 @@ This section is the current handoff for the active delivery goal. The historical
 
 ## Current local continuation evidence — 2026-12-27
 
+### Exact-head CI completion — current PR head
+
+PR #385 head `50631bc8fd47251769144b7ee83f918382b630d5` completed WAG
+reliability run [51994452298](https://github.com/williamxhero/WAG/actions/runs/51994452298)
+successfully. The full test job and both SPEC103 installed-native and read-only
+claim-candidate jobs passed. RSSHub offline deployment run
+[51994452344](https://github.com/williamxhero/WAG/actions/runs/51994452344)
+also passed. GitHub reports the PR open, draft, and merge state `CLEAN` at this
+head. These are exact-head engineering receipts only. They do not provide the
+target's missing `public_snapshot`, reconcile stopped capture batches, or meet
+live supply, date-quality, production migration, or owner-acceptance gates. No
+target deployment or provider request followed these CI runs.
+
+The current local working-tree versions of the three startup-sensitive test
+files also passed 11 selected bootstrap, authenticated-token, strict local
+search, and one-shot release-transaction cases under WSL. An earlier long local
+serial run had started before these test-file edits were loaded and reported
+startup timeouts. Its aggregate is not a result for the current working-tree
+versions. The exact-head CI test job above remains the full-suite receipt.
+
+The current WSL working tree also passed the full serial gateway suite with
+827 tests, 826 passed, 0 failed, and 1 existing skip. The 22 Linux-compatible
+`scripts/*.test.py` suites passed 464 tests. WAG119 passed 43, the crawler
+lifecycle suite passed 15, and `release.test.py` passed 9 with 1 environment
+skip. Across these runs, 531 tests ran, 526 passed, 0 failed, and 5 environment
+skips were recorded. The
+Windows-native descendant preflight suite passed 47/47 under Python 3.13. The
+tracked shell, JavaScript, and 79 Python syntax checks passed. The alias-mutant
+wrapper returned success after detecting its deliberate mutation, including
+the six expected embedded failures. The provider release gate passed offline
+with network disabled. These local results do not establish production
+readiness or live quality acceptance.
+
+The SPEC82 baseline scorer failure was caused by Windows `core.autocrlf=true`
+rewriting the byte-hashed 2026-12-25 JSON reports as CRLF. `.gitattributes`
+now pins that evidence directory to LF. Re-reading the committed report bytes
+restored the recorded SHA-256 and the scorer suite passed 17/17. No report
+contents or production configuration were changed.
+
 ### Exact-head CI completion — 2026-12-27
 
 PR #385 head `a13b4396887fd7c56f253b1e31799c69d3072b2d` completed reliability
@@ -591,3 +630,93 @@ A local untracked root package named `wag_protection` was found to return succes
 ## Residual #60 source-path audit (2026-12-24)
 
 A current-source review found the historical `published_at=0` symptom is no longer represented as a zero timestamp: missing publisher time remains `null`, and URL-only dates are retained separately as `published_on`. The formerly noted response-level diagnostic fields are declared in the MCP output schema and forwarded by `web_search`. On Linux-native code HEAD `51915aa03`, `node --test --test-concurrency=1 gateway/evidence-metadata.test.mjs gateway/search-boundary.test.mjs gateway/search.test.mjs` passed **80/80**. This closes the identified source-wiring questions only. #60's multi-engine availability, latency, and verified publication coverage remain real-supply gates.
+
+### Stopped SPEC82 batch reconciliation — 2026-12-27
+
+Two preserved target batches were copied read-only into a private local temporary
+folder and scored with `scripts/spec82-gateway-benchmark.py --captures`. Their
+original pending markers and one-shot records were left unchanged on target.
+`general-zh-03` is classified `connection` (19.39 ms), with no structured search
+response. `general-zh-04` is classified `refused` with native protection status
+`partial` (1.98 s), zero results, Bing `cooldown` with zero reservations, and
+Yandex `runtime_error` after one connection attempt, one HTTP attempt, and two
+reservations. Both records bind artifact `ec7caa...`, config
+`a3c74f...`, and registry `70cee1...`. The combined frozen-plan report counts
+2 captured of 150, 0 successful, and 148 not run. This is read-only accounting,
+not a retry or quality pass. Both batches remain stopped. No marker or remote
+service state was changed.
+
+Local validation of the current uncommitted changes was also repeated. The
+release rehearsal and replay pair passed on native Windows Node 24.19 with
+Python 3.13 and Git for Windows OpenSSL: 25 passed, 1 existing skip. The full
+serial gateway run completed 819 tests with 792 passed, 16 failed and 11
+skipped. Failures include WSL bash paths unavailable under native Windows and
+fixed-port 1719/2049 preflight conflicts; these results do not constitute a
+full-suite pass. A separate WSL run is not a substitute here because its mounted
+workspace denied access to the checkout and Windows-shared credentials. Retry
+the full suite in the repository's supported Linux CI environment before
+claiming all local changes pass.
+
+The nine SPEC82 scorer, replay, subscription, and index Python test files were
+rerun from the current checkout. They completed 127 tests with 122 passed, 5
+existing skips, and 0 failures. No capture, provider, or production command was
+used in these checks.
+
+### Orphaned stopped-record audit support — 2026-12-27
+
+The read-only `--inspect-stopped` verifier now classifies a surviving one-shot
+record when its duplicate `.intent` file is absent. It preserves
+`receipt=missing_intent` and sets `record_authenticated=false`, while returning
+the frozen-plan outcome and original record SHA-256. Malformed or mismatched
+intent and record files still fail closed. The verifier does not remove the
+pending marker or authorize resume.
+
+Regression coverage passed `scripts/spec82-gateway-benchmark.test.py` 32/32.
+The two preserved target records were then inspected in place with the verifier.
+Both retained `missing_intent` and `record_authenticated=false`; outcomes were
+`connection` and `refused`/`partial` respectively. Their source record hashes
+matched the earlier read-only copies. No target files were written.
+
+### Linux-native gateway suite follow-up — current working-tree sources
+
+After moving a copy of the current tracked working-tree files to an Ubuntu ext4
+temporary directory and installing the locked gateway dependencies there, the
+serial gateway suite passed 827 tests: 826 passed, 0 failed, 1 existing skip.
+This run includes the current orphaned stopped-record verifier changes and the
+startup fixture edits. The Windows-mounted checkout remained untouched. This
+run does not supersede or close the incomplete production, live-supply, strict-
+date, or owner-acceptance gates.
+
+The current checkout's 79 tracked Python files compile successfully with
+`python -B -m py_compile`. The current SPEC82 orphan-record verifier remains
+covered by its 32-test focused suite. The Linux ext4 gateway run is the strong
+full-suite result for this working tree. The broader script-loop attempt in a
+Git-exported temporary tree is not promoted to a pass because its deploy and
+overlay fixtures require deployment-specific filesystem/provisioning state;
+those failures were isolated to the temporary tree and did not alter the
+checkout. The baseline scorer passes 17/17 directly in the current checkout.
+
+The SPEC82 threshold-calibration documentation now matches the orphaned-record
+verifier. It distinguishes an unauthenticated surviving record under
+`missing_intent` from a matched `recorded` receipt, and keeps malformed data
+fail-closed. The focused verifier suite remains 32/32.
+
+### Stopped-record scoring quarantine — 2026-12-27
+
+An audit found that ordinary `--captures` scoring did not inspect the record's
+directory for `pending-or-stopped.json`. A valid-looking single-query receipt
+could therefore contribute to a normal report while its batch remained stopped.
+The CLI now rejects any candidate or baseline capture whose direct parent has
+that marker, including a dangling marker symlink, and checks marker presence
+again after reading. The check is read-only. A regression proves a valid receipt
+beside the marker is rejected with no output or file changes, while the same
+receipt in an unlocked directory remains scoreable. SPEC82 instructions now
+document this boundary. The scorer suite passed 33/33 and `git diff --check`
+passed. No target batch or service was accessed or changed for this fix.
+
+The nine SPEC82 Python test files were also rerun on Windows. Combined results
+were 171 tests, 153 passed, 18 existing skips, and 0 failures. The subscription
+probe's first invocation lacked OpenSSL on PATH and failed its required TLS
+fixture check. It was rerun successfully with the already-installed Git for
+Windows `usr/bin` added to that process's PATH only. No system PATH or service
+configuration was changed.

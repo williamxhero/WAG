@@ -148,13 +148,27 @@ class GatewayBenchmarkTests(unittest.TestCase):
             marker = root / "pending-or-stopped.json"
             marker.write_bytes(bench["encode"](dict(id=key, mode="synthetic", plan_sha256=pin)))
             self.assertEqual(inspect(root)["receipt"], "missing_intent")
+            record = root / (key + ".json")
+            failed = dict(queries[key], failure="connection", elapsed_ms=19)
+            record.write_bytes(capture([failed]))
+            before = {p: p.read_bytes() for p in root.iterdir()}
+            orphan = inspect(root)
+            self.assertEqual(orphan["receipt"], "missing_intent")
+            self.assertFalse(orphan["record_authenticated"])
+            self.assertEqual(orphan["status"], "connection")
+            self.assertEqual(orphan["record_sha256"], hashlib.sha256(before[record]).hexdigest())
+            self.assertEqual(before, {p: p.read_bytes() for p in root.iterdir()})
+            record.write_bytes(b'{"mode":"synthetic","attempts":[]}')
+            with self.assertRaises(ValueError):
+                inspect(root)
+            record.write_bytes(before[record])
             intent = root / (key + ".intent")
             intent.write_bytes(marker.read_bytes())
-            self.assertEqual(inspect(root)["receipt"], "missing_record")
-            record = root / (key + ".json")
-            record.touch()
+            recorded = inspect(root)
+            self.assertEqual(recorded["receipt"], "recorded")
+            self.assertTrue(recorded["record_authenticated"])
+            record.write_bytes(b"")
             self.assertEqual(inspect(root)["receipt"], "empty_record")
-            failed = dict(queries[key], failure="connection", elapsed_ms=19)
             record.write_bytes(capture([failed]))
             self.assertEqual(inspect(root)["status"], "connection")
             self.assertIsNone(inspect(root)["protection_identity"])
@@ -733,6 +747,40 @@ class GatewayBenchmarkTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertEqual(result.stdout, b"")
             self.assertNotIn(b"private", result.stderr)
+
+    def test_cli_quarantines_valid_record_beside_stopped_batch_marker(self):
+        item = attempt("general-zh-01", [])
+        raw = capture([item])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "general-zh-01.json"
+            marker = root / "pending-or-stopped.json"
+            path.write_bytes(raw)
+            marker.write_bytes(bench["encode"]({"id": "general-zh-01", "mode": "synthetic",
+                                                 "plan_sha256": pin}))
+            before = {entry.name: entry.read_bytes() for entry in root.iterdir()}
+            rejected = subprocess.run([sys.executable, SCRIPT, "--captures", path], capture_output=True)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertEqual(rejected.stdout, b"")
+            self.assertEqual(before, {entry.name: entry.read_bytes() for entry in root.iterdir()})
+
+            baseline_dir = root / "baseline"
+            baseline_dir.mkdir()
+            baseline_path = baseline_dir / path.name
+            baseline_path.write_bytes(raw)
+            (baseline_dir / marker.name).write_bytes(marker.read_bytes())
+            rejected_baseline = subprocess.run(
+                [sys.executable, SCRIPT, "--captures", path, "--baseline-captures", baseline_path],
+                capture_output=True)
+            self.assertEqual(rejected_baseline.returncode, 1)
+            self.assertEqual(rejected_baseline.stdout, b"")
+
+            marker.unlink()
+            accepted = subprocess.run([sys.executable, SCRIPT, "--captures", path], capture_output=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            report = json.loads(accepted.stdout)
+            self.assertEqual(report["overall"]["captured"], 1)
+            self.assertEqual(report["overall"]["statuses"], {"empty": 1, "not_run": 149})
 
 
 if __name__ == "__main__":

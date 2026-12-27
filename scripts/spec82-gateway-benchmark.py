@@ -358,22 +358,36 @@ def inspect_stopped(directory):
     report = {"schema": "wag.spec82.stopped-batch.v1", **intent, "stopped": True,
               "marker_sha256": digest(marker), "receipt": "missing_intent"}
     try:
-        if read(key + ".intent", 1024) != marker:
+        intent_copy = read(key + ".intent", 1024)
+        if intent_copy != marker:
             raise ValueError("mismatched intent")
         report["receipt"] = "missing_record"
+        report["record_authenticated"] = True
+    except FileNotFoundError:
+        # The durable stop marker still identifies the frozen plan entry. Read
+        # a surviving record for forensic classification, but keep the receipt
+        # explicitly unauthenticated because the duplicate intent is absent.
+        report["record_authenticated"] = False
+    try:
         raw = read(key + ".json", 4 * 1024 * 1024)
     except FileNotFoundError:
         return report
     report["record_sha256"] = digest(raw)
     if not raw:
-        return dict(report, receipt="empty_record")
+        if report["record_authenticated"]:
+            report["receipt"] = "empty_record"
+        else:
+            report["record_status"] = "empty_record"
+        return report
     batch = json.loads(raw, object_pairs_hook=unique_fields)
     if (batch["mode"] != intent["mode"] or len(batch["attempts"]) != 1
             or batch["attempts"][0]["id"] != key):
         raise ValueError("mismatched receipt")
     scored = DATES["score_strict_bytes"](raw_plan, [raw]) if current else score(raw)
     outcome = next(row for row in scored["outcomes"] if row["id"] == key)
-    report.update(receipt="recorded", status=outcome["status"], elapsed_ms=outcome["elapsed_ms"],
+    if report["record_authenticated"]:
+        report["receipt"] = "recorded"
+    report.update(status=outcome["status"], elapsed_ms=outcome["elapsed_ms"],
                   protection=outcome.get("protection"), protection_identity=scored["protection_identity"])
     if current:
         report.update(verified=outcome["verified"], nonverified=outcome["nonverified"])
@@ -489,6 +503,21 @@ def score(raw, *more, template=False, review=None, local_replay=None, date_targe
         apply_review(review_scope, attempts, rows, review)
     report["calibration"] = calibration(report, review_scope)
     return report
+
+
+def read_unstopped_capture(path):
+    """Read a capture only when its batch directory is not still stopped."""
+    marker = path.parent / "pending-or-stopped.json"
+    # lexists also rejects a dangling symlink. A marker is deliberately kept
+    # after uncertain/failed sampling, so its mere presence quarantines every
+    # capture beside it from ordinary scoring.
+    if os.path.lexists(marker):
+        raise ValueError("capture belongs to a stopped batch")
+    raw = path.read_bytes()
+    # Detect a capture operation that created the stop marker during the read.
+    if os.path.lexists(marker):
+        raise ValueError("capture belongs to a stopped batch")
+    return raw
 
 
 def local_strict_plan():
@@ -631,11 +660,11 @@ if __name__ == "__main__":
             sys.stdout.buffer.write(encode(audit_date_targets(args.audit_date_targets, labels())))
             sys.exit(0)
         result = make_plan(labels()) if args.plan else score(
-            *(p.read_bytes() for p in args.captures), template=args.review_template,
+            *(read_unstopped_capture(p) for p in args.captures), template=args.review_template,
             review=args.review.read_bytes() if args.review else None, local_replay=args.local_replay,
             date_targets=args.audit_date_targets)
         if args.baseline_captures:
-            result = compare(score(*(p.read_bytes() for p in args.baseline_captures)), result)
+            result = compare(score(*(read_unstopped_capture(p) for p in args.baseline_captures)), result)
         sys.stdout.buffer.write(encode(result))
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         parser.exit(1, "Gateway benchmark rejected the input.\n")

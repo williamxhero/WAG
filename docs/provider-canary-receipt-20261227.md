@@ -8,6 +8,7 @@ values are included.
 
 - Target: `yosef-server`
 - Candidate runtime: `/data/web-access-gateway/releases/runtime-vgebr66o/candidate`
+- Candidate reviewed revision: `ccaac4e2d10aa5616b1be776cc703802337b128d`
 - Runtime: Node `v22.23.2`
 - Query: `中华人民共和国国家统计局官网`
 - Mode: `news`
@@ -44,3 +45,8 @@ The protected ledger readback after the three calls was
 The total remains below the authorized 1000-cent monthly ceiling. The receipt
 does not claim provider-quality acceptance because Tencent failed its response
 contract and this is a single query per provider.
+
+The target candidate revision predates the current PR head and its deployed
+runtime/module hashes were not reconciled to PR `4f2c158859306f64eefdf071d29a83f7cf6fcacd`.
+These are valid target observations and budget evidence. They are not exact-head
+live acceptance for the PR.

@@ -1,0 +1,856 @@
+{
+  "schema": "wag.spec82.rsshub.terms-link-candidates.v4",
+  "reviewed_on_utc": "2026-12-27T18:00:00+00:00",
+  "request_user_agent": "WAG-Source-Review/0.1",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "scope": "One read-only HTTPS homepage GET per publisher host not yet covered by the dated terms review. Redirects were not followed. Candidate links are leads only and do not establish permission. No feed, article, RSSHub route, production service or shared proxy was contacted.",
+  "host_count": 55,
+  "permission_status": "candidate_links_only_no_terms_decision_no_source_admitted",
+  "hosts": [
+    {
+      "host": "163.com",
+      "homepage_url": "https://163.com/",
+      "status": 301,
+      "bytes": 162,
+      "sha256": "9e17cb15dd75bbbd5dbb984eda674863c3b10ab72613cf8a39a00c3e11a8492a",
+      "content_type": "text/html",
+      "redirect_location": "http://www.163.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "36kr.com",
+      "homepage_url": "https://36kr.com/",
+      "status": 200,
+      "bytes": 25361,
+      "sha256": "02c87473e5bf03bc26e5068d0c893e3cb48342fbc96d798cf04181c0522e9928",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "caixin.com",
+      "homepage_url": "https://caixin.com/",
+      "status": 301,
+      "bytes": 162,
+      "sha256": "0b66e3375387785fc6013182db6ee227ccfed49336b7a314eb3e1bf279152560",
+      "content_type": "text/html",
+      "redirect_location": "http://www.caixin.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "cls.cn",
+      "homepage_url": "https://cls.cn/",
+      "status": 301,
+      "bytes": 185,
+      "sha256": "69758c97903bb258a8ccdea130baf19bb258861c475667b5320454d143bcbd3a",
+      "content_type": "text/html",
+      "redirect_location": "https://www.cls.cn/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "cs.com.cn",
+      "homepage_url": "https://cs.com.cn/",
+      "status": 200,
+      "bytes": 133168,
+      "sha256": "b541752cafb88cbfb3abd877457fefba6818d6f208f6f85f034a0225c7d7b80f",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "danjuanapp.com",
+      "homepage_url": "https://danjuanapp.com/",
+      "status": 301,
+      "bytes": 166,
+      "sha256": "87a9323ac85ce28867d5d7ce590c8f29b8d1a999961fca71bb33adef48683691",
+      "content_type": "text/html",
+      "redirect_location": "https://danjuanfunds.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "feng.ifeng.com",
+      "homepage_url": "https://feng.ifeng.com/",
+      "status": 200,
+      "bytes": 447,
+      "sha256": "acec42d6c8052d3998c496e680af2fca016aaeb599ed7ac006b564c17deaf82c",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "finance.sina.com.cn",
+      "homepage_url": "https://finance.sina.com.cn/",
+      "status": 200,
+      "bytes": 300000,
+      "sha256": "a55d063d83c1995d268a3295089e3b3f819577131be269608ef8a380172d2b7d",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "港股公告精选｜中国儒意与腾讯订立AI影视服务协议 北控水务获约7亿元特许经营终止补偿",
+          "url": "https://finance.sina.com.cn/roll/2026-12-24/doc-inkffwuc6924194.shtml",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "geekpark.net",
+      "homepage_url": "https://geekpark.net/",
+      "status": 301,
+      "bytes": 169,
+      "sha256": "f0e759f444eb3a324b621f0548919424455e81441d42ea6bc6bcd2b24fce1b92",
+      "content_type": "text/html",
+      "redirect_location": "https://www.geekpark.net/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "gelonghui.com",
+      "homepage_url": "https://gelonghui.com/",
+      "status": 301,
+      "bytes": 166,
+      "sha256": "87a9323ac85ce28867d5d7ce590c8f29b8d1a999961fca71bb33adef48683691",
+      "content_type": "text/html",
+      "redirect_location": "https://www.gelonghui.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "guancha.cn",
+      "homepage_url": "https://guancha.cn/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    },
+    {
+      "host": "huanqiu.com",
+      "homepage_url": "https://huanqiu.com/",
+      "status": 200,
+      "bytes": 120043,
+      "sha256": "22347c96484fbf85fd15e4937795f0ddd162af437e5f0d16736d404edd2f3808",
+      "content_type": "text/html; charset=UTF-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "环球网简介",
+          "url": "https://corp.huanqiu.com/about/",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "About huanqiu.com",
+          "url": "https://corp.huanqiu.com/aboutus/",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "隐私政策",
+          "url": "https://corp.huanqiu.com/privacy_policy/",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "服务条款",
+          "url": "https://corp.huanqiu.com/terms/",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "版权所有",
+          "url": "http://corp.huanqiu.com/copyright/",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "互联网新闻信息服务许可证10120170039",
+          "url": "https://www.huanqiu.com/license/servicelicense",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "增值电信业务经营许可证 京ICP证090455号",
+          "url": "https://www.huanqiu.com/license/icp",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "网络文化经营许可证 京网文[2025]0495-154号",
+          "url": "https://www.huanqiu.com/license/culture",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "网络出版服务许可证（署）网出证（京）字第234号",
+          "url": "https://www.huanqiu.com/license/publish_licence",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "广播电视节目制作经营许可证（广媒）字第00179号",
+          "url": "https://www.huanqiu.com/license/tvlicense",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "药品医疗器械网络信息服务备案（京）网药械信息备字（2025）第00278号",
+          "url": "https://www.huanqiu.com/license/druglicense",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "信息网络传播视听节目许可证0108322",
+          "url": "https://www.huanqiu.com/license/vpermits",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "增值电信业务经营许可证B2-20090462",
+          "url": "https://www.huanqiu.com/license/tellicense",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "",
+          "url": "https://www.huanqiu.com/license/icp",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "huxiu.com",
+      "homepage_url": "https://huxiu.com/",
+      "status": 200,
+      "bytes": 16124,
+      "sha256": "75dd00cc6c6904f2556454c7d5f988645020d7725a5a47e20ccb083424f392ae",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "inewsweek.cn",
+      "homepage_url": "https://inewsweek.cn/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    },
+    {
+      "host": "infoq.cn",
+      "homepage_url": "https://infoq.cn/",
+      "status": 301,
+      "bytes": 498,
+      "sha256": "d0a0ab91702539775a3c5c98908501f6ffb5ab1076b765b2fdf7400e15d195b4",
+      "content_type": "text/html",
+      "redirect_location": "https://www.infoq.cn/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "ithome.com",
+      "homepage_url": "https://ithome.com/",
+      "status": 302,
+      "bytes": 138,
+      "sha256": "753e0dd54f28c4f7009b9c0b18a68aed175416bd8b7d134858264586eaac56f0",
+      "content_type": "text/html",
+      "redirect_location": "https://www.ithome.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "jiemian.com",
+      "homepage_url": "https://jiemian.com/",
+      "status": 301,
+      "bytes": 162,
+      "sha256": "9e17cb15dd75bbbd5dbb984eda674863c3b10ab72613cf8a39a00c3e11a8492a",
+      "content_type": "text/html",
+      "redirect_location": "http://www.jiemian.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "m.21jingji.com",
+      "homepage_url": "https://m.21jingji.com/",
+      "status": 200,
+      "bytes": 3202,
+      "sha256": "d9e095fec5a6d52682dee0692df8645d86cac6803b60e3576c3b64d4259d342e",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "nbd.com.cn",
+      "homepage_url": "https://nbd.com.cn/",
+      "status": 301,
+      "bytes": 166,
+      "sha256": "87a9323ac85ce28867d5d7ce590c8f29b8d1a999961fca71bb33adef48683691",
+      "content_type": "text/html",
+      "redirect_location": "https://www.nbd.com.cn/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "ndrc.gov.cn",
+      "homepage_url": "https://ndrc.gov.cn/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    },
+    {
+      "host": "news.cctv.com",
+      "homepage_url": "https://news.cctv.com/",
+      "status": 200,
+      "bytes": 107665,
+      "sha256": "f70be5e15ffe0be1e8630a60e83184d731158dffed7b98b6e0510336a3b30cb5",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "news.cn",
+      "homepage_url": "https://news.cn/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    },
+    {
+      "host": "nytimes.com",
+      "homepage_url": "https://nytimes.com/",
+      "status": 301,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_type": null,
+      "redirect_location": "https://www.nytimes.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "pbc.gov.cn",
+      "homepage_url": "https://pbc.gov.cn/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    },
+    {
+      "host": "people.com.cn",
+      "homepage_url": "https://people.com.cn/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    },
+    {
+      "host": "pingwest.com",
+      "homepage_url": "https://pingwest.com/",
+      "status": 302,
+      "bytes": 138,
+      "sha256": "753e0dd54f28c4f7009b9c0b18a68aed175416bd8b7d134858264586eaac56f0",
+      "content_type": "text/html",
+      "redirect_location": "https://www.pingwest.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "qbitai.com",
+      "homepage_url": "https://qbitai.com/",
+      "status": 301,
+      "bytes": 162,
+      "sha256": "9e17cb15dd75bbbd5dbb984eda674863c3b10ab72613cf8a39a00c3e11a8492a",
+      "content_type": "text/html",
+      "redirect_location": "https://www.qbitai.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "qq.com",
+      "homepage_url": "https://qq.com/",
+      "status": 302,
+      "bytes": 137,
+      "sha256": "30ee78801e01d0b780785c3a9331cfd7ea80400e7c13e17e6c950ce7647696d5",
+      "content_type": "text/html",
+      "redirect_location": "https://www.qq.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "szse.cn",
+      "homepage_url": "https://szse.cn/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    },
+    {
+      "host": "thepaper.cn",
+      "homepage_url": "https://thepaper.cn/",
+      "status": 301,
+      "bytes": 166,
+      "sha256": "87a9323ac85ce28867d5d7ce590c8f29b8d1a999961fca71bb33adef48683691",
+      "content_type": "text/html",
+      "redirect_location": "https://www.thepaper.cn/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "tmtpost.com",
+      "homepage_url": "https://tmtpost.com/",
+      "status": 302,
+      "bytes": 138,
+      "sha256": "753e0dd54f28c4f7009b9c0b18a68aed175416bd8b7d134858264586eaac56f0",
+      "content_type": "text/html",
+      "redirect_location": "http://www.tmtpost.com/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "wallstreetcn.com",
+      "homepage_url": "https://wallstreetcn.com/",
+      "status": 200,
+      "bytes": 134301,
+      "sha256": "fbe182c2162f71b4ae35f04010cc7420c79cb4a9fb60c494fa9d7dba6f62a251",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "快讯 比亚迪战略投资地平线，或出资约7.8亿港元 地平线宣布与比亚迪签署为期五年的全方位战略合作协议。同时，比亚迪将进一步增持地平线股份。根据相关认购协议，比亚迪拟以每股3.439港元的价格认购地平线约1.134亿股B类普通股，认购金额约3",
+          "url": "https://wallstreetcn.com/livenews/3221333",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "快讯 中国大陆首个案例：黑客借助AI攻击多家银企直联支付账户，有企业被盗划数百万元 近日，多位支付行业人士反映，50多家第三方支付机构的银企直连业务端口的结算账户遭到黑客借助AI工具发起的入侵，个别企业账户资金被盗划数百万元，最近一波攻击发",
+          "url": "https://wallstreetcn.com/livenews/3221276",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "weibo.com",
+      "homepage_url": "https://weibo.com/",
+      "status": 302,
+      "bytes": 417,
+      "sha256": "5c91b391c0748a2566b5f5916a22919e307dd07772d688590ed0e1ae247ddbcc",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": "https://passport.weibo.com/visitor/visitor?entry=miniblog&a=enter&url=https%3A%2F%2Fweibo.com%2F&domain=weibo.com&ua=WAG-Source-Review%2F0.1&_rand=1798394715206&sudaref=",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.baidu.com",
+      "homepage_url": "https://www.baidu.com/",
+      "status": 200,
+      "bytes": 227,
+      "sha256": "3d7414a921a24780e3fc3774dcbbf6dace8eec37162daed0fa0a0f3fb0b9a3a7",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.bilibili.com",
+      "homepage_url": "https://www.bilibili.com/",
+      "status": 200,
+      "bytes": 160263,
+      "sha256": "9c874776b30e9834ffcee9e746410a6bc7250dcc68880a36f37ed6283dfe35f6",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.cac.gov.cn",
+      "homepage_url": "https://www.cac.gov.cn/",
+      "status": 200,
+      "bytes": 71945,
+      "sha256": "32874ccdfb7bd151fe11eadd9ac1fe3757ec7f55642caec4fc43d604ecb43ed3",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.ccdi.gov.cn",
+      "homepage_url": "https://www.ccdi.gov.cn/",
+      "status": 302,
+      "bytes": 138,
+      "sha256": "753e0dd54f28c4f7009b9c0b18a68aed175416bd8b7d134858264586eaac56f0",
+      "content_type": "text/html",
+      "redirect_location": "https://www.ccdi.gov.cn/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.ce.cn",
+      "homepage_url": "https://www.ce.cn/",
+      "status": 301,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_type": null,
+      "redirect_location": "http://www.ce.cn/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.chinatax.gov.cn",
+      "homepage_url": "https://www.chinatax.gov.cn/",
+      "status": 200,
+      "bytes": 153721,
+      "sha256": "c1314c50890e0e4d3788e61a2fffde81620bf3c5aaad0e38a58e7f2bb2f9647a",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "",
+          "url": "https://www.chinatax.gov.cn/zcfgk/c100028/zcwj.html?siteCode=bm29000002&searchWord=&type=&pageSize=10&pageNum=0&orderBy=5&column=政策法规,政策解读,政策指引&label=文字政策解读,法律,行政法规,国务院文件,税务部门规章,税务规范性文件,财税文件,其他文件,工作通知,政策指引&likeDoc=0&wordPlace=0&indexCode=1&participleRule=5",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "www.csrc.gov.cn",
+      "homepage_url": "https://www.csrc.gov.cn/",
+      "status": 200,
+      "bytes": 221445,
+      "sha256": "42a3919959ae2ee4a43c6451ff7c727a3bc6f920fcb664e58b1538f929846227",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "监管规则适用指引——法律类第4号",
+          "url": "https://www.csrc.gov.cn/csrc/c105948/c7490150/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于发行审核业务问答部分条款调整事项的通知",
+          "url": "https://www.csrc.gov.cn/csrc/c100107/c1447185/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "许可审核进度",
+          "url": "https://www.csrc.gov.cn/csrc/c105985/zfxxgk_zdgk.shtml?channelid=940e56fc158746b98c10bb7dcdd11012",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "【行政许可事项】证券、基金经营机构行政许可申请受理及审核情况公示",
+          "url": "https://www.csrc.gov.cn/csrc/c106250/c1029662/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "【行政许可事项】2026年创业板并购重组申请注册企业基本情况公示",
+          "url": "https://www.csrc.gov.cn/csrc/c106194/c7644682/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "【行政许可事项】2026年主板并购重组申请注册企业基本情况公示",
+          "url": "https://www.csrc.gov.cn/csrc/c106392/c7608152/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "【行政许可事项】创业板提交再融资注册申请企业基本情况",
+          "url": "https://www.csrc.gov.cn/csrc/c105919/c1514590/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "【行政许可事项】科创板提交注册申请企业基本情况",
+          "url": "https://www.csrc.gov.cn/csrc/c105903/c1489522/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "【行政许可事项】科创板提交再融资注册申请企业基本情况",
+          "url": "https://www.csrc.gov.cn/csrc/c105908/c1489525/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "许可结果公示",
+          "url": "https://www.csrc.gov.cn/csrc/c101967/zfxxgk_zdgk.shtml?channelid=d5483bfd719e4e8d95ffbe975b2f73ff",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "行政许可",
+          "url": "https://www.csrc.gov.cn/csrc/c101955/zfxxgk_zdgk.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "【行政许可事项】2026年科创板并购重组申请注册企业基本情况公示",
+          "url": "https://www.csrc.gov.cn/csrc/c106191/c7612602/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "中国证监会关于天健会计师事务所（特殊普通合伙）及有关责任人员履行行政执法当事人承诺认可协议的公告",
+          "url": "https://www.csrc.gov.cn/csrc/c106418/c7552170/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "中国证监会关于东兴证券股份有限公司及有关责任人员履行行政执法当事人承诺认可协议的公告",
+          "url": "https://www.csrc.gov.cn/csrc/c106418/c7552166/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "中国证监会关于与天健会计师事务所及有关责任人员签署当事人承诺认可协议并中止调查的公告",
+          "url": "https://www.csrc.gov.cn/csrc/c106411/c7514587/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "中国证监会关于与东兴证券股份有限公司及有关责任人员签署当事人承诺认可协议并中止调查的公告",
+          "url": "https://www.csrc.gov.cn/csrc/c106411/c7514585/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "中国证监会关于中信建投证券股份有限公司履行行政执法当事人承诺认可协议的公告",
+          "url": "https://www.csrc.gov.cn/csrc/c106412/c7503861/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "法律声明",
+          "url": "https://www.csrc.gov.cn/csrc/c100227/c1362477/content.shtml",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "www.ifanr.com",
+      "homepage_url": "https://www.ifanr.com/",
+      "status": 200,
+      "bytes": 116976,
+      "sha256": "a24e681679f6954c224c4e033fab0b8c11e111ba6d980f53c718d7601bed72e8",
+      "content_type": "text/html; charset=UTF-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "内容投稿",
+          "url": "https://www.ifanr.com/about/contribute/",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "",
+          "url": "https://www.ifanr.com/about/contribute/",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于我们",
+          "url": "https://www.ifanr.com/about/our-team/",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "隐私策略",
+          "url": "https://www.ifanr.com/privacypolicy/",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "www.mee.gov.cn",
+      "homepage_url": "https://www.mee.gov.cn/",
+      "status": 200,
+      "bytes": 202321,
+      "sha256": "53da7bd968958671fd982aab6a3d88ceb503ef8f378bb30025822b1e4adc9628",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "关于批准延续国核自仪系统工程有限公司等3家单位民用核安全设备许可证的通知",
+          "url": "https://www.mee.gov.cn/xxgk2018/xxgk/xxgk09/202612/t20261223_1192005.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于批准江苏兴洋管业股份有限公司变更民用核安全设备制造许可活动范围的通知",
+          "url": "https://www.mee.gov.cn/xxgk2018/xxgk/xxgk09/202612/t20261223_1192006.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于颁发山西冠力法兰股份有限公司民用核安全设备制造许可证的通知",
+          "url": "https://www.mee.gov.cn/xxgk2018/xxgk/xxgk09/202612/t20261223_1192007.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于颁发抚顺特殊钢股份有限公司民用核安全设备制造许可证的通知",
+          "url": "https://www.mee.gov.cn/xxgk2018/xxgk/xxgk09/202612/t20261223_1192008.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于印发《海阳核电厂3号机组运行许可证颁发前综合检查暨生态环境保护“三同时”检查报告》的函",
+          "url": "https://www.mee.gov.cn/xxgk2018/xxgk/xxgk07/202611/t20261130_1187743.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于同意索克曼能源系统（厦门）有限公司等4家单位民用核安全设备许可证和德国Mirion Technologies（MGPI H＆B）GmbH境外单位注册登记确认书信息变更的通知",
+          "url": "https://www.mee.gov.cn/xxgk2018/xxgk/xxgk07/202611/t20261120_1187151.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "排污许可",
+          "url": "https://www.mee.gov.cn/ywgz/pwxkgl/",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "www.mfa.gov.cn",
+      "homepage_url": "https://www.mfa.gov.cn/",
+      "status": 200,
+      "bytes": 107868,
+      "sha256": "2d59aca21dbf13868363a0baf45a68882101167a167b10963fb5ca681afcba6f",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.miit.gov.cn",
+      "homepage_url": "https://www.miit.gov.cn/",
+      "status": 200,
+      "bytes": 63364,
+      "sha256": "d6b32f2dddcc57d397dd6ab89f5bd5441b7f7a0a76943e4a20070b8313f45737",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "《道路机动车辆生产企业及产品》（第414批）、《享受车船税减免优惠的节约能源 使用新能源汽车车型目录》（第九十三批）、《减免车辆购置税的新能源汽车车型目录》（第三十八批）",
+          "url": "http://www.miit.gov.cn/zwgk/zcwj/wjfb/gg/art/2026/art_3f688e4f0f6a4aa79eea51db469c7b80.html",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "www.moe.gov.cn",
+      "homepage_url": "https://www.moe.gov.cn/",
+      "status": 302,
+      "bytes": 142,
+      "sha256": "745173bcc5c57ce9751dd019606e877e0aae13b60372fdb090f3db0470c3a43c",
+      "content_type": "text/html",
+      "redirect_location": "http://www.moe.gov.cn/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.mof.gov.cn",
+      "homepage_url": "https://www.mof.gov.cn/",
+      "status": 200,
+      "bytes": 2534,
+      "sha256": "60ae22486cd2612ce1432c8e85908e9226ec0afa40786080ab7c92cbc81af8bf",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.mohurd.gov.cn",
+      "homepage_url": "https://www.mohurd.gov.cn/",
+      "status": 200,
+      "bytes": 80576,
+      "sha256": "05cc56977cb93aea00f195efe0435bc718524e5915dfddb2b5cc1e9cad08d611",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "行政许可",
+          "url": "https://www.mohurd.gov.cn/gk/fdzdgknr/xzxk/index.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于《住房和城乡建设部撤销行政许可意见告知书》 （建督撤告字〔2026〕18号）的送达公告",
+          "url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2026/art_c4e3ba4a9b984f8a89dd0121148bee9c.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于《住房和城乡建设部撤销行政许可意见告知书》 （建督撤告字〔2026〕266号）的送达公告",
+          "url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2026/art_3c2e6d6656834bc5b4112d361585936e.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于《住房和城乡建设部撤销行政许可意见告知书》 （建督撤告字〔2026〕194号）的送达公告",
+          "url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2026/art_30ca0c2a008449aaa4e6574a2ea49c70.html",
+          "classification": "candidate_link_requires_page_review"
+        },
+        {
+          "label": "关于《住房和城乡建设部撤销行政许可意见告知书》 （建督撤告字〔2026〕61号）的送达公告",
+          "url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2026/art_106d488f69af403895fb9460e3c6ce68.html",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "www.nfra.gov.cn",
+      "homepage_url": "https://www.nfra.gov.cn/",
+      "status": 200,
+      "bytes": 237,
+      "sha256": "bf53f96b07fd8671804af243440ac4275f567a39b07a1c66ba8f6279ae72c7eb",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.nmpa.gov.cn",
+      "homepage_url": "https://www.nmpa.gov.cn/",
+      "status": 200,
+      "bytes": 55147,
+      "sha256": "4de88c14c6fe9df9dceafe4fb8650fff40e2c8f5464e03a124908662d9b38934",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "网站使用指南",
+          "url": "https://www.nmpa.gov.cn/hudong/wzhshyzhn/index.html",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "www.npc.gov.cn",
+      "homepage_url": "https://www.npc.gov.cn/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    },
+    {
+      "host": "www.stats.gov.cn",
+      "homepage_url": "https://www.stats.gov.cn/",
+      "status": 200,
+      "bytes": 137454,
+      "sha256": "874c22044a58448579df1b6f7ce4c86f4442da0cb84f49f74fa5367f59c1bec1",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        {
+          "label": "服务条款",
+          "url": "https://www.stats.gov.cn/wzgl/202302/t20230217_1912857.html",
+          "classification": "candidate_link_requires_page_review"
+        }
+      ]
+    },
+    {
+      "host": "www.toutiao.com",
+      "homepage_url": "https://www.toutiao.com/",
+      "status": 200,
+      "bytes": 5440,
+      "sha256": "ed2252020f75f0f3c35a88f2ecf9b07b04397b8043d9cf23a5eb6b6b280779aa",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.zaobao.com",
+      "homepage_url": "https://www.zaobao.com/",
+      "status": 301,
+      "bytes": 258,
+      "sha256": "dcab20ea0eb588236144655616fb0421660bd16db6510e7e24e8b37356009869",
+      "content_type": "text/html",
+      "redirect_location": "https://www.zaobao.com.sg/",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.zhihu.com",
+      "homepage_url": "https://www.zhihu.com/",
+      "status": 302,
+      "bytes": 47,
+      "sha256": "15b8bdb01c4cb1aa37442ff4510c163620221c7e8ee59ae0a4640a0eba5404c1",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": "//www.zhihu.com/signin?next=%2F",
+      "legal_link_candidates": []
+    },
+    {
+      "host": "yicai.com",
+      "homepage_url": "https://yicai.com/",
+      "status": null,
+      "bytes": 0,
+      "sha256": null,
+      "content_type": null,
+      "redirect_location": null,
+      "legal_link_candidates": [],
+      "error": "URLError"
+    }
+  ]
+}

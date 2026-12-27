@@ -1,6 +1,16 @@
 # SearXNG 版本与中文引擎评估
 
-[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-27
+[WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-28
+
+## 2026-12-28 保护分支与 WAG 跨仓验收
+
+上游 `34c191342` 已合入[保护分支候选 2506e8e56](https://github.com/williamxhero/searxng-ex/pull/31)。下文的冲突记录描述合并前的状态。通用请求使用 curl_cffi，受保护请求保留 HTTPX。[分支集成检查](https://github.com/williamxhero/searxng-ex/actions/runs/52187776297) 的 7 项任务均通过，覆盖 Python 3.11 至 3.14 和固定提交的离线保护测试。
+
+[首次跨仓测试](https://github.com/williamxhero/WAG/actions/runs/52188158050/job/161381330825) 发现，探针限制响应体大小后重新创建普通 HTTPX 响应，导致 Bing 和 Yandex 解析器无法调用 `html()`。WAG [c73a9c07c](https://github.com/williamxhero/WAG/commit/c73a9c07cf710830ca212519f15d102372adeda1) 改用已安装保护包提供的响应类型，同时兼容旧包。
+
+[新旧安装验收](https://github.com/williamxhero/WAG/actions/runs/52188649669) 均通过。候选工件 `wag-spec103-claim-candidate` 中的 `native-evidence.json` 记录了 626 个已核验文件。隔离环境中的 MCP 发布检查调用后端 1 次，封存 2 条结果，回放新增事务为 0。`native-ledger-migration.json` 记录了跨用户迁移的 3 条旧记录，暂停状态和身份均保留。候选 wheel 的 SHA-256 为 `6bb4f6c8769d12128fb3ae394d7cfb891b28b7bfa63046a6fe922b9823e7f332`。
+
+验收范围限于离线环境。上述结果不能证明公网出口、中文搜索质量或生产升级成功。生产版本和引擎准入保持不变，仍需核对部署工件、运行环境及受保护的真实查询回执。
 
 ## 2026-12-28 latest 复核
 

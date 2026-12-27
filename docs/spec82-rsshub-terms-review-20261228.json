@@ -2,7 +2,7 @@
   "schema": "wag.spec82.rsshub-terms-page-review.v1",
   "reviewed_on_utc": "2026-12-28T00:00:00+00:00",
   "request_user_agent": "WAG-Source-Review/0.1",
-  "scope": "Fourteen publisher terms, copyright or policy page candidates. Earlier page request counts are recorded per entry. Two additional ifanr page candidates received two read-only HTTPS GETs each because the slash-terminated URL redirected; redirects were not followed. No article, feed, RSSHub route, production service or shared proxy was contacted.",
+  "scope": "Fifteen publisher terms, copyright or policy page candidates. Earlier page request counts are recorded per entry. Two additional ifanr page candidates received two read-only HTTPS GETs each because the slash-terminated URL redirected; redirects were not followed. One Sina corporate copyright page on a separate policy host was reviewed; its robots response was a 302 and was not followed. No article, feed, RSSHub route, production service or shared proxy was contacted.",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "all_91_routes_remain_disabled": true,
   "pages": [
@@ -224,6 +224,23 @@
       "redirect_location": null,
       "candidate_routes": [
         "/ifanr/digest"
+      ]
+    },
+    {
+      "publisher_host": "finance.sina.com.cn",
+      "policy_host": "corp.sina.com.cn",
+      "url": "https://corp.sina.com.cn/chn/copyright.html",
+      "robots_note": "The policy host robots.txt returned HTTP 302. The redirect was not followed, so policy-host robots status is unknown. This policy page does not authorize requests to the finance.sina.com.cn route host.",
+      "review_summary": "The declaration says Sina independently or jointly owns rights in site content and prohibits copying, mirroring or other use of Sina-owned copyrighted or intellectual-property content without written permission, subject to applicable law. It also notes that some rights are jointly held with content providers, so third-party rights may apply.",
+      "assessment": "written_permission_required_for_sina_owned_content_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 25812,
+      "sha256": "6a6e8ced314992953edba492b20d70daa812abc2ca1a7c9dc4326d6e807e9f77",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/sina/finance/china",
+        "/sina/rollnews"
       ]
     }
   ],

@@ -160,7 +160,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
             "SHA-256 of UTF-8 JSON bytes with LF line endings",
         )
         self.assertTrue(self.terms["all_91_routes_remain_disabled"])
-        self.assertEqual(len(self.terms["pages"]), 10)
+        self.assertEqual(len(self.terms["pages"]), 14)
         self.assertTrue(all(page["status"] == 200 and page["sha256"] for page in self.terms["pages"]))
         reviewed_route_map = {page["publisher_host"]: set(page["candidate_routes"]) for page in self.terms["pages"]}
         for host, routes in reviewed_route_map.items():
@@ -182,8 +182,11 @@ class RSSHubEvidenceTests(unittest.TestCase):
                 "explicit_written_authorization_required_no_content_reuse_without_permission",
                 "candidate_terms_url_not_terms_page_permission_unestablished_keep_route_disabled",
                 "explicit_authorized_use_only_keep_route_disabled",
+                "explicit_written_authorization_required_keep_route_disabled",
                 "reasonable_public_information_reuse_with_conditions_permission_not_confirmed",
                 "site_guide_no_content_license_keep_route_disabled",
+                "conditional_cc_by_nc_attribution_and_api_policy_unverified_keep_route_disabled",
+                "privacy_policy_no_content_license_keep_route_disabled",
             },
         )
         candidates = self.terms_links["hosts"]
@@ -216,7 +219,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         )
         markdown = TERMS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("all 91 candidate routes remain disabled", markdown)
-        self.assertIn("ten publisher terms pages", markdown)
+        self.assertIn("fourteen publisher terms", markdown)
         self.assertIn("does not authorize sampling", markdown)
 
     def test_actual_handler_paths_replace_namespace_route_inference(self):

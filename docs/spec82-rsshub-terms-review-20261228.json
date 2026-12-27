@@ -1,8 +1,8 @@
 {
   "schema": "wag.spec82.rsshub-terms-page-review.v1",
-  "reviewed_on_utc": "2026-12-27T21:23:00+00:00",
+  "reviewed_on_utc": "2026-12-28T00:00:00+00:00",
   "request_user_agent": "WAG-Source-Review/0.1",
-  "scope": "Twelve publisher terms or copyright page candidates. Ten earlier pages each received one read-only HTTPS GET. The two pages added on 2026-12-27 UTC each received two GETs, one for content review and one for an exact raw-response digest. Redirects were not followed. No article, feed, RSSHub route, production service or shared proxy was contacted.",
+  "scope": "Fourteen publisher terms, copyright or policy page candidates. Earlier page request counts are recorded per entry. Two additional ifanr page candidates received two read-only HTTPS GETs each because the slash-terminated URL redirected; redirects were not followed. No article, feed, RSSHub route, production service or shared proxy was contacted.",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "all_91_routes_remain_disabled": true,
   "pages": [
@@ -192,6 +192,38 @@
       "redirect_location": null,
       "candidate_routes": [
         "/gov/nmpa/xxgk/ggtg"
+      ]
+    },
+    {
+      "publisher_host": "www.ifanr.com",
+      "url": "https://www.ifanr.com/about/contribute",
+      "robots_note": "The route handler calls sso.ifanr.com/api/v5/wp/buzz and www.ifanr.com/digest. www.ifanr.com/robots.txt does not disallow /digest. sso.ifanr.com/robots.txt returned HTTP 404, which does not establish permission for the API path.",
+      "review_summary": "The page footer states that commercial use of ifanr content requires permission and non-commercial use is available under CC BY-NC 4.0. The RSSHub handler returns post title and full post_content, but the route output does not establish that the license attribution requirements are met. The source route also depends on an API host whose robots status is unresolved.",
+      "assessment": "conditional_cc_by_nc_attribution_and_api_policy_unverified_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "request_count": 2,
+      "bytes": 32907,
+      "sha256": "b58817e3aee23f8fd450a72432d1345f0f913d56579cb7cf0bc329fb4e969648",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/ifanr/digest"
+      ]
+    },
+    {
+      "publisher_host": "www.ifanr.com",
+      "url": "https://www.ifanr.com/privacypolicy",
+      "robots_note": "This privacy page is not the route target. The related /ifanr/digest route remains disabled pending attribution and API-host review.",
+      "review_summary": "The privacy policy describes collection, storage and use of personal information. It does not grant a content aggregation or reuse license.",
+      "assessment": "privacy_policy_no_content_license_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "request_count": 2,
+      "bytes": 53561,
+      "sha256": "58b3601946476f7e2b73ddb5948fc8916c25daa0e97c01ad4365d80d8b77128c",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/ifanr/digest"
       ]
     }
   ],

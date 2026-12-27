@@ -1,27 +1,25 @@
 {
-  "schema": "wag.spec82.rsshub-robots-review.v1",
+  "schema": "wag.spec82.rsshub-publisher-robots-review.v2",
   "retrieved_on_utc": "2026-12-27",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
-  "request_scope": "One HTTPS GET /robots.txt per unique publisher host. Redirects were not followed. No home page, feed, RSSHub route, article, production service, or shared proxy was contacted.",
+  "request_scope": "One HTTPS GET /robots.txt per publisher namespace host declared by the 91-route source map. Redirects were not followed. The observation is host-root evidence only. It has not been matched against actual HTTP request URLs in RSSHub handlers.",
   "request_user_agent": "WAG-Source-Review/0.1",
-  "host_count": 62,
-  "route_count": 91,
   "status_counts": {
     "redirect_not_followed": 24,
-    "rules_retrieved_route_path_review_required": 14,
+    "rules_retrieved_route_path_not_assessed": 14,
     "robots_not_found_no_permission_inferred": 10,
     "transport_error_unresolved": 9,
     "http_error_unresolved": 2,
-    "robots_disallow_all": 3
+    "namespace_host_root_disallowed": 3
   },
   "all_routes_remain_disabled": true,
-  "routes": [
+  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings",
+  "publisher_namespace_host_count": 62,
+  "rsshub_route_reference_count": 91,
+  "route_level_policy_assessed": false,
+  "route_level_policy_status": "not_assessed_actual_handler_source_urls_required",
+  "hosts": [
     {
-      "host": "163.com",
-      "candidate_routes": [
-        "/163/news/rank/whole/click/day",
-        "/163/today"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "http://www.163.com/robots.txt",
@@ -29,30 +27,33 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "163.com",
+      "rsshub_routes": [
+        "/163/news/rank/whole/click/day",
+        "/163/today"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "36kr.com",
-      "candidate_routes": [
-        "/36kr/hot-list",
-        "/36kr/newsflashes"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 25361,
       "robots_sha256": "8fb73e68f35f600b23435c51f2566f580762a0d27a412641477cb5a6696c13e5",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "36kr.com",
+      "rsshub_routes": [
+        "/36kr/hot-list",
+        "/36kr/newsflashes"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "caixin.com",
-      "candidate_routes": [
-        "/caixin/finance/regulation",
-        "/caixin/k",
-        "/caixin/latest"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "http://www.caixin.com/robots.txt",
@@ -60,14 +61,17 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "caixin.com",
+      "rsshub_routes": [
+        "/caixin/finance/regulation",
+        "/caixin/k",
+        "/caixin/latest"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "cls.cn",
-      "candidate_routes": [
-        "/cls/depth/1000",
-        "/cls/telegraph"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.cls.cn/robots.txt",
@@ -75,13 +79,16 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "cls.cn",
+      "rsshub_routes": [
+        "/cls/depth/1000",
+        "/cls/telegraph"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "cs.com.cn",
-      "candidate_routes": [
-        "/cs"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -89,13 +96,15 @@
       "robots_sha256": "88bb31bcc29a99376023081091ab806413342f6be74a7bcd1a518e1e9d68544c",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "cs.com.cn",
+      "rsshub_routes": [
+        "/cs"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "danjuanapp.com",
-      "candidate_routes": [
-        "/xueqiu/hots"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://danjuanfunds.com/robots.txt",
@@ -103,13 +112,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "danjuanapp.com",
+      "rsshub_routes": [
+        "/xueqiu/hots"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "feng.ifeng.com",
-      "candidate_routes": [
-        "/ifeng/news"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -117,28 +128,32 @@
       "robots_sha256": "5a41c6b1c3d5061adbd15744312c919ee4a639abc0572a2927b06838bec1a6ed",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "feng.ifeng.com",
+      "rsshub_routes": [
+        "/ifeng/news"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "finance.sina.com.cn",
-      "candidate_routes": [
-        "/sina/finance/china",
-        "/sina/rollnews"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 5,
       "robots_sha256": "688787fbb991b11b4e767d01c6da762e35a9aa8fdf3b2e74bf44d658f04c3067",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "finance.sina.com.cn",
+      "rsshub_routes": [
+        "/sina/finance/china",
+        "/sina/rollnews"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "geekpark.net",
-      "candidate_routes": [
-        "/geekpark"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.geekpark.net/robots.txt",
@@ -146,13 +161,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "geekpark.net",
+      "rsshub_routes": [
+        "/geekpark"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "gelonghui.com",
-      "candidate_routes": [
-        "/gelonghui/live"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.gelonghui.com/robots.txt",
@@ -160,13 +177,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "gelonghui.com",
+      "rsshub_routes": [
+        "/gelonghui/live"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "guancha.cn",
-      "candidate_routes": [
-        "/guancha/headline"
-      ],
       "status": null,
       "outcome": "transport_error_unresolved",
       "redirect_location": null,
@@ -174,15 +193,17 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "guancha.cn",
+      "rsshub_routes": [
+        "/guancha/headline"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "huanqiu.com",
-      "candidate_routes": [
-        "/huanqiu/news/china"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 24,
       "robots_sha256": "20d4ca089c5d043e94023417eb197d79341d35813827807d5fece1ed374a83d4",
@@ -200,13 +221,15 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "huanqiu.com",
+      "rsshub_routes": [
+        "/huanqiu/news/china"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "huxiu.com",
-      "candidate_routes": [
-        "/huxiu/article"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.huxiu.com/robots.txt",
@@ -214,13 +237,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "huxiu.com",
+      "rsshub_routes": [
+        "/huxiu/article"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "inewsweek.cn",
-      "candidate_routes": [
-        "/inewsweek/survey"
-      ],
       "status": null,
       "outcome": "transport_error_unresolved",
       "redirect_location": null,
@@ -228,13 +253,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "inewsweek.cn",
+      "rsshub_routes": [
+        "/inewsweek/survey"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "infoq.cn",
-      "candidate_routes": [
-        "/infoq/recommend"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.infoq.cn/robots.txt",
@@ -242,14 +269,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "infoq.cn",
+      "rsshub_routes": [
+        "/infoq/recommend"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "ithome.com",
-      "candidate_routes": [
-        "/ithome/it",
-        "/ithome/ranking/24h"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.ithome.com/robots.txt",
@@ -257,15 +285,16 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "ithome.com",
+      "rsshub_routes": [
+        "/ithome/it",
+        "/ithome/ranking/24h"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "jiemian.com",
-      "candidate_routes": [
-        "/jiemian/lists/65",
-        "/jiemian/lists/800",
-        "/jiemian/lists/801"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "http://www.jiemian.com/robots.txt",
@@ -273,15 +302,19 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "jiemian.com",
+      "rsshub_routes": [
+        "/jiemian/lists/65",
+        "/jiemian/lists/800",
+        "/jiemian/lists/801"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "m.21jingji.com",
-      "candidate_routes": [
-        "/21caijing/channel/热点"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 212,
       "robots_sha256": "1e7d6089ef7e922b3e1f691bf0741f4d967005d7e7aef83f402e10e4d3bcd53e",
@@ -299,13 +332,15 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "m.21jingji.com",
+      "rsshub_routes": [
+        "/21caijing/channel/热点"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "nbd.com.cn",
-      "candidate_routes": [
-        "/nbd/daily"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.nbd.com.cn/robots.txt",
@@ -313,13 +348,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "nbd.com.cn",
+      "rsshub_routes": [
+        "/nbd/daily"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "ndrc.gov.cn",
-      "candidate_routes": [
-        "/gov/ndrc/xwdt"
-      ],
       "status": null,
       "outcome": "transport_error_unresolved",
       "redirect_location": null,
@@ -327,16 +364,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "ndrc.gov.cn",
+      "rsshub_routes": [
+        "/gov/ndrc/xwdt"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "news.cctv.com",
-      "candidate_routes": [
-        "/cctv/china",
-        "/cctv/tech",
-        "/cctv/tv/lm/xwlb",
-        "/cctv/world"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -344,13 +380,18 @@
       "robots_sha256": "274384cfbb5a876233ccf8b0c3400321b5b0a2560b3f5eb3aa75f05630ae5470",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "news.cctv.com",
+      "rsshub_routes": [
+        "/cctv/china",
+        "/cctv/tech",
+        "/cctv/tv/lm/xwlb",
+        "/cctv/world"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "news.cn",
-      "candidate_routes": [
-        "/news/xhsxw"
-      ],
       "status": null,
       "outcome": "transport_error_unresolved",
       "redirect_location": null,
@@ -358,13 +399,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "news.cn",
+      "rsshub_routes": [
+        "/news/xhsxw"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "nytimes.com",
-      "candidate_routes": [
-        "/nytimes/daily_briefing_chinese"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.nytimes.com/robots.txt",
@@ -372,13 +415,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "nytimes.com",
+      "rsshub_routes": [
+        "/nytimes/daily_briefing_chinese"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "pbc.gov.cn",
-      "candidate_routes": [
-        "/gov/pbc/goutongjiaoliu"
-      ],
       "status": null,
       "outcome": "transport_error_unresolved",
       "redirect_location": null,
@@ -386,28 +431,32 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "pbc.gov.cn",
+      "rsshub_routes": [
+        "/gov/pbc/goutongjiaoliu"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "people.com.cn",
-      "candidate_routes": [
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled",
+      "publisher_namespace_host": "people.com.cn",
+      "rsshub_routes": [
         "/people",
         "/people/paper"
       ],
-      "status": null,
-      "outcome": "transport_error_unresolved",
-      "redirect_location": null,
-      "bytes": null,
-      "robots_sha256": null,
-      "groups": [],
-      "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "pingwest.com",
-      "candidate_routes": [
-        "/pingwest/status"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.pingwest.com/robots.txt",
@@ -415,13 +464,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "pingwest.com",
+      "rsshub_routes": [
+        "/pingwest/status"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "qbitai.com",
-      "candidate_routes": [
-        "/qbitai/category/资讯"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.qbitai.com/robots.txt",
@@ -429,13 +480,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "qbitai.com",
+      "rsshub_routes": [
+        "/qbitai/category/资讯"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "qq.com",
-      "candidate_routes": [
-        "/qq/fact"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.qq.com/robots.txt",
@@ -443,15 +496,17 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "qq.com",
+      "rsshub_routes": [
+        "/qq/fact"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "sspai.com",
-      "candidate_routes": [
-        "/sspai/index"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 153,
       "robots_sha256": "532e78026142da234f6461b1167bf87d7cf36c31d6e0297ed24d2bc1a0222f72",
@@ -494,15 +549,15 @@
         }
       ],
       "terms_status": "explicit_automated_access_and_content_use_restrictions",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "sspai.com",
+      "rsshub_routes": [
+        "/sspai/index"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "stcn.com",
-      "candidate_routes": [
-        "/stcn/article/list/kx",
-        "/stcn/article/list/yw",
-        "/stcn/article/rank/yw"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -510,13 +565,17 @@
       "robots_sha256": "ca75f03bb706b0b4e58daf59fb940eea0dbac97f8e2350e65669db18ddfd3c29",
       "groups": [],
       "terms_status": "explicit_crawl_cache_and_reuse_restrictions",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "stcn.com",
+      "rsshub_routes": [
+        "/stcn/article/list/kx",
+        "/stcn/article/list/yw",
+        "/stcn/article/rank/yw"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "szse.cn",
-      "candidate_routes": [
-        "/szse/disclosure/listed/notice"
-      ],
       "status": null,
       "outcome": "transport_error_unresolved",
       "redirect_location": null,
@@ -524,18 +583,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "szse.cn",
+      "rsshub_routes": [
+        "/szse/disclosure/listed/notice"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "thepaper.cn",
-      "candidate_routes": [
-        "/thepaper/channel/119908",
-        "/thepaper/channel/25950",
-        "/thepaper/channel/25951",
-        "/thepaper/factpaper",
-        "/thepaper/featured",
-        "/thepaper/sidebar"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.thepaper.cn/robots.txt",
@@ -543,13 +599,20 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "thepaper.cn",
+      "rsshub_routes": [
+        "/thepaper/channel/119908",
+        "/thepaper/channel/25950",
+        "/thepaper/channel/25951",
+        "/thepaper/factpaper",
+        "/thepaper/featured",
+        "/thepaper/sidebar"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "tmtpost.com",
-      "candidate_routes": [
-        "/tmtpost/new"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "http://www.tmtpost.com/robots.txt",
@@ -557,14 +620,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "tmtpost.com",
+      "rsshub_routes": [
+        "/tmtpost/new"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "wallstreetcn.com",
-      "candidate_routes": [
-        "/wallstreetcn/live",
-        "/wallstreetcn/news"
-      ],
       "status": 500,
       "outcome": "http_error_unresolved",
       "redirect_location": null,
@@ -572,15 +636,18 @@
       "robots_sha256": "47f0ceb66c19497559610ab7fbc3ea591877522d33bf1f69a07713cdecedd400",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "wallstreetcn.com",
+      "rsshub_routes": [
+        "/wallstreetcn/live",
+        "/wallstreetcn/news"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "weibo.com",
-      "candidate_routes": [
-        "/weibo/search/hot"
-      ],
       "status": 200,
-      "outcome": "robots_disallow_all",
+      "outcome": "namespace_host_root_disallowed",
       "redirect_location": null,
       "bytes": 968,
       "robots_sha256": "15b0db632716dd8564dda06ed3db8ed48cd35722eb65ac87eed134f82e9eb85e",
@@ -688,15 +755,17 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "weibo.com",
+      "rsshub_routes": [
+        "/weibo/search/hot"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.baidu.com",
-      "candidate_routes": [
-        "/baidu/top"
-      ],
       "status": 200,
-      "outcome": "robots_disallow_all",
+      "outcome": "namespace_host_root_disallowed",
       "redirect_location": null,
       "bytes": 2814,
       "robots_sha256": "c28ebeffb7baf9bd6407109e80dc95d87c75c0eaecc20b23884cb33111cc5df0",
@@ -1347,16 +1416,17 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.baidu.com",
+      "rsshub_routes": [
+        "/baidu/top"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.bilibili.com",
-      "candidate_routes": [
-        "/bilibili/hot-search",
-        "/bilibili/popular/all"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 430,
       "robots_sha256": "4880f100b2591a74556d2cf8ad9787839c94bb90de3632e6da1ffaf9a7c8776b",
@@ -1432,15 +1502,18 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.bilibili.com",
+      "rsshub_routes": [
+        "/bilibili/hot-search",
+        "/bilibili/popular/all"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.bjnews.com.cn",
-      "candidate_routes": [
-        "/bjnews/cat/depth"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 28,
       "robots_sha256": "87c2a1af587cb99b7b98c107c6169fa07f9a02d0f9762907277cf82730117f3d",
@@ -1458,15 +1531,17 @@
         }
       ],
       "terms_status": "written_authorization_required_permission_not_established",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.bjnews.com.cn",
+      "rsshub_routes": [
+        "/bjnews/cat/depth"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.cac.gov.cn",
-      "candidate_routes": [
-        "/gov/cac/wxzw/wxfb"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 106,
       "robots_sha256": "e59e36f55fdc744014ac903ba4ef473b69dd0864f0ba0cc9f1613ab445602a40",
@@ -1496,13 +1571,15 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.cac.gov.cn",
+      "rsshub_routes": [
+        "/gov/cac/wxzw/wxfb"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.ccdi.gov.cn",
-      "candidate_routes": [
-        "/gov/ccdi/yaowenn"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.ccdi.gov.cn/robots.txt",
@@ -1510,13 +1587,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.ccdi.gov.cn",
+      "rsshub_routes": [
+        "/gov/ccdi/yaowenn"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.ce.cn",
-      "candidate_routes": [
-        "/ce/district"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "http://www.ce.cn/robots.txt",
@@ -1524,15 +1603,17 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.ce.cn",
+      "rsshub_routes": [
+        "/ce/district"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.chinanews.com.cn",
-      "candidate_routes": [
-        "/chinanews"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 858,
       "robots_sha256": "ac7e449a3af3fd62e0eb105c8ae07b82d5782352a23cac08bb6e405188af9a06",
@@ -1702,13 +1783,15 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.chinanews.com.cn",
+      "rsshub_routes": [
+        "/chinanews"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.chinatax.gov.cn",
-      "candidate_routes": [
-        "/gov/chinatax/latest"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -1716,13 +1799,15 @@
       "robots_sha256": "b0b0fadb436530e81236a3d97058fc501d732eb24768845c5e97ac8ac3c32176",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.chinatax.gov.cn",
+      "rsshub_routes": [
+        "/gov/chinatax/latest"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.csrc.gov.cn",
-      "candidate_routes": [
-        "/gov/csrc/news"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "http://www.csrc.gov.cn",
@@ -1730,15 +1815,17 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.csrc.gov.cn",
+      "rsshub_routes": [
+        "/gov/csrc/news"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.eeo.com.cn",
-      "candidate_routes": [
-        "/eeo/kuaixun"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 116,
       "robots_sha256": "fa4c1ee627e4f2cefa65deb899ca164b98c7c05632e93d01e269a192a67ca45e",
@@ -1764,19 +1851,17 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.eeo.com.cn",
+      "rsshub_routes": [
+        "/eeo/kuaixun"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.gov.cn",
-      "candidate_routes": [
-        "/gov/cn/news/bm",
-        "/gov/cn/news/yw",
-        "/gov/zhengce/wenjian",
-        "/gov/zhengce/zhengceku/bmwj",
-        "/gov/zhengce/zuixin"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 811,
       "robots_sha256": "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375",
@@ -1882,15 +1967,21 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.gov.cn",
+      "rsshub_routes": [
+        "/gov/cn/news/bm",
+        "/gov/cn/news/yw",
+        "/gov/zhengce/wenjian",
+        "/gov/zhengce/zhengceku/bmwj",
+        "/gov/zhengce/zuixin"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.ifanr.com",
-      "candidate_routes": [
-        "/ifanr/digest"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 274,
       "robots_sha256": "e3f65c5bb253ef20542c10660b6c52cedd2aaff3634f754ac0bc69fcfe903dec",
@@ -1948,15 +2039,17 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.ifanr.com",
+      "rsshub_routes": [
+        "/ifanr/digest"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.infzm.com",
-      "candidate_routes": [
-        "/infzm/hot"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 24,
       "robots_sha256": "e5c4b84484ee4216e9373be99380320c25dd94805f99f0a805846f087636553f",
@@ -1974,13 +2067,15 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.infzm.com",
+      "rsshub_routes": [
+        "/infzm/hot"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.mee.gov.cn",
-      "candidate_routes": [
-        "/gov/mee/ywdt/hjywnews"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.mee.gov.cn/404/index.shtml",
@@ -1988,13 +2083,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.mee.gov.cn",
+      "rsshub_routes": [
+        "/gov/mee/ywdt/hjywnews"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.mfa.gov.cn",
-      "candidate_routes": [
-        "/gov/mfa/wjdt/fyrbt"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.mfa.gov.cn/web/system/index_17321.shtml",
@@ -2002,13 +2099,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.mfa.gov.cn",
+      "rsshub_routes": [
+        "/gov/mfa/wjdt/fyrbt"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.miit.gov.cn",
-      "candidate_routes": [
-        "/gov/miit/zcwj"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -2016,13 +2115,15 @@
       "robots_sha256": "55f7d9e99b8e2d4e0e193b2f0275501e6d9c1ebd29cadbea6a0da48a8587e3e0",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.miit.gov.cn",
+      "rsshub_routes": [
+        "/gov/miit/zcwj"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.moe.gov.cn",
-      "candidate_routes": [
-        "/gov/moe/newest_file"
-      ],
       "status": 302,
       "outcome": "redirect_not_followed",
       "redirect_location": "http://www.moe.gov.cn/robots.txt",
@@ -2030,13 +2131,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.moe.gov.cn",
+      "rsshub_routes": [
+        "/gov/moe/newest_file"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.mof.gov.cn",
-      "candidate_routes": [
-        "/gov/mof/gss"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -2044,13 +2147,15 @@
       "robots_sha256": "d446303192e1b28a7a8184f492eb0601c079a81fb0fd87ad98508bd49d67a7ef",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.mof.gov.cn",
+      "rsshub_routes": [
+        "/gov/mof/gss"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.mohurd.gov.cn",
-      "candidate_routes": [
-        "/gov/mohurd/policy"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -2058,13 +2163,15 @@
       "robots_sha256": "55f7d9e99b8e2d4e0e193b2f0275501e6d9c1ebd29cadbea6a0da48a8587e3e0",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.mohurd.gov.cn",
+      "rsshub_routes": [
+        "/gov/mohurd/policy"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.nfra.gov.cn",
-      "candidate_routes": [
-        "/gov/nfra/915"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -2072,13 +2179,15 @@
       "robots_sha256": "2f4cf60a06ea61fe7a4836116429ea2e02679f23dbbfe658864271a7c6fff289",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.nfra.gov.cn",
+      "rsshub_routes": [
+        "/gov/nfra/915"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.nmpa.gov.cn",
-      "candidate_routes": [
-        "/gov/nmpa/xxgk/ggtg"
-      ],
       "status": 403,
       "outcome": "http_error_unresolved",
       "redirect_location": null,
@@ -2086,13 +2195,15 @@
       "robots_sha256": "b113c172f5d8c933284a90e376323ec5667cc3f100dc540fd02747a77f07c5e9",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.nmpa.gov.cn",
+      "rsshub_routes": [
+        "/gov/nmpa/xxgk/ggtg"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.npc.gov.cn",
-      "candidate_routes": [
-        "/gov/npc/c12435"
-      ],
       "status": null,
       "outcome": "transport_error_unresolved",
       "redirect_location": null,
@@ -2100,13 +2211,15 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.npc.gov.cn",
+      "rsshub_routes": [
+        "/gov/npc/c12435"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.stats.gov.cn",
-      "candidate_routes": [
-        "/gov/stats/sj/zxfb"
-      ],
       "status": 404,
       "outcome": "robots_not_found_no_permission_inferred",
       "redirect_location": null,
@@ -2114,15 +2227,17 @@
       "robots_sha256": "6807c84bf35d67496e020c1528303b87d4759933c09817e514a7159ac689d352",
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.stats.gov.cn",
+      "rsshub_routes": [
+        "/gov/stats/sj/zxfb"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.toutiao.com",
-      "candidate_routes": [
-        "/toutiao/channel/news_hot"
-      ],
       "status": 200,
-      "outcome": "rules_retrieved_route_path_review_required",
+      "outcome": "rules_retrieved_route_path_not_assessed",
       "redirect_location": null,
       "bytes": 344,
       "robots_sha256": "a33d04af37e4f8df0c25bb99cbeab225e03f93c8b8d437ab1a177f497440c0b2",
@@ -2208,14 +2323,15 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.toutiao.com",
+      "rsshub_routes": [
+        "/toutiao/channel/news_hot"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.zaobao.com",
-      "candidate_routes": [
-        "/zaobao/realtime/china",
-        "/zaobao/znews/china"
-      ],
       "status": 301,
       "outcome": "redirect_not_followed",
       "redirect_location": "https://www.zaobao.com.sg/robots.txt",
@@ -2223,16 +2339,18 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.zaobao.com",
+      "rsshub_routes": [
+        "/zaobao/realtime/china",
+        "/zaobao/znews/china"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "www.zhihu.com",
-      "candidate_routes": [
-        "/zhihu/daily",
-        "/zhihu/hot"
-      ],
       "status": 200,
-      "outcome": "robots_disallow_all",
+      "outcome": "namespace_host_root_disallowed",
       "redirect_location": null,
       "bytes": 2099,
       "robots_sha256": "5dba3aab634beacf020be441bcc7f71cfb854464d5b7cdfa24b4d90ba3ff3369",
@@ -2692,14 +2810,16 @@
         }
       ],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "www.zhihu.com",
+      "rsshub_routes": [
+        "/zhihu/daily",
+        "/zhihu/hot"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     },
     {
-      "host": "yicai.com",
-      "candidate_routes": [
-        "/yicai/brief",
-        "/yicai/latest"
-      ],
       "status": null,
       "outcome": "transport_error_unresolved",
       "redirect_location": null,
@@ -2707,8 +2827,14 @@
       "robots_sha256": null,
       "groups": [],
       "terms_status": "not_reviewed",
-      "admission_status": "disabled"
+      "admission_status": "disabled",
+      "publisher_namespace_host": "yicai.com",
+      "rsshub_routes": [
+        "/yicai/brief",
+        "/yicai/latest"
+      ],
+      "route_path_decision": "not_assessed_actual_handler_source_urls_required",
+      "policy_scope": "publisher_namespace_host_root_only"
     }
-  ],
-  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings"
+  ]
 }

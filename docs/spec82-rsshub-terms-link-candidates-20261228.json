@@ -1,8 +1,10 @@
 {
-  "schema": "wag.spec82.rsshub-terms-link-candidates.v1",
-  "reviewed_on": "2026-12-28",
-  "source": "Single homepage GET only for hosts whose recorded robots root is not disallowed or returned 404. Redirects are not followed. No publisher article, feed, RSSHub route, production service, or shared proxy was contacted.",
+  "schema": "wag.spec82.rsshub-terms-link-candidates.v3",
+  "reviewed_on_utc": "2026-12-27T17:03:23.842176+00:00",
   "request_user_agent": "WAG-Source-Review/0.1",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings",
+  "scope": "One read-only HTTPS homepage GET per eligible host, redirects not followed. Stored links are filtered candidate policy pages from exact legal labels or legal URL paths. They are leads only; different hosts require separate robots review, and no link is treated as permission.",
   "host_count": 24,
   "permission_status": "candidate_links_only_no_terms_decision_no_source_admitted",
   "hosts": [
@@ -12,8 +14,7 @@
       "homepage_url": "https://36kr.com/",
       "status": 200,
       "bytes": 25361,
-      "truncated": false,
-      "sha256": "9d0ed8ebaed5b0847ba266a674eefad1e52321f63d009880201a37583c9b6aa0",
+      "sha256": "e8e72d72ac0be7a46d657db2b54ee3bc8fd00658959e8cbf3778465bebb76735",
       "content_type": "text/html",
       "redirect_location": null,
       "legal_link_candidates": []
@@ -24,7 +25,6 @@
       "homepage_url": "https://cs.com.cn/",
       "status": 200,
       "bytes": 133168,
-      "truncated": false,
       "sha256": "b541752cafb88cbfb3abd877457fefba6818d6f208f6f85f034a0225c7d7b80f",
       "content_type": "text/html",
       "redirect_location": null,
@@ -36,7 +36,6 @@
       "homepage_url": "https://feng.ifeng.com/",
       "status": 200,
       "bytes": 447,
-      "truncated": false,
       "sha256": "acec42d6c8052d3998c496e680af2fca016aaeb599ed7ac006b564c17deaf82c",
       "content_type": "text/html; charset=utf-8",
       "redirect_location": null,
@@ -47,13 +46,16 @@
       "robots_outcome": "rules_retrieved_route_path_review_required",
       "homepage_url": "https://finance.sina.com.cn/",
       "status": 200,
-      "bytes": 454483,
-      "truncated": false,
-      "sha256": "03d12307863de8a45bf5ab899f1dc983653c7cc0bb66dd2b76a832f2f472c9df",
+      "bytes": 452672,
+      "sha256": "0783214741310f27e3f077bcf39e95bc1c60908541e24264a898c8ddb48d7b5b",
       "content_type": "text/html",
       "redirect_location": null,
       "legal_link_candidates": [
-        "http://corp.sina.com.cn/chn/copyright.html"
+        {
+          "label": "版权所有",
+          "url": "http://corp.sina.com.cn/chn/copyright.html",
+          "classification": "different_host_link_requires_separate_review"
+        }
       ]
     },
     {
@@ -62,14 +64,25 @@
       "homepage_url": "https://huanqiu.com/",
       "status": 200,
       "bytes": 120043,
-      "truncated": false,
       "sha256": "22347c96484fbf85fd15e4937795f0ddd162af437e5f0d16736d404edd2f3808",
       "content_type": "text/html; charset=UTF-8",
       "redirect_location": null,
       "legal_link_candidates": [
-        "//corp.huanqiu.com/privacy_policy/",
-        "//corp.huanqiu.com/terms/",
-        "http://corp.huanqiu.com/copyright/"
+        {
+          "label": "隐私政策",
+          "url": "https://corp.huanqiu.com/privacy_policy/",
+          "classification": "publisher_subdomain_policy_candidate"
+        },
+        {
+          "label": "服务条款",
+          "url": "https://corp.huanqiu.com/terms/",
+          "classification": "publisher_subdomain_policy_candidate"
+        },
+        {
+          "label": "版权所有",
+          "url": "http://corp.huanqiu.com/copyright/",
+          "classification": "publisher_subdomain_policy_candidate"
+        }
       ]
     },
     {
@@ -78,7 +91,6 @@
       "homepage_url": "https://m.21jingji.com/",
       "status": 200,
       "bytes": 3202,
-      "truncated": false,
       "sha256": "d9e095fec5a6d52682dee0692df8645d86cac6803b60e3576c3b64d4259d342e",
       "content_type": "text/html",
       "redirect_location": null,
@@ -90,8 +102,7 @@
       "homepage_url": "https://news.cctv.com/",
       "status": 200,
       "bytes": 107665,
-      "truncated": false,
-      "sha256": "306b34f5c8088071342415171298428ca61d006bd8a750099f91f62eb1a93891",
+      "sha256": "42936cc801db7bd7c54ca1f999329a613da22ddf51212aae9e31ed2a73af1d6b",
       "content_type": "text/html",
       "redirect_location": null,
       "legal_link_candidates": []
@@ -101,13 +112,16 @@
       "robots_outcome": "rules_retrieved_route_path_review_required",
       "homepage_url": "https://sspai.com/",
       "status": 200,
-      "bytes": 109959,
-      "truncated": false,
-      "sha256": "0437e6b804d1ae2ae373dae8991cd6cbfbf8aeb4f3734267b4ffa7ea35f74305",
+      "bytes": 106514,
+      "sha256": "ffa8cece20e559b56b12b7a9f3846f4ce22a8a407699890d98beeb72d8fd897d",
       "content_type": "text/html; charset=utf-8",
       "redirect_location": null,
       "legal_link_candidates": [
-        "https://sspai.com/page/agreement"
+        {
+          "label": "用户协议",
+          "url": "https://sspai.com/page/agreement",
+          "classification": "same_host_policy_page_candidate"
+        }
       ]
     },
     {
@@ -116,12 +130,20 @@
       "homepage_url": "https://stcn.com/",
       "status": 200,
       "bytes": 178351,
-      "truncated": false,
-      "sha256": "1619aca83849b6a544512d7f94f111bdc8746b972b7f5e0d63055055eb99801a",
+      "sha256": "a89990872fdbee4187f7b62232aed8b930743b0969d2a1f20f3a0baaab4bb2a9",
       "content_type": "text/html; charset=utf-8",
       "redirect_location": null,
       "legal_link_candidates": [
-        "/public/copyright.html"
+        {
+          "label": "服务条例",
+          "url": "https://stcn.com/public/service.html",
+          "classification": "same_host_policy_page_candidate"
+        },
+        {
+          "label": "版权声明",
+          "url": "https://stcn.com/public/copyright.html",
+          "classification": "same_host_policy_page_candidate"
+        }
       ]
     },
     {
@@ -129,9 +151,8 @@
       "robots_outcome": "rules_retrieved_route_path_review_required",
       "homepage_url": "https://www.bilibili.com/",
       "status": 200,
-      "bytes": 161264,
-      "truncated": false,
-      "sha256": "8289279bf0ad7f6c02f1c39fd7c99327b4ace684f113424169f1e98056300adc",
+      "bytes": 164484,
+      "sha256": "f1a0a1791f2f1dd84aeabc704eac95b28df723f3d33418a2beb8a13c3bd9ec38",
       "content_type": "text/html; charset=utf-8",
       "redirect_location": null,
       "legal_link_candidates": []
@@ -141,13 +162,21 @@
       "robots_outcome": "rules_retrieved_route_path_review_required",
       "homepage_url": "https://www.bjnews.com.cn/",
       "status": 200,
-      "bytes": 93419,
-      "truncated": false,
-      "sha256": "37f6f950efa1301587afd23f858ef75158ff195a6f837dbbd1ab3463b91cb386",
+      "bytes": 93316,
+      "sha256": "87860c35386c1cdaf47b7d91cff2f89df161c17ca07e7df5d757ca069f32639a",
       "content_type": "text/html; charset=UTF-8",
       "redirect_location": null,
       "legal_link_candidates": [
-        "/site/copyright"
+        {
+          "label": "版权声明",
+          "url": "https://www.bjnews.com.cn/site/copyright",
+          "classification": "same_host_policy_page_candidate"
+        },
+        {
+          "label": "服务协议",
+          "url": "https://www.bjnews.com.cn/site/protocolservice",
+          "classification": "same_host_policy_page_candidate"
+        }
       ]
     },
     {
@@ -156,13 +185,10 @@
       "homepage_url": "https://www.cac.gov.cn/",
       "status": 200,
       "bytes": 71945,
-      "truncated": false,
       "sha256": "32874ccdfb7bd151fe11eadd9ac1fe3757ec7f55642caec4fc43d604ecb43ed3",
       "content_type": "text/html; charset=utf-8",
       "redirect_location": null,
-      "legal_link_candidates": [
-        "http://www.legaldaily.com.cn/"
-      ]
+      "legal_link_candidates": []
     },
     {
       "host": "www.chinanews.com.cn",
@@ -170,12 +196,15 @@
       "homepage_url": "https://www.chinanews.com.cn/",
       "status": 200,
       "bytes": 207095,
-      "truncated": false,
-      "sha256": "966be408fdbf7a0c5f26bff45e1e4da1efc801b778d7a6e3229724163bc26016",
+      "sha256": "f215afbd42820a9ddc8f7630ee05655354b7a438a81bc68aeb644934e476d463",
       "content_type": "text/html",
       "redirect_location": null,
       "legal_link_candidates": [
-        "http://www.legaldaily.com.cn/"
+        {
+          "label": "法律声明",
+          "url": "https://www.chinanews.com.cn/common/footer/law.shtml",
+          "classification": "same_host_policy_page_candidate"
+        }
       ]
     },
     {
@@ -184,25 +213,27 @@
       "homepage_url": "https://www.chinatax.gov.cn/",
       "status": 200,
       "bytes": 153721,
-      "truncated": false,
       "sha256": "c1314c50890e0e4d3788e61a2fffde81620bf3c5aaad0e38a58e7f2bb2f9647a",
       "content_type": "text/html",
       "redirect_location": null,
-      "legal_link_candidates": [
-        "/zcfgk/c100028/zcwj.html?siteCode=bm29000002&searchWord=&type=&pageSize=10&pageNum=0&orderBy=5&column=政策法规,政策解读,政策指引&label=文字政策解读,法律,行政法规,国务院文件,税务部门规章,税务规范性文件,财税文件,其他文件,工作通知,政策指引&likeDoc=0&wordPlace=0&indexCode=1&participleRule=5"
-      ]
+      "legal_link_candidates": []
     },
     {
       "host": "www.eeo.com.cn",
       "robots_outcome": "rules_retrieved_route_path_review_required",
       "homepage_url": "https://www.eeo.com.cn/",
       "status": 200,
-      "bytes": 93684,
-      "truncated": false,
-      "sha256": "3599225fe0b9ce8bf8ab9f9335a96b8d393aa84bdba3b1b5c6711dac2c3d2f36",
+      "bytes": 93659,
+      "sha256": "52540dea3afe387bf03ac3be8050dc7710e94f22a430f78bd6848f2f4eae1071",
       "content_type": "text/html",
       "redirect_location": null,
-      "legal_link_candidates": []
+      "legal_link_candidates": [
+        {
+          "label": "版权声明 Copyright",
+          "url": "https://www.eeo.com.cn/aboutus/banquan.html",
+          "classification": "same_host_policy_page_candidate"
+        }
+      ]
     },
     {
       "host": "www.gov.cn",
@@ -210,11 +241,16 @@
       "homepage_url": "https://www.gov.cn/",
       "status": 200,
       "bytes": 67302,
-      "truncated": false,
       "sha256": "fc97c1e8fbe8a423e926837e9db45ab7ae396f4837def99ffc35f1ccca92fc0b",
       "content_type": "text/html",
       "redirect_location": null,
-      "legal_link_candidates": []
+      "legal_link_candidates": [
+        {
+          "label": "网站声明",
+          "url": "https://www.gov.cn/home/2014-02/23/content_5046258.htm",
+          "classification": "same_host_policy_page_candidate"
+        }
+      ]
     },
     {
       "host": "www.ifanr.com",
@@ -222,12 +258,15 @@
       "homepage_url": "https://www.ifanr.com/",
       "status": 200,
       "bytes": 116976,
-      "truncated": false,
       "sha256": "a24e681679f6954c224c4e033fab0b8c11e111ba6d980f53c718d7601bed72e8",
       "content_type": "text/html; charset=UTF-8",
       "redirect_location": null,
       "legal_link_candidates": [
-        "https://www.ifanr.com/privacypolicy/"
+        {
+          "label": "隐私策略",
+          "url": "https://www.ifanr.com/privacypolicy/",
+          "classification": "same_host_policy_page_candidate"
+        }
       ]
     },
     {
@@ -235,16 +274,16 @@
       "robots_outcome": "rules_retrieved_route_path_review_required",
       "homepage_url": "https://www.infzm.com/",
       "status": 200,
-      "bytes": 57591,
-      "truncated": false,
-      "sha256": "bdf1050aa8d0f7f577fbd185118565d220ec08046eae28ef6815fd99b2024898",
+      "bytes": 57592,
+      "sha256": "5d06959a5e6cf05b96193997b52af9272cb1b7234cd0458f97d0e78192aa20dc",
       "content_type": "text/html; charset=UTF-8",
       "redirect_location": null,
       "legal_link_candidates": [
-        "/terms",
-        "/contents?term_id=153",
-        "/contents?term_id=151",
-        "/contents?term_id=313"
+        {
+          "label": "更多频道",
+          "url": "https://www.infzm.com/terms",
+          "classification": "same_host_policy_page_candidate"
+        }
       ]
     },
     {
@@ -253,7 +292,6 @@
       "homepage_url": "https://www.miit.gov.cn/",
       "status": 200,
       "bytes": 63364,
-      "truncated": false,
       "sha256": "d6b32f2dddcc57d397dd6ab89f5bd5441b7f7a0a76943e4a20070b8313f45737",
       "content_type": "text/html; charset=utf-8",
       "redirect_location": null,
@@ -265,7 +303,6 @@
       "homepage_url": "https://www.mof.gov.cn/",
       "status": 200,
       "bytes": 2534,
-      "truncated": false,
       "sha256": "60ae22486cd2612ce1432c8e85908e9226ec0afa40786080ab7c92cbc81af8bf",
       "content_type": "text/html",
       "redirect_location": null,
@@ -277,7 +314,6 @@
       "homepage_url": "https://www.mohurd.gov.cn/",
       "status": 200,
       "bytes": 80576,
-      "truncated": false,
       "sha256": "05cc56977cb93aea00f195efe0435bc718524e5915dfddb2b5cc1e9cad08d611",
       "content_type": "text/html",
       "redirect_location": null,
@@ -289,7 +325,6 @@
       "homepage_url": "https://www.nfra.gov.cn/",
       "status": 200,
       "bytes": 237,
-      "truncated": false,
       "sha256": "bf53f96b07fd8671804af243440ac4275f567a39b07a1c66ba8f6279ae72c7eb",
       "content_type": "text/html",
       "redirect_location": null,
@@ -301,11 +336,16 @@
       "homepage_url": "https://www.stats.gov.cn/",
       "status": 200,
       "bytes": 137454,
-      "truncated": false,
       "sha256": "874c22044a58448579df1b6f7ce4c86f4442da0cb84f49f74fa5367f59c1bec1",
       "content_type": "text/html",
       "redirect_location": null,
-      "legal_link_candidates": []
+      "legal_link_candidates": [
+        {
+          "label": "服务条款",
+          "url": "https://www.stats.gov.cn/wzgl/202302/t20230217_1912857.html",
+          "classification": "same_host_policy_page_candidate"
+        }
+      ]
     },
     {
       "host": "www.toutiao.com",
@@ -313,13 +353,10 @@
       "homepage_url": "https://www.toutiao.com/",
       "status": 200,
       "bytes": 5440,
-      "truncated": false,
-      "sha256": "683933fa8b292bf164ba6b4b1f623bb6e697f2efec8ba314a179e9380ac3e30a",
+      "sha256": "8b4725a2e231d04fc7e88de2480312b85c0a72c8fbeebb6500c2a914e7688b38",
       "content_type": "text/html; charset=utf-8",
       "redirect_location": null,
       "legal_link_candidates": []
     }
-  ],
-  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
-  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings"
+  ]
 }

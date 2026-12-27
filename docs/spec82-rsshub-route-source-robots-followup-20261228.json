@@ -1,0 +1,144 @@
+{
+  "schema": "wag.spec82.rsshub-route-source-robots-followup.v1",
+  "reviewed_on": "2026-12-28",
+  "request_user_agent": "WAG-Source-Review/0.1",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings",
+  "scope": "Actual request URL host/path references were read from four handler files at the pinned official RSSHub commit. The corresponding robots files were fetched once per host, redirects were not followed, and robots policy was checked for the listed paths. This is a four-route follow-up only. It does not assess terms permission or establish feed/date quality.",
+  "route_references": {
+    "/weibo/search/hot": {
+      "handler_source": "routes/weibo/search/hot.tsx",
+      "handler_sha256": "a8a1ca8f8fbc06f1af4ee6b61fedaca783b8e4e9dacde76d3b3300203f8254b1",
+      "actual_source_paths": [
+        "s.weibo.com/top/summary",
+        "m.weibo.cn/api/container/getIndex",
+        "m.weibo.cn/search"
+      ],
+      "status": "m.weibo.cn source path is robots-disallowed; s.weibo.com robots redirected and was not followed"
+    },
+    "/baidu/top": {
+      "handler_source": "routes/baidu/top.tsx",
+      "handler_sha256": "04ae86ca67a4e0346d381afef9936cf55c907c8de0c5315ee1284146fbb21af1",
+      "actual_source_paths": [
+        "top.baidu.com/board"
+      ],
+      "status": "robots.txt returned 404; no permission inferred"
+    },
+    "/zhihu/hot": {
+      "handler_source": "routes/zhihu/hot.ts",
+      "handler_sha256": "7b174dee1ff7ff4296626095845de2df3513840a4e95d8af2650da5a1b138645",
+      "actual_source_paths": [
+        "api.zhihu.com/topstory/hot-lists/total"
+      ],
+      "status": "source path is robots-disallowed"
+    },
+    "/zhihu/daily": {
+      "handler_source": "routes/zhihu/daily.ts",
+      "handler_sha256": "2af4624758e090b9556a0b71ba7b9700d14b66be33cdaa24118a801f8e568f4b",
+      "actual_source_paths": [
+        "daily.zhihu.com/api/4/stories/latest",
+        "daily.zhihu.com/api/4/story/:id"
+      ],
+      "status": "source paths are robots-disallowed"
+    }
+  },
+  "host_observations": [
+    {
+      "host": "s.weibo.com",
+      "url": "https://s.weibo.com/robots.txt",
+      "checked_paths": [
+        "/top/summary"
+      ],
+      "status": 302,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "redirect_location": "https://weibo.com/sorry?pagenotfound&",
+      "path_decisions": [
+        {
+          "path": "/top/summary",
+          "can_fetch": null
+        }
+      ]
+    },
+    {
+      "host": "m.weibo.cn",
+      "url": "https://m.weibo.cn/robots.txt",
+      "checked_paths": [
+        "/api/container/getIndex",
+        "/search"
+      ],
+      "status": 200,
+      "bytes": 403,
+      "sha256": "99320dbae30971e1151b2a3c44018c1411d2bc2093b8b9e0f6477df9a2e94745",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/api/container/getIndex",
+          "can_fetch": false
+        },
+        {
+          "path": "/search",
+          "can_fetch": false
+        }
+      ]
+    },
+    {
+      "host": "top.baidu.com",
+      "url": "https://top.baidu.com/robots.txt",
+      "checked_paths": [
+        "/board"
+      ],
+      "status": 404,
+      "bytes": 365,
+      "sha256": "72951289c33f268ef4cfdf7bcbb463ca03ddd5b1ce03e7cd7e84fcd247bdb0c6",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/board",
+          "can_fetch": null
+        }
+      ]
+    },
+    {
+      "host": "api.zhihu.com",
+      "url": "https://api.zhihu.com/robots.txt",
+      "checked_paths": [
+        "/topstory/hot-lists/total"
+      ],
+      "status": 200,
+      "bytes": 2099,
+      "sha256": "5dba3aab634beacf020be441bcc7f71cfb854464d5b7cdfa24b4d90ba3ff3369",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/topstory/hot-lists/total",
+          "can_fetch": false
+        }
+      ]
+    },
+    {
+      "host": "daily.zhihu.com",
+      "url": "https://daily.zhihu.com/robots.txt",
+      "checked_paths": [
+        "/api/4/stories/latest",
+        "/api/4/story/:id"
+      ],
+      "status": 200,
+      "bytes": 2099,
+      "sha256": "5dba3aab634beacf020be441bcc7f71cfb854464d5b7cdfa24b4d90ba3ff3369",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/api/4/stories/latest",
+          "can_fetch": false
+        },
+        {
+          "path": "/api/4/story/:id",
+          "can_fetch": false
+        }
+      ]
+    }
+  ],
+  "all_routes_remain_disabled": true,
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6"
+}

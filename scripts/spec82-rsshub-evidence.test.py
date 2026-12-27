@@ -14,6 +14,8 @@ ROBOTS_MD_PATH = ROOT / "docs/spec82-rsshub-robots-review-20261228.md"
 TERMS_LINKS_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-20261228.json"
 TERMS_PATH = ROOT / "docs/spec82-rsshub-terms-review-20261228.json"
 TERMS_MD_PATH = ROOT / "docs/spec82-rsshub-terms-review-20261228.md"
+ROUTE_POLICY_PATH = ROOT / "docs/spec82-rsshub-route-source-robots-followup-20261228.json"
+ROUTE_POLICY_MD_PATH = ROOT / "docs/spec82-rsshub-route-source-robots-followup-20261228.md"
 
 
 def canonical_digest(path):
@@ -29,6 +31,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.robots = json.loads(ROBOTS_PATH.read_text(encoding="utf-8"))
         cls.terms_links = json.loads(TERMS_LINKS_PATH.read_text(encoding="utf-8"))
         cls.terms = json.loads(TERMS_PATH.read_text(encoding="utf-8"))
+        cls.route_policy = json.loads(ROUTE_POLICY_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -79,12 +82,12 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertIn(digest, self.robots["source_map_sha256"])
 
     def test_robots_report_covers_candidate_routes_and_is_bound_to_map(self):
-        routes = self.robots["routes"]
+        hosts = self.robots["hosts"]
         mapped = {row["route"] for row in self.source_map["routes"]}
-        reviewed = [route for host in routes for route in host["candidate_routes"]]
-        self.assertEqual(self.robots["route_count"], len(mapped))
+        reviewed = [route for host in hosts for route in host["rsshub_routes"]]
+        self.assertEqual(self.robots["rsshub_route_reference_count"], len(mapped))
         self.assertEqual(set(reviewed), mapped)
-        self.assertEqual(self.robots["host_count"], len(routes))
+        self.assertEqual(self.robots["publisher_namespace_host_count"], len(hosts))
         self.assertEqual(
             canonical_digest(MAP_PATH),
             self.robots["source_map_sha256"],
@@ -93,36 +96,46 @@ class RSSHubEvidenceTests(unittest.TestCase):
             self.robots["source_map_digest_format"],
             "SHA-256 of UTF-8 JSON bytes with LF line endings",
         )
+        self.assertFalse(self.robots["route_level_policy_assessed"])
+        self.assertEqual(
+            self.robots["route_level_policy_status"],
+            "not_assessed_actual_handler_source_urls_required",
+        )
         self.assertTrue(self.robots["all_routes_remain_disabled"])
-        self.assertTrue(all(host["admission_status"] == "disabled" for host in routes))
+        self.assertTrue(all(host["admission_status"] == "disabled" for host in hosts))
         outcomes = {}
-        for host in routes:
+        for host in hosts:
             outcomes[host["outcome"]] = outcomes.get(host["outcome"], 0) + 1
         self.assertEqual(outcomes, self.robots["status_counts"])
 
     def test_explicit_wildcard_denials_remain_disabled(self):
         denied = {
-            host["host"]: set(host["candidate_routes"])
-            for host in self.robots["routes"]
-            if host["outcome"] == "robots_disallow_all"
+            host["publisher_namespace_host"]
+            for host in self.robots["hosts"]
+            if host["outcome"] == "namespace_host_root_disallowed"
         }
         self.assertEqual(
             denied,
             {
-                "weibo.com": {"/weibo/search/hot"},
-                "www.baidu.com": {"/baidu/top"},
-                "www.zhihu.com": {"/zhihu/hot", "/zhihu/daily"},
+                "weibo.com",
+                "www.baidu.com",
+                "www.zhihu.com",
             },
         )
-        for host in self.robots["routes"]:
-            if host["outcome"] == "robots_disallow_all":
+        for host in self.robots["hosts"]:
+            if host["outcome"] == "namespace_host_root_disallowed":
                 self.assertEqual(host["admission_status"], "disabled")
+                self.assertEqual(
+                    host["route_path_decision"],
+                    "not_assessed_actual_handler_source_urls_required",
+                )
 
     def test_summary_does_not_claim_terms_or_route_permission(self):
         summary = ROBOTS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("terms and content-license review has started for three hosts", summary)
         self.assertIn("the other 59 hosts remain unreviewed", summary)
         self.assertIn("all 91 routes remain disabled", summary)
+        self.assertIn("has not been evaluated against actual publisher request paths", summary)
         self.assertRegex(summary, re.compile(r"robots observations alone do not establish permission"))
 
     def test_terms_review_is_bound_and_has_no_positive_admission(self):
@@ -158,11 +171,14 @@ class RSSHubEvidenceTests(unittest.TestCase):
             },
         )
         candidates = self.terms_links["hosts"]
-        reviewed_hosts = {row["host"] for row in self.robots["routes"]}
+        reviewed_hosts = {row["publisher_namespace_host"] for row in self.robots["hosts"]}
         self.assertEqual(self.terms_links["host_count"], len(candidates))
         self.assertTrue(all(row["host"] in reviewed_hosts for row in candidates))
         self.assertTrue(all(row["status"] == 200 for row in candidates))
-        terms_status = {row["host"]: row["terms_status"] for row in self.robots["routes"]}
+        terms_status = {
+            row["publisher_namespace_host"]: row["terms_status"]
+            for row in self.robots["hosts"]
+        }
         self.assertEqual(
             {host: terms_status[host] for host in ("sspai.com", "stcn.com", "www.bjnews.com.cn")},
             {
@@ -174,6 +190,33 @@ class RSSHubEvidenceTests(unittest.TestCase):
         markdown = TERMS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("all 91 candidate routes remain disabled", markdown)
         self.assertIn("does not authorize sampling", markdown)
+
+    def test_actual_handler_paths_replace_namespace_route_inference(self):
+        digest = canonical_digest(MAP_PATH)
+        self.assertEqual(self.route_policy["source_map_sha256"], digest)
+        self.assertTrue(self.route_policy["all_routes_remain_disabled"])
+        refs = self.route_policy["route_references"]
+        mapped = {row["route"]: row for row in self.source_map["routes"]}
+        self.assertEqual(set(refs), {"/weibo/search/hot", "/baidu/top", "/zhihu/hot", "/zhihu/daily"})
+        for route, evidence in refs.items():
+            self.assertEqual(evidence["handler_source"], mapped[route]["route_handler_source"])
+            self.assertEqual(len(evidence["handler_sha256"]), 64)
+            self.assertTrue(evidence["actual_source_paths"])
+        host_rows = {row["host"]: row for row in self.route_policy["host_observations"]}
+        self.assertEqual(host_rows["s.weibo.com"]["status"], 302)
+        self.assertEqual(host_rows["top.baidu.com"]["status"], 404)
+        self.assertEqual(
+            host_rows["m.weibo.cn"]["path_decisions"],
+            [
+                {"path": "/api/container/getIndex", "can_fetch": False},
+                {"path": "/search", "can_fetch": False},
+            ],
+        )
+        self.assertFalse(host_rows["api.zhihu.com"]["path_decisions"][0]["can_fetch"])
+        self.assertTrue(all(not row["can_fetch"] for row in host_rows["daily.zhihu.com"]["path_decisions"]))
+        summary = ROUTE_POLICY_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("corrects the earlier namespace-host attribution", summary)
+        self.assertIn("all four candidate routes remain disabled", summary)
 
 
 if __name__ == "__main__":

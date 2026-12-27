@@ -722,3 +722,20 @@ probe's first invocation lacked OpenSSL on PATH and failed its required TLS
 fixture check. It was rerun successfully with the already-installed Git for
 Windows `usr/bin` added to that process's PATH only. No system PATH or service
 configuration was changed.
+
+### Read-only target recheck — 2026-12-27
+
+After the owner-authorized restart request, a read-only systemd check found the
+WAG gateway, SearXNG, Crawl4AI, Playwright and egress proxy active. The
+healthcheck timer is waiting and its oneshot service is failed. The current
+release state record is `committed` with `public_readiness=degraded`; its recovery
+fields are null. The bound manifest is
+`/data/searxng/config/protection-artifact.json`, SHA-256
+`0888df9b02ce7b6f900bc5862a89503f4b70f8c70c32dfa20354966cf2afef65`, and it
+binds artifact `ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c`.
+The documented read-only native `check-admission` command returned
+`{"error":true,"reason":"lock_busy"}`. Per the stop condition, no retry,
+recovery, release resume or live sample followed. An unprivileged coordinator
+status invocation also returned a generic prerequisite/filesystem refusal, so
+that output is not used to infer a different release state. No service, ledger,
+manifest or configuration was changed during this recheck.

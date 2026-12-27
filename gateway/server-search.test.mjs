@@ -30,6 +30,7 @@ const SEARCH_BODY = {
     { title: 'Duplicate copy of the report', url: 'https://publisher.example/2026/10/09/report?utm_source=news', content: 'The full story of the event.', engine: 'yandex', category: 'news' },
   ],
   number_of_results: 3,
+  publication_date_coverage: { total: 3, published_at: 0, published_on: 0, any_date: 0 },
 };
 
 async function listen(server) {
@@ -498,6 +499,8 @@ test('web_search auto-opts into news mode for a news category and forwards the n
 
   // Result set is unchanged in size (recall preserved) but reordered: the article outranks the root.
   assert.equal(payload.results.length, 2);
+  assert.deepEqual(payload.publication_date_coverage,
+    { total: 2, published_at: 0, published_on: 1, any_date: 1 });
   assert.equal(payload.results[0].url, 'https://publisher.example/2026/10/09/report');
   assert.equal(payload.results.at(-1).url, 'https://home.example/');
   // category / engine / source survive on every result through the reordering.
@@ -540,6 +543,8 @@ test('normal web_search stays compatible: no news keys and unchanged engine orde
   assert.equal(payload.results[0].url, 'https://home.example/', 'normal mode keeps engine order');
   // The pre-existing diagnostics shape is untouched.
   assert.equal(typeof payload.filtered_out, 'number');
+  assert.deepEqual(payload.publication_date_coverage,
+    { total: 2, published_at: 0, published_on: 1, any_date: 1 });
   assert.equal(typeof payload.trace_id, 'string');
 });
 

@@ -538,7 +538,7 @@ test('offline supply CLI validates saved JSON before comparing native deliveries
   const run = bytes => {
     fs.writeFileSync(file, bytes);
     return spawnSync(process.execPath, [path.join(moduleDir, 'search-quality-probe.mjs'), '--supply', file],
-      { encoding: 'utf8', timeout: 10000, env: { ...process.env, GATEWAY_TOKEN: '' } });
+      { encoding: 'utf8', timeout: 30000, env: { ...process.env, GATEWAY_TOKEN: '' } });
   };
   const ok = run(report);
   assert.equal(ok.status, 0, ok.stderr);

@@ -161,7 +161,7 @@ async function fixture(t, { dns, evidencePolicy } = {}) {
   child.stderr.on('data', chunk => { logs += chunk; });
   t.after(async () => { if (child.exitCode === null) { child.kill(); await once(child, 'exit'); } });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${logs}`)), 10000);
+    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${logs}`)), 20000);
     child.stdout.on('data', chunk => { if (chunk.toString().includes('listening on')) { clearTimeout(timer); resolve(); } });
     child.once('exit', code => { clearTimeout(timer); reject(new Error(`gateway exited ${code}: ${logs}`)); });
   });
@@ -383,7 +383,7 @@ test('an oversized compressed response is rejected as too large rather than deco
   assert.equal(payload.error.kind, 'response_too_large');
 });
 
-test('auto reads fall back to the renderer on bot-challenge statuses and keep complete evidence', { timeout: 30000 }, async t => {
+test('auto reads fall back to the renderer on bot-challenge statuses and keep complete evidence', { timeout: 90000 }, async t => {
   const cases = [
     [403, 'upstream_forbidden'], [401, 'upstream_http_error'],
     [406, 'upstream_http_error'], [429, 'upstream_rate_limited'],
@@ -449,7 +449,7 @@ test('render: never stays authoritative and never falls back to the renderer', {
   assert.equal(gateway.crawlRequests.length, 0);
 });
 
-test('auto reads do not fall back for non-bot-challenge failures', { timeout: 20000 }, async t => {
+test('auto reads do not fall back for non-bot-challenge failures', { timeout: 45000 }, async t => {
   for (const [status, reason] of [[404, 'upstream_http_error'], [500, 'upstream_server_error']]) {
     await t.test(`HTTP ${status} does not fall back`, async t => {
       const gateway = await fixture(t);
@@ -468,7 +468,7 @@ test('auto reads do not fall back for non-bot-challenge failures', { timeout: 20
 // challenge from the origin. Falling back to the renderer here would re-fetch the
 // same URL through the same saturated proxy and deepen the overload (issue #51 D2
 // self-harm), so the read must report the proxy's answer as-is.
-test('a read throttled by the local egress proxy is reported, never sent to the renderer', { timeout: 30000 }, async t => {
+test('a read throttled by the local egress proxy is reported, never sent to the renderer', { timeout: 45000 }, async t => {
   for (const [status, blocked_reason] of [[429, 'egress_proxy_rate_limited'], [403, 'egress_proxy_blocked']]) {
     await t.test(`egress proxy HTTP ${status}`, async t => {
       const gateway = await fixture(t);

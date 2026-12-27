@@ -1,6 +1,7 @@
 // Offline high-level fixture: real gateway, shared CONNECT proxy and evaluator.
 // Browser/Crawl4AI backends are protocol stand-ins, not SDK/rendering proof.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
@@ -11,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { waitForListening } from './wait-for-listening.mjs';
 
 const sourceGateway = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const credential = 'offline-release-fixture-only-not-a-live-token-00000000';
@@ -42,12 +44,7 @@ async function startChild(t, file, env, marker, preload) {
     }
     assert.ok(!logs.includes(credential), 'fixture logs must not contain credentials');
   });
-  const started = performance.now();
-  while (!logs.includes(marker)) {
-    assert.equal(child.exitCode, null, logs);
-    assert.ok(performance.now() - started < 5000, `child startup exceeded bound: ${logs}`);
-    await delay(20);
-  }
+  await waitForListening(child, { marker });
   return child;
 }
 
@@ -56,7 +53,7 @@ export async function releaseFixture(t) {
   t.after(() => fs.rm(temporary, { recursive: true, force: true }));
   const root = process.env.WAG_TEST_RELEASE_ROOT ?? temporary;
   const gatewayDir = process.env.WAG_TEST_GATEWAY_DIRECTORY ?? sourceGateway;
-  const proxyDir = process.env.WAG_TEST_PROXY_DIRECTORY ?? path.join(sourceGateway, '../proxy');
+  const proxyDir = process.env.WAG_TEST_PROXY_DIRECTORY ?? path.join(path.dirname(gatewayDir), 'proxy');
   const sockets = new Set();
   const track = socket => {
     sockets.add(socket); socket.on('error', () => {});
@@ -77,9 +74,63 @@ export async function releaseFixture(t) {
   };
   const keyFile = path.join(temporary, 'key.pem'); const certFile = path.join(temporary, 'cert.pem');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', keyFile, '-out', certFile, '-subj', '/CN=example.com', '-addext', 'subjectAltName=DNS:example.com'], { stdio: 'ignore' });
+  const descriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
+    registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
+  const config = { ...descriptor, enabled: true, admission: 'available', reason: null };
+  const snapshot = { enabled: true, descriptor, public_snapshot: {
+    version: 2, release_id: 'd'.repeat(32), artifact_digest: descriptor.artifact_digest,
+    config_digest: descriptor.config_digest, checked_at: new Date().toISOString(), age_s: 0,
+    search: { status: 'passed', result_count: 2, responsive_engine_count: 2, protection_status: 'complete',
+      quality_evidence_digest: 'e'.repeat(64), reason: null }, egress: { status: 'passed', reason: null },
+  } };
+  // Exercise the real isolated protection CLI with an explicitly synthetic
+  // manifest. Keep the synthetic switch in this disposable preload so the
+  // production gateway has no environment-controlled synthetic mode.
+  const pythonCommand = process.platform === 'win32' ? 'python' : 'python3';
+  const interpreter = execFileSync(pythonCommand, ['-c', 'import sys; from pathlib import Path; print(Path(sys.executable).resolve())'], { encoding: 'utf8' }).trim();
+  const moduleRoot = path.join(temporary, 'protection-module');
+  const packageDirectory = path.join(moduleRoot, 'wag_protection');
+  await fs.mkdir(packageDirectory, { recursive: true });
+  const packageSource = `import json\nCONTRACT = 'wag.outbound.v2'\nVERSION = 2\nclass Refusal: pass\nclass Store:\n    def public_snapshot(self, artifact, config): return json.loads(${JSON.stringify(JSON.stringify(snapshot.public_snapshot))})\ndef open_store(*args, **kwargs): return Store()\n`;
+  const packagePath = path.join(packageDirectory, '__init__.py');
+  await fs.writeFile(packagePath, packageSource);
+  const storeRoot = path.join(temporary, 'protection-store');
+  await fs.mkdir(storeRoot);
+  const manifestPath = path.join(temporary, 'fixture-manifest.json');
+  const manifest = {
+    schema: 'wag.protection-artifact.v2', contract: 'wag.outbound.v2', mode: 'synthetic',
+    root: storeRoot, artifact_digest: descriptor.artifact_digest, config_digest: descriptor.config_digest,
+    registry_digest: descriptor.registry_digest, python_executable: interpreter,
+    python_digest: crypto.createHash('sha256').update(await fs.readFile(interpreter)).digest('hex'),
+    module_root: moduleRoot,
+    files: { 'wag_protection/__init__.py': crypto.createHash('sha256').update(packageSource).digest('hex') },
+  };
+  const manifestBytes = JSON.stringify(manifest);
+  await fs.writeFile(manifestPath, manifestBytes);
+  const manifestDigest = crypto.createHash('sha256').update(manifestBytes).digest('hex');
+  const installationRoot = path.basename(path.dirname(gatewayDir)) === 'runtime'
+    ? path.dirname(path.dirname(gatewayDir)) : path.dirname(gatewayDir);
+  const protectionCli = path.join(installationRoot, 'scripts', 'searxng-protection-state.py');
+  const protectionOutput = execFileSync(interpreter, ['-I', '-S', '-B', protectionCli, 'snapshot',
+    '--root', storeRoot, '--manifest', manifestPath, '--synthetic', '--manifest-digest', manifestDigest], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(protectionOutput), snapshot);
+  // Only this child's synthetic store may opt into the CLI fixture mode.
+  // Start the original server even when the staged installation is read-only.
+  const preload = path.join(temporary, 'gateway-fixture.mjs');
+  const protectionPreload = path.join(temporary, 'fixture-snapshot.mjs');
+  const adapter = pathToFileURL(path.join(gatewayDir, 'outbound-protection.mjs')).href;
+  await fs.writeFile(protectionPreload, `import ${JSON.stringify(pathToFileURL(preload).href)};
+import { OutboundProtectionState } from ${JSON.stringify(adapter)};
+const snapshot = OutboundProtectionState.prototype.snapshot;
+OutboundProtectionState.prototype.snapshot = function (options) {
+  if (this.root !== ${JSON.stringify(storeRoot)} || this.manifestPath !== ${JSON.stringify(manifestPath)}
+      || this.manifestDigest !== ${JSON.stringify(manifestDigest)}) throw new Error('unexpected fixture binding');
+  return snapshot.call(new OutboundProtectionState({ ...this, synthetic: true }), options);
+};
+`);
   const origin = http.createServer(originHandler);
   const secureOrigin = https.createServer({ key: await fs.readFile(keyFile), cert: await fs.readFile(certFile) }, originHandler);
-  const originPort = await listen(origin); const securePort = await listen(secureOrigin);
+
   const upstream = http.createServer();
   upstream.on('connect', (req, downstream, head) => {
     authorities.push(req.url);
@@ -92,20 +143,7 @@ export async function releaseFixture(t) {
     });
     downstream.once('close', () => socket.destroy()); socket.once('close', () => downstream.destroy());
   });
-  const upstreamPort = await listen(upstream);
-  const descriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
-    registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
-  const config = { ...descriptor, enabled: true, admission: 'available', reason: null };
-  const snapshot = { enabled: true, descriptor, public_snapshot: {
-    version: 2, release_id: 'd'.repeat(32), artifact_digest: descriptor.artifact_digest,
-    config_digest: descriptor.config_digest, checked_at: new Date().toISOString(), age_s: 0,
-    search: { status: 'passed', result_count: 2, responsive_engine_count: 2, protection_status: 'complete',
-      quality_evidence_digest: 'e'.repeat(64), reason: null }, egress: { status: 'passed', reason: null },
-  } };
-  // This fixture exercises WAG's protocol and evaluator. A wheel-backed ledger
-  // and actual claim are covered only by the separate native acceptance.
-  const interpreter = path.join(temporary, 'protection-fixture');
-  await fs.writeFile(interpreter, `#!/bin/sh\n[ "$5" = snapshot ] || exit 2\nprintf '%s\\n' '${JSON.stringify(snapshot)}'\n`, { mode: 0o700 });
+
   let location = publicUrl;
   const backend = http.createServer(async (req, res) => {
     if (req.url.startsWith('/search')) {
@@ -161,15 +199,16 @@ export async function releaseFixture(t) {
     }
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
   });
-  const backendPort = await listen(backend);
   for (const server of [origin, secureOrigin, upstream, backend]) server.on('connection', track);
   t.after(async () => {
     for (const socket of sockets) socket.destroy();
     await Promise.all([origin, secureOrigin, upstream, backend].map(server => new Promise(resolve => server.close(resolve))));
   });
+  const originPort = await listen(origin); const securePort = await listen(secureOrigin);
+  const upstreamPort = await listen(upstream);
+  const backendPort = await listen(backend);
   // Reuse the existing test-only public DNS/pinning and CI-sized deadline seams.
   // No production flag permits private destinations; both production validators run.
-  const preload = path.join(temporary, 'gateway-fixture.mjs');
   await fs.writeFile(preload, `import ${JSON.stringify(new URL('./read-pinning-import.mjs', import.meta.url).href)};\nimport ${JSON.stringify(new URL('./read-deadline-import.mjs', import.meta.url).href)};\n`);
   const proxyPort = await freePort();
   await startChild(t, path.join(proxyDir, 'server.mjs'), { EGRESS_PROXY_HOST: '127.0.0.1', EGRESS_PROXY_PORT: String(proxyPort), EGRESS_UPSTREAM: `http://127.0.0.1:${upstreamPort}`, WAG_FIXTURE_DNS: '{}' }, 'egress_proxy_listening', pathToFileURL(preload).href);
@@ -178,11 +217,11 @@ export async function releaseFixture(t) {
     GATEWAY_TOKEN: credential, CRAWL4AI_TOKEN: credential, GATEWAY_BIND_HOST: '127.0.0.1', GATEWAY_HOST: '127.0.0.1', GATEWAY_ALLOWED_HOSTS: '127.0.0.1', GATEWAY_PORT: String(gatewayPort),
     GATEWAY_TOKEN_RATE_LIMIT: '1000', ARTIFACT_DIR: path.join(temporary, 'artifacts'), WAG_ROOT: root,
     EGRESS_PROXY: `http://127.0.0.1:${proxyPort}`, NODE_EXTRA_CA_CERTS: certFile,
-    WAG_PROTECTION_MANIFEST: path.join(temporary, 'fixture-manifest.json'), WAG_PROTECTION_MANIFEST_SHA256: 'a'.repeat(64),
-    SEARXNG_PYTHON: interpreter,
+    WAG_PROTECTION_MANIFEST: manifestPath, WAG_PROTECTION_MANIFEST_SHA256: manifestDigest,
+    SEARXNG_PYTHON: interpreter, SEARXNG_PROTECTION_STORE: storeRoot,
     WAG_FIXTURE_DNS: JSON.stringify({ 'example.com': [['93.184.216.34']] }),
     SEARXNG_URL: `http://127.0.0.1:${backendPort}`, CRAWL4AI_URL: `http://127.0.0.1:${backendPort}`, PLAYWRIGHT_MCP_URL: `http://127.0.0.1:${backendPort}/mcp`,
-  }, 'web-access-gateway listening', pathToFileURL(preload).href);
+  }, 'web-access-gateway listening', pathToFileURL(protectionPreload).href);
   const samplesFile = path.join(temporary, 'samples.json');
   const samples = { search: { query: 'offline fixture', expected_domain: 'deadline.fixture.test' }, static: { url: publicUrl, expected_text: 'Offline release fixture' }, render: { url: publicUrl, expected_text: 'Offline release fixture' }, browser: { url: publicUrl }, security: { loopback_url: 'http://127.0.0.1/', redirect_to_loopback_url: `${publicUrl}redirect-private` }, timeout: { url: `${publicUrl}stall` }, thresholds: { concurrency_degradation_pct: 100 } };
   const clockFile = path.join(temporary, 'evaluation-clock.mjs');

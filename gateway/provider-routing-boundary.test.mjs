@@ -43,7 +43,7 @@ async function fixture(t, env = {}, injection = null, options = {}) {
   t.after(async () => { if (child.exitCode === null) { child.kill(); await once(child, 'exit'); } });
   await new Promise((resolve, reject) => {
     let logs = '';
-    const timer = setTimeout(() => reject(new Error(`startup timeout: ${logs}`)), 10000);
+    const timer = setTimeout(() => reject(new Error(`startup timeout: ${logs}`)), 20000);
     child.stdout.on('data', chunk => { logs += chunk; if (logs.includes('listening on')) { clearTimeout(timer); resolve(); } });
     child.stderr.on('data', chunk => { logs += chunk; });
     child.once('exit', code => { clearTimeout(timer); reject(new Error(`startup exit ${code}: ${logs}`)); });

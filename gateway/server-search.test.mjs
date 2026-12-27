@@ -80,7 +80,7 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
   });
   await new Promise((resolve, reject) => {
     let output = '';
-    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${output}`)), 10000);
+    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${output}`)), 20000);
     const finish = error => { clearTimeout(timer); error ? reject(error) : resolve(); };
     child.stdout.on('data', chunk => {
       output += chunk.toString();

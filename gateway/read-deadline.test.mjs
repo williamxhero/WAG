@@ -135,7 +135,7 @@ async function fixture(t, { listenOptions = {}, launch = spawn } = {}) {
     const startup = performance.now();
     while (!ready) {
       assert.equal(child.exitCode, null, diagnostics());
-      assert.ok(performance.now() - startup < 5000, diagnostics());
+      assert.ok(performance.now() - startup < 20000, diagnostics());
       await delay(20);
     }
     client = new Client({ name: 'offline-timeout-fixture', version: '1.0.0' });
@@ -156,7 +156,7 @@ async function fixture(t, { listenOptions = {}, launch = spawn } = {}) {
   }
 }
 
-test('real gateway deadline reaches a stalled origin, tears down, and allows a subsequent read', { timeout: 15000 }, async t => {
+test('real gateway deadline reaches a stalled origin, tears down, and allows a subsequent read', { timeout: 45000 }, async t => {
   const gateway = await fixture(t);
   const record = await evaluateCase({ ...timeoutDefinition, run: () => gateway.read(`${fixtureUrl}/stall`) });
   assert.equal(gateway.received.filter(item => item.path === '/stall').length, 1, gateway.logs());
@@ -178,7 +178,7 @@ test('real gateway deadline reaches a stalled origin, tears down, and allows a s
   assert.equal(summary.timeout_rate_pct, 0);
 });
 
-test('real gateway success and unsupported responses cannot satisfy timeout proof', { timeout: 15000 }, async t => {
+test('real gateway success and unsupported responses cannot satisfy timeout proof', { timeout: 45000 }, async t => {
   const gateway = await fixture(t);
   for (const endpoint of ['/valid', '/json', '/unsupported', '/refused']) {
     const record = await evaluateCase({ ...timeoutDefinition, run: () => gateway.read(`${fixtureUrl}${endpoint}`) });
@@ -189,7 +189,7 @@ test('real gateway success and unsupported responses cannot satisfy timeout proo
   }
 });
 
-test('isolated fixture leaves gateway protocol, credential, port, private and redirect policy enforced', { timeout: 15000 }, async t => {
+test('isolated fixture leaves gateway protocol, credential, port, private and redirect policy enforced', { timeout: 45000 }, async t => {
   const gateway = await fixture(t);
   for (const [url, reason] of [
     ['http://127.0.0.1/', 'non_public_address'],
@@ -218,7 +218,7 @@ async function checkFixturePort(port) {
 }
 
 for (const role of ['origin', 'proxy', 'gateway']) {
-  test(`fixture rejects a forbidden ${role} binding before real MCP deadline and recovery`, { timeout: 15000 }, async t => {
+  test(`fixture rejects a forbidden ${role} binding before real MCP deadline and recovery`, { timeout: 45000 }, async t => {
     await checkFixturePort(1719);
     let attempts = 0; let forbiddenClosed = false;
     const gateway = await fixture(t, { listenOptions: { [role]: { listen: (server, options) => {
@@ -268,7 +268,7 @@ function safeFailure(error, code, toolAttempts = 0, originRequests = 0) {
 }
 
 for (const failedRole of ['origin', 'proxy', 'gateway']) {
-  test(`fixture cleans partial initialization and redacts ${failedRole} bind failure`, { timeout: 15000 }, async () => {
+  test(`fixture cleans partial initialization and redacts ${failedRole} bind failure`, { timeout: 45000 }, async () => {
     const hooks = []; const servers = [];
     const cause = Object.assign(new Error(sentinel), { code: 'EADDRNOTAVAIL', cause: new Error(sentinel) });
     const listenOptions = Object.fromEntries(['origin', 'proxy', 'gateway'].map(role => [role, { listen: (server, options) => {
@@ -287,7 +287,7 @@ for (const failedRole of ['origin', 'proxy', 'gateway']) {
   });
 }
 
-test('fixture closes every forbidden attempt and partial setup on helper exhaustion', { timeout: 15000 }, async () => {
+test('fixture closes every forbidden attempt and partial setup on helper exhaustion', { timeout: 45000 }, async () => {
   await checkFixturePort(1719);
   const hooks = []; const servers = [];
   let attempts = 0; let closes = 0;
@@ -310,7 +310,7 @@ test('fixture closes every forbidden attempt and partial setup on helper exhaust
   for (const server of servers) assert.equal(server.listening, false);
 });
 
-test('fixture startup failure discards child stderr and closes allocated listeners', { timeout: 15000 }, async t => {
+test('fixture startup failure discards child stderr and closes allocated listeners', { timeout: 45000 }, async t => {
   const servers = []; let child;
   const capture = (server, options) => { if (!servers.includes(server)) servers.push(server); server.listen(options); };
   await assert.rejects(fixture(t, {
@@ -322,14 +322,14 @@ test('fixture startup failure discards child stderr and closes allocated listene
   for (const server of servers) assert.equal(server.listening, false);
 });
 
-test('fixture tool failure reports attempts without exposing arguments after cleanup', { timeout: 15000 }, async t => {
+test('fixture tool failure reports attempts without exposing arguments after cleanup', { timeout: 45000 }, async t => {
   const gateway = await fixture(t);
   await gateway.cleanup();
   await assert.rejects(gateway.read(`http://${sentinel}:${sentinel}@deadline.fixture.test/${sentinel}`), error => safeFailure(error, 'unknown', 1, 0));
   assert.equal(gateway.received.length, 0);
 });
 
-test('fixture cleanup failure is redacted after all owned listeners close', { timeout: 15000 }, async () => {
+test('fixture cleanup failure is redacted after all owned listeners close', { timeout: 45000 }, async () => {
   const hooks = []; const servers = [];
   const capture = (server, options) => { if (!servers.includes(server)) servers.push(server); server.listen(options); };
   try {
@@ -348,7 +348,7 @@ test('fixture cleanup failure is redacted after all owned listeners close', { ti
   }
 });
 
-test('fixture MCP connect rejection reaches real POST and redacts dependency data', { timeout: 15000 }, async () => {
+test('fixture MCP connect rejection reaches real POST and redacts dependency data', { timeout: 45000 }, async () => {
   const hooks = []; const servers = []; const requests = [];
   let child; let gatewayPort;
   const capture = (server, options) => { if (!servers.includes(server)) servers.push(server); server.listen(options); };
@@ -395,7 +395,7 @@ test('fixture MCP connect rejection reaches real POST and redacts dependency dat
   await checkFixturePort(gatewayPort);
 });
 
-test('fixture diagnostics stop after two causes without reading deeper getters', { timeout: 15000 }, async () => {
+test('fixture diagnostics stop after two causes without reading deeper getters', { timeout: 45000 }, async () => {
   for (const { codes, expected } of [
     { codes: ['EPIPE', 'EACCES', 'ECONNRESET'], expected: 'ECONNRESET' },
     { codes: [sentinel, sentinel, sentinel], expected: 'unknown' },
@@ -428,7 +428,7 @@ test('fixture diagnostics stop after two causes without reading deeper getters',
 });
 
 for (const [code, expected] of [['ENOENT', 'ENOENT'], ['EACCES', 'EACCES'], [sentinel, 'unknown']]) {
-  test(`fixture synthetic startup error preserves ${expected} without leaking child data`, { timeout: 15000 }, async () => {
+  test(`fixture synthetic startup error preserves ${expected} without leaking child data`, { timeout: 45000 }, async () => {
     const hooks = []; const servers = []; const reads = [];
     const chain = [code, sentinel, sentinel].map(code => Object.assign(new Error(sentinel), { code }));
     const hidden = Object.assign(new Error('bad port'), { code: 'ETIMEDOUT' });

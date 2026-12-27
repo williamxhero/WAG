@@ -38,7 +38,7 @@ test('web_read preserves canonical evidence and final URLs through offline redir
   });
   const exited = new Promise(resolve => child.once('exit', resolve));
   t.after(async () => { child.kill(); await exited; });
-  await waitForListening(child, { timeoutMs: 10000 });
+  await waitForListening(child);
   const client = new Client({ name: 'offline-read-fixture', version: '1.0.0' });
   t.after(() => client.close());
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {

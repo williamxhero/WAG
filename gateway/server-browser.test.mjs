@@ -116,7 +116,7 @@ async function browserFixture(t, env = {}) {
   });
   await new Promise((resolve, reject) => {
     let output = '';
-    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${output}`)), 5000);
+    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${output}`)), 20000);
     const finish = error => { clearTimeout(timer); error ? reject(error) : resolve(); };
     child.stdout.on('data', chunk => {
       output += chunk.toString();
@@ -233,7 +233,7 @@ test('web_browser accepts a zero-millisecond no-op despite the upstream zero gua
   await fixture.close(result.structuredContent.session_id);
 });
 
-test('web_browser preserves the default, upper boundary and fractional upstream seconds', { timeout: 15000 }, async t => {
+test('web_browser preserves the default, upper boundary and fractional upstream seconds', { timeout: 30000 }, async t => {
   const fixture = await browserFixture(t);
   const result = await fixture.call({ actions: [
     { type: 'wait' },

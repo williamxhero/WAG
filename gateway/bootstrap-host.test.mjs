@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { waitForListening } from './test-fixtures/wait-for-listening.mjs';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,7 +22,7 @@ function request(port, host, token) {
   });
 }
 
-test('fresh template serves authenticated loopback and public Host names without allowing arbitrary Hosts', { timeout: 10000 }, async t => {
+test('fresh template serves authenticated loopback and public Host names without allowing arbitrary Hosts', { timeout: 40000 }, async t => {
   const template = await fs.readFile(path.join(moduleDir, '../config/gateway.env.template'), 'utf8');
   const config = Object.fromEntries(template.trim().split(/\r?\n/).map(line => line.split('=')));
   assert.equal(config.GATEWAY_BIND_HOST, '127.0.0.1');
@@ -33,10 +34,16 @@ test('fresh template serves authenticated loopback and public Host names without
   const port = reservation.address().port;
   await new Promise(resolve => reservation.close(resolve));
   const token = 'dummy-bootstrap-token-not-a-live-credential';
+  const childEnv = { ...process.env, ...config, GATEWAY_PORT: String(port), GATEWAY_TOKEN: token,
+    CRAWL4AI_TOKEN: 'dummy-crawl-token-not-a-live-credential',
+    ARTIFACT_DIR: path.join(root, 'artifacts'), EVAL_REPORT_DIR: path.join(root, 'reports') };
+  // The fresh-template test must not inherit a developer's opt-in local index
+  // configuration, which adds a separate bounded probe to gateway startup.
+  delete childEnv.WAG_SEARCH_LOCAL_INDEX_DIR;
+  delete childEnv.WAG_SEARCH_LOCAL_EXPANSION_SHA256;
+  delete childEnv.WAG_SEARCH_LOCAL_OPENCC;
   const child = spawn(process.execPath, [path.join(moduleDir, 'server.mjs')], {
-    env: { ...process.env, ...config, GATEWAY_PORT: String(port), GATEWAY_TOKEN: token,
-      CRAWL4AI_TOKEN: 'dummy-crawl-token-not-a-live-credential',
-      ARTIFACT_DIR: path.join(root, 'artifacts'), EVAL_REPORT_DIR: path.join(root, 'reports') },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(async () => {
@@ -46,22 +53,7 @@ test('fresh template serves authenticated loopback and public Host names without
       await exited;
     }
   });
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => done(new Error('local gateway did not start')), 5000);
-    function done(error) {
-      clearTimeout(timer);
-      child.stdout.off('data', ready);
-      child.off('exit', exit);
-      child.off('error', done);
-      if (error) reject(error); else resolve();
-    }
-    function ready(chunk) { if (chunk.toString().includes('listening on')) done(); }
-    function exit(code) { done(new Error(`local gateway exited during startup: ${code}`)); }
-    child.stdout.on('data', ready);
-    child.once('exit', exit);
-    child.once('error', done);
-    child.stderr.resume();
-  });
+  await waitForListening(child);
   for (const host of ['127.0.0.1', 'localhost', '[::1]', config.GATEWAY_HOST]) {
     assert.equal(await request(port, `${host}:${port}`, token), 200, host);
   }

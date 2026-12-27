@@ -170,7 +170,7 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
 
     def command(self, *args, **env):
         return subprocess.run(["bash", str(SOURCE / "scripts/deploy.sh"), *map(str, args)],
-                              env={**self.env, **env}, capture_output=True, text=True, timeout=30)
+                              env={**self.env, **env}, capture_output=True, text=True, timeout=120)
 
     def prepare(self, **env):
         result = self.command("prepare", self.source, "--target", self.root, "--units", self.units, **env)

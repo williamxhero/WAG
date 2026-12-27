@@ -299,6 +299,24 @@ class RSSHubEvidenceTests(unittest.TestCase):
         summary = UNOBSERVED_HOSTS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("review queue, not a permission decision", summary)
 
+    def test_unobserved_handler_host_review_classes_are_bound(self):
+        allowed = {
+            "dynamic_or_placeholder",
+            "documentation_or_rsshub_service",
+            "publisher_or_upstream_host",
+        }
+        rows = self.unobserved_hosts["hosts"]
+        self.assertTrue(all(row.get("review_class") in allowed for row in rows))
+        counts = {key: sum(row["review_class"] == key for row in rows) for key in allowed}
+        self.assertEqual(counts, self.unobserved_hosts["review_class_counts"])
+        self.assertEqual(counts, {
+            "dynamic_or_placeholder": 9,
+            "documentation_or_rsshub_service": 2,
+            "publisher_or_upstream_host": 60,
+        })
+        for row in rows:
+            self.assertTrue(row.get("review_basis"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

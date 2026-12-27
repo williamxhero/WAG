@@ -96,19 +96,22 @@ PY
     printf '{"layer":"%s","ok":false,"error":{"kind":"healthcheck_timeout","message":"No HTTP request budget remains"}}\n' "$layer" >&2
     return 1
   fi
-  # A Type=simple gateway is considered started by systemd before Node has
-  # bound its listener. Retry only that local health endpoint on connection
-  # refusal, within the existing outer deadline. Never retry readiness,
-  # public search, or any provider request.
-  [[ "$layer" == gateway && "$validation" == http ]] && startup_connect_retry=1
+  # systemd can report active before the local listeners bind. Only repeat
+  # failed connects to these startup probes, never HTTP responses or /readyz.
+  case "$layer:$validation" in
+    gateway:http|crawl4ai:http|playwright:playwright) startup_connect_retry=1 ;;
+  esac
   while :; do
     status=0
     : > "$work/body"
     timeout --foreground --signal=TERM --kill-after=1 "$((request_seconds + 1))s" curl --silent --show-error --max-time "$request_seconds" --max-filesize 65536 --output "$work/body" --write-out '%{http_code}' "${header_args[@]}" "$@" > "$work/status" 2> "$work/error" || status=$?
-    if [[ "$startup_connect_retry" != 1 || "$status" != 7 || $((healthcheck_seconds - SECONDS - 3)) -lt 1 ]]; then
+    if [[ "$startup_connect_retry" != 1 || "$status" != 7 ]] || ((healthcheck_seconds - SECONDS - 3 < 2)); then
       break
     fi
     sleep 1
+    remaining=$((healthcheck_seconds - SECONDS - 3))
+    if ((remaining < 1)); then break; fi
+    if ((request_seconds > remaining)); then request_seconds=$remaining; fi
   done
   diagnose "$layer" "$status" "$validation"
 }

@@ -87,6 +87,13 @@ while (($#)); do
   shift
 done
 printf '%s %s\\n' "$max_time" "$url" >> "$WAG_ROOT/request-deadlines"
+if [[ "$FIXTURE_MODE" == dependencies-late ]]; then
+  case "$url" in
+    *:11235/healthz|*:8931/mcp)
+      if mkdir "$WAG_ROOT/seen-\${url##*/}"; then exit 7; fi ;;
+  esac
+fi
+if [[ "$FIXTURE_MODE" == ready-connect-error && "$url" == */readyz ]]; then exit 7; fi
 if [[ "$FIXTURE_MODE" == slow-health && "$url" == *":$GATEWAY_PORT/healthz" ]]; then sleep 3; fi
 if [[ "$FIXTURE_MODE" == gateway-connect-late && "$url" == *":$GATEWAY_PORT/healthz" ]]; then
   attempts=0
@@ -276,6 +283,21 @@ test('shell retries only a local gateway connection while the listener starts', 
   assert.deepEqual(result.lines.map(line => line.layer), ['process', 'gateway', 'crawl4ai', 'playwright', 'gateway-ready']);
   assert.equal(result.requests.filter(({ url }) => url.includes('/readyz')).length, 1);
   assert.ok(!result.requests.some(({ url }) => url.includes('/search') || url.includes('example.com')));
+});
+
+test('core startup tolerates late crawler and Playwright listeners without repeating readiness', async t => {
+  const run = await fixture(t);
+  const result = await run('dependencies-late', ['--core-only']);
+  assert.equal(result.code, 0, JSON.stringify(result));
+  assert.deepEqual(result.requests.map(({ url }) => new URL(url).port), ['8930', '11235', '11235', '8931', '8931', '8930']);
+  assert.equal(result.requests.filter(({ url }) => url.endsWith('/readyz')).length, 1);
+});
+
+test('readiness connection refusal is terminal even during startup', async t => {
+  const run = await fixture(t);
+  const result = await run('ready-connect-error', ['--core-only']);
+  assert.equal(result.code, 1, JSON.stringify(result));
+  assert.equal(result.requests.filter(({ url }) => url.endsWith('/readyz')).length, 1);
 });
 
 test('shell rejects readiness deadlines that cannot fit the actual overall budget', async t => {

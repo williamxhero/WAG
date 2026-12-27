@@ -42,6 +42,27 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertEqual(len({row["source_line"] for row in self.source_map["routes"]}), 91)
         self.assertTrue(all(row["namespace_source"] and row["route_handler_source"] for row in self.source_map["routes"]))
 
+    def test_candidate_yaml_matches_map_and_remains_disabled(self):
+        text = (ROOT / "sources/feeds.yaml").read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^- name: ", text)[1:]
+        candidates = []
+        for block in blocks:
+            name = block.splitlines()[0].strip()
+            route = re.search(r"(?m)^  route: (.+)$", block)
+            source_line = re.search(r"(?m)^  source_line: (\d+)$", block)
+            enabled = re.search(r"(?m)^  enabled: (true|false)$", block)
+            self.assertIsNotNone(route)
+            self.assertIsNotNone(source_line)
+            self.assertIsNotNone(enabled)
+            self.assertEqual(enabled.group(1), "false")
+            candidates.append((name, route.group(1), int(source_line.group(1))))
+        mapped = [
+            (row["name"], row["route"], row["source_line"])
+            for row in self.source_map["routes"]
+        ]
+        self.assertEqual(len(candidates), 91)
+        self.assertCountEqual(candidates, mapped)
+
     def test_radar_pattern_summary_matches_route_rows(self):
         routes = self.source_map["routes"]
         with_patterns = [row for row in routes if row.get("radar_source_urls")]

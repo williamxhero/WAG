@@ -195,6 +195,7 @@ def score_batch(inputs):
     """Pool individual protected pairs, never averages of per-file rates or percentiles."""
     modes, artifacts, provenance_presence, seen = set(), set(), set(), set()
     provenance, sources = {}, []
+    both_attempted, incomplete = defaultdict(list), []
     grouped, engines = defaultdict(list), defaultdict(list)
     totals = Counter()
     for raw in inputs:
@@ -206,6 +207,11 @@ def score_batch(inputs):
         if key in seen:
             raise ValueError("duplicate engine/query pair")
         seen.add(key)
+        attempts = {arm: pair[arm]["attempted"] for arm in ARMS}
+        if all(value is True for value in attempts.values()):
+            both_attempted[engine].append(key[1])
+        else:
+            incomplete.append({"engine": engine, "query_id": key[1], "attempted": attempts})
         modes.add(report["mode"])
         if origins:
             if engine not in origins:
@@ -239,6 +245,8 @@ def score_batch(inputs):
             "sources": sorted(sources, key=lambda row: (row["engine"], row["query_id"])),
             "coverage": {"general_news_queries_per_engine": {name: sum(
                 (name, f"q{i:03}") in seen for i in range(1, 41)) for name in sorted(ENGINES)},
+                         "both_attempted_ids": {name: sorted(both_attempted[name]) for name in sorted(ENGINES)},
+                         "incomplete_pairs": sorted(incomplete, key=lambda row: (row["engine"], row["query_id"])),
                          "strict_day": {"evaluated": False, "query_ids": [f"q{i:03}" for i in range(41, 51)],
                                         "reason": "fixed historical dates require publisher-page evidence"}},
             "missing_general_news": {name: [f"q{i:03}" for i in range(1, 41) if (name, f"q{i:03}") not in seen]

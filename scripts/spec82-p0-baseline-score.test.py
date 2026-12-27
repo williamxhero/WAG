@@ -118,6 +118,22 @@ class BatchTests(unittest.TestCase):
                 actual = score_batch(p.read_bytes() for p in sorted(folder.glob("*-q*.json")))
                 self.assertEqual(actual, json.loads((folder / "batch-summary.json").read_bytes()))
 
+    def test_coverage_distinguishes_missing_skipped_unknown_and_attempted_failures(self):
+        items = [fixed(i, "bing") for i in (1, 2, 3)]
+        for item, state in zip(items, (False, None)):
+            item["samples"][1].update(attempted=state, reserved=state, status="aborted", result_count=None)
+            item["counts"] = report(item["samples"])["counts"]
+        items[2]["samples"][0].update(status="redirect_refused", result_count=None)
+        result = batch(*reversed(items))
+        coverage = result["coverage"]
+        self.assertEqual(coverage["general_news_queries_per_engine"]["bing"], 3)
+        self.assertEqual(coverage["both_attempted_ids"]["bing"], ["q003"])
+        self.assertEqual(coverage["incomplete_pairs"], [
+            {"engine": "bing", "query_id": "q001", "attempted": {"direct": True, "proxy": False}},
+            {"engine": "bing", "query_id": "q002", "attempted": {"direct": True, "proxy": None}},
+        ])
+        self.assertEqual(result["missing_general_news"]["bing"][0], "q004")
+
     def test_pools_observed_latencies_and_keeps_distinct_engine_and_case_denominators(self):
         items = [fixed(i) for i in range(1, 21)] + [fixed(26), fixed(1, "bing")]
         items[0]["samples"][0].update(status="captcha", result_count=0)

@@ -8,12 +8,33 @@
     "unknown": 0
   },
   "coverage": {
+    "both_attempted_ids": {
+      "bing": [],
+      "chinaso news": [
+        "q026"
+      ],
+      "quark": [],
+      "yandex": [
+        "q008",
+        "q026"
+      ]
+    },
     "general_news_queries_per_engine": {
       "bing": 1,
       "chinaso news": 1,
       "quark": 0,
       "yandex": 2
     },
+    "incomplete_pairs": [
+      {
+        "attempted": {
+          "direct": true,
+          "proxy": false
+        },
+        "engine": "bing",
+        "query_id": "q008"
+      }
+    ],
     "strict_day": {
       "evaluated": false,
       "query_ids": [

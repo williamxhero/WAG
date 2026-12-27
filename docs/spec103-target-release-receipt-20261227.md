@@ -37,6 +37,16 @@ After commit, authenticated `/readyz` returned `status=degraded` with `core_ok=t
 
 The sender units were observed active after commit, including the gateway, SearXNG, egress proxy, Crawl4AI, Playwright and healthcheck timer. This observation does not override the degraded public-readiness result.
 
+## Separate egress diagnostic
+
+After the transaction was committed, one explicit read-only HTTPS `HEAD` to
+`https://example.com/` was sent through the existing `http://127.0.0.1:7895`
+egress proxy. It returned HTTP `200` in `207.783ms` on the target at
+`2026-12-27T19:22:25Z`. This validates that the proxy path was reachable for
+that bounded request. It is recorded separately because the native
+`search-evidence.json` has no `egress` field and the `/readyz` response still
+reported public connectivity as `unknown`.
+
 ## Acceptance decision
 
 The transaction lifecycle and one-shot protected search evidence are complete for

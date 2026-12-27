@@ -112,6 +112,21 @@ def locked_dependencies(lock, directory, pin):
     return versions, hashes
 
 
+def apply_engine_review(manifest, pin, review, files):
+    """Only replace reviewed engine hashes, preserving all operational profiles."""
+    if (review["fork_commit"] != pin["fork_commit"]
+            or review["baseline_registry_digest"] != manifest["registry_digest"]):
+        raise ValueError("engine review identity mismatch")
+    sources = review["sources"]
+    if set(sources) != {entry["module"] for entry in manifest["registry"]}:
+        raise ValueError("engine review coverage mismatch")
+    for module, expected in sources.items():
+        if not re.fullmatch("[0-9a-f]{64}", expected) or files.get(f"searx/engines/{module}.py") != expected:
+            raise ValueError(f"engine review mismatch for {module}")
+    for entry in manifest["registry"]:
+        entry["source_digest"] = sources[entry["module"]]
+
+
 def build(args):
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         raise RuntimeError("use isolated Python with -I -S -B")
@@ -160,6 +175,13 @@ def build(args):
     for relative in manifest["files"]:
         if relative.startswith(("searx/", "wag_protection/")):
             files[relative] = digest((root / relative).read_bytes())
+    if args.engine_review is not None:
+        if args.dependency_lock is None:
+            raise ValueError("engine upgrade requires locked dependencies")
+        if contract.json_digest(manifest["registry"]) != manifest["registry_digest"]:
+            raise ValueError("baseline registry mismatch")
+        apply_engine_review(manifest, pin, json.loads(args.engine_review.read_bytes()), files)
+        manifest["registry_digest"] = contract.json_digest(manifest["registry"])
     manifest["files"] = files
     manifest["module_root"] = str(root)
     manifest["artifact_digest"] = contract.json_digest({k: manifest[k] for k in contract.ARTIFACT_FIELDS})
@@ -186,4 +208,5 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--dependency-lock", type=Path)
     parser.add_argument("--dependency-dir", type=Path)
+    parser.add_argument("--engine-review", type=Path)
     build(parser.parse_args())

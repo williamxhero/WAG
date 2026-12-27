@@ -56,5 +56,34 @@ class LockedDependencies(unittest.TestCase):
             self.check()
 
 
+class EngineReview(unittest.TestCase):
+    def setUp(self):
+        self.profile = {"live_hold": True}
+        self.entry = {"module": "quark", "profile": self.profile, "source_digest": "a" * 64}
+        self.manifest = {"registry": [self.entry], "registry_digest": "original"}
+        self.review = {"fork_commit": "candidate", "baseline_registry_digest": "original",
+                       "sources": {"quark": "b" * 64}}
+
+    def apply(self):
+        stage["apply_engine_review"](self.manifest, {"fork_commit": "candidate"}, self.review,
+                                     {"searx/engines/quark.py": "b" * 64})
+
+    def test_preserve_hold(self):
+        self.apply()
+        self.assertEqual(self.entry["source_digest"], "b" * 64)
+        self.assertEqual(self.entry["profile"], {"live_hold": True})
+
+    def test_refuse_stale_or_partial_review(self):
+        for change in ({"fork_commit": "other"}, {"baseline_registry_digest": "other"},
+                       {"sources": {}}, {"sources": {"quark": "c" * 64}}):
+            with self.subTest(change=change):
+                original = self.review
+                self.review = dict(original, **change)
+                with self.assertRaises(ValueError):
+                    self.apply()
+                self.assertEqual(self.entry["source_digest"], "a" * 64)
+                self.review = original
+
+
 if __name__ == "__main__":
     unittest.main()

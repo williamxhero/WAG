@@ -80,6 +80,7 @@ export function buildSearchEvidenceRecord({ traceId, params, response }) {
     time_window_strict: response?.time_window_strict ?? null,
     filtered_out: response?.filtered_out ?? null,
     filtered_reasons: response?.filtered_reasons ?? null,
+    publication_date_coverage: response?.publication_date_coverage ?? null,
     unresponsive_engines: response?.unresponsive_engines ?? null,
     failure_classes: probeFailureClasses(response),
     ...(response?.engine_pool?.source === 'config' && Array.isArray(response.engine_pool.engines)

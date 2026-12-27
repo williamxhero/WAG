@@ -457,6 +457,16 @@ test('cooldown audit uses the selected pool and native attempts, excluding new p
   });
 });
 
+test('search evidence retains publication date coverage diagnostics', () => {
+  const record = buildSearchEvidenceRecord({ params: { query: 'fixture' }, response: {
+    query: 'fixture', results: [], publication_date_coverage: {
+      total: 3, published_at: 1, published_on: 2, any_date: 2,
+    },
+  }});
+  assert.deepEqual(record.publication_date_coverage,
+    { total: 3, published_at: 1, published_on: 2, any_date: 2 });
+});
+
 test('native supply distinguishes empty, failed, unobserved and filtered recall behind API fallback', () => {
   const report = { probe: 'wag-search-quality-probe', gateway_host: 'fixture', searches: [] };
   const api = { provider: 'baidu', engine: 'not-native' };

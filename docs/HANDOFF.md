@@ -739,3 +739,9 @@ recovery, release resume or live sample followed. An unprivileged coordinator
 status invocation also returned a generic prerequisite/filesystem refusal, so
 that output is not used to infer a different release state. No service, ledger,
 manifest or configuration was changed during this recheck.
+
+### RSSHub 离线镜像与浏览器验收 — 2026-12-27
+
+对固定官方镜像 `sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa` 完成一次 Linux amd64 离线 smoke。Compose 配置验证通过；容器以 `network_mode: none`、零端口、零挂载启动并达到健康状态。合成路由夹具匹配通过，Chromium `156.0.8078.4` 与 Node `v26.14.0` 检查通过。脚本退出后确认临时容器和网络已移除。
+
+本次没有访问真实 feed、publisher route 或外部来源，也没有启动 reviewed/admitted profile。91 条来源仍为 disabled/pending individual terms admission。该回执补充离线部署和浏览器运行证据，不满足来源条款审查、逐源准入、首个真实样本或日期质量验收。现场只读 `check-admission` 的 `lock_busy` 停止条件仍有效，没有重试现场操作。

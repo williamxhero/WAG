@@ -135,8 +135,8 @@ class RSSHubEvidenceTests(unittest.TestCase):
 
     def test_summary_does_not_claim_terms_or_route_permission(self):
         summary = ROBOTS_MD_PATH.read_text(encoding="utf-8").lower()
-        self.assertIn("terms and content-license review now covers seven hosts", summary)
-        self.assertIn("the other 55 hosts remain unreviewed", summary)
+        self.assertIn("terms and content-license review now covers ten hosts", summary)
+        self.assertIn("the other 52 hosts remain unreviewed", summary)
         self.assertIn("all 91 routes remain disabled", summary)
         self.assertIn("has not been evaluated against actual publisher request paths", summary)
         self.assertRegex(summary, re.compile(r"robots observations alone do not establish permission"))
@@ -154,7 +154,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
             "SHA-256 of UTF-8 JSON bytes with LF line endings",
         )
         self.assertTrue(self.terms["all_91_routes_remain_disabled"])
-        self.assertEqual(len(self.terms["pages"]), 7)
+        self.assertEqual(len(self.terms["pages"]), 10)
         self.assertTrue(all(page["status"] == 200 and page["sha256"] for page in self.terms["pages"]))
         reviewed_route_map = {page["publisher_host"]: set(page["candidate_routes"]) for page in self.terms["pages"]}
         for host, routes in reviewed_route_map.items():
@@ -175,6 +175,9 @@ class RSSHubEvidenceTests(unittest.TestCase):
                 "explicit_written_authorization_required_no_route_sampling_without_written_permission",
                 "explicit_written_authorization_required_no_content_reuse_without_permission",
                 "candidate_terms_url_not_terms_page_permission_unestablished_keep_route_disabled",
+                "explicit_authorized_use_only_keep_route_disabled",
+                "reasonable_public_information_reuse_with_conditions_permission_not_confirmed",
+                "site_guide_no_content_license_keep_route_disabled",
             },
         )
         candidates = self.terms_links["hosts"]
@@ -190,6 +193,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
             {host: terms_status[host] for host in (
                 "sspai.com", "stcn.com", "www.bjnews.com.cn", "www.gov.cn",
                 "www.chinanews.com.cn", "www.eeo.com.cn", "www.infzm.com",
+                "huanqiu.com", "www.stats.gov.cn", "www.nmpa.gov.cn",
             )},
             {
                 "sspai.com": "explicit_automated_access_and_content_use_restrictions",
@@ -199,11 +203,14 @@ class RSSHubEvidenceTests(unittest.TestCase):
                 "www.chinanews.com.cn": "explicit_written_authorization_required_no_route_sampling_without_written_permission",
                 "www.eeo.com.cn": "explicit_written_authorization_required_no_content_reuse_without_permission",
                 "www.infzm.com": "candidate_terms_url_not_terms_page_permission_unestablished_keep_route_disabled",
+                "huanqiu.com": "explicit_authorized_use_only_keep_route_disabled",
+                "www.stats.gov.cn": "reasonable_public_information_reuse_with_conditions_permission_not_confirmed",
+                "www.nmpa.gov.cn": "site_guide_no_content_license_keep_route_disabled",
             },
         )
         markdown = TERMS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("all 91 candidate routes remain disabled", markdown)
-        self.assertIn("seven publisher terms pages", markdown)
+        self.assertIn("ten publisher terms pages", markdown)
         self.assertIn("does not authorize sampling", markdown)
 
     def test_actual_handler_paths_replace_namespace_route_inference(self):

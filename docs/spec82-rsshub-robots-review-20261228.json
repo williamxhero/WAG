@@ -220,7 +220,7 @@
           ]
         }
       ],
-      "terms_status": "not_reviewed",
+      "terms_status": "explicit_authorized_use_only_keep_route_disabled",
       "admission_status": "disabled",
       "publisher_namespace_host": "huanqiu.com",
       "rsshub_routes": [
@@ -2194,7 +2194,7 @@
       "bytes": 150,
       "robots_sha256": "b113c172f5d8c933284a90e376323ec5667cc3f100dc540fd02747a77f07c5e9",
       "groups": [],
-      "terms_status": "not_reviewed",
+      "terms_status": "site_guide_no_content_license_keep_route_disabled",
       "admission_status": "disabled",
       "publisher_namespace_host": "www.nmpa.gov.cn",
       "rsshub_routes": [
@@ -2226,7 +2226,7 @@
       "bytes": 153,
       "robots_sha256": "6807c84bf35d67496e020c1528303b87d4759933c09817e514a7159ac689d352",
       "groups": [],
-      "terms_status": "not_reviewed",
+      "terms_status": "reasonable_public_information_reuse_with_conditions_permission_not_confirmed",
       "admission_status": "disabled",
       "publisher_namespace_host": "www.stats.gov.cn",
       "rsshub_routes": [

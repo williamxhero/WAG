@@ -1,8 +1,8 @@
 {
   "schema": "wag.spec82.rsshub-terms-page-review.v1",
-  "reviewed_on_utc": "2026-12-27T17:44:17+00:00",
+  "reviewed_on_utc": "2026-12-27T18:12:00+00:00",
   "request_user_agent": "WAG-Source-Review/0.1",
-  "scope": "Seven publisher terms or copyright page candidates. Four additional same-host pages were reviewed on 2026-12-27 UTC after the original three-page review. One read-only HTTPS GET per page, redirects not followed. Response bodies are not stored. No article, feed, RSSHub route, production service or shared proxy was contacted.",
+  "scope": "Ten publisher terms or copyright page candidates. Seven additional same-host pages were reviewed after the original three-page review. One read-only HTTPS GET per page, redirects not followed. No article, feed, RSSHub route, production service or shared proxy was contacted.",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "all_91_routes_remain_disabled": true,
   "pages": [
@@ -115,6 +115,51 @@
       "redirect_location": null,
       "candidate_routes": [
         "/infzm/hot"
+      ]
+    },
+    {
+      "publisher_host": "huanqiu.com",
+      "url": "https://corp.huanqiu.com/terms/",
+      "robots_note": "Publisher namespace robots observation did not disallow the reviewed policy page; this does not authorize feed-route use.",
+      "review_summary": "The service terms say site content is protected and may be used only under authorization from 环球网 and relevant rights holders. They prohibit unauthorized copying, publishing, reposting, adaptation, compilation or commercial use. No authorization is present.",
+      "assessment": "explicit_authorized_use_only_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 27808,
+      "sha256": "49fb0a8366cae4bc939f88a8a99e1d1311b12c010cd5c29c0da9ac52be2fa821",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/huanqiu/news/china"
+      ]
+    },
+    {
+      "publisher_host": "www.stats.gov.cn",
+      "url": "https://www.stats.gov.cn/wzgl/202302/t20230217_1912857.html",
+      "robots_note": "Robots returned 404 for the namespace host. No permission is inferred from a missing file.",
+      "review_summary": "The statement permits reasonable, good-faith quotation of public news or reference information with attribution, but excludes third-party or restricted content and imposes conditions on reuse. Whether the proposed feed aggregation satisfies those conditions is unverified.",
+      "assessment": "reasonable_public_information_reuse_with_conditions_permission_not_confirmed",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 127670,
+      "sha256": "fcb330d080046d9700e53c9a6416b3a97ca52a5cea770e7d467c2ea98589b5fe",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/stats/sj/zxfb"
+      ]
+    },
+    {
+      "publisher_host": "www.nmpa.gov.cn",
+      "url": "https://www.nmpa.gov.cn/hudong/wzhshyzhn/index.html",
+      "robots_note": "Robots returned 403 for the namespace host. No route permission is inferred.",
+      "review_summary": "The page is a site usage guide and copyright footer. It does not provide a clear content-aggregation license in the reviewed response.",
+      "assessment": "site_guide_no_content_license_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 33058,
+      "sha256": "9b9fa28c1cd4ae7975d8cc946eedf64d0cc3f3838433ddf9f2f93894557a2439",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/nmpa/xxgk/ggtg"
       ]
     }
   ],

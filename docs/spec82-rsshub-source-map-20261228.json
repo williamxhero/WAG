@@ -5,7 +5,7 @@
   "rsshub_tag": "v2026.12.4-8820.gacc16e0",
   "rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
   "catalog_path": "docs/subscription-validation-20261013.json",
-  "catalog_sha256": "1bda5ebcc2b219aab444d8c56d8adb41386e358e269a8381c54702f9c8adcc7b",
+  "catalog_sha256": "daf4792d37e1ff20244b3f3d4877c4e169cc2478c8ba09452139567ba19e24e9",
   "route_count": 91,
   "distinct_namespace_publisher_urls": 63,
   "matched_route_handler_sources": 91,

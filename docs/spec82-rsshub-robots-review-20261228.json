@@ -1,7 +1,7 @@
 {
   "schema": "wag.spec82.rsshub-robots-review.v1",
   "retrieved_on_utc": "2026-12-27",
-  "source_map_sha256": "b794f56c2ca53b5a88cc88c93c81fb1e08b569cda707d7f6838faca04b6713d2",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "request_scope": "One HTTPS GET /robots.txt per unique publisher host. Redirects were not followed. No home page, feed, RSSHub route, article, production service, or shared proxy was contacted.",
   "request_user_agent": "WAG-Source-Review/0.1",
   "host_count": 62,
@@ -2709,5 +2709,6 @@
       "terms_status": "not_reviewed",
       "admission_status": "disabled"
     }
-  ]
+  ],
+  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings"
 }

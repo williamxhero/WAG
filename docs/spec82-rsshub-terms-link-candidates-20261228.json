@@ -1,0 +1,325 @@
+{
+  "schema": "wag.spec82.rsshub-terms-link-candidates.v1",
+  "reviewed_on": "2026-12-28",
+  "source": "Single homepage GET only for hosts whose recorded robots root is not disallowed or returned 404. Redirects are not followed. No publisher article, feed, RSSHub route, production service, or shared proxy was contacted.",
+  "request_user_agent": "WAG-Source-Review/0.1",
+  "host_count": 24,
+  "permission_status": "candidate_links_only_no_terms_decision_no_source_admitted",
+  "hosts": [
+    {
+      "host": "36kr.com",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://36kr.com/",
+      "status": 200,
+      "bytes": 25361,
+      "truncated": false,
+      "sha256": "9d0ed8ebaed5b0847ba266a674eefad1e52321f63d009880201a37583c9b6aa0",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "cs.com.cn",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://cs.com.cn/",
+      "status": 200,
+      "bytes": 133168,
+      "truncated": false,
+      "sha256": "b541752cafb88cbfb3abd877457fefba6818d6f208f6f85f034a0225c7d7b80f",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "feng.ifeng.com",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://feng.ifeng.com/",
+      "status": 200,
+      "bytes": 447,
+      "truncated": false,
+      "sha256": "acec42d6c8052d3998c496e680af2fca016aaeb599ed7ac006b564c17deaf82c",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "finance.sina.com.cn",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://finance.sina.com.cn/",
+      "status": 200,
+      "bytes": 454483,
+      "truncated": false,
+      "sha256": "03d12307863de8a45bf5ab899f1dc983653c7cc0bb66dd2b76a832f2f472c9df",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "http://corp.sina.com.cn/chn/copyright.html"
+      ]
+    },
+    {
+      "host": "huanqiu.com",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://huanqiu.com/",
+      "status": 200,
+      "bytes": 120043,
+      "truncated": false,
+      "sha256": "22347c96484fbf85fd15e4937795f0ddd162af437e5f0d16736d404edd2f3808",
+      "content_type": "text/html; charset=UTF-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "//corp.huanqiu.com/privacy_policy/",
+        "//corp.huanqiu.com/terms/",
+        "http://corp.huanqiu.com/copyright/"
+      ]
+    },
+    {
+      "host": "m.21jingji.com",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://m.21jingji.com/",
+      "status": 200,
+      "bytes": 3202,
+      "truncated": false,
+      "sha256": "d9e095fec5a6d52682dee0692df8645d86cac6803b60e3576c3b64d4259d342e",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "news.cctv.com",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://news.cctv.com/",
+      "status": 200,
+      "bytes": 107665,
+      "truncated": false,
+      "sha256": "306b34f5c8088071342415171298428ca61d006bd8a750099f91f62eb1a93891",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "sspai.com",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://sspai.com/",
+      "status": 200,
+      "bytes": 109959,
+      "truncated": false,
+      "sha256": "0437e6b804d1ae2ae373dae8991cd6cbfbf8aeb4f3734267b4ffa7ea35f74305",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "https://sspai.com/page/agreement"
+      ]
+    },
+    {
+      "host": "stcn.com",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://stcn.com/",
+      "status": 200,
+      "bytes": 178351,
+      "truncated": false,
+      "sha256": "1619aca83849b6a544512d7f94f111bdc8746b972b7f5e0d63055055eb99801a",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "/public/copyright.html"
+      ]
+    },
+    {
+      "host": "www.bilibili.com",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.bilibili.com/",
+      "status": 200,
+      "bytes": 161264,
+      "truncated": false,
+      "sha256": "8289279bf0ad7f6c02f1c39fd7c99327b4ace684f113424169f1e98056300adc",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.bjnews.com.cn",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.bjnews.com.cn/",
+      "status": 200,
+      "bytes": 93419,
+      "truncated": false,
+      "sha256": "37f6f950efa1301587afd23f858ef75158ff195a6f837dbbd1ab3463b91cb386",
+      "content_type": "text/html; charset=UTF-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "/site/copyright"
+      ]
+    },
+    {
+      "host": "www.cac.gov.cn",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.cac.gov.cn/",
+      "status": 200,
+      "bytes": 71945,
+      "truncated": false,
+      "sha256": "32874ccdfb7bd151fe11eadd9ac1fe3757ec7f55642caec4fc43d604ecb43ed3",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "http://www.legaldaily.com.cn/"
+      ]
+    },
+    {
+      "host": "www.chinanews.com.cn",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.chinanews.com.cn/",
+      "status": 200,
+      "bytes": 207095,
+      "truncated": false,
+      "sha256": "966be408fdbf7a0c5f26bff45e1e4da1efc801b778d7a6e3229724163bc26016",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "http://www.legaldaily.com.cn/"
+      ]
+    },
+    {
+      "host": "www.chinatax.gov.cn",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://www.chinatax.gov.cn/",
+      "status": 200,
+      "bytes": 153721,
+      "truncated": false,
+      "sha256": "c1314c50890e0e4d3788e61a2fffde81620bf3c5aaad0e38a58e7f2bb2f9647a",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "/zcfgk/c100028/zcwj.html?siteCode=bm29000002&searchWord=&type=&pageSize=10&pageNum=0&orderBy=5&column=政策法规,政策解读,政策指引&label=文字政策解读,法律,行政法规,国务院文件,税务部门规章,税务规范性文件,财税文件,其他文件,工作通知,政策指引&likeDoc=0&wordPlace=0&indexCode=1&participleRule=5"
+      ]
+    },
+    {
+      "host": "www.eeo.com.cn",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.eeo.com.cn/",
+      "status": 200,
+      "bytes": 93684,
+      "truncated": false,
+      "sha256": "3599225fe0b9ce8bf8ab9f9335a96b8d393aa84bdba3b1b5c6711dac2c3d2f36",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.gov.cn",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.gov.cn/",
+      "status": 200,
+      "bytes": 67302,
+      "truncated": false,
+      "sha256": "fc97c1e8fbe8a423e926837e9db45ab7ae396f4837def99ffc35f1ccca92fc0b",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.ifanr.com",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.ifanr.com/",
+      "status": 200,
+      "bytes": 116976,
+      "truncated": false,
+      "sha256": "a24e681679f6954c224c4e033fab0b8c11e111ba6d980f53c718d7601bed72e8",
+      "content_type": "text/html; charset=UTF-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "https://www.ifanr.com/privacypolicy/"
+      ]
+    },
+    {
+      "host": "www.infzm.com",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.infzm.com/",
+      "status": 200,
+      "bytes": 57591,
+      "truncated": false,
+      "sha256": "bdf1050aa8d0f7f577fbd185118565d220ec08046eae28ef6815fd99b2024898",
+      "content_type": "text/html; charset=UTF-8",
+      "redirect_location": null,
+      "legal_link_candidates": [
+        "/terms",
+        "/contents?term_id=153",
+        "/contents?term_id=151",
+        "/contents?term_id=313"
+      ]
+    },
+    {
+      "host": "www.miit.gov.cn",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://www.miit.gov.cn/",
+      "status": 200,
+      "bytes": 63364,
+      "truncated": false,
+      "sha256": "d6b32f2dddcc57d397dd6ab89f5bd5441b7f7a0a76943e4a20070b8313f45737",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.mof.gov.cn",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://www.mof.gov.cn/",
+      "status": 200,
+      "bytes": 2534,
+      "truncated": false,
+      "sha256": "60ae22486cd2612ce1432c8e85908e9226ec0afa40786080ab7c92cbc81af8bf",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.mohurd.gov.cn",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://www.mohurd.gov.cn/",
+      "status": 200,
+      "bytes": 80576,
+      "truncated": false,
+      "sha256": "05cc56977cb93aea00f195efe0435bc718524e5915dfddb2b5cc1e9cad08d611",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.nfra.gov.cn",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://www.nfra.gov.cn/",
+      "status": 200,
+      "bytes": 237,
+      "truncated": false,
+      "sha256": "bf53f96b07fd8671804af243440ac4275f567a39b07a1c66ba8f6279ae72c7eb",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.stats.gov.cn",
+      "robots_outcome": "robots_not_found_no_permission_inferred",
+      "homepage_url": "https://www.stats.gov.cn/",
+      "status": 200,
+      "bytes": 137454,
+      "truncated": false,
+      "sha256": "874c22044a58448579df1b6f7ce4c86f4442da0cb84f49f74fa5367f59c1bec1",
+      "content_type": "text/html",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    },
+    {
+      "host": "www.toutiao.com",
+      "robots_outcome": "rules_retrieved_route_path_review_required",
+      "homepage_url": "https://www.toutiao.com/",
+      "status": 200,
+      "bytes": 5440,
+      "truncated": false,
+      "sha256": "683933fa8b292bf164ba6b4b1f623bb6e697f2efec8ba314a179e9380ac3e30a",
+      "content_type": "text/html; charset=utf-8",
+      "redirect_location": null,
+      "legal_link_candidates": []
+    }
+  ],
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings"
+}

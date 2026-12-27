@@ -10,6 +10,15 @@ MAP_PATH = ROOT / "docs/spec82-rsshub-source-map-20261228.json"
 MAP_MD_PATH = ROOT / "docs/spec82-rsshub-source-map-20261228.md"
 ROBOTS_PATH = ROOT / "docs/spec82-rsshub-robots-review-20261228.json"
 ROBOTS_MD_PATH = ROOT / "docs/spec82-rsshub-robots-review-20261228.md"
+TERMS_LINKS_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-20261228.json"
+TERMS_PATH = ROOT / "docs/spec82-rsshub-terms-review-20261228.json"
+TERMS_MD_PATH = ROOT / "docs/spec82-rsshub-terms-review-20261228.md"
+
+
+def canonical_digest(path):
+    """Hash UTF-8/LF bytes so Git's Windows checkout conversion is irrelevant."""
+    payload = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(payload).hexdigest()
 
 
 class RSSHubEvidenceTests(unittest.TestCase):
@@ -17,11 +26,13 @@ class RSSHubEvidenceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source_map = json.loads(MAP_PATH.read_text(encoding="utf-8"))
         cls.robots = json.loads(ROBOTS_PATH.read_text(encoding="utf-8"))
+        cls.terms_links = json.loads(TERMS_LINKS_PATH.read_text(encoding="utf-8"))
+        cls.terms = json.loads(TERMS_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
         self.assertEqual(
-            hashlib.sha256(catalog_path.read_bytes()).hexdigest(),
+            canonical_digest(catalog_path),
             self.source_map["catalog_sha256"],
         )
         self.assertEqual(self.source_map["rsshub_repository"], "DIYgod/RSSHub")
@@ -40,9 +51,9 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertEqual((len(with_patterns), handler_count, pattern_count), (64, 62, 357))
 
     def test_documented_map_digest_matches_bytes(self):
-        digest = hashlib.sha256(MAP_PATH.read_bytes()).hexdigest()
+        digest = canonical_digest(MAP_PATH)
         markdown = MAP_MD_PATH.read_text(encoding="utf-8")
-        self.assertIn(f"map JSON SHA-256 is `{digest}`", markdown)
+        self.assertIn(f"map JSON SHA-256 over UTF-8 with LF line endings is `{digest}`", markdown)
         self.assertIn(digest, self.robots["source_map_sha256"])
 
     def test_robots_report_covers_candidate_routes_and_is_bound_to_map(self):
@@ -53,8 +64,12 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertEqual(set(reviewed), mapped)
         self.assertEqual(self.robots["host_count"], len(routes))
         self.assertEqual(
-            hashlib.sha256(MAP_PATH.read_bytes()).hexdigest(),
+            canonical_digest(MAP_PATH),
             self.robots["source_map_sha256"],
+        )
+        self.assertEqual(
+            self.robots["source_map_digest_format"],
+            "SHA-256 of UTF-8 JSON bytes with LF line endings",
         )
         self.assertTrue(self.robots["all_routes_remain_disabled"])
         self.assertTrue(all(host["admission_status"] == "disabled" for host in routes))
@@ -86,6 +101,39 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertIn("terms of service and content-license review has not been completed", summary)
         self.assertIn("all routes remain disabled", summary)
         self.assertRegex(summary, re.compile(r"robots observations alone do not establish permission"))
+
+    def test_terms_review_is_bound_and_has_no_positive_admission(self):
+        digest = canonical_digest(MAP_PATH)
+        self.assertEqual(self.terms["source_map_sha256"], digest)
+        self.assertEqual(self.terms_links["source_map_sha256"], digest)
+        self.assertEqual(
+            self.terms["source_map_digest_format"],
+            "SHA-256 of UTF-8 JSON bytes with LF line endings",
+        )
+        self.assertEqual(
+            self.terms_links["source_map_digest_format"],
+            "SHA-256 of UTF-8 JSON bytes with LF line endings",
+        )
+        self.assertTrue(self.terms["all_91_routes_remain_disabled"])
+        self.assertEqual(len(self.terms["pages"]), 3)
+        self.assertTrue(all(page["status"] == 200 and page["sha256"] for page in self.terms["pages"]))
+        assessments = {page["assessment"] for page in self.terms["pages"]}
+        self.assertEqual(
+            assessments,
+            {
+                "explicit_automated_access_restriction_no_route_sampling_without_written_permission",
+                "reuse_permission_not_established_keep_route_disabled",
+                "explicit_crawl_and_reuse_restriction_no_route_sampling_without_written_permission",
+            },
+        )
+        candidates = self.terms_links["hosts"]
+        reviewed_hosts = {row["host"] for row in self.robots["routes"]}
+        self.assertEqual(self.terms_links["host_count"], len(candidates))
+        self.assertTrue(all(row["host"] in reviewed_hosts for row in candidates))
+        self.assertTrue(all(row["status"] == 200 for row in candidates))
+        markdown = TERMS_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("all 91 candidate routes remain disabled", markdown)
+        self.assertIn("does not authorize sampling", markdown)
 
 
 if __name__ == "__main__":

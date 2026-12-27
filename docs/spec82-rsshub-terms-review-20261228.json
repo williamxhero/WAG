@@ -1,0 +1,47 @@
+{
+  "schema": "wag.spec82.rsshub-terms-page-review.v1",
+  "reviewed_on_utc": "2026-12-27T16:46:12.601208+00:00",
+  "request_user_agent": "WAG-Source-Review/0.1",
+  "scope": "Three same-publisher-host public copyright or user-agreement pages discovered from the reviewed homepage link candidates. Redirects were not followed. Only page metadata and concise policy assessments are retained. No feed, RSSHub route, article, production service or shared proxy was contacted.",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "all_91_routes_remain_disabled": true,
+  "pages": [
+    {
+      "publisher_host": "sspai.com",
+      "url": "https://sspai.com/page/agreement",
+      "robots_note": "Observed robots rules do not disallow this path.",
+      "review_summary": "The user agreement states that access by automated robots, crawlers, data-mining tools or similar tools is prohibited. It also says protected service content may not be used without written consent, including for commercial purposes.",
+      "assessment": "explicit_automated_access_restriction_no_route_sampling_without_written_permission",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 30886,
+      "sha256": "37c05416e632d67647c9ff83b152f896f6024987221f82dbd64898c960f4d3d4",
+      "redirect_location": null
+    },
+    {
+      "publisher_host": "www.bjnews.com.cn",
+      "url": "https://www.bjnews.com.cn/site/copyright",
+      "robots_note": "Observed robots rules do not disallow this path and specify crawl-delay 5.",
+      "review_summary": "The copyright notice says commercial use requires written special authorization. It also prohibits redistribution, reposting, copying, adaptation, display or other use of content or service without written authorization.",
+      "assessment": "reuse_permission_not_established_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 13313,
+      "sha256": "6e5872bb5aba3f6939385670632b97e6e0ed28f69af6330848e3991273bfd59a",
+      "redirect_location": null
+    },
+    {
+      "publisher_host": "stcn.com",
+      "url": "https://stcn.com/public/copyright.html",
+      "robots_note": "robots.txt returned 404. No permission is inferred from the missing file.",
+      "review_summary": "The copyright notice prohibits unauthorized reproduction, distribution, copying, display, crawling, caching and related use of original content.",
+      "assessment": "explicit_crawl_and_reuse_restriction_no_route_sampling_without_written_permission",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 24019,
+      "sha256": "cdc187f4aa56576230b230a984eb715b9bc705cedfff7fcce534dbeba0ce0884",
+      "redirect_location": null
+    }
+  ],
+  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings"
+}

@@ -2,6 +2,12 @@
 
 [WAG #131](https://github.com/williamxhero/WAG/issues/131) · 更新于 2026-12-27
 
+## 2026-12-28 latest 复核
+
+重新查询上游 GitHub 最新提交和 GHCR `latest`。上游最新源码仍为 `34c191342322802232b0769e07c3bf5c48e22a93`（2026-12-26，`add yioop`）；GHCR `latest` 的 Linux amd64 manifest 仍为 `sha256:2d5bd0f63c5be84fa0ee9aed4a6482078d1e0c3914c565e33cd788a4d87636e5`，与 12 月 27 日已核验的 `2026.12.26-34c191342` 候选一致。未发现更新的上游提交或镜像内容。
+
+该复核没有重新拉取镜像或启动服务。现有精确 manifest 的隔离静态核验仍是前一节所列 receipt。latest 评估结论不变：候选 Python 3.14 与保护工件的 Python 3.12 ABI 不兼容，生产升级和中文引擎准入仍未发生；因此本节更新候选身份，不宣称升级验收完成。
+
 ## 2026-12-27 官方候选复核
 
 GHCR `latest` 与日期标签 `2026.12.26-34c191342` 指向同一镜像索引。上游 GitHub Releases 的 latest 接口返回 404，因此以官方 GHCR 日期标签和 OCI revision 记录当前候选。与上一评估提交 `9d6818d9a54aaea9a11f0f47c67cc3e2574aa02e` 相比，上游前进 3 个提交，改动涉及工作流、`searx/engines/tiger.py` 和 `searx/settings.yml`。新增的 yioop 通用引擎在随包配置中为 `disabled: true` 且 `inactive: true`。受检的 19 个中文及现有路由引擎条目仍全部默认禁用，仅 ChinaSo news 另为 inactive。

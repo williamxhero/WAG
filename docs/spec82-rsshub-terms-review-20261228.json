@@ -1,8 +1,8 @@
 {
   "schema": "wag.spec82.rsshub-terms-page-review.v1",
-  "reviewed_on_utc": "2026-12-27T16:46:12.601208+00:00",
+  "reviewed_on_utc": "2026-12-27T17:44:17+00:00",
   "request_user_agent": "WAG-Source-Review/0.1",
-  "scope": "Three same-publisher-host public copyright or user-agreement pages discovered from the reviewed homepage link candidates. Redirects were not followed. Only page metadata and concise policy assessments are retained. No feed, RSSHub route, article, production service or shared proxy was contacted.",
+  "scope": "Seven publisher terms or copyright page candidates. Four additional same-host pages were reviewed on 2026-12-27 UTC after the original three-page review. One read-only HTTPS GET per page, redirects not followed. Response bodies are not stored. No article, feed, RSSHub route, production service or shared proxy was contacted.",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "all_91_routes_remain_disabled": true,
   "pages": [
@@ -51,6 +51,70 @@
         "/stcn/article/list/yw",
         "/stcn/article/list/kx",
         "/stcn/article/rank/yw"
+      ]
+    },
+    {
+      "publisher_host": "www.gov.cn",
+      "url": "https://www.gov.cn/home/2014-02/23/content_5046258.htm",
+      "robots_note": "Observed robots rules do not disallow this policy-page path; this does not authorize feed-route use.",
+      "review_summary": "The site statement restricts commercial verbatim republication and says media or internet sites must obtain authorization before reposting content or services supplied by other units. It does not establish permission for RSSHub collection or display.",
+      "assessment": "reuse_permission_not_established_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 23495,
+      "sha256": "35a655fb198ed41eb643c2c25ec6fbdd45943e637bba662dbcffea0b176733d4",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/cn/news/bm",
+        "/gov/cn/news/yw",
+        "/gov/zhengce/wenjian",
+        "/gov/zhengce/zhengceku/bmwj",
+        "/gov/zhengce/zuixin"
+      ]
+    },
+    {
+      "publisher_host": "www.chinanews.com.cn",
+      "url": "https://www.chinanews.com.cn/common/footer/law.shtml",
+      "robots_note": "Observed robots rules do not disallow this policy-page path; this does not authorize feed-route use.",
+      "review_summary": "The statement says specified China News Service and China News Network content may not be reproduced, linked, reposted or otherwise used by media, websites or individuals without written authorization. Authorized media must use its contribution service. No written authorization is present.",
+      "assessment": "explicit_written_authorization_required_no_route_sampling_without_written_permission",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 11369,
+      "sha256": "49b1888cda1344497a1cd388eeb67c33beb912eb1fb93ee5dd96ba722538d0e8",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/chinanews"
+      ]
+    },
+    {
+      "publisher_host": "www.eeo.com.cn",
+      "url": "https://www.eeo.com.cn/aboutus/banquan.html",
+      "robots_note": "Observed robots rules do not disallow this policy-page path; this does not authorize feed-route use.",
+      "review_summary": "The notice requires written special authorization for commercial, profit or advertising use and restricts reproduction, copying, alteration, display or use of content or service without written authorization. No applicable written authorization is present.",
+      "assessment": "explicit_written_authorization_required_no_content_reuse_without_permission",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 23341,
+      "sha256": "31f7b1c3889908e447dc166352a65c3719ccdb1c32ebfedc7a2f0469ed25e85a",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/eeo/kuaixun"
+      ]
+    },
+    {
+      "publisher_host": "www.infzm.com",
+      "url": "https://www.infzm.com/terms",
+      "robots_note": "Observed robots response did not specify a nonempty disallow for this path; this does not establish content-use permission.",
+      "review_summary": "The URL returned HTTP 200 with a page titled “更多频道 | 南方周末”. It did not expose an identifiable terms or copyright statement in the reviewed response. Permission remains unestablished.",
+      "assessment": "candidate_terms_url_not_terms_page_permission_unestablished_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 31155,
+      "sha256": "833fa818693f9caf7560b4f2f1f272222bdf22bb8ad5ebb8eae48e43ad063baf",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/infzm/hot"
       ]
     }
   ],

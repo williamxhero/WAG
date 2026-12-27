@@ -1782,7 +1782,7 @@
           ]
         }
       ],
-      "terms_status": "not_reviewed",
+      "terms_status": "explicit_written_authorization_required_no_route_sampling_without_written_permission",
       "admission_status": "disabled",
       "publisher_namespace_host": "www.chinanews.com.cn",
       "rsshub_routes": [
@@ -1850,7 +1850,7 @@
           ]
         }
       ],
-      "terms_status": "not_reviewed",
+      "terms_status": "explicit_written_authorization_required_no_content_reuse_without_permission",
       "admission_status": "disabled",
       "publisher_namespace_host": "www.eeo.com.cn",
       "rsshub_routes": [
@@ -1966,7 +1966,7 @@
           ]
         }
       ],
-      "terms_status": "not_reviewed",
+      "terms_status": "reuse_permission_not_established_keep_route_disabled",
       "admission_status": "disabled",
       "publisher_namespace_host": "www.gov.cn",
       "rsshub_routes": [
@@ -2066,7 +2066,7 @@
           ]
         }
       ],
-      "terms_status": "not_reviewed",
+      "terms_status": "candidate_terms_url_not_terms_page_permission_unestablished_keep_route_disabled",
       "admission_status": "disabled",
       "publisher_namespace_host": "www.infzm.com",
       "rsshub_routes": [

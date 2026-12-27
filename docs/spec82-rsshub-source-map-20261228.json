@@ -9,7 +9,7 @@
   "route_count": 91,
   "distinct_namespace_publisher_urls": 63,
   "matched_route_handler_sources": 91,
-  "scope": "Publisher origin and RSSHub handler mapping from the pinned RSSHub source only. This does not attest terms permission, robots policy, route availability, feed response, date quality, or admission.",
+  "scope": "Publisher origin and RSSHub handler mapping from the pinned RSSHub source only, including route radar source patterns when declared. This does not attest terms permission, robots policy, route availability, feed response, date quality, or admission.",
   "routes": [
     {
       "name": "中国政府网 · 最新政策",
@@ -23,7 +23,11 @@
       "publisher_url": "www.gov.cn",
       "route_handler_source": "routes/gov/zhengce/zuixin.ts",
       "route_handler_url": "www.gov.cn/zhengce/zuixin.htm",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.gov.cn/zhengce/zuixin.htm",
+        "www.gov.cn/"
+      ]
     },
     {
       "name": "中国政府网 · 最新文件（国令、国发、国办发等）",
@@ -37,7 +41,10 @@
       "publisher_url": "www.gov.cn",
       "route_handler_source": "routes/gov/zhengce/wenjian.ts",
       "route_handler_url": "www.gov.cn/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.gov.cn/"
+      ]
     },
     {
       "name": "国务院政策文件库 · 部门文件",
@@ -51,7 +58,8 @@
       "publisher_url": "www.gov.cn",
       "route_handler_source": "routes/gov/zhengce/zhengceku.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "中国政府网 · 新闻要闻",
@@ -65,7 +73,8 @@
       "publisher_url": "www.gov.cn/",
       "route_handler_source": "routes/gov/cn/news/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "中国政府网 · 部门政务",
@@ -79,7 +88,8 @@
       "publisher_url": "www.gov.cn/",
       "route_handler_source": "routes/gov/cn/news/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "全国人大 · 权威发布",
@@ -93,7 +103,10 @@
       "publisher_url": "www.npc.gov.cn",
       "route_handler_source": "routes/gov/npc/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "npc.gov.cn/npc/c2/:caty"
+      ]
     },
     {
       "name": "国家发展改革委 · 新闻动态",
@@ -107,7 +120,19 @@
       "publisher_url": "ndrc.gov.cn",
       "route_handler_source": "routes/gov/ndrc/xwdt.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "ndrc.gov.cn/xwdt/xwfb/",
+        "ndrc.gov.cn/xwdt/xwfb/*",
+        "ndrc.gov.cn/xwdt/tzgg/",
+        "ndrc.gov.cn/xwdt/tzgg/*",
+        "ndrc.gov.cn/xwdt/dt/wlddt/",
+        "ndrc.gov.cn/xwdt/dt/wlddt/*",
+        "ndrc.gov.cn/xwdt/dt/sjdt/",
+        "ndrc.gov.cn/xwdt/dt/sjdt/*",
+        "ndrc.gov.cn/xwdt/dt/dfdt/",
+        "ndrc.gov.cn/xwdt/dt/dfdt/*"
+      ]
     },
     {
       "name": "中国人民银行 · 沟通交流",
@@ -121,7 +146,10 @@
       "publisher_url": "pbc.gov.cn",
       "route_handler_source": "routes/gov/pbc/goutongjiaoliu.ts",
       "route_handler_url": "pbc.gov.cn/goutongjiaoliu/113456/113469/index.html",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "pbc.gov.cn/goutongjiaoliu/113456/113469/index.html"
+      ]
     },
     {
       "name": "中国证监会 · 证监会要闻",
@@ -135,7 +163,10 @@
       "publisher_url": "www.csrc.gov.cn",
       "route_handler_source": "routes/gov/csrc/news.tsx",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.csrc.gov.cn/csrc/*suffix"
+      ]
     },
     {
       "name": "国家金融监督管理总局 · 监管动态",
@@ -149,7 +180,10 @@
       "publisher_url": "www.nfra.gov.cn",
       "route_handler_source": "routes/gov/nfra/index.ts",
       "route_handler_url": "www.nfra.gov.cn",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.nfra.gov.cn/cn/view/pages/zhengwuxinxi/zhengfuxinxi.html"
+      ]
     },
     {
       "name": "国家统计局 · 最新发布",
@@ -163,7 +197,12 @@
       "publisher_url": "www.stats.gov.cn",
       "route_handler_source": "routes/gov/stats/index.tsx",
       "route_handler_url": "www.stats.gov.cn",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.stats.gov.cn/sj/zxfb/",
+        "www.stats.gov.cn/sj/sjjd/",
+        "www.stats.gov.cn/xw/szyw/zyjs/"
+      ]
     },
     {
       "name": "工业和信息化部 · 政策文件",
@@ -177,7 +216,8 @@
       "publisher_url": "www.miit.gov.cn",
       "route_handler_source": "routes/gov/miit/zcwj.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "财政部 · 关税政策文件",
@@ -191,7 +231,11 @@
       "publisher_url": "www.mof.gov.cn",
       "route_handler_source": "routes/gov/mof/gss.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "gss.mof.gov.cn/gzdt/:category/",
+        "gss.mof.gov.cn/gzdt/:category/index.htm"
+      ]
     },
     {
       "name": "外交部 · 发言人表态",
@@ -205,7 +249,8 @@
       "publisher_url": "www.mfa.gov.cn",
       "route_handler_source": "routes/gov/mfa/wjdt.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "国家税务总局 · 最新文件",
@@ -219,7 +264,11 @@
       "publisher_url": "www.chinatax.gov.cn",
       "route_handler_source": "routes/gov/chinatax/latest.ts",
       "route_handler_url": "fgk.chinatax.gov.cn/zcfgk/c100027/list.html",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "fgk.chinatax.gov.cn/zcfgk/c100027/list.html",
+        "www.chinatax.gov.cn/*"
+      ]
     },
     {
       "name": "国家网信办 · 网信发布",
@@ -233,7 +282,8 @@
       "publisher_url": "www.cac.gov.cn",
       "route_handler_source": "routes/gov/cac/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "教育部 · 最新文件",
@@ -247,7 +297,8 @@
       "publisher_url": "www.moe.gov.cn",
       "route_handler_source": "routes/gov/moe/moe.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "生态环境部 · 要闻动态",
@@ -261,7 +312,10 @@
       "publisher_url": "www.mee.gov.cn",
       "route_handler_source": "routes/gov/mee/ywdt.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.mee.gov.cn/ywdt/:category"
+      ]
     },
     {
       "name": "住房和城乡建设部 · 政策发布",
@@ -275,7 +329,10 @@
       "publisher_url": "www.mohurd.gov.cn",
       "route_handler_source": "routes/gov/mohurd/policy.ts",
       "route_handler_url": "www.mohurd.gov.cn/zhengcefabu/index.html",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.mohurd.gov.cn/zhengcefabu/index.html"
+      ]
     },
     {
       "name": "国家药监局 · 公告通告",
@@ -289,7 +346,10 @@
       "publisher_url": "www.nmpa.gov.cn",
       "route_handler_source": "routes/gov/nmpa/generic.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.nmpa.gov.cn/*path/index.html"
+      ]
     },
     {
       "name": "中央纪委国家监委 · 要闻",
@@ -303,7 +363,10 @@
       "publisher_url": "www.ccdi.gov.cn",
       "route_handler_source": "routes/gov/ccdi/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.ccdi.gov.cn/*path"
+      ]
     },
     {
       "name": "深交所 · 上市公司公告",
@@ -317,7 +380,10 @@
       "publisher_url": "szse.cn",
       "route_handler_source": "routes/szse/disclosure/listed-notice.ts",
       "route_handler_url": "www.szse.cn",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.szse.cn/disclosure/listed/notice/index.html"
+      ]
     },
     {
       "name": "新华社新闻（新华网）",
@@ -331,7 +397,10 @@
       "publisher_url": "news.cn",
       "route_handler_source": "routes/news/xhsxw.ts",
       "route_handler_url": "news.cn/xhsxw.htm",
-      "matching_handlers": 2
+      "matching_handlers": 2,
+      "radar_source_urls": [
+        "news.cn/xhsxw.htm"
+      ]
     },
     {
       "name": "人民网 · 首页头条",
@@ -345,7 +414,8 @@
       "publisher_url": "people.com.cn",
       "route_handler_source": "routes/people/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "人民日报 · 电子版",
@@ -359,7 +429,10 @@
       "publisher_url": "people.com.cn",
       "route_handler_source": "routes/people/paper.ts",
       "route_handler_url": "paper.people.com.cn/rmrb/pc/layout/index.html",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "paper.people.com.cn/rmrb/pc/layout/index.html"
+      ]
     },
     {
       "name": "央视 · 新闻联播",
@@ -373,7 +446,11 @@
       "publisher_url": "news.cctv.com",
       "route_handler_source": "routes/cctv/xwlb.ts",
       "route_handler_url": "tv.cctv.com/lm/xwlb",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "tv.cctv.com/lm/xwlb",
+        "tv.cctv.com/"
+      ]
     },
     {
       "name": "央视网 · 国内",
@@ -387,7 +464,10 @@
       "publisher_url": "news.cctv.com",
       "route_handler_source": "routes/cctv/category.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "news.cctv.com/:category"
+      ]
     },
     {
       "name": "央视网 · 国际",
@@ -401,7 +481,10 @@
       "publisher_url": "news.cctv.com",
       "route_handler_source": "routes/cctv/category.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "news.cctv.com/:category"
+      ]
     },
     {
       "name": "央视网 · 科技",
@@ -415,7 +498,10 @@
       "publisher_url": "news.cctv.com",
       "route_handler_source": "routes/cctv/category.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "news.cctv.com/:category"
+      ]
     },
     {
       "name": "中国新闻网 · 最新",
@@ -429,7 +515,10 @@
       "publisher_url": "www.chinanews.com.cn",
       "route_handler_source": "routes/chinanews/index.ts",
       "route_handler_url": "www.chinanews.com.cn/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "chinanews.com.cn/"
+      ]
     },
     {
       "name": "环球网 · 国内",
@@ -443,7 +532,10 @@
       "publisher_url": "huanqiu.com",
       "route_handler_source": "routes/huanqiu/index.ts",
       "route_handler_url": "huanqiu.com/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "huanqiu.com/"
+      ]
     },
     {
       "name": "经济日报 · 地方经济",
@@ -457,7 +549,12 @@
       "publisher_url": "www.ce.cn",
       "route_handler_source": "routes/ce/district.ts",
       "route_handler_url": "district.ce.cn",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "district.ce.cn/newarea/:category/index.shtml",
+        "district.ce.cn/newarea/:category",
+        "district.ce.cn"
+      ]
     },
     {
       "name": "中国证券报 · 要闻",
@@ -471,7 +568,68 @@
       "publisher_url": "cs.com.cn",
       "route_handler_source": "routes/cs/index.ts",
       "route_handler_url": "www.cs.com.cn",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "cs.com.cn/xwzx/",
+        "cs.com.cn/yaowen.html",
+        "cs.com.cn/ssgs/",
+        "cs.com.cn/gongsi.html",
+        "cs.com.cn/gppd/",
+        "cs.com.cn/shichang.html",
+        "cs.com.cn/tzjj/",
+        "cs.com.cn/jijin.html",
+        "cs.com.cn/5g/",
+        "cs.com.cn/cj2020/",
+        "cs.com.cn/ssgs/cj2020/list.html",
+        "cs.com.cn/zzqh2020/",
+        "cs.com.cn/zzqh2020/list.html",
+        "cs.com.cn/hw2020/",
+        "cs.com.cn/hw2020/list.html",
+        "cs.com.cn/xwzx/hg/",
+        "cs.com.cn/xwzx/01/list.html",
+        "cs.com.cn/xwzx/jr/",
+        "cs.com.cn/xwzx/jr/list.html",
+        "cs.com.cn/xwzx/msxf/",
+        "cs.com.cn/xwzx/msxf/list.html",
+        "cs.com.cn/ssgs/gsxw/",
+        "cs.com.cn/ssgs/01/list.html",
+        "cs.com.cn/ssgs/gssd/",
+        "cs.com.cn/ssgs/gssd/list.html",
+        "cs.com.cn/ssgs/gsxl/",
+        "cs.com.cn/ssgs/07/list.html",
+        "cs.com.cn/gppd/gsyj/",
+        "cs.com.cn/gppd/gsyj/list.html",
+        "cs.com.cn/gppd/ggzx/",
+        "cs.com.cn/gppd/ggzx/list.html",
+        "cs.com.cn/gppd/zqxw/",
+        "cs.com.cn/gppd/zqxw/list.html",
+        "cs.com.cn/gppd/hwbd/",
+        "cs.com.cn/hw2020/list.html",
+        "cs.com.cn/gppd/qhbd/",
+        "cs.com.cn/zzqh2020/list.html",
+        "cs.com.cn/tzjj/jjdt/",
+        "cs.com.cn/tzjj/01/list.html",
+        "cs.com.cn/tzjj/jjks/",
+        "cs.com.cn/tzjj/03/list.html",
+        "cs.com.cn/tzjj/jjcs/",
+        "cs.com.cn/tzjj/jjcs/list.html",
+        "cs.com.cn/tzjj/smjj/",
+        "cs.com.cn/tzjj/smjj/list.html",
+        "cs.com.cn/tzjj/tjdh/",
+        "cs.com.cn/tzjj/tjdh/list.html",
+        "cs.com.cn/qs/",
+        "cs.com.cn/quanshang.html",
+        "cs.com.cn/yh/",
+        "cs.com.cn/yh/list.html",
+        "cs.com.cn/bx/",
+        "cs.com.cn/bx/list.html",
+        "cs.com.cn/sylm/jsbd/",
+        "cs.com.cn/sylm/jsbd/list.html",
+        "cs.com.cn/yc/ipojz/",
+        "cs.com.cn/IPO.html",
+        "cs.com.cn/yc/gsnjd/",
+        "cs.com.cn/gsnjd.html"
+      ]
     },
     {
       "name": "财新 · 最新文章",
@@ -485,7 +643,10 @@
       "publisher_url": "caixin.com",
       "route_handler_source": "routes/caixin/latest.ts",
       "route_handler_url": "caixin.com/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "caixin.com/"
+      ]
     },
     {
       "name": "财新 · 财新一线",
@@ -499,7 +660,11 @@
       "publisher_url": "caixin.com",
       "route_handler_source": "routes/caixin/k.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "k.caixin.com/web",
+        "k.caixin.com/"
+      ]
     },
     {
       "name": "财新 · 金融监管",
@@ -513,7 +678,8 @@
       "publisher_url": "caixin.com",
       "route_handler_source": "routes/caixin/category.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "第一财经 · 最新",
@@ -527,7 +693,10 @@
       "publisher_url": "yicai.com",
       "route_handler_source": "routes/yicai/latest.ts",
       "route_handler_url": "yicai.com/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "yicai.com/"
+      ]
     },
     {
       "name": "第一财经 · 正在（快讯）",
@@ -541,7 +710,10 @@
       "publisher_url": "yicai.com",
       "route_handler_source": "routes/yicai/brief.ts",
       "route_handler_url": "yicai.com/brief",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "yicai.com/brief"
+      ]
     },
     {
       "name": "界面新闻 · 财经",
@@ -555,7 +727,8 @@
       "publisher_url": "jiemian.com",
       "route_handler_source": "routes/jiemian/lists.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "21 世纪经济报道 · 热点",
@@ -569,7 +742,161 @@
       "publisher_url": "m.21jingji.com",
       "route_handler_source": "routes/21caijing/channel.ts",
       "route_handler_url": "m.21jingji.com",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "m.21jingji.com/#/",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/finance",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/politics",
+        "m.21jingji.com/#/jujiao/xxjjIndexV3",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/GHM_GreaterBay",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/capital",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/auto",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/opinion",
+        "m.21jingji.com/#/channel/healthnews",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/esg",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/global",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/BandR",
+        "m.21jingji.com/#/channel/readnumber",
+        "m.21jingji.com/#/channel/financing",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/live",
+        "m.21jingji.com/#/channel/yangtzeriverdelta",
+        "m.21jingji.com/#/channel/market",
+        "m.21jingji.com/#/channel/entrepreneur",
+        "m.21jingji.com/#/channel/tjzjy",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/oceaneconomy",
+        "m.21jingji.com/#/channel/compliance",
+        "m.21jingji.com/#/channel/company",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/life",
+        "m.21jingji.com/#/channel/SFCGlobal",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/nfcjbd",
+        "m.21jingji.com/#/jujiao",
+        "m.21jingji.com/#/channel/precookedfood",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment",
+        "m.21jingji.com/#/channel/investment"
+      ]
     },
     {
       "name": "经济观察网 · 快讯",
@@ -583,7 +910,10 @@
       "publisher_url": "www.eeo.com.cn",
       "route_handler_source": "routes/eeo/kuaixun.ts",
       "route_handler_url": "www.eeo.com.cn",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.eeo.com.cn/kuaixun/"
+      ]
     },
     {
       "name": "每日经济新闻 · 重磅原创",
@@ -597,7 +927,11 @@
       "publisher_url": "nbd.com.cn",
       "route_handler_source": "routes/nbd/daily.ts",
       "route_handler_url": "nbd.com.cn/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "nbd.com.cn/",
+        "nbd.com.cn/columns/332"
+      ]
     },
     {
       "name": "华尔街见闻 · 资讯",
@@ -611,7 +945,11 @@
       "publisher_url": "wallstreetcn.com",
       "route_handler_source": "routes/wallstreetcn/news.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "wallstreetcn.com/news/:category",
+        "wallstreetcn.com/"
+      ]
     },
     {
       "name": "华尔街见闻 · 实时快讯",
@@ -625,7 +963,11 @@
       "publisher_url": "wallstreetcn.com",
       "route_handler_source": "routes/wallstreetcn/live.tsx",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "wallstreetcn.com/live/:category",
+        "wallstreetcn.com/"
+      ]
     },
     {
       "name": "财联社 · 电报",
@@ -639,7 +981,11 @@
       "publisher_url": "cls.cn",
       "route_handler_source": "routes/cls/telegraph.tsx",
       "route_handler_url": "cls.cn/telegraph",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "cls.cn/telegraph",
+        "cls.cn/"
+      ]
     },
     {
       "name": "财联社 · 深度",
@@ -653,7 +999,8 @@
       "publisher_url": "cls.cn",
       "route_handler_source": "routes/cls/depth.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "证券时报 · 要闻",
@@ -667,7 +1014,31 @@
       "publisher_url": "stcn.com",
       "route_handler_source": "routes/stcn/index.ts",
       "route_handler_url": "www.stcn.com",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/yw.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/gs.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/company.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/fund.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/finance.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/comment.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/cj.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/kcb.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/xsb.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/zk.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/gd.html"
+      ]
     },
     {
       "name": "证券时报 · 快讯",
@@ -681,7 +1052,10 @@
       "publisher_url": "stcn.com",
       "route_handler_source": "routes/stcn/kx.ts",
       "route_handler_url": "www.stcn.com",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.stcn.com/article/list/kx.html"
+      ]
     },
     {
       "name": "格隆汇 · 实时快讯",
@@ -695,7 +1069,11 @@
       "publisher_url": "gelonghui.com",
       "route_handler_source": "routes/gelonghui/live.tsx",
       "route_handler_url": "gelonghui.com/live",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "gelonghui.com/live",
+        "gelonghui.com/"
+      ]
     },
     {
       "name": "新浪财经 · 国内",
@@ -709,7 +1087,11 @@
       "publisher_url": "finance.sina.com.cn",
       "route_handler_source": "routes/sina/finance/china.ts",
       "route_handler_url": "finance.sina.com.cn/china",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "finance.sina.com.cn/china",
+        "finance.sina.com.cn/"
+      ]
     },
     {
       "name": "澎湃新闻 · 首页头条",
@@ -723,7 +1105,10 @@
       "publisher_url": "thepaper.cn",
       "route_handler_source": "routes/thepaper/featured.ts",
       "route_handler_url": "thepaper.cn/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "thepaper.cn/"
+      ]
     },
     {
       "name": "澎湃新闻 · 时事",
@@ -737,7 +1122,8 @@
       "publisher_url": "thepaper.cn",
       "route_handler_source": "routes/thepaper/channel.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "澎湃新闻 · 财经",
@@ -751,7 +1137,8 @@
       "publisher_url": "thepaper.cn",
       "route_handler_source": "routes/thepaper/channel.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "澎湃新闻 · 明查（事实核查）",
@@ -765,7 +1152,10 @@
       "publisher_url": "thepaper.cn",
       "route_handler_source": "routes/thepaper/factpaper.tsx",
       "route_handler_url": "factpaper.cn/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "factpaper.cn/"
+      ]
     },
     {
       "name": "界面新闻 · 新闻",
@@ -779,7 +1169,8 @@
       "publisher_url": "jiemian.com",
       "route_handler_source": "routes/jiemian/lists.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "新京报 · 深度",
@@ -793,7 +1184,10 @@
       "publisher_url": "www.bjnews.com.cn",
       "route_handler_source": "routes/bjnews/cat.ts",
       "route_handler_url": "www.bjnews.com.cn",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.bjnews.com.cn/:cat"
+      ]
     },
     {
       "name": "南方周末 · 热门文章",
@@ -807,7 +1201,10 @@
       "publisher_url": "www.infzm.com",
       "route_handler_source": "routes/infzm/hot.ts",
       "route_handler_url": "https://www.infzm.com/hot_contents",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "infzm.com/"
+      ]
     },
     {
       "name": "中国新闻周刊 · 栏目",
@@ -821,7 +1218,11 @@
       "publisher_url": "inewsweek.cn",
       "route_handler_source": "routes/inewsweek/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "inewsweek.cn/:channel",
+        "inewsweek.cn/"
+      ]
     },
     {
       "name": "观察者网 · 头条",
@@ -835,7 +1236,12 @@
       "publisher_url": "guancha.cn",
       "route_handler_source": "routes/guancha/headline.ts",
       "route_handler_url": "guancha.cn/special/GuanChaZheTouTiao/1",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "guancha.cn/GuanChaZheTouTiao/list_1.shtml",
+        "guancha.cn/",
+        "guancha.cn/special/GuanChaZheTouTiao/1"
+      ]
     },
     {
       "name": "新浪 · 滚动新闻",
@@ -849,7 +1255,8 @@
       "publisher_url": "finance.sina.com.cn",
       "route_handler_source": "routes/sina/rollnews.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "网易 · 今日关注",
@@ -863,7 +1270,11 @@
       "publisher_url": "163.com",
       "route_handler_source": "routes/163/today.ts",
       "route_handler_url": "wp.m.163.com/163/html/newsapp/todayFocus/index.html",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "wp.m.163.com/163/html/newsapp/todayFocus/index.html",
+        "wp.m.163.com/"
+      ]
     },
     {
       "name": "凤凰网 · 资讯",
@@ -877,7 +1288,8 @@
       "publisher_url": "feng.ifeng.com",
       "route_handler_source": "routes/ifeng/news.tsx",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "腾讯较真 · 最新辟谣",
@@ -891,7 +1303,11 @@
       "publisher_url": "qq.com",
       "route_handler_source": "routes/qq/fact/index.tsx",
       "route_handler_url": "vp.fact.qq.com/home",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "vp.fact.qq.com/home",
+        "vp.fact.qq.com/"
+      ]
     },
     {
       "name": "36氪 · 快讯",
@@ -905,7 +1321,8 @@
       "publisher_url": "36kr.com",
       "route_handler_source": "routes/36kr/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "界面新闻 · 科技",
@@ -919,7 +1336,8 @@
       "publisher_url": "jiemian.com",
       "route_handler_source": "routes/jiemian/lists.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "澎湃新闻 · 科技",
@@ -933,7 +1351,8 @@
       "publisher_url": "thepaper.cn",
       "route_handler_source": "routes/thepaper/channel.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "虎嗅 · 资讯",
@@ -947,7 +1366,10 @@
       "publisher_url": "huxiu.com",
       "route_handler_source": "routes/huxiu/channel.ts",
       "route_handler_url": "huxiu.com/article",
-      "matching_handlers": 2
+      "matching_handlers": 2,
+      "radar_source_urls": [
+        "huxiu.com/article"
+      ]
     },
     {
       "name": "钛媒体 · 最新",
@@ -961,7 +1383,10 @@
       "publisher_url": "tmtpost.com",
       "route_handler_source": "routes/tmtpost/new.ts",
       "route_handler_url": "www.tmtpost.com",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.tmtpost.com"
+      ]
     },
     {
       "name": "IT 之家 · IT 资讯",
@@ -975,7 +1400,8 @@
       "publisher_url": "ithome.com",
       "route_handler_source": "routes/ithome/index.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "少数派 · 首页",
@@ -989,7 +1415,10 @@
       "publisher_url": "sspai.com",
       "route_handler_source": "routes/sspai/index.ts",
       "route_handler_url": "sspai.com/index",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "sspai.com/index"
+      ]
     },
     {
       "name": "极客公园",
@@ -1003,7 +1432,19 @@
       "publisher_url": "geekpark.net",
       "route_handler_source": "routes/geekpark/index.ts",
       "route_handler_url": "geekpark.net",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "geekpark.net",
+        "geekpark.net/column/:column",
+        "www.geekpark.net/column/179",
+        "www.geekpark.net/column/304",
+        "www.geekpark.net/column/305",
+        "www.geekpark.net/column/271",
+        "www.geekpark.net/column/308",
+        "www.geekpark.net/column/306",
+        "www.geekpark.net/column/307",
+        "www.geekpark.net/column/2"
+      ]
     },
     {
       "name": "爱范儿 · 快讯",
@@ -1017,7 +1458,10 @@
       "publisher_url": "www.ifanr.com",
       "route_handler_source": "routes/ifanr/digest.ts",
       "route_handler_url": "www.ifanr.com",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.ifanr.com/digest"
+      ]
     },
     {
       "name": "品玩 · 实时要闻",
@@ -1031,7 +1475,11 @@
       "publisher_url": "pingwest.com",
       "route_handler_source": "routes/pingwest/status.ts",
       "route_handler_url": "pingwest.com/status",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "pingwest.com/status",
+        "pingwest.com/"
+      ]
     },
     {
       "name": "量子位 · 资讯",
@@ -1045,7 +1493,10 @@
       "publisher_url": "qbitai.com",
       "route_handler_source": "routes/qbitai/category.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "qbitai.com/category/:category"
+      ]
     },
     {
       "name": "InfoQ 中文 · 推荐",
@@ -1059,7 +1510,10 @@
       "publisher_url": "infoq.cn",
       "route_handler_source": "routes/infoq/recommend.ts",
       "route_handler_url": "infoq.cn/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "infoq.cn/"
+      ]
     },
     {
       "name": "联合早报 · 中国即时新闻",
@@ -1073,7 +1527,8 @@
       "publisher_url": "www.zaobao.com",
       "route_handler_source": "routes/zaobao/realtime.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "联合早报 · 中国新闻",
@@ -1087,7 +1542,8 @@
       "publisher_url": "www.zaobao.com",
       "route_handler_source": "routes/zaobao/znews.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "纽约时报中文网 · 每日简报",
@@ -1101,7 +1557,10 @@
       "publisher_url": "nytimes.com",
       "route_handler_source": "routes/nytimes/daily-briefing-chinese.tsx",
       "route_handler_url": "nytimes.com/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "nytimes.com/"
+      ]
     },
     {
       "name": "百度热搜",
@@ -1115,7 +1574,8 @@
       "publisher_url": "www.baidu.com",
       "route_handler_source": "routes/baidu/top.tsx",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "微博热搜",
@@ -1129,7 +1589,10 @@
       "publisher_url": "weibo.com",
       "route_handler_source": "routes/weibo/search/hot.tsx",
       "route_handler_url": "s.weibo.com/top/summary",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "s.weibo.com/top/summary"
+      ]
     },
     {
       "name": "知乎热榜",
@@ -1143,7 +1606,8 @@
       "publisher_url": "www.zhihu.com",
       "route_handler_source": "routes/zhihu/hot.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "知乎日报",
@@ -1157,7 +1621,10 @@
       "publisher_url": "www.zhihu.com",
       "route_handler_source": "routes/zhihu/daily.ts",
       "route_handler_url": "daily.zhihu.com/*",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "daily.zhihu.com/*"
+      ]
     },
     {
       "name": "今日头条 · 热点频道",
@@ -1171,7 +1638,11 @@
       "publisher_url": "www.toutiao.com",
       "route_handler_source": "routes/toutiao/channel.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.toutiao.com/ch/:category",
+        "www.toutiao.com/"
+      ]
     },
     {
       "name": "B 站 · 热搜",
@@ -1185,7 +1656,11 @@
       "publisher_url": "www.bilibili.com",
       "route_handler_source": "routes/bilibili/hot-search.ts",
       "route_handler_url": "www.bilibili.com/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.bilibili.com/",
+        "m.bilibili.com/"
+      ]
     },
     {
       "name": "B 站 · 综合热门",
@@ -1199,7 +1674,8 @@
       "publisher_url": "www.bilibili.com",
       "route_handler_source": "routes/bilibili/popular.ts",
       "route_handler_url": "https://api.bilibili.com/x/web-interface/popular",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "澎湃新闻 · 侧边栏热榜",
@@ -1213,7 +1689,10 @@
       "publisher_url": "thepaper.cn",
       "route_handler_source": "routes/thepaper/sidebar.ts",
       "route_handler_url": "thepaper.cn/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "thepaper.cn/"
+      ]
     },
     {
       "name": "网易新闻 · 点击排行（日）",
@@ -1227,7 +1706,8 @@
       "publisher_url": "163.com",
       "route_handler_source": "routes/163/news/rank.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "36氪 · 资讯热榜",
@@ -1241,7 +1721,11 @@
       "publisher_url": "36kr.com",
       "route_handler_source": "routes/36kr/hot-list.ts",
       "route_handler_url": null,
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "36kr.com/hot-list/:category",
+        "36kr.com/"
+      ]
     },
     {
       "name": "IT 之家 · 24 小时热榜",
@@ -1255,7 +1739,8 @@
       "publisher_url": "ithome.com",
       "route_handler_source": "routes/ithome/ranking.ts",
       "route_handler_url": "https://www.ithome.com/block/rank.html",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": []
     },
     {
       "name": "证券时报 · 热榜",
@@ -1269,7 +1754,31 @@
       "publisher_url": "stcn.com",
       "route_handler_source": "routes/stcn/rank.ts",
       "route_handler_url": "www.stcn.com",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/yw.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/gs.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/company.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/fund.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/finance.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/comment.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/cj.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/kcb.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/xsb.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/zk.html",
+        "www.stcn.com/article/list.html",
+        "www.stcn.com/article/list/gd.html"
+      ]
     },
     {
       "name": "雪球 · 热帖",
@@ -1283,7 +1792,12 @@
       "publisher_url": "danjuanapp.com",
       "route_handler_source": "routes/xueqiu/hots.ts",
       "route_handler_url": "xueqiu.com/",
-      "matching_handlers": 1
+      "matching_handlers": 1,
+      "radar_source_urls": [
+        "xueqiu.com/"
+      ]
     }
-  ]
+  ],
+  "matched_radar_source_route_count": 64,
+  "radar_source_reference_count": 357
 }

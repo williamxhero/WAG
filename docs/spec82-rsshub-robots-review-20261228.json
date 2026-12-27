@@ -1,0 +1,2713 @@
+{
+  "schema": "wag.spec82.rsshub-robots-review.v1",
+  "retrieved_on_utc": "2026-12-27",
+  "source_map_sha256": "b794f56c2ca53b5a88cc88c93c81fb1e08b569cda707d7f6838faca04b6713d2",
+  "request_scope": "One HTTPS GET /robots.txt per unique publisher host. Redirects were not followed. No home page, feed, RSSHub route, article, production service, or shared proxy was contacted.",
+  "request_user_agent": "WAG-Source-Review/0.1",
+  "host_count": 62,
+  "route_count": 91,
+  "status_counts": {
+    "redirect_not_followed": 24,
+    "rules_retrieved_route_path_review_required": 14,
+    "robots_not_found_no_permission_inferred": 10,
+    "transport_error_unresolved": 9,
+    "http_error_unresolved": 2,
+    "robots_disallow_all": 3
+  },
+  "all_routes_remain_disabled": true,
+  "routes": [
+    {
+      "host": "163.com",
+      "candidate_routes": [
+        "/163/news/rank/whole/click/day",
+        "/163/today"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "http://www.163.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "36kr.com",
+      "candidate_routes": [
+        "/36kr/hot-list",
+        "/36kr/newsflashes"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 25361,
+      "robots_sha256": "8fb73e68f35f600b23435c51f2566f580762a0d27a412641477cb5a6696c13e5",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "caixin.com",
+      "candidate_routes": [
+        "/caixin/finance/regulation",
+        "/caixin/k",
+        "/caixin/latest"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "http://www.caixin.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "cls.cn",
+      "candidate_routes": [
+        "/cls/depth/1000",
+        "/cls/telegraph"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.cls.cn/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "cs.com.cn",
+      "candidate_routes": [
+        "/cs"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 1911,
+      "robots_sha256": "88bb31bcc29a99376023081091ab806413342f6be74a7bcd1a518e1e9d68544c",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "danjuanapp.com",
+      "candidate_routes": [
+        "/xueqiu/hots"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://danjuanfunds.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "feng.ifeng.com",
+      "candidate_routes": [
+        "/ifeng/news"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 159,
+      "robots_sha256": "5a41c6b1c3d5061adbd15744312c919ee4a639abc0572a2927b06838bec1a6ed",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "finance.sina.com.cn",
+      "candidate_routes": [
+        "/sina/finance/china",
+        "/sina/rollnews"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 5,
+      "robots_sha256": "688787fbb991b11b4e767d01c6da762e35a9aa8fdf3b2e74bf44d658f04c3067",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "geekpark.net",
+      "candidate_routes": [
+        "/geekpark"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.geekpark.net/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "gelonghui.com",
+      "candidate_routes": [
+        "/gelonghui/live"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.gelonghui.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "guancha.cn",
+      "candidate_routes": [
+        "/guancha/headline"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "huanqiu.com",
+      "candidate_routes": [
+        "/huanqiu/news/china"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 24,
+      "robots_sha256": "20d4ca089c5d043e94023417eb197d79341d35813827807d5fece1ed374a83d4",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "huxiu.com",
+      "candidate_routes": [
+        "/huxiu/article"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.huxiu.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "inewsweek.cn",
+      "candidate_routes": [
+        "/inewsweek/survey"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "infoq.cn",
+      "candidate_routes": [
+        "/infoq/recommend"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.infoq.cn/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "ithome.com",
+      "candidate_routes": [
+        "/ithome/it",
+        "/ithome/ranking/24h"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.ithome.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "jiemian.com",
+      "candidate_routes": [
+        "/jiemian/lists/65",
+        "/jiemian/lists/800",
+        "/jiemian/lists/801"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "http://www.jiemian.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "m.21jingji.com",
+      "candidate_routes": [
+        "/21caijing/channel/热点"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 212,
+      "robots_sha256": "1e7d6089ef7e922b3e1f691bf0741f4d967005d7e7aef83f402e10e4d3bcd53e",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/point/"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "nbd.com.cn",
+      "candidate_routes": [
+        "/nbd/daily"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.nbd.com.cn/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "ndrc.gov.cn",
+      "candidate_routes": [
+        "/gov/ndrc/xwdt"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "news.cctv.com",
+      "candidate_routes": [
+        "/cctv/china",
+        "/cctv/tech",
+        "/cctv/tv/lm/xwlb",
+        "/cctv/world"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 2222,
+      "robots_sha256": "274384cfbb5a876233ccf8b0c3400321b5b0a2560b3f5eb3aa75f05630ae5470",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "news.cn",
+      "candidate_routes": [
+        "/news/xhsxw"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "nytimes.com",
+      "candidate_routes": [
+        "/nytimes/daily_briefing_chinese"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.nytimes.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "pbc.gov.cn",
+      "candidate_routes": [
+        "/gov/pbc/goutongjiaoliu"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "people.com.cn",
+      "candidate_routes": [
+        "/people",
+        "/people/paper"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "pingwest.com",
+      "candidate_routes": [
+        "/pingwest/status"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.pingwest.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "qbitai.com",
+      "candidate_routes": [
+        "/qbitai/category/资讯"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.qbitai.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "qq.com",
+      "candidate_routes": [
+        "/qq/fact"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.qq.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "sspai.com",
+      "candidate_routes": [
+        "/sspai/index"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 153,
+      "robots_sha256": "532e78026142da234f6461b1167bf87d7cf36c31d6e0297ed24d2bc1a0222f72",
+      "groups": [
+        {
+          "agents": [
+            "*",
+            "Baiduspider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/a/*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s/*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/d/*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search/*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/tag/*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/app/*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "stcn.com",
+      "candidate_routes": [
+        "/stcn/article/list/kx",
+        "/stcn/article/list/yw",
+        "/stcn/article/rank/yw"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 28412,
+      "robots_sha256": "ca75f03bb706b0b4e58daf59fb940eea0dbac97f8e2350e65669db18ddfd3c29",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "szse.cn",
+      "candidate_routes": [
+        "/szse/disclosure/listed/notice"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "thepaper.cn",
+      "candidate_routes": [
+        "/thepaper/channel/119908",
+        "/thepaper/channel/25950",
+        "/thepaper/channel/25951",
+        "/thepaper/factpaper",
+        "/thepaper/featured",
+        "/thepaper/sidebar"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.thepaper.cn/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "tmtpost.com",
+      "candidate_routes": [
+        "/tmtpost/new"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "http://www.tmtpost.com/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "wallstreetcn.com",
+      "candidate_routes": [
+        "/wallstreetcn/live",
+        "/wallstreetcn/news"
+      ],
+      "status": 500,
+      "outcome": "http_error_unresolved",
+      "redirect_location": null,
+      "bytes": 83,
+      "robots_sha256": "47f0ceb66c19497559610ab7fbc3ea591877522d33bf1f69a07713cdecedd400",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "weibo.com",
+      "candidate_routes": [
+        "/weibo/search/hot"
+      ],
+      "status": 200,
+      "outcome": "robots_disallow_all",
+      "redirect_location": null,
+      "bytes": 968,
+      "robots_sha256": "15b0db632716dd8564dda06ed3db8ed48cd35722eb65ac87eed134f82e9eb85e",
+      "groups": [
+        {
+          "agents": [
+            "Baiduspider",
+            "360Spider",
+            "Googlebot",
+            "Sogou web spider",
+            "bingbot",
+            "smspider",
+            "HaosouSpider",
+            "YisouSpider"
+          ],
+          "rules": [
+            {
+              "directive": "crawl-delay",
+              "value": "1"
+            },
+            {
+              "directive": "disallow",
+              "value": ""
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Google-adstxt"
+          ],
+          "rules": [
+            {
+              "directive": "crawl-delay",
+              "value": "1"
+            },
+            {
+              "directive": "allow",
+              "value": "/app-ads.txt"
+            },
+            {
+              "directive": "disallow",
+              "value": "/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Perplexity-User",
+            "DeepSeek Chat",
+            "DeepSeekBot",
+            "Bytespider",
+            "DeepSeek",
+            "OAI-SearchBot",
+            "ChatGPT-User",
+            "Kimi",
+            "Doubao",
+            "meta-externalagent",
+            "ChatGLM"
+          ],
+          "rules": [
+            {
+              "directive": "crawl-delay",
+              "value": "1"
+            },
+            {
+              "directive": "allow",
+              "value": "/sitemap.xml"
+            },
+            {
+              "directive": "allow",
+              "value": "/sitemap/"
+            },
+            {
+              "directive": "allow",
+              "value": "/2/detail/"
+            },
+            {
+              "directive": "allow",
+              "value": "/ttarticle/p/show"
+            },
+            {
+              "directive": "disallow",
+              "value": "/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "crawl-delay",
+              "value": "1"
+            },
+            {
+              "directive": "disallow",
+              "value": "/"
+            },
+            {
+              "directive": "allow",
+              "value": "/ads.txt"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.baidu.com",
+      "candidate_routes": [
+        "/baidu/top"
+      ],
+      "status": 200,
+      "outcome": "robots_disallow_all",
+      "redirect_location": null,
+      "bytes": 2814,
+      "robots_sha256": "c28ebeffb7baf9bd6407109e80dc95d87c75c0eaecc20b23884cb33111cc5df0",
+      "groups": [
+        {
+          "agents": [
+            "Baiduspider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Googlebot"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "MSNBot"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Baiduspider-image"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "YoudaoBot"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Sogou web spider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Sogou inst spider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Sogou spider2"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Sogou blog"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Sogou News Spider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Sogou Orion spider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "ChinasoSpider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Sosospider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "yisouspider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "EasouSpider"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/baidu"
+            },
+            {
+              "directive": "disallow",
+              "value": "/s?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/shifen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/homepage/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/cpro"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ulink?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/link?"
+            },
+            {
+              "directive": "disallow",
+              "value": "/home/news/data/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/bh"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.bilibili.com",
+      "candidate_routes": [
+        "/bilibili/hot-search",
+        "/bilibili/popular/all"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 430,
+      "robots_sha256": "4880f100b2591a74556d2cf8ad9787839c94bb90de3632e6da1ffaf9a7c8776b",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/medialist/detail/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/index.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/zh-Hant/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/en/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ja/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/es/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/pt/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/id/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/th/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ar/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "facebookexternalhit",
+            "Facebot",
+            "Twitterbot",
+            "LinkedInBot",
+            "Slackbot",
+            "TelegramBot",
+            "Discordbot",
+            "WhatsApp"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/medialist/detail/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/index.html"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.bjnews.com.cn",
+      "candidate_routes": [
+        "/bjnews/cat/depth"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 28,
+      "robots_sha256": "87c2a1af587cb99b7b98c107c6169fa07f9a02d0f9762907277cf82730117f3d",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "crawl-delay",
+              "value": "5"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.cac.gov.cn",
+      "candidate_routes": [
+        "/gov/cac/wxzw/wxfb"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 106,
+      "robots_sha256": "e59e36f55fdc744014ac903ba4ef473b69dd0864f0ba0cc9f1613ab445602a40",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/zfz/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/wxb_zfz/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/wxzf/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/vmsfile/newVideo.html?vid=*"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.ccdi.gov.cn",
+      "candidate_routes": [
+        "/gov/ccdi/yaowenn"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.ccdi.gov.cn/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.ce.cn",
+      "candidate_routes": [
+        "/ce/district"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "http://www.ce.cn/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.chinanews.com.cn",
+      "candidate_routes": [
+        "/chinanews"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 858,
+      "robots_sha256": "ac7e449a3af3fd62e0eb105c8ae07b82d5782352a23cac08bb6e405188af9a06",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/AboutUs/Staff/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/part/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/iframe/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/test"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ceshi/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ad/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ad2008/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/jingwei/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/html/jw/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/sc.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/znh.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/hg.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/jr.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/zq.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/lc.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/zb/index.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/sj.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/fc.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/kj.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/qc.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/jwmj.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/original.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/renwen.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/rw.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/wc.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/kb.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/jw/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/jingwei.html"
+            },
+            {
+              "directive": "disallow",
+              "value": "/code/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m/code/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/34/2017/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/34/2018/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/34/2019/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/upload_pic/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ztlm/37/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m/px/46/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/px/46/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/history/"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.chinatax.gov.cn",
+      "candidate_routes": [
+        "/gov/chinatax/latest"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 118,
+      "robots_sha256": "b0b0fadb436530e81236a3d97058fc501d732eb24768845c5e97ac8ac3c32176",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.csrc.gov.cn",
+      "candidate_routes": [
+        "/gov/csrc/news"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "http://www.csrc.gov.cn",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.eeo.com.cn",
+      "candidate_routes": [
+        "/eeo/kuaixun"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 116,
+      "robots_sha256": "fa4c1ee627e4f2cefa65deb899ca164b98c7c05632e93d01e269a192a67ca45e",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/test/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/epaper/eeocover/"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.gov.cn",
+      "candidate_routes": [
+        "/gov/cn/news/bm",
+        "/gov/cn/news/yw",
+        "/gov/zhengce/wenjian",
+        "/gov/zhengce/zhengceku/bmwj",
+        "/gov/zhengce/zuixin"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 811,
+      "robots_sha256": "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/1"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016gov/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016shuju/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016guoqing/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016zhengce/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016hudong/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016fuwu/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016xinwen/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/premier/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016guowuyuan/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016public/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/2016ducha/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/guowuyuan/yangjing/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/guowuyuan/yj.htm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/c16629/gwyld_yj.htm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/guowuyuan/yj_hy.htm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/guoqing/2013-03/16/content_2583121.htm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/guowuyuan/2015-12/24/content_5027563.htm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/zhuanti/2014-04/02/content_2823336.htm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/zmyw201202b/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/zmyw201212c/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/ldhd/wjb/tp.htm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/guowuyuan/zl_gallery03.htm"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.ifanr.com",
+      "candidate_routes": [
+        "/ifanr/digest"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 274,
+      "robots_sha256": "e3f65c5bb253ef20542c10660b6c52cedd2aaff3634f754ac0bc69fcfe903dec",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/api/2015"
+            },
+            {
+              "directive": "disallow",
+              "value": "/api/old"
+            },
+            {
+              "directive": "disallow",
+              "value": "/api/v2.0"
+            },
+            {
+              "directive": "disallow",
+              "value": "/api/v3.0"
+            },
+            {
+              "directive": "disallow",
+              "value": "/page/6559999"
+            },
+            {
+              "directive": "disallow",
+              "value": "/robot/trap"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/wp-admin"
+            },
+            {
+              "directive": "disallow",
+              "value": "/wp-includes"
+            },
+            {
+              "directive": "disallow",
+              "value": "/weizhizao"
+            },
+            {
+              "directive": "allow",
+              "value": "/"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.infzm.com",
+      "candidate_routes": [
+        "/infzm/hot"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 24,
+      "robots_sha256": "e5c4b84484ee4216e9373be99380320c25dd94805f99f0a805846f087636553f",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": ""
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.mee.gov.cn",
+      "candidate_routes": [
+        "/gov/mee/ywdt/hjywnews"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.mee.gov.cn/404/index.shtml",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.mfa.gov.cn",
+      "candidate_routes": [
+        "/gov/mfa/wjdt/fyrbt"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.mfa.gov.cn/web/system/index_17321.shtml",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.miit.gov.cn",
+      "candidate_routes": [
+        "/gov/miit/zcwj"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 146,
+      "robots_sha256": "55f7d9e99b8e2d4e0e193b2f0275501e6d9c1ebd29cadbea6a0da48a8587e3e0",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.moe.gov.cn",
+      "candidate_routes": [
+        "/gov/moe/newest_file"
+      ],
+      "status": 302,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "http://www.moe.gov.cn/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.mof.gov.cn",
+      "candidate_routes": [
+        "/gov/mof/gss"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 7588,
+      "robots_sha256": "d446303192e1b28a7a8184f492eb0601c079a81fb0fd87ad98508bd49d67a7ef",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.mohurd.gov.cn",
+      "candidate_routes": [
+        "/gov/mohurd/policy"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 146,
+      "robots_sha256": "55f7d9e99b8e2d4e0e193b2f0275501e6d9c1ebd29cadbea6a0da48a8587e3e0",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.nfra.gov.cn",
+      "candidate_routes": [
+        "/gov/nfra/915"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 141,
+      "robots_sha256": "2f4cf60a06ea61fe7a4836116429ea2e02679f23dbbfe658864271a7c6fff289",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.nmpa.gov.cn",
+      "candidate_routes": [
+        "/gov/nmpa/xxgk/ggtg"
+      ],
+      "status": 403,
+      "outcome": "http_error_unresolved",
+      "redirect_location": null,
+      "bytes": 150,
+      "robots_sha256": "b113c172f5d8c933284a90e376323ec5667cc3f100dc540fd02747a77f07c5e9",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.npc.gov.cn",
+      "candidate_routes": [
+        "/gov/npc/c12435"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.stats.gov.cn",
+      "candidate_routes": [
+        "/gov/stats/sj/zxfb"
+      ],
+      "status": 404,
+      "outcome": "robots_not_found_no_permission_inferred",
+      "redirect_location": null,
+      "bytes": 153,
+      "robots_sha256": "6807c84bf35d67496e020c1528303b87d4759933c09817e514a7159ac689d352",
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.toutiao.com",
+      "candidate_routes": [
+        "/toutiao/channel/news_hot"
+      ],
+      "status": 200,
+      "outcome": "rules_retrieved_route_path_review_required",
+      "redirect_location": null,
+      "bytes": 344,
+      "robots_sha256": "a33d04af37e4f8df0c25bb99cbeab225e03f93c8b8d437ab1a177f497440c0b2",
+      "groups": [
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/amos_land_page/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m1"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m3"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m4"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m5"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m6"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m7"
+            },
+            {
+              "directive": "disallow",
+              "value": "/m8"
+            },
+            {
+              "directive": "disallow",
+              "value": "/trending/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/google/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/baidu-pc/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/item/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/group/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/traffic-aggregation/"
+            },
+            {
+              "directive": "disallow",
+              "value": "source"
+            },
+            {
+              "directive": "disallow",
+              "value": "/novel/book/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/seo-api/"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.zaobao.com",
+      "candidate_routes": [
+        "/zaobao/realtime/china",
+        "/zaobao/znews/china"
+      ],
+      "status": 301,
+      "outcome": "redirect_not_followed",
+      "redirect_location": "https://www.zaobao.com.sg/robots.txt",
+      "bytes": 0,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "www.zhihu.com",
+      "candidate_routes": [
+        "/zhihu/daily",
+        "/zhihu/hot"
+      ],
+      "status": 200,
+      "outcome": "robots_disallow_all",
+      "redirect_location": null,
+      "bytes": 2099,
+      "robots_sha256": "5dba3aab634beacf020be441bcc7f71cfb854464d5b7cdfa24b4d90ba3ff3369",
+      "groups": [
+        {
+          "agents": [
+            "Googlebot"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/tardis/jm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/appview/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/login"
+            },
+            {
+              "directive": "disallow",
+              "value": "/logout"
+            },
+            {
+              "directive": "disallow",
+              "value": "/resetpassword"
+            },
+            {
+              "directive": "disallow",
+              "value": "/terms"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/notifications"
+            },
+            {
+              "directive": "disallow",
+              "value": "/settings"
+            },
+            {
+              "directive": "disallow",
+              "value": "/inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/admin_inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/*?guide*"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Googlebot-Image"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/appview/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/login"
+            },
+            {
+              "directive": "disallow",
+              "value": "/logout"
+            },
+            {
+              "directive": "disallow",
+              "value": "/resetpassword"
+            },
+            {
+              "directive": "disallow",
+              "value": "/terms"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/notifications"
+            },
+            {
+              "directive": "disallow",
+              "value": "/settings"
+            },
+            {
+              "directive": "disallow",
+              "value": "/inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/admin_inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/*?guide*"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "bingbot"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/tardis/jm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/appview/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/login"
+            },
+            {
+              "directive": "disallow",
+              "value": "/logout"
+            },
+            {
+              "directive": "disallow",
+              "value": "/resetpassword"
+            },
+            {
+              "directive": "disallow",
+              "value": "/terms"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/notifications"
+            },
+            {
+              "directive": "disallow",
+              "value": "/settings"
+            },
+            {
+              "directive": "disallow",
+              "value": "/inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/admin_inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/*?guide*"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Baiduspider-news"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/tardis/jm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/appview/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/login"
+            },
+            {
+              "directive": "disallow",
+              "value": "/logout"
+            },
+            {
+              "directive": "disallow",
+              "value": "/resetpassword"
+            },
+            {
+              "directive": "disallow",
+              "value": "/terms"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/notifications"
+            },
+            {
+              "directive": "disallow",
+              "value": "/settings"
+            },
+            {
+              "directive": "disallow",
+              "value": "/inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/admin_inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/*?guide*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/en/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Baiduspider"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/tardis/jm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/appview/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/login"
+            },
+            {
+              "directive": "disallow",
+              "value": "/logout"
+            },
+            {
+              "directive": "disallow",
+              "value": "/resetpassword"
+            },
+            {
+              "directive": "disallow",
+              "value": "/terms"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/notifications"
+            },
+            {
+              "directive": "disallow",
+              "value": "/settings"
+            },
+            {
+              "directive": "disallow",
+              "value": "/inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/admin_inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/*?guide*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/en/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Baiduspider-render"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/tardis/jm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/appview/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/login"
+            },
+            {
+              "directive": "disallow",
+              "value": "/logout"
+            },
+            {
+              "directive": "disallow",
+              "value": "/resetpassword"
+            },
+            {
+              "directive": "disallow",
+              "value": "/terms"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/notifications"
+            },
+            {
+              "directive": "disallow",
+              "value": "/settings"
+            },
+            {
+              "directive": "disallow",
+              "value": "/inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/admin_inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/*?guide*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/en/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Baiduspider-image"
+          ],
+          "rules": [
+            {
+              "directive": "disallow",
+              "value": "/appview/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/login"
+            },
+            {
+              "directive": "disallow",
+              "value": "/logout"
+            },
+            {
+              "directive": "disallow",
+              "value": "/resetpassword"
+            },
+            {
+              "directive": "disallow",
+              "value": "/terms"
+            },
+            {
+              "directive": "disallow",
+              "value": "/search"
+            },
+            {
+              "directive": "disallow",
+              "value": "/notifications"
+            },
+            {
+              "directive": "disallow",
+              "value": "/settings"
+            },
+            {
+              "directive": "disallow",
+              "value": "/inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/admin_inbox"
+            },
+            {
+              "directive": "disallow",
+              "value": "/*?guide*"
+            },
+            {
+              "directive": "disallow",
+              "value": "/en/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "AdsBot-Google"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/en/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Sogou web spider"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/tardis/sogou/"
+            },
+            {
+              "directive": "disallow",
+              "value": "/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "Google-Extended"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/tardis/jm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/"
+            }
+          ]
+        },
+        {
+          "agents": [
+            "*"
+          ],
+          "rules": [
+            {
+              "directive": "allow",
+              "value": "/tardis/jm"
+            },
+            {
+              "directive": "disallow",
+              "value": "/"
+            }
+          ]
+        }
+      ],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    },
+    {
+      "host": "yicai.com",
+      "candidate_routes": [
+        "/yicai/brief",
+        "/yicai/latest"
+      ],
+      "status": null,
+      "outcome": "transport_error_unresolved",
+      "redirect_location": null,
+      "bytes": null,
+      "robots_sha256": null,
+      "groups": [],
+      "terms_status": "not_reviewed",
+      "admission_status": "disabled"
+    }
+  ]
+}

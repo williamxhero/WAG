@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { listenHttp } from './fixtures/safe-listen.mjs';
-import { buildSearchParams, searchSearxng } from './search.mjs';
+import { buildSearchParams, publicationDateCoverage, searchSearxng } from './search.mjs';
 import { extractPageEvidence } from './evidence-metadata.mjs';
 import { createEngineHealth } from './engine-health.mjs';
 
@@ -126,6 +126,15 @@ test('native challenge and rate refusals keep usable hits but stop strict page r
         content: 'report', engine: 'bing' }], outbound_protection: partial }),
       verifyPage: async () => { reads++; },
     };
+
+test('publicationDateCoverage separates precise instants, calendar days and undated results', () => {
+  assert.deepEqual(publicationDateCoverage([
+    { published_at: '2026-12-27T10:00:00Z', published_on: '2026-12-27' },
+    { published_at: null, published_on: '2026-12-26' },
+    { published_at: null, published_on: null },
+  ]), { total: 3, published_at: 1, published_on: 2, any_date: 2 });
+  assert.deepEqual(publicationDateCoverage(undefined), { total: 0, published_at: 0, published_on: 0, any_date: 0 });
+});
     const hit = await searchSearxng(options);
     assert.equal(hit.results.length, 1);
     assert.equal(hit.retryable, false);

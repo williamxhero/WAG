@@ -23,6 +23,21 @@ export function buildSearchParams(input, { relaxed = false } = {}) {
   return params;
 }
 
+// Keep publication-date supply measurable without treating URL or retrieval dates as publication
+// evidence. This is a diagnostic summary only and does not change ranking or acceptance gates.
+export function publicationDateCoverage(results) {
+  const rows = Array.isArray(results) ? results : [];
+  const publishedAt = rows.filter(item => typeof item?.published_at === 'string' && item.published_at).length;
+  const publishedOn = rows.filter(item => typeof item?.published_on === 'string' && item.published_on).length;
+  return {
+    total: rows.length,
+    published_at: publishedAt,
+    published_on: publishedOn,
+    any_date: rows.filter(item => (typeof item?.published_at === 'string' && item.published_at)
+      || (typeof item?.published_on === 'string' && item.published_on)).length,
+  };
+}
+
 function searchError(message, kind, extra = {}) {
   const error = new Error(message);
   error.kind = kind;
@@ -680,6 +695,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     attempts,
     filtered_out: filtered.length,
     filtered_reasons: countReasons(filtered),
+    publication_date_coverage: publicationDateCoverage(verifiedResults),
     ...temporalFields,
     ...(protection ? { outbound_protection: protection, retryable: protection.retryable } : {}),
     ...(candidateOnly ? { degraded: true, retryable: false } : {}),

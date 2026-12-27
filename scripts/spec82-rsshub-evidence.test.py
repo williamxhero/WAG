@@ -4,6 +4,7 @@ import json
 import re
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_PATH = ROOT / "docs/spec82-rsshub-source-map-20261228.json"
@@ -118,6 +119,14 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertTrue(self.terms["all_91_routes_remain_disabled"])
         self.assertEqual(len(self.terms["pages"]), 3)
         self.assertTrue(all(page["status"] == 200 and page["sha256"] for page in self.terms["pages"]))
+        reviewed_route_map = {page["publisher_host"]: set(page["candidate_routes"]) for page in self.terms["pages"]}
+        for host, routes in reviewed_route_map.items():
+            mapped_routes = {
+                row["route"]
+                for row in self.source_map["routes"]
+                if urlsplit("https://" + row["publisher_url"].lstrip("/")).hostname == host
+            }
+            self.assertEqual(routes, mapped_routes)
         assessments = {page["assessment"] for page in self.terms["pages"]}
         self.assertEqual(
             assessments,

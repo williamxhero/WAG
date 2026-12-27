@@ -16,7 +16,10 @@
       "content_type": "text/html; charset=utf-8",
       "bytes": 30886,
       "sha256": "37c05416e632d67647c9ff83b152f896f6024987221f82dbd64898c960f4d3d4",
-      "redirect_location": null
+      "redirect_location": null,
+      "candidate_routes": [
+        "/sspai/index"
+      ]
     },
     {
       "publisher_host": "www.bjnews.com.cn",
@@ -28,7 +31,10 @@
       "content_type": "text/html; charset=UTF-8",
       "bytes": 13313,
       "sha256": "6e5872bb5aba3f6939385670632b97e6e0ed28f69af6330848e3991273bfd59a",
-      "redirect_location": null
+      "redirect_location": null,
+      "candidate_routes": [
+        "/bjnews/cat/depth"
+      ]
     },
     {
       "publisher_host": "stcn.com",
@@ -40,7 +46,12 @@
       "content_type": "text/html; charset=utf-8",
       "bytes": 24019,
       "sha256": "cdc187f4aa56576230b230a984eb715b9bc705cedfff7fcce534dbeba0ce0884",
-      "redirect_location": null
+      "redirect_location": null,
+      "candidate_routes": [
+        "/stcn/article/list/yw",
+        "/stcn/article/list/kx",
+        "/stcn/article/rank/yw"
+      ]
     }
   ],
   "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings"

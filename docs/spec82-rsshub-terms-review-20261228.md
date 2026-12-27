@@ -8,11 +8,11 @@ Three same-host copyright or user-agreement pages were then reviewed. Their resp
 
 ## Findings
 
-| Publisher | Page | Finding | Decision |
-| --- | --- | --- | --- |
-| 少数派 (`sspai.com`) | [User agreement](https://sspai.com/page/agreement) | The agreement prohibits access with automated robots, crawlers, data-mining tools, or similar tools. It also requires written consent for use of protected service content. | Do not sample or admit without written permission. |
-| 新京报 (`www.bjnews.com.cn`) | [Copyright notice](https://www.bjnews.com.cn/site/copyright) | The notice requires written authorization for commercial use and restricts copying, redistribution, display, and other reuse without written authorization. | Permission for this aggregation use is not established. Keep disabled. |
-| 证券时报 (`stcn.com`) | [Copyright notice](https://stcn.com/public/copyright.html) | The notice prohibits unauthorized crawling, caching, copying, redistribution, display, and related use of original content. | Do not sample or admit without written permission. |
+| Publisher | Candidate routes | Page | Finding | Decision |
+| --- | --- | --- | --- | --- |
+| 少数派 (`sspai.com`) | `/sspai/index` | [User agreement](https://sspai.com/page/agreement) | The agreement prohibits access with automated robots, crawlers, data-mining tools, or similar tools. It also requires written consent for use of protected service content. | Do not sample or admit without written permission. |
+| 新京报 (`www.bjnews.com.cn`) | `/bjnews/cat/depth` | [Copyright notice](https://www.bjnews.com.cn/site/copyright) | The notice requires written authorization for commercial use and restricts copying, redistribution, display, and other reuse without written authorization. | Permission for this aggregation use is not established. Keep disabled. |
+| 证券时报 (`stcn.com`) | `/stcn/article/list/yw`, `/stcn/article/list/kx`, `/stcn/article/rank/yw` | [Copyright notice](https://stcn.com/public/copyright.html) | The notice prohibits unauthorized crawling, caching, copying, redistribution, display, and related use of original content. | Do not sample or admit without written permission. |
 
 Other homepage matches did not establish publisher permission. Some lead to a different corporate host whose robots policy was not reviewed. A privacy policy is not a content license. A homepage link containing a legal keyword is not treated as a grant. No positive permission was inferred from silence, a missing robots file, or a redirect.
 

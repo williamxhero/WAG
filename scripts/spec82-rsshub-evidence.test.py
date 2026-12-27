@@ -16,6 +16,8 @@ TERMS_PATH = ROOT / "docs/spec82-rsshub-terms-review-20261228.json"
 TERMS_MD_PATH = ROOT / "docs/spec82-rsshub-terms-review-20261228.md"
 ROUTE_POLICY_PATH = ROOT / "docs/spec82-rsshub-route-source-robots-followup-20261228.json"
 ROUTE_POLICY_MD_PATH = ROOT / "docs/spec82-rsshub-route-source-robots-followup-20261228.md"
+REMAINING_LINKS_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.json"
+REMAINING_LINKS_MD_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.md"
 
 
 def canonical_digest(path):
@@ -32,6 +34,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.terms_links = json.loads(TERMS_LINKS_PATH.read_text(encoding="utf-8"))
         cls.terms = json.loads(TERMS_PATH.read_text(encoding="utf-8"))
         cls.route_policy = json.loads(ROUTE_POLICY_PATH.read_text(encoding="utf-8"))
+        cls.remaining_links = json.loads(REMAINING_LINKS_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -238,6 +241,24 @@ class RSSHubEvidenceTests(unittest.TestCase):
         summary = ROUTE_POLICY_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("corrects the earlier namespace-host attribution", summary)
         self.assertIn("all nine candidate routes remain disabled", summary)
+
+    def test_remaining_terms_link_inventory_is_bounded_and_non_admitting(self):
+        digest = canonical_digest(MAP_PATH)
+        self.assertEqual(self.remaining_links["source_map_sha256"], digest)
+        self.assertEqual(self.remaining_links["host_count"], 55)
+        self.assertEqual(len(self.remaining_links["hosts"]), 55)
+        self.assertEqual(
+            self.remaining_links["permission_status"],
+            "candidate_links_only_no_terms_decision_no_source_admitted",
+        )
+        self.assertTrue(all(row["homepage_url"].startswith("https://") for row in self.remaining_links["hosts"]))
+        self.assertTrue(all(row.get("status") in (None, 200, 301, 302, 403, 404, 500) for row in self.remaining_links["hosts"]))
+        self.assertTrue(all(link["classification"] == "candidate_link_requires_page_review"
+                            for row in self.remaining_links["hosts"]
+                            for link in row["legal_link_candidates"]))
+        summary = REMAINING_LINKS_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("leads only", summary)
+        self.assertIn("all 91 routes remain disabled", summary)
 
 
 if __name__ == "__main__":

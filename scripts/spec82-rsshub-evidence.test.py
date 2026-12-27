@@ -20,6 +20,8 @@ REMAINING_LINKS_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-remainin
 REMAINING_LINKS_MD_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.md"
 HANDLER_HOSTS_PATH = ROOT / "docs/spec82-rsshub-handler-host-inventory-20261228.json"
 HANDLER_HOSTS_MD_PATH = ROOT / "docs/spec82-rsshub-handler-host-inventory-20261228.md"
+UNOBSERVED_HOSTS_PATH = ROOT / "docs/spec82-rsshub-unobserved-handler-hosts-20261228.json"
+UNOBSERVED_HOSTS_MD_PATH = ROOT / "docs/spec82-rsshub-unobserved-handler-hosts-20261228.md"
 
 
 def canonical_digest(path):
@@ -38,6 +40,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.route_policy = json.loads(ROUTE_POLICY_PATH.read_text(encoding="utf-8"))
         cls.remaining_links = json.loads(REMAINING_LINKS_PATH.read_text(encoding="utf-8"))
         cls.handler_hosts = json.loads(HANDLER_HOSTS_PATH.read_text(encoding="utf-8"))
+        cls.unobserved_hosts = json.loads(UNOBSERVED_HOSTS_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -284,6 +287,17 @@ class RSSHubEvidenceTests(unittest.TestCase):
             self.assertTrue(all(host and " " not in host for host in row["literal_request_hosts"]))
         summary = HANDLER_HOSTS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("does not complete that issue", summary)
+
+    def test_unobserved_handler_host_queue_is_static_and_bound(self):
+        self.assertEqual(self.unobserved_hosts["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(self.unobserved_hosts["unobserved_host_count"], len(self.unobserved_hosts["hosts"]))
+        self.assertEqual(self.unobserved_hosts["unobserved_host_count"], 71)
+        mapped = {row["route"] for row in self.source_map["routes"]}
+        for host in self.unobserved_hosts["hosts"]:
+            self.assertTrue(host["host"] and host["routes"] and host["handler_sources"])
+            self.assertTrue(set(host["routes"]).issubset(mapped))
+        summary = UNOBSERVED_HOSTS_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("review queue, not a permission decision", summary)
 
 
 if __name__ == "__main__":

@@ -406,6 +406,43 @@ class ReleaseCheckTests(unittest.TestCase):
             self.assertEqual(method(time.monotonic() + 0.2)["status"], "not_checked")
             self.scope["run_bounded"].assert_called_once()
 
+    def test_partial_cooldown_receipt_diagnoses_supply_without_replay_or_egress(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            state, store, patches, refusal = self.release_fixture(root)
+            args = SimpleNamespace(transaction=str(root), store=str(root), synthetic=True,
+                                   fixture_egress_ca=None, check_egress=True)
+            search = dict(status="degraded", protection_status="partial", reason="quality_failed",
+                          responsive_engine_count=1, result_count=6)
+            payload = dict(query="fixture", release_id=state["release_id"], backend_transactions=1,
+                           results=[{"url": "https://example.invalid/private"}] * 6,
+                           outbound_protection={"engines": [
+                               dict(engine="bing", status="refused", reason="cooldown"),
+                               dict(engine="yandex", status="admitted", reason=None)]})
+            patches["run_bounded"] = Mock(return_value=(0, json.dumps(
+                dict(search=search, payload=payload, total_ms=42)).encode()))
+            with patch.dict(self.scope, patches), patch.dict(os.environ, GATEWAY_TOKEN="x" * 32):
+                result = self.scope["check"](args, time.monotonic() + 8, {})
+                self.assertEqual(result, dict(status="recorded", search_status="degraded",
+                    egress_status="not_checked", search_reason="quality_failed", protection_status="partial",
+                    responsive_engine_count=1, result_count=6, cooldown_refusals=1))
+                patches["run_bounded"].assert_called_once()
+                patches["egress_diagnostic"].assert_not_called()
+                self.assertEqual(patches["write_evidence"].call_args.args[1]["payload"], payload)
+
+                def fail_after_callback(receipt, operation):
+                    operation()
+                    failure = refusal()
+                    failure.reason = "storage_error"
+                    return failure
+
+                store.run_release_check.side_effect = fail_after_callback
+                patches["run_bounded"].reset_mock()
+                self.assertEqual(self.scope["check"](args, time.monotonic() + 8, {}),
+                                 {"status": "unknown", "reason": "storage_error"})
+                patches["run_bounded"].assert_called_once()
+                patches["egress_diagnostic"].assert_not_called()
+
     def test_egress_is_opt_in_and_a_consumed_receipt_cannot_repeat_it(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -418,6 +455,9 @@ class ReleaseCheckTests(unittest.TestCase):
                         args = SimpleNamespace(transaction=str(root), store=str(root), synthetic=True,
                                                fixture_egress_ca=None, check_egress=option)
                         search = Mock(return_value={"search": {"status": search_status}, "payload": payload, "total_ms": 1})
+                        if search_status == "degraded":
+                            search.return_value["search"].update(reason="empty", protection_status="complete",
+                                                                 result_count=0, responsive_engine_count=2)
                         with patch.dict(self.scope, {"one_search": search}):
                             result = self.scope["check"](args, time.monotonic() + 8, {})
                             self.assertEqual(result["egress_status"], expected)

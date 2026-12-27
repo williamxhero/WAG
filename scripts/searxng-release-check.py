@@ -293,6 +293,8 @@ def check(args, deadline, observed):
             observed.pop('release_id')
             return {'status': 'refused', 'reason': receipt.reason}
 
+        diagnostics = {}
+
         def operation():
             observed['backend_transactions'] = None
             result = one_search(node, script, {'endpoint': endpoint, 'releaseId': attempt, 'search': search,
@@ -314,6 +316,19 @@ def check(args, deadline, observed):
                     'schema': 1, 'release_id': attempt, 'artifact_digest': artifact, 'config_digest': config,
                     'checked_at': checked_at, 'payload': payload, 'total_ms': result['total_ms'],
                 }, deadline)
+                if evidence['status'] == 'degraded':
+                    # Keep the sealed evidence and native contract unchanged. Only
+                    # project bounded fields from the validated search response.
+                    diagnostics.update(search_reason=evidence['reason'],
+                                       protection_status=evidence['protection_status'],
+                                       responsive_engine_count=evidence['responsive_engine_count'],
+                                       result_count=evidence['result_count'])
+                    summary = payload.get('outbound_protection')
+                    engines = summary.get('engines') if isinstance(summary, dict) else None
+                    if isinstance(engines, list) and engines:
+                        diagnostics['cooldown_refusals'] = sum(
+                            isinstance(entry, dict) and entry.get('status') == 'refused'
+                            and entry.get('reason') == 'cooldown' for entry in engines)
             egress = {'status': 'not_checked', 'reason': 'not_checked'}
             if args.check_egress and evidence['status'] == 'passed' and evidence['quality_evidence_digest'] is not None:
                 egress = egress_diagnostic(deadline, fixture_ca)
@@ -325,7 +340,8 @@ def check(args, deadline, observed):
         result = store.run_release_check(receipt, operation)
         if isinstance(result, package.Refusal):
             return {'status': 'unknown', 'reason': result.reason}
-        return {'status': 'recorded', 'search_status': result['search']['status'], 'egress_status': result['egress']['status']}
+        return {'status': 'recorded', 'search_status': result['search']['status'],
+                'egress_status': result['egress']['status'], **diagnostics}
 
 
 def main():

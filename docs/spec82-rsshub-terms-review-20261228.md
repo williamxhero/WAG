@@ -4,7 +4,7 @@
 
 This is a limited review of fifteen publisher terms, copyright or policy pages. Earlier page request counts are recorded in the machine-readable report. On 2026-12-28 UTC, two ifanr page candidates each received two read-only HTTPS GETs because the slash-terminated URL redirected. Redirects were not followed. The [homepage-link candidate file](spec82-rsshub-terms-link-candidates-20261228.json) retains status, response digest, and links matching broad legal-page keywords. A matching link is only a lead. It does not establish permission.
 
-The fourteen publisher terms or policy pages were reviewed on their publisher hosts. Their response bodies are not stored. The [machine-readable review](spec82-rsshub-terms-review-20261228.json) records page digests and concise findings. No article, feed, RSSHub route, production service, or shared proxy was contacted.
+The fifteen publisher terms or policy pages were reviewed. Their response bodies are not stored. The [machine-readable review](spec82-rsshub-terms-review-20261228.json) records page digests and concise findings. No article, feed, RSSHub route, production service, or shared proxy was contacted.
 
 ## Findings
 

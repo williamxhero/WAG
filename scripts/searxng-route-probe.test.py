@@ -497,47 +497,51 @@ class NativeParserTests(unittest.TestCase):
         root = json.loads(manifest_path.read_text())["root"]
         package, manifest, _, _ = probe.load_adapter().load_package(
             SimpleNamespace(manifest=str(manifest_path), root=root, synthetic=True))
-        fixtures = {
-            "quark": (
-                'general', '<script type="application/json" id="s-data-1" data-used-by="hydrate">'
-                '{"data":{"initialData":{"title":{"content":"<b>中国</b>"},"source":{"url":"https://example.invalid/"},'
-                '"summary":{"content":"政策"}}},"extraData":{"sc":"addition"}}</script>',
-            ),
-            "chinaso news": ('news-day', '{"data":{"data":[{"title":"<b>中国</b>","url":"https://example.invalid/",'
-                                         '"snippet":"新闻"}]}}'),
-            "bing": ('general', '<ol id="b_results"><li class="b_algo"><h2><a href="https://example.invalid/">中国'
-                                '</a></h2><p>政策</p></li></ol>'),
-            "yandex": ('general', '<li class="serp-item"><h3 class="b-serp-item__title">'
-                                   '<a class="b-serp-item__title-link" href="https://example.invalid/">'
-                                   '<span>中国</span></a></h3><div class="b-serp-item__content">'
-                                   '<div class="b-serp-item__text">政策</div></div></li>'),
-        }
-        with probe.native_settings(manifest), probe.no_network():
-            import httpx
+        check_native_parsers(self, probe, package, manifest)
 
-            for name, (case, text) in fixtures.items():
-                with self.subTest(name=name):
-                    entry = {
-                        "name": name, "engine": probe.ENGINE_MODULES[name], "disabled": False,
-                        "categories": ["news" if name == "chinaso news" else "general"],
-                    }
-                    if name == "bing" and "categories" not in next(
-                            item for item in manifest["registry"] if item["engine"] == name
-                    )["profile"].get("settings", {}):
-                        del entry["categories"]
-                    result = probe.load_engine(package, manifest, entry)
-                    params = result.build(case)
-                    request = httpx.Request("GET", params["url"])
-                    response = probe.parser_response(200, text=text, request=request)
-                    self.assertEqual(len(result.parse(response, params)), 1)
-                    self.assertEqual(result.provenance["artifact_digest"], manifest["artifact_digest"])
-                    for code, outcome, headers in (
-                        (403, "access_denied", {}), (429, "rate_limited", {}),
-                        (200, "challenge_unknown", {"cf-mitigated": "challenge"}),
-                    ):
-                        response = probe.parser_response(code, text=text, request=request, headers=headers)
-                        with self.assertRaisesRegex(package.EngineFailure, outcome):
-                            result.parse(response, params)
+
+def check_native_parsers(self, probe, package, manifest):
+    fixtures = {
+        "quark": (
+            'general', '<script type="application/json" id="s-data-1" data-used-by="hydrate">'
+            '{"data":{"initialData":{"title":{"content":"<b>中国</b>"},"source":{"url":"https://example.invalid/"},'
+            '"summary":{"content":"政策"}}},"extraData":{"sc":"addition"}}</script>',
+        ),
+        "chinaso news": ('news-day', '{"data":{"data":[{"title":"<b>中国</b>","url":"https://example.invalid/",'
+                                     '"snippet":"新闻"}]}}'),
+        "bing": ('general', '<ol id="b_results"><li class="b_algo"><h2><a href="https://example.invalid/">中国'
+                            '</a></h2><p>政策</p></li></ol>'),
+        "yandex": ('general', '<li class="serp-item"><h3 class="b-serp-item__title">'
+                               '<a class="b-serp-item__title-link" href="https://example.invalid/">'
+                               '<span>中国</span></a></h3><div class="b-serp-item__content">'
+                               '<div class="b-serp-item__text">政策</div></div></li>'),
+    }
+    with probe.native_settings(manifest), probe.no_network():
+        import httpx
+
+        for name, (case, text) in fixtures.items():
+            with self.subTest(name=name):
+                entry = {
+                    "name": name, "engine": probe.ENGINE_MODULES[name], "disabled": False,
+                    "categories": ["news" if name == "chinaso news" else "general"],
+                }
+                if name == "bing" and "categories" not in next(
+                        item for item in manifest["registry"] if item["engine"] == name
+                )["profile"].get("settings", {}):
+                    del entry["categories"]
+                result = probe.load_engine(package, manifest, entry)
+                params = result.build(case)
+                request = httpx.Request("GET", params["url"])
+                response = probe.parser_response(200, text=text, request=request)
+                self.assertEqual(len(result.parse(response, params)), 1)
+                self.assertEqual(result.provenance["artifact_digest"], manifest["artifact_digest"])
+                for code, outcome, headers in (
+                    (403, "access_denied", {}), (429, "rate_limited", {}),
+                    (200, "challenge_unknown", {"cf-mitigated": "challenge"}),
+                ):
+                    response = probe.parser_response(code, text=text, request=request, headers=headers)
+                    with self.assertRaisesRegex(package.EngineFailure, outcome):
+                        result.parse(response, params)
 
 
 if __name__ == "__main__":

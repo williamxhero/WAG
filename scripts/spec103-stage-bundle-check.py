@@ -54,6 +54,9 @@ class BundleTest(unittest.TestCase):
         contract.validate_manifest(manifest, manifest["root"], "production")
         import httpx
         self.assertTrue(Path(httpx.__file__).is_relative_to(root))
+        import wag_protection
+        fixtures = runpy.run_path(str(Path(__file__).with_name("searxng-route-probe.test.py")))
+        fixtures["check_native_parsers"](self, fixtures["helper"](), wag_protection, manifest)
         self.check_engine_imports(root, manifest)
         scripts = sorted(name for name in files if name.startswith("review_launchers/"))
         self.assertGreater(len(scripts), 1)

@@ -2,6 +2,13 @@
 
 This section is the current handoff for the active delivery goal. The historical 2026-11-19 snapshot follows unchanged below for provenance.
 
+### Merged native claim-inspection candidate — 2026-12-27
+
+SearXNG fork PR #30 merged into `wag-production` at `3129c0f5965034145369dec3962cbd93e5ad9ccf`, tree `6a10033cca8301b0f01d8b2848ee5abfc3714ae2`. Exact merged-head Integration run [52128416556](https://github.com/williamxhero/searxng-ex/actions/runs/52128416556) passed all six jobs, including offline protection and Python 3.11–3.14.
+
+The merged source was built in an isolated Linux/Python 3.12.3 environment with the pinned dependency lock `b8becf59015b5e464f75cad0aa86da9a8c20dae07b3e91ec04b0914932bc9541`. For WAG native CI's `williamxhero/searxng` wheel-code identity, two independent builds produced SHA-256 `24c13dc68d9686f54f2145cdb40a5dd033dbbecf76120833f3a20ca51b8ad060`. For claim CI's `williamxhero/searxng-ex` identity, the wheel SHA-256 is `669e608c0c3adb6c25a7acb7228a06e3c15d820502801d55a20da9a47788cf6f`. The native wheel was installed in the isolated runtime and exported `Store.reconcile_release_claim` and `ReleaseClaimInspection` under Python 3.12.3.
+
+The native and claim CI pin files now bind these wheels to the merged fork commit/tree. `scripts/spec103-wheel.test.py` passed 11 tests with one existing skip. This is a build candidate only. It has not been installed into the production artifact store, accepted as a new production A artifact, or bound to the live manifest. WAG exact-head CI for the updated pins remains pending.
 ## Current local continuation evidence — 2026-12-27
 
 ### Exact-head CI completion — current PR head

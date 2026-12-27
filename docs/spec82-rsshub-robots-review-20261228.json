@@ -493,7 +493,7 @@
           ]
         }
       ],
-      "terms_status": "not_reviewed",
+      "terms_status": "explicit_automated_access_and_content_use_restrictions",
       "admission_status": "disabled"
     },
     {
@@ -509,7 +509,7 @@
       "bytes": 28412,
       "robots_sha256": "ca75f03bb706b0b4e58daf59fb940eea0dbac97f8e2350e65669db18ddfd3c29",
       "groups": [],
-      "terms_status": "not_reviewed",
+      "terms_status": "explicit_crawl_cache_and_reuse_restrictions",
       "admission_status": "disabled"
     },
     {
@@ -1457,7 +1457,7 @@
           ]
         }
       ],
-      "terms_status": "not_reviewed",
+      "terms_status": "written_authorization_required_permission_not_established",
       "admission_status": "disabled"
     },
     {

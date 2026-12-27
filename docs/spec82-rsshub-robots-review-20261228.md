@@ -16,4 +16,4 @@ The request user-agent was `WAG-Source-Review/0.1`. The complete status and dire
 - `www.baidu.com` affects `/baidu/top`.
 - `www.zhihu.com` affects `/zhihu/daily`, `/zhihu/hot`.
 
-Terms of service and content-license review has not been completed. All routes remain disabled. Robots observations alone do not establish permission to use an RSSHub handler or retrieve publisher content.
+Terms and content-license review has started for three hosts. The 少数派 agreement and 证券时报 copyright notice restrict automated access or reuse. 新京报 requires written authorization for reuse, and this review did not establish permission. The other 59 hosts remain unreviewed. No positive permission has been established for any route, and all 91 routes remain disabled. Robots observations alone do not establish permission to use an RSSHub handler or retrieve publisher content. See the [dated terms review](spec82-rsshub-terms-review-20261228.md).

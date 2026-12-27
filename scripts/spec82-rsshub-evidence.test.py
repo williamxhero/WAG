@@ -98,8 +98,9 @@ class RSSHubEvidenceTests(unittest.TestCase):
 
     def test_summary_does_not_claim_terms_or_route_permission(self):
         summary = ROBOTS_MD_PATH.read_text(encoding="utf-8").lower()
-        self.assertIn("terms of service and content-license review has not been completed", summary)
-        self.assertIn("all routes remain disabled", summary)
+        self.assertIn("terms and content-license review has started for three hosts", summary)
+        self.assertIn("the other 59 hosts remain unreviewed", summary)
+        self.assertIn("all 91 routes remain disabled", summary)
         self.assertRegex(summary, re.compile(r"robots observations alone do not establish permission"))
 
     def test_terms_review_is_bound_and_has_no_positive_admission(self):
@@ -131,6 +132,15 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertEqual(self.terms_links["host_count"], len(candidates))
         self.assertTrue(all(row["host"] in reviewed_hosts for row in candidates))
         self.assertTrue(all(row["status"] == 200 for row in candidates))
+        terms_status = {row["host"]: row["terms_status"] for row in self.robots["routes"]}
+        self.assertEqual(
+            {host: terms_status[host] for host in ("sspai.com", "stcn.com", "www.bjnews.com.cn")},
+            {
+                "sspai.com": "explicit_automated_access_and_content_use_restrictions",
+                "stcn.com": "explicit_crawl_cache_and_reuse_restrictions",
+                "www.bjnews.com.cn": "written_authorization_required_permission_not_established",
+            },
+        )
         markdown = TERMS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("all 91 candidate routes remain disabled", markdown)
         self.assertIn("does not authorize sampling", markdown)

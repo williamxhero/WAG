@@ -265,6 +265,15 @@ def native_settings(manifest):
                     os.environ[key] = value
 
 
+def parser_response(*args, **kwargs):
+    """Use the installed protected parser API, including pre-curl forks."""
+    import httpx
+    from searx.network import protected
+
+    response_type = getattr(protected, "GuardedResponse", httpx.Response)
+    return response_type(*args, **kwargs)
+
+
 class OneSendTransport:
     """Explicit direct or HTTP proxy through the approved native guarded transport."""
 
@@ -337,7 +346,7 @@ class OneSendTransport:
                         response_headers = httpx.Headers(response.headers)
                         if limited:
                             response_headers.pop("content-encoding", None)
-                        return httpx.Response(response.status_code, headers=response_headers,
+                        return parser_response(response.status_code, headers=response_headers,
                                               content=b"" if limited else bytes(body), request=response.request,
                                               extensions={"wag_response_limited": limited})
             except httpx.TimeoutException:

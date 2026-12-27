@@ -528,14 +528,14 @@ class NativeParserTests(unittest.TestCase):
                     result = probe.load_engine(package, manifest, entry)
                     params = result.build(case)
                     request = httpx.Request("GET", params["url"])
-                    response = httpx.Response(200, text=text, request=request)
+                    response = probe.parser_response(200, text=text, request=request)
                     self.assertEqual(len(result.parse(response, params)), 1)
                     self.assertEqual(result.provenance["artifact_digest"], manifest["artifact_digest"])
                     for code, outcome, headers in (
                         (403, "access_denied", {}), (429, "rate_limited", {}),
                         (200, "challenge_unknown", {"cf-mitigated": "challenge"}),
                     ):
-                        response = httpx.Response(code, text=text, request=request, headers=headers)
+                        response = probe.parser_response(code, text=text, request=request, headers=headers)
                         with self.assertRaisesRegex(package.EngineFailure, outcome):
                             result.parse(response, params)
 

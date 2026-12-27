@@ -4,7 +4,7 @@
   "request_user_agent": "WAG-Source-Review/0.1",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings",
-  "scope": "Actual request URL host/path references were read from four handler files at the pinned official RSSHub commit. The corresponding robots files were fetched once per host, redirects were not followed, and robots policy was checked for the listed paths. This is a four-route follow-up only. It does not assess terms permission or establish feed/date quality.",
+  "scope": "Nine route decisions are bound to pinned RSSHub handler sources. One read-only robots lookup per actual request host, redirects not followed. No feed, article, API response or publisher content fetched.",
   "route_references": {
     "/weibo/search/hot": {
       "handler_source": "routes/weibo/search/hot.tsx",
@@ -40,6 +40,48 @@
         "daily.zhihu.com/api/4/story/:id"
       ],
       "status": "source paths are robots-disallowed"
+    },
+    "/eeo/kuaixun": {
+      "handler_source": "routes/eeo/kuaixun.ts",
+      "handler_sha256": "707d6fb70a4a316338bebc2a7abe8d42e329070abb9b71aa6467f80b90c13a1e",
+      "actual_source_paths": [
+        "app.eeo.com.cn/kuaixun/"
+      ],
+      "status": "app.eeo.com.cn actual API host has wildcard Disallow: /."
+    },
+    "/chinanews": {
+      "handler_source": "routes/chinanews/index.ts",
+      "handler_sha256": "05790bca903bd98d9158abc53116682ca8865a1e2f6b808e0e1548928b9f77a9",
+      "actual_source_paths": [
+        "www.chinanews.com.cn/"
+      ],
+      "status": "robots permits the observed root path; terms review withholds admission without written authorization."
+    },
+    "/sspai/index": {
+      "handler_source": "routes/sspai/index.ts",
+      "handler_sha256": "954b479408631249ec5ce3aa8954fb6c3551d1835155a87d6294e668b5585cbb",
+      "actual_source_paths": [
+        "sspai.com/api/v1/article/index/page/get",
+        "sspai.com/api/v1/article/info/get"
+      ],
+      "status": "robots does not disallow the observed API prefix; user agreement prohibits automated access without written consent."
+    },
+    "/infzm/hot": {
+      "handler_source": "routes/infzm/hot.ts",
+      "handler_sha256": "0e6d3bcf0c405320e5fe8e44590a73979c7e9193aa828fff84f98a8c32985ef8",
+      "actual_source_paths": [
+        "www.infzm.com/hot_contents"
+      ],
+      "status": "robots has an empty Disallow value; candidate terms page was inconclusive."
+    },
+    "/gov/zhengce/zuixin": {
+      "handler_source": "routes/gov/zhengce/zuixin.ts",
+      "handler_sha256": "0ed52ef9d4a3bfa847b7cc45067014f731f622eb3bd2fa49816acaeee6e8a0f2",
+      "actual_source_paths": [
+        "www.gov.cn/zhengce/zuixin.htm",
+        "www.gov.cn/"
+      ],
+      "status": "no matching disallow was observed; site statement does not establish aggregation permission."
     }
   },
   "host_observations": [
@@ -137,6 +179,81 @@
           "can_fetch": false
         }
       ]
+    },
+    {
+      "host": "app.eeo.com.cn",
+      "url": "https://app.eeo.com.cn/robots.txt",
+      "status": 200,
+      "bytes": 342,
+      "sha256": "d108993027b02d667ba9a3a4604d4c96d1532384f1874b3c184a453328012898",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/",
+          "can_fetch": false
+        }
+      ],
+      "note": "wildcard disallow"
+    },
+    {
+      "host": "www.chinanews.com.cn",
+      "url": "https://www.chinanews.com.cn/robots.txt",
+      "status": 200,
+      "bytes": 858,
+      "sha256": "ac7e449a3af3fd62e0eb105c8ae07b82d5782352a23cac08bb6e405188af9a06",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/",
+          "can_fetch": true
+        }
+      ],
+      "note": "allow"
+    },
+    {
+      "host": "sspai.com",
+      "url": "https://sspai.com/robots.txt",
+      "status": 200,
+      "bytes": 153,
+      "sha256": "532e78026142da234f6461b1167bf87d7cf36c31d6e0297ed24d2bc1a0222f72",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/api/v1/article/index/page/get",
+          "can_fetch": true
+        }
+      ],
+      "note": "not disallowed"
+    },
+    {
+      "host": "www.infzm.com",
+      "url": "https://www.infzm.com/robots.txt",
+      "status": 200,
+      "bytes": 24,
+      "sha256": "e5c4b84484ee4216e9373be99380320c25dd94805f99f0a805846f087636553f",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/hot_contents",
+          "can_fetch": true
+        }
+      ],
+      "note": "empty disallow"
+    },
+    {
+      "host": "www.gov.cn",
+      "url": "https://www.gov.cn/robots.txt",
+      "status": 200,
+      "bytes": 811,
+      "sha256": "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/zhengce/zuixin.htm",
+          "can_fetch": true
+        }
+      ],
+      "note": "not disallowed"
     }
   ],
   "all_routes_remain_disabled": true,

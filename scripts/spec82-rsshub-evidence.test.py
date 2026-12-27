@@ -209,7 +209,11 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertTrue(self.route_policy["all_routes_remain_disabled"])
         refs = self.route_policy["route_references"]
         mapped = {row["route"]: row for row in self.source_map["routes"]}
-        self.assertEqual(set(refs), {"/weibo/search/hot", "/baidu/top", "/zhihu/hot", "/zhihu/daily"})
+        self.assertEqual(set(refs), {
+            "/weibo/search/hot", "/baidu/top", "/zhihu/hot", "/zhihu/daily",
+            "/eeo/kuaixun", "/chinanews", "/sspai/index", "/infzm/hot",
+            "/gov/zhengce/zuixin",
+        })
         for route, evidence in refs.items():
             self.assertEqual(evidence["handler_source"], mapped[route]["route_handler_source"])
             self.assertEqual(len(evidence["handler_sha256"]), 64)
@@ -226,9 +230,14 @@ class RSSHubEvidenceTests(unittest.TestCase):
         )
         self.assertFalse(host_rows["api.zhihu.com"]["path_decisions"][0]["can_fetch"])
         self.assertTrue(all(not row["can_fetch"] for row in host_rows["daily.zhihu.com"]["path_decisions"]))
+        self.assertFalse(host_rows["app.eeo.com.cn"]["path_decisions"][0]["can_fetch"])
+        self.assertTrue(host_rows["www.chinanews.com.cn"]["path_decisions"][0]["can_fetch"])
+        self.assertTrue(host_rows["sspai.com"]["path_decisions"][0]["can_fetch"])
+        self.assertTrue(host_rows["www.infzm.com"]["path_decisions"][0]["can_fetch"])
+        self.assertTrue(host_rows["www.gov.cn"]["path_decisions"][0]["can_fetch"])
         summary = ROUTE_POLICY_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("corrects the earlier namespace-host attribution", summary)
-        self.assertIn("all four candidate routes remain disabled", summary)
+        self.assertIn("all nine candidate routes remain disabled", summary)
 
 
 if __name__ == "__main__":

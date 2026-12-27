@@ -1,8 +1,8 @@
 {
   "schema": "wag.spec82.rsshub-terms-page-review.v1",
-  "reviewed_on_utc": "2026-12-27T18:12:00+00:00",
+  "reviewed_on_utc": "2026-12-27T21:23:00+00:00",
   "request_user_agent": "WAG-Source-Review/0.1",
-  "scope": "Ten publisher terms or copyright page candidates. Seven additional same-host pages were reviewed after the original three-page review. One read-only HTTPS GET per page, redirects not followed. No article, feed, RSSHub route, production service or shared proxy was contacted.",
+  "scope": "Twelve publisher terms or copyright page candidates. Ten earlier pages each received one read-only HTTPS GET. The two pages added on 2026-12-27 UTC each received two GETs, one for content review and one for an exact raw-response digest. Redirects were not followed. No article, feed, RSSHub route, production service or shared proxy was contacted.",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "all_91_routes_remain_disabled": true,
   "pages": [
@@ -130,6 +130,38 @@
       "redirect_location": null,
       "candidate_routes": [
         "/huanqiu/news/china"
+      ]
+    },
+    {
+      "publisher_host": "huanqiu.com",
+      "url": "https://corp.huanqiu.com/copyright/",
+      "robots_note": "The route's actual publisher host china.huanqiu.com returned robots.txt HTTP 200 with Allow: /. This does not grant content-use rights.",
+      "review_summary": "The copyright statement requires written authorization for reposting, linking or other use of content credited to 环球时报 or 环球网. It says other content may belong to third parties. No written authorization is present.",
+      "assessment": "explicit_written_authorization_required_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "request_count": 2,
+      "bytes": 16595,
+      "sha256": "fa72b6da359e42987b9f48f75374f547b688bfccdeab82162e776d3d016e5100",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/huanqiu/news/china"
+      ]
+    },
+    {
+      "publisher_host": "www.csrc.gov.cn",
+      "url": "https://www.csrc.gov.cn/csrc/c100227/c1362477/content.shtml",
+      "robots_note": "The publisher-host robots.txt request returned HTTP 302. Redirects were not followed, so route-level robots status remains unknown.",
+      "review_summary": "The legal statement identifies CSRC as owner of site information and says it may not be changed, sold or leased without permission. The route handler may fetch CSRC list and detail pages. Permission for the proposed collection and display is not established.",
+      "assessment": "reuse_permission_not_established_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "request_count": 2,
+      "bytes": 13516,
+      "sha256": "dbd710f54289f4663faa7ac439a5d04769b0d60d05150953bcf7f924202f54fc",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/csrc/news"
       ]
     },
     {

@@ -1,10 +1,10 @@
-# RSSHub publisher terms review — 2026-12-28
+# RSSHub publisher terms review — 2026-12-28 (updated 2026-12-27 UTC)
 
 ## Scope
 
-This is a limited review of ten publisher terms or copyright pages. Seven additional same-host pages were fetched after the original three-page review. Each page received one read-only HTTPS GET. Redirects were not followed. The [homepage-link candidate file](spec82-rsshub-terms-link-candidates-20261228.json) retains status, response digest, and links matching broad legal-page keywords. A matching link is only a lead. It does not establish permission.
+This is a limited review of twelve publisher terms or copyright pages. Nine additional same-host pages were fetched after the original three-page review. The ten earlier pages each received one read-only HTTPS GET. The two pages added on 2026-12-27 UTC each received two GETs, one for content review and one to record an exact raw-response digest. Redirects were not followed. The [homepage-link candidate file](spec82-rsshub-terms-link-candidates-20261228.json) retains status, response digest, and links matching broad legal-page keywords. A matching link is only a lead. It does not establish permission.
 
-The ten publisher terms pages were reviewed on their publisher hosts. Their response bodies are not stored. The [machine-readable review](spec82-rsshub-terms-review-20261228.json) records page digests and concise findings. No article, feed, RSSHub route, production service, or shared proxy was contacted.
+The twelve publisher terms pages were reviewed on their publisher hosts. Their response bodies are not stored. The [machine-readable review](spec82-rsshub-terms-review-20261228.json) records page digests and concise findings. No article, feed, RSSHub route, production service, or shared proxy was contacted.
 
 ## Findings
 
@@ -18,6 +18,8 @@ The ten publisher terms pages were reviewed on their publisher hosts. Their resp
 | 经济观察网 (`www.eeo.com.cn`) | `/eeo/kuaixun` | [Copyright notice](https://www.eeo.com.cn/aboutus/banquan.html) | The notice requires written special authorization for commercial, profit, or advertising use and restricts reproduction, copying, alteration, display, or use of content or service without written authorization. | No applicable written authorization is present. Keep disabled. |
 | 南方周末 (`www.infzm.com`) | `/infzm/hot` | [Candidate terms URL](https://www.infzm.com/terms) | The URL returned HTTP 200 with a page titled “更多频道 | 南方周末”. It did not expose an identifiable terms or copyright statement in the reviewed response. | Permission remains unestablished. Keep disabled and locate the actual terms page before any sampling. |
 | 环球网 (`huanqiu.com`) | `/huanqiu/news/china` | [Service terms](https://corp.huanqiu.com/terms/) | The terms say site content is protected and may be used only under authorization from 环球网 and relevant rights holders. They prohibit unauthorized copying, publishing, reposting, adaptation, compilation or commercial use. | No authorization is present. Keep disabled. |
+| 环球网 (`huanqiu.com`) | `/huanqiu/news/china` | [Copyright statement](https://corp.huanqiu.com/copyright/) | The statement requires written authorization for reposting, linking, or other use of content credited to 环球时报 or 环球网. It also says other content may belong to third parties. The route's actual publisher host `china.huanqiu.com` returned `robots.txt` with `Allow: /`; this does not grant content-use rights. | No written authorization is present. Keep disabled. |
+| 中国证监会 (`www.csrc.gov.cn`) | `/gov/csrc/news` | [Legal statement](https://www.csrc.gov.cn/csrc/c100227/c1362477/content.shtml) | The statement identifies CSRC as owner of site information and says the information may not be changed, sold, or leased without permission. The route handler may fetch CSRC list and detail pages. Its `robots.txt` request returned HTTP 302 and was not followed, so route-level robots status remains unknown. | Permission for the proposed collection and display is not established. Keep disabled. |
 | 国家统计局 (`www.stats.gov.cn`) | `/gov/stats/sj/zxfb` | [Service terms](https://www.stats.gov.cn/wzgl/202302/t20230217_1912857.html) | The statement permits reasonable, good-faith quotation of public news or reference information with attribution, but excludes third-party or restricted content and imposes conditions on reuse. | Whether the proposed feed aggregation satisfies those conditions is unverified. Keep disabled pending owner review. |
 | 国家药品监督管理局 (`www.nmpa.gov.cn`) | `/gov/nmpa/xxgk/ggtg` | [Site usage guide](https://www.nmpa.gov.cn/hudong/wzhshyzhn/index.html) | The page is a site usage guide and copyright footer. It does not provide a clear content-aggregation license in the reviewed response. | Permission remains unestablished. Keep disabled. |
 
@@ -25,4 +27,4 @@ Other homepage matches did not establish publisher permission. Some lead to a di
 
 ## Outcome
 
-All 91 candidate routes remain disabled. The reviewed pages provide reasons to withhold several sources pending explicit permission and leave other reviewed sources conditional or inconclusive. The remaining 52 publisher hosts still need terms review, and route-level robots matching must use each pinned handler's actual request paths. This report does not authorize sampling and does not complete #141.
+All 91 candidate routes remain disabled. The reviewed pages provide reasons to withhold several sources pending explicit permission and leave other reviewed sources conditional or inconclusive. The remaining 51 publisher hosts still need terms review, and route-level robots matching must use each pinned handler's actual request paths. This report does not authorize sampling and does not complete #141.

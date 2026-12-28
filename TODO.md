@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #107 B4 refusal matrix now checks MCP plus evaluator retries and an active provider/GDELT fallback path. Windows focused run passed 71 with two platform skips. Linux also requires the missing descriptor refusal. Moved the #60 publication-date regression out of the six-case challenge loop.
+
 - [x] #107 Implemented installed-wheel checks for the Quark 900-second challenge, persistent pause floor, multi-address dispatch, CONNECT timeout charging and shared category rate limit. Receipt validation rejects six corrupted fields. Local isolated Linux tests passed. Both CI profiles pending.
 - [x] #107 Both previous wheels stalled on silent TLS handshake cleanup in run 52404561993. Reproduced locally with Python 3.12. Fixed in SearXNG b1ab61229. All 46 local transport tests passed. The installed candidate completed both stalled TLS and CONNECT within the deadline tolerance. Each retained one unfinished charge and denied admission. The previous native baseline remains pinned and only exercises the CONNECT timeout.
 

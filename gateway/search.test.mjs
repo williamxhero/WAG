@@ -127,6 +127,13 @@ test('native challenge and rate refusals keep usable hits but stop strict page r
       verifyPage: async () => { reads++; },
     };
 
+    const hit = await searchSearxng(options);
+    assert.equal(hit.results.length, 1);
+    assert.equal(hit.retryable, false);
+    assert.equal(reads, 0);
+  }
+});
+
 test('publicationDateCoverage separates precise instants, calendar days and undated results', () => {
   assert.deepEqual(publicationDateCoverage([
     { published_at: '2026-12-27T10:00:00Z', published_on: '2026-12-27' },
@@ -134,12 +141,6 @@ test('publicationDateCoverage separates precise instants, calendar days and unda
     { published_at: null, published_on: null },
   ]), { total: 3, published_at: 1, published_on: 2, any_date: 2 });
   assert.deepEqual(publicationDateCoverage(undefined), { total: 0, published_at: 0, published_on: 0, any_date: 0 });
-});
-    const hit = await searchSearxng(options);
-    assert.equal(hit.results.length, 1);
-    assert.equal(hit.retryable, false);
-    assert.equal(reads, 0);
-  }
 });
 
 test('ambiguous native status cannot turn refusal into an empty retry', async () => {

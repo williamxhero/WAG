@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { searchSearxng } from './search.mjs';
+import { evaluateCase } from './eval-case.mjs';
 
 // MCP-boundary regression for the opt-in news mode wiring added to server.mjs (SPEC #72 follow-up).
 // The search module already tests ranking/dedup in isolation; this file checks that the *tool*
@@ -417,6 +418,59 @@ esac
   assert.equal(fixture.calls(), 1);
 });
 }
+
+test('native refusals stop fallback, MCP search and evaluator retries at one transaction', async t => {
+  const { enabled, status, retryable, engines, ...descriptor } = summary('complete', []);
+  const cases = ['engine_rate', 'domestic_rate', 'cooldown', 'clock_error', 'storage_error', 'unfinished_attempt']
+    .map(reason => {
+      const state = reason === 'unfinished_attempt' ? 'unfinished' : 'refused';
+      return [reason, summary(state, [engine(state, { reason })])];
+    });
+  cases.push(['provenance_error', { ...summary('complete', []), version: 1 }]);
+  const env = { WAG_PROTECTION_MANIFEST: '', ARTIFACT_MANIFEST_PATH: '' };
+  if (process.platform !== 'win32') {
+    const directory = await mkdtemp(path.join(tmpdir(), 'wag-snapshot-test-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const interpreter = path.join(directory, 'snapshot');
+    await writeFile(interpreter, `#!/bin/sh
+[ "$5" = snapshot ] || exit 2
+printf '%s\\n' '${JSON.stringify({ enabled: true, descriptor })}'
+`, { mode: 0o700 });
+    Object.assign(env, { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'),
+      WAG_PROTECTION_MANIFEST_SHA256: 'a'.repeat(64), SEARXNG_PYTHON: interpreter });
+    cases.push(['provenance_error', undefined]);
+  }
+  let response;
+  const fixture = await searchFixture(t, () => response, env);
+  for (const [reason, native] of cases) {
+    response = { results: [], outbound_protection: native };
+    const input = { query: 'report', time_range: 'day' };
+    const before = fixture.calls();
+    let attempts = 0;
+    const evaluation = await evaluateCase({ tool: 'web_search', retry: true, retryQuality: true, run: async () => {
+      attempts++;
+      const result = await fixture.search(input);
+      assert.equal(result.isError, true);
+      assert.equal(result.structuredContent.blocked_reason, reason);
+      assert.equal(result.structuredContent.retryable, false);
+      return { payload: result.structuredContent };
+    } });
+    assert.equal(evaluation.error.kind, 'outbound_protection_refused', reason);
+    assert.equal(attempts, 1);
+    assert.equal(fixture.calls() - before, 1);
+
+    let searches = 0, providers = 0, gdelt = 0;
+    await assert.rejects(searchSearxng({
+      baseUrl: 'http://searxng.test', evidencePolicy: 'spec82_page_only', timeWindowStrict: true,
+      input: { ...input, time_window_strict: true, news_mode: 'verified', news_source: 'hybrid' },
+      protectionState: { snapshot: async () => ({ enabled: true, descriptor }) },
+      fetchImpl: async () => { searches++; return Response.json(response); },
+      providerRouting: { active: true, search: async () => { providers++; } },
+      discoverGdelt: async () => { gdelt++; },
+    }), { kind: 'outbound_protection_refused', blockedReason: reason, retryable: false });
+    assert.deepEqual({ searches, providers, gdelt }, { searches: 1, providers: 0, gdelt: 0 });
+  }
+});
 
 test('MCP projects a native refusal on a non-2xx response without retrying or leaking raw text', async t => {
   const native = summary('refused', [engine('refused', { reason: 'engine_rate' })]);

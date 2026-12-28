@@ -196,6 +196,28 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         self.assertIn("--prior-manifest-digest", argv)
         self.assertIn("/prior/review.json", argv)
 
+    def test_route_revision_requires_exact_chinaso_only_receipt(self):
+        import runpy
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        previous = {"registry_digest": "05943269d830f6e3e23376dc79ecec58c884886aedbf75a2a69f2dba06935637",
+                    "config_digest": "a3c74f673a20630d1ab7ea1f62ff82d22fc20eef8f9259620fdb3d2ddf1f0cc1",
+                    "manifest": "/prior/review.json", "manifest_sha256": "1" * 64}
+        replacement = {"registry_digest": "f3417f53ba154b0061afe75566f3204e1110509a19f6e33cc7efd3b6c77f5a5c",
+                       "config_digest": "590ff80598f65ed58165e8388e4b3f155d52f87031dc5fd65a5d77e2314aa8bb"}
+        replacement["manifest"] = str(self.base / "replacement.json")
+        replacement["manifest_sha256"] = "2" * 64
+        Path(replacement["manifest"]).write_text(json.dumps({"python_executable": str(Path(sys.executable).resolve())}))
+        for engines in (["chinaso news"], ["bing", "chinaso news"], ["yandex"]):
+            receipt = json.dumps({"verified": True, "old_registry_digest": previous["registry_digest"],
+                                  "new_registry_digest": replacement["registry_digest"], "engines": engines})
+            with self.subTest(engines=engines), patch.dict(
+                    release["verify_artifact_registry_transition"].__globals__, run=Mock(return_value=(receipt, ""))):
+                if engines == ["chinaso news"]:
+                    release["verify_artifact_registry_transition"](previous, replacement, self.source)
+                else:
+                    with self.assertRaisesRegex(release["ReleaseError"], "source revision validation"):
+                        release["verify_artifact_registry_transition"](previous, replacement, self.source)
+
     def test_native_source_revision_gate_rejects_unverified_or_config_changes(self):
         import runpy
         release = runpy.run_path(str(SOURCE / "scripts/release.py"))
@@ -213,6 +235,26 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         replacement["config_digest"] = "f" * 64
         with self.assertRaisesRegex(release["ReleaseError"], "cannot change configuration"):
             release["verify_artifact_registry_transition"](previous, replacement, self.source)
+
+    def test_chinaso_route_transition_requires_reviewed_config_pair(self):
+        import runpy
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        transition = release["chinaso_route_transition"]
+        old_registry = "05943269d830f6e3e23376dc79ecec58c884886aedbf75a2a69f2dba06935637"
+        old_config = "a3c74f673a20630d1ab7ea1f62ff82d22fc20eef8f9259620fdb3d2ddf1f0cc1"
+        new_registry = "f3417f53ba154b0061afe75566f3204e1110509a19f6e33cc7efd3b6c77f5a5c"
+        new_config = "590ff80598f65ed58165e8388e4b3f155d52f87031dc5fd65a5d77e2314aa8bb"
+        previous = {"registry_digest": old_registry, "config_digest": old_config}
+        candidate = {"registry_digest": new_registry, "config_digest": new_config}
+        self.assertTrue(transition(previous, candidate))
+        self.assertTrue(transition(candidate, previous))
+        unchanged = dict(previous)
+        self.assertFalse(transition(previous, unchanged))
+        for changed in (dict(candidate, config_digest="a" * 64),
+                        dict(candidate, registry_digest="b" * 64)):
+            with self.subTest(changed=changed), self.assertRaisesRegex(
+                    release["ReleaseError"], "cannot change configuration"):
+                transition(previous, changed)
 
     def test_same_registry_artifact_rotation_does_not_need_source_revision(self):
         import runpy

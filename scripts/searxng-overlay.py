@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 import yaml
 
 from release import (ReleaseError, Interrupted, canonical, digest, load, run,
-                     save, safe_root, interrupt, valid_release_id, protection_binding)
+                     save, safe_root, interrupt, valid_release_id, protection_binding, chinaso_route_transition)
 
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
@@ -307,6 +307,21 @@ def switched_settings(base, previous, candidate):
                    "artifact_manifest": previous["manifest"]} or native["enabled"] is not True):
         raise ReleaseError("unexpected native artifact binding")
     merged = copy.deepcopy(base)
+    if chinaso_route_transition(previous, candidate):
+        engines = {entry["name"]: entry for entry in merged["engines"]}
+        expected = {"bing", "yandex", "quark", "chinaso news"}
+        proxy = merged["outgoing"].get("proxies")
+        domestic = engines.get("chinaso news", {})
+        if (set(engines) != expected or len(merged["engines"]) != len(expected)
+                or merged.get("use_default_settings") != {"engines": {"keep_only": sorted(expected)}}
+                or proxy != {"all://": ["http://127.0.0.1:7890"]}
+                or any("network" in entry for entry in engines.values())
+                or any(engines[name].get("proxies") != proxy for name in ("bing", "yandex"))
+                or engines["quark"].get("disabled") is not True
+                or domestic.get("engine") != "chinaso" or "proxies" in domestic
+                or domestic.get("disabled") is not False or domestic.get("inactive") is not False):
+            raise ReleaseError("unexpected ChinaSo route baseline")
+        domestic["proxies"] = {}
     merged["outgoing"]["wag_protection"]["artifact_manifest"] = candidate["manifest"]
     return merged
 

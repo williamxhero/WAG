@@ -692,10 +692,26 @@ def prepare(args):
         raise
 
 
+CHINASO_ROUTE = (
+    ("05943269d830f6e3e23376dc79ecec58c884886aedbf75a2a69f2dba06935637",
+     "a3c74f673a20630d1ab7ea1f62ff82d22fc20eef8f9259620fdb3d2ddf1f0cc1"),
+    ("f3417f53ba154b0061afe75566f3204e1110509a19f6e33cc7efd3b6c77f5a5c",
+     "590ff80598f65ed58165e8388e4b3f155d52f87031dc5fd65a5d77e2314aa8bb"),
+)
+
+
+def chinaso_route_transition(previous, replacement):
+    if previous["config_digest"] == replacement["config_digest"]:
+        return False
+    pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair not in (CHINASO_ROUTE, CHINASO_ROUTE[::-1]):
+        raise ReleaseError("artifact switch cannot change configuration")
+    return True
+
+
 def verify_artifact_registry_transition(previous, replacement, source):
     """Allow a registry change only when the replacement A artifact validates it."""
-    if previous["config_digest"] != replacement["config_digest"]:
-        raise ReleaseError("artifact switch cannot change configuration")
+    direct = chinaso_route_transition(previous, replacement)
     if previous["registry_digest"] == replacement["registry_digest"]:
         return
     manifest = load(Path(replacement["manifest"]))
@@ -719,7 +735,8 @@ def verify_artifact_registry_transition(previous, replacement, source):
                 or receipt.get("new_registry_digest") != replacement["registry_digest"]
                 or not isinstance(engines, list) or not engines
                 or any(type(engine) is not str for engine in engines)
-                or len(set(engines)) != len(engines)):
+                or len(set(engines)) != len(engines)
+                or (direct and engines != ["chinaso news"])):
             raise ValueError("invalid native source revision receipt")
     except (ValueError, TypeError, KeyError):
         raise ReleaseError("native source revision validation is invalid") from None

@@ -14,6 +14,7 @@ Two layers:
 Every number asserted here was measured against the live instance and is
 recorded in docs/searxng-engine-pool-timeouts-20261008.md.
 """
+import copy
 import importlib.util
 import json
 import os
@@ -142,6 +143,33 @@ class OverlayReviewTests(unittest.TestCase):
             protection["artifact_manifest"],
             f"/opt/wag-searxng/artifacts/{CURRENT_A_ARTIFACT}/review.json",
         )
+
+    def test_reviewed_native_route_switch_is_narrow_and_immutable(self):
+        from release import CHINASO_ROUTE
+        previous, candidate = [dict(registry_digest=r, config_digest=c, manifest=f"/{r}/review.json")
+                               for r, c in CHINASO_ROUTE]
+        proxy = {"all://": ["http://127.0.0.1:7890"]}
+        base = {"use_default_settings": {"engines": {"keep_only": ["bing", "chinaso news", "quark", "yandex"]}},
+                "outgoing": {"proxies": proxy, "wag_protection": {
+                    "enabled": True, "root": "/var/lib/wag-route-probe", "artifact_manifest": previous["manifest"]}},
+                "engines": [{"name": "bing", "proxies": proxy}, {"name": "yandex", "proxies": proxy},
+                            {"name": "quark", "disabled": True},
+                            {"name": "chinaso news", "engine": "chinaso", "inactive": False, "disabled": False}]}
+        original = copy.deepcopy(base)
+        actual = self.helper.switched_settings(base, previous, candidate)
+        self.assertEqual(base, original)
+        self.assertEqual(actual["engines"][-1].pop("proxies"), {})
+        self.assertEqual(actual["outgoing"]["wag_protection"].pop("artifact_manifest"), candidate["manifest"])
+        actual["outgoing"]["wag_protection"]["artifact_manifest"] = previous["manifest"]
+        self.assertEqual(actual, original)
+        for index, override in ((0, {"proxies": {}}), (1, {"network": "default"}), (2, {"disabled": False}),
+                                (3, {"proxies": None}), (3, {"inactive": True}), (3, {"engine": "bing"})):
+            changed = copy.deepcopy(base)
+            changed["engines"][index].update(override)
+            with self.subTest(override=override), self.assertRaises(self.helper.ReleaseError):
+                self.helper.switched_settings(changed, previous, candidate)
+        with self.assertRaises(self.helper.ReleaseError):
+            self.helper.switched_settings(base, previous, dict(candidate, config_digest="a" * 64))
 
     def test_approved_native_projection_is_preserved(self):
         base = yaml.safe_load(BASE)

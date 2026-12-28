@@ -25,6 +25,8 @@ UNOBSERVED_HOSTS_PATH = ROOT / "docs/spec82-rsshub-unobserved-handler-hosts-2026
 UNOBSERVED_HOSTS_MD_PATH = ROOT / "docs/spec82-rsshub-unobserved-handler-hosts-20261228.md"
 THEPAPER_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-terms-review-thepaper-followup-20261228.json"
 THEPAPER_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-terms-review-thepaper-followup-20261228.md"
+NBS_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-stats-handler-policy-followup-20261229.json"
+NBS_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-stats-handler-policy-followup-20261229.md"
 
 
 def canonical_digest(path):
@@ -46,6 +48,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.handler_robots = json.loads(HANDLER_ROBOTS_PATH.read_text(encoding="utf-8"))
         cls.unobserved_hosts = json.loads(UNOBSERVED_HOSTS_PATH.read_text(encoding="utf-8"))
         cls.thepaper_followup = json.loads(THEPAPER_FOLLOWUP_PATH.read_text(encoding="utf-8"))
+        cls.nbs_followup = json.loads(NBS_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -424,6 +427,28 @@ class RSSHubEvidenceTests(unittest.TestCase):
         })
         for row in rows:
             self.assertTrue(row.get("review_basis"))
+
+    def test_nbs_handler_policy_followup_preserves_protocol_and_permission_limits(self):
+        evidence = self.nbs_followup
+        self.assertEqual(evidence["pinned_rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(evidence["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(evidence["candidate_route"], "/gov/stats/sj/zxfb")
+        self.assertFalse(evidence["candidate_enabled"])
+        handler = evidence["handler"]
+        self.assertEqual(handler["source_path"], "lib/routes/gov/stats/index.tsx")
+        self.assertEqual(handler["bytes"], 6364)
+        self.assertEqual(handler["sha256"], "8a6e08612e306a1531bc7181f4aadb31a11390fd0103d60f483b12770822d6cf")
+        self.assertIn("requests those detail pages", " ".join(handler["observed_behavior"]))
+        robots = evidence["robots_observation"]
+        self.assertEqual(robots["requested_url"], "https://www.stats.gov.cn/robots.txt")
+        self.assertEqual(robots["status"], 404)
+        self.assertIn("HTTPS only", robots["scope_limit"])
+        self.assertTrue(any("No HTTP robots request" in item for item in evidence["not_performed"]))
+        self.assertEqual(evidence["terms_observation"]["status"], 200)
+        self.assertEqual(evidence["decision"], "keep_disabled")
+        markdown = NBS_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("the handler uses http", markdown)
+        self.assertIn("no sampling or source access was performed", markdown)
 
 
 if __name__ == "__main__":

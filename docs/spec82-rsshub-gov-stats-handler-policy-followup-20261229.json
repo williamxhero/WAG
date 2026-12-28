@@ -1,0 +1,49 @@
+{
+  "schema": "wag.spec82.rsshub-route-handler-policy-followup.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "pinned_rsshub_repository": "DIYgod/RSSHub",
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_path": "docs/spec82-rsshub-source-map-20261228.json",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "candidate_route": "/gov/stats/sj/zxfb",
+  "candidate_enabled": false,
+  "handler": {
+    "source_path": "lib/routes/gov/stats/index.tsx",
+    "source_url": "https://raw.githubusercontent.com/DIYgod/RSSHub/acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6/lib/routes/gov/stats/index.tsx",
+    "bytes": 6364,
+    "sha256": "8a6e08612e306a1531bc7181f4aadb31a11390fd0103d60f483b12770822d6cf",
+    "observed_behavior": [
+      "Default route limit is 15.",
+      "The handler first requests http://www.stats.gov.cn, then requests http://www.stats.gov.cn/sj/zxfb/.",
+      "It parses detail links from the list and requests those detail pages.",
+      "It extracts article HTML, attachments and dates from detail responses."
+    ],
+    "source_lines": {
+      "root_and_list_requests": "81-100",
+      "dynamic_detail_requests": "111-124",
+      "content_extraction": "146,157-165"
+    }
+  },
+  "robots_observation": {
+    "requested_url": "https://www.stats.gov.cn/robots.txt",
+    "status": 404,
+    "content_type": "text/html",
+    "response_bytes": 153,
+    "response_sha256": "6807c84bf35d67496e020c1528303b87d4759933c09817e514a7159ac689d352",
+    "request_user_agent": "WAG-Source-Review/0.1",
+    "scope_limit": "HTTPS only. The pinned handler uses HTTP, and this observation does not establish HTTP path policy or authorize route requests."
+  },
+  "terms_observation": {
+    "url": "https://www.stats.gov.cn/wzgl/202302/t20230217_1912857.html",
+    "status": 200,
+    "response_bytes": 127670,
+    "response_sha256": "fcb330d080046d9700e53c9a6416b3a97ca52a5cea770e7d467c2ea98589b5fe",
+    "assessment": "Conditional quotation of public information does not establish permission for automated full-HTML/detail-page aggregation or redistribution; third-party and restricted content remain excluded."
+  },
+  "decision": "keep_disabled",
+  "not_performed": [
+    "No HTTP robots request was made.",
+    "No list, detail, feed or RSSHub route was requested.",
+    "No source permission was inferred."
+  ]
+}

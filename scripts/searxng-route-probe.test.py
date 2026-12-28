@@ -1,4 +1,5 @@
 """Offline seam acceptance; never requests a public engine."""
+import asyncio
 import copy
 import importlib.util
 import os
@@ -67,7 +68,7 @@ class CandidateTests(unittest.TestCase):
         probe = helper()
         template = {"engines": [{"name": n, "proxies": {}} for n in probe.DOMESTIC]}
         for field in ({"proxies": {"all://": "http://dummy-secret@localhost:9"}},
-                      {"proxies": {}},
+                      {"proxies": {}}, {"proxies": None},
                       {"network": {"proxies": {}}}, {"network": "operator-network"}):
             with self.subTest(field=field):
                 result = probe.generate_candidate({"engines": [{"name": "quark", "disabled": False, **field}]}, template)
@@ -121,22 +122,25 @@ class CandidateTests(unittest.TestCase):
         merged = probe.validate_candidate(base, proposal, template)
         self.assertEqual(merged["engines"][0]["proxies"], {})
 
-    def test_enabled_direct_engine_can_clear_inherited_default_proxy(self):
+    def test_probe_arms_use_only_the_reviewed_proxy_map(self):
         probe = helper()
-        template = {"engines": [{"name": n, "proxies": {}} for n in probe.DOMESTIC]}
-        base = {"outgoing": {"proxies": {"all://": ["http://proxy.invalid:7890"]}},
-                "engines": [{"name": "chinaso news", "engine": "chinaso", "disabled": False,
-                             "inactive": False, "proxies": {}}]}
-        runtime = SimpleNamespace(entry=base["engines"][0])
-        transport = probe.OneSendTransport({"all://": "http://proxy.invalid:7890"})
-        self.assertIsNone(transport.proxy_for(runtime, "direct"))
-        with self.assertRaises(probe.ProbeError):
-            transport.proxy_for(runtime, "proxy")
-
-        for proxies, expected in (({"all://": ["http://proxy.invalid:7890"]}, "http://proxy.invalid:7890"),
-                                  ({"all://": "http://operator.invalid:8123"}, "http://operator.invalid:8123")):
-            runtime.entry = {"name": "chinaso news", "proxies": proxies}
-            self.assertEqual(transport.proxy_for(runtime, "proxy"), expected)
+        proxy = "http://proxy.invalid:7890"
+        transport = probe.OneSendTransport({"https://": proxy, "all://": "http://fallback.invalid:8123"})
+        transport.loop = None
+        transport.httpx = SimpleNamespace(Headers=dict, AsyncClient=Mock(), TimeoutException=TimeoutError, HTTPError=OSError)
+        context = SimpleNamespace(run_async=lambda exchange, loop: asyncio.run(exchange()))
+        name = "chinaso news"
+        request = {"method": "GET", "url": f"https://{probe.ENGINE_HOSTS[name]}/"}
+        override = {"all://": "http://operator.invalid:8123"}
+        for fields in ({"proxies": {}}, {"proxies": None}, {"proxies": override},
+                       {"network": {"proxies": override}}, {"network": "custom"}, {}):
+            runtime = SimpleNamespace(entry={"name": name, **fields}, package=probe)
+            for arm, expected in (("direct", None), ("proxy", proxy)):
+                with self.subTest(fields=fields, arm=arm):
+                    transport.transport = Mock(side_effect=RuntimeError("stop before network"))
+                    with self.assertRaisesRegex(RuntimeError, "stop before network"):
+                        transport.send(context, request, runtime, arm)
+                    transport.transport.assert_called_once_with(proxy=expected)
 
 
 def plan(*engines):

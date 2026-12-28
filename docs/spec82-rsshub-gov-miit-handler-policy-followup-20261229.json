@@ -1,0 +1,52 @@
+{
+  "schema": "wag.spec82.rsshub-route-handler-policy-followup.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "pinned_rsshub_repository": "DIYgod/RSSHub",
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_path": "docs/spec82-rsshub-source-map-20261228.json",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "candidate_route": "/gov/miit/zcwj",
+  "candidate_enabled": false,
+  "handler": {
+    "source_path": "lib/routes/gov/miit/zcwj.ts",
+    "source_url": "https://raw.githubusercontent.com/DIYgod/RSSHub/acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6/lib/routes/gov/miit/zcwj.ts",
+    "bytes": 2286,
+    "sha256": "7fc96b2c3c3ed97fb9896d823905ff958997025551d2e01f762edf02c764a47d",
+    "api_path": "/search-front-server/api/search/info",
+    "observed_behavior": [
+      "Uses HTTPS at www.miit.gov.cn.",
+      "Requests the search API with cateid 196, page p=1 and pg=10.",
+      "Emits titles, resolved URLs, publication time and the first available infoContent fieldValue as descriptions."
+    ],
+    "source_lines": {
+      "api_request_and_parameters": "23-43",
+      "result_mapping": "45-61",
+      "feed_construction": "63-68"
+    }
+  },
+  "robots_observation": {
+    "url": "https://www.miit.gov.cn/robots.txt",
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "response_bytes": 146,
+    "sha256": "55f7d9e99b8e2d4e0e193b2f0275501e6d9c1ebd29cadbea6a0da48a8587e3e0",
+    "path_decision": "unknown_missing_robots_does_not_grant_permission"
+  },
+  "homepage_terms_link_candidate": {
+    "source_report": "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.json",
+    "source_report_sha256": "da644369ce199c9430617aeb0ffa0c6ada31f3b543c0094611e58f4458df2108",
+    "url": "http://www.miit.gov.cn/zwgk/zcwj/wjfb/gg/art/2026/art_3f688e4f0f6a4aa79eea51db469c7b80.html",
+    "label": "《道路机动车辆生产企业及产品》（第414批）、《享受车船税减免优惠的节约能源 使用新能源汽车车型目录》（第九十三批）、《减免车辆购置税的新能源汽车车型目录》（第三十八批）",
+    "classification": "candidate_link_requires_page_review",
+    "assessment": "The label and URL identify a motor-vehicle/new-energy-vehicle catalogue notice, not site terms or a copyright statement. No page request was made."
+  },
+  "terms_reviewed": false,
+  "permission_assessment": "No terms or written source permission was established. A missing robots file does not grant content reuse rights.",
+  "decision": "keep_disabled",
+  "not_performed": [
+    "No MIIT search API request was made.",
+    "No policy article was requested.",
+    "No RSSHub route or feed was requested.",
+    "No permission was inferred from the homepage link or robots 404."
+  ]
+}

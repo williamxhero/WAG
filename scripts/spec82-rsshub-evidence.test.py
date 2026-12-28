@@ -31,6 +31,8 @@ NPC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-npc-handler-policy-followup-2
 NPC_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-npc-handler-policy-followup-20261229.md"
 CSRC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-csrc-handler-policy-followup-20261229.json"
 CSRC_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-csrc-handler-policy-followup-20261229.md"
+MIIT_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-miit-handler-policy-followup-20261229.json"
+MIIT_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-miit-handler-policy-followup-20261229.md"
 
 
 def canonical_digest(path):
@@ -55,6 +57,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.nbs_followup = json.loads(NBS_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.npc_followup = json.loads(NPC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.csrc_followup = json.loads(CSRC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
+        cls.miit_followup = json.loads(MIIT_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -500,6 +503,28 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertTrue(any("No CSRC list" in item for item in evidence["not_performed"]))
         summary = CSRC_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("it was an html homepage response", summary)
+        self.assertIn("keep the route disabled", summary)
+
+    def test_miit_handler_policy_followup_does_not_admit_missing_robots_or_false_terms_link(self):
+        evidence = self.miit_followup
+        self.assertEqual(evidence["pinned_rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(evidence["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(evidence["candidate_route"], "/gov/miit/zcwj")
+        self.assertFalse(evidence["candidate_enabled"])
+        handler = evidence["handler"]
+        self.assertEqual(handler["source_path"], "lib/routes/gov/miit/zcwj.ts")
+        self.assertEqual(handler["sha256"], "7fc96b2c3c3ed97fb9896d823905ff958997025551d2e01f762edf02c764a47d")
+        self.assertIn("cateid 196", " ".join(handler["observed_behavior"]))
+        robots = evidence["robots_observation"]
+        self.assertEqual(robots["status"], 404)
+        self.assertEqual(robots["path_decision"], "unknown_missing_robots_does_not_grant_permission")
+        candidate = evidence["homepage_terms_link_candidate"]
+        self.assertEqual(candidate["classification"], "candidate_link_requires_page_review")
+        self.assertIn("not site terms", candidate["assessment"])
+        self.assertFalse(evidence["terms_reviewed"])
+        self.assertEqual(evidence["decision"], "keep_disabled")
+        summary = MIIT_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("does not grant permission", summary)
         self.assertIn("keep the route disabled", summary)
 
 

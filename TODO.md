@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #107 [Both installed profiles](https://github.com/williamxhero/WAG/actions/runs/52393681379) passed the overlapping worker check at 5631de42b. Each phase recorded one config read, one crawler readiness request, three Playwright requests including two shell checks, and zero new searches or public connections. Both fresh workers reported HTTP 200. After natural expiry the remaining worker reported 503, core-only exit 0 and full exit 1. Isolated loopback only.
+
 - [x] #107 Added an installed readiness check for two simultaneously running gateway processes sharing one native ledger. Each worker runs core-only and full checks against its own cache. The receipt verifier requires positive config, Crawl4AI and Playwright counts alongside zero public traffic. All 11 Linux receipt tests passed. Installed execution is tracked separately in PR CI.
 
 - [x] #142 Added [date mismatch diagnostics](docs/spec132-archive-20261229.md#publication-metadata-diagnostic-for-142) and verified identical existing scores on 150 archived pages. All 48 mismatches concerned precision. Passed 26/26 benchmark tests. No independent labels added.
@@ -89,7 +91,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 ## Open issues
 
 - [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103) — Production shared-protection needs authenticated live MCP/parser, native positive/refused dispatches and durable CAPTCHA pause/resume across gateway and probe. The target recorded one admitted Yandex result set and a Bing cooldown. Cross-process persistence remains unverified in production.
-- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — Accept zero-search readiness across cold, repeated, multiworker and restart observations. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — Verify internal native initialization and network helper counts across cold, repeated, multiworker and restart observations. Reconcile remaining B acceptance evidence. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108) — Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132) — Combine the verified 30-query historical replay with 120 protected live queries and human review for the gateway baseline. The archive lacks 12 targets. The candidate needs 20 more queries with two publishers to reach 60%. Two quarantined batches stay excluded.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138) — P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. The refused Baidu canary made no dispatch.

@@ -54,6 +54,7 @@ def verify_outcomes(native, migration, pin, wheel_files):
         status = "not_checked" if expired else "passed"
         require_fields(lifecycle.get(phase), backend_searches=0, upstream_connections=0, upstream_headers=0,
                        config_reads=1, crawler_ready_reads=1, playwright_reads_including_shell=3,
+                       config_handlers=1, engine_initializations=0, network_helpers=0,
                        proxy_connections=0, core_only_exit=0, full_exit=int(expired),
                        http_status=503 if expired else 200, search_status=status, egress_status=status)
     require_fields(migration, scope="offline-synthetic", schema_version=2, verified_wheel_files=wheel_files,

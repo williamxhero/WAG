@@ -41,6 +41,34 @@ def require_loopback():
         raise RuntimeError("native MCP acceptance requires isolated Python and loopback-only networking")
 
 
+def monitor_native_calls(observations):
+    """Observe Python entry points across backend threads without replacing fork functions."""
+    monitor = sys.monitoring
+    tool = monitor.PROFILER_ID
+    monitor.use_tool_id(tool, "WAG native readiness counters")
+    log = observations.with_suffix(".calls")
+
+    def entered(code, offset):
+        path, name = code.co_filename, code.co_name
+        if path.endswith("/searx/webapp.py") and name == "config":
+            kind = "config"
+        elif ((path.endswith("/searx/search/__init__.py") and name == "initialize")
+              or ("/searx/engines/" in path and name in ("load_engines", "call_engine_setup", "init", "setup"))
+              or ("/searx/search/processors/" in path and name in ("init", "initialize", "init_engine"))):
+            kind = "engine_init"
+        elif ("/searx/network/" in path and name in (
+                "request", "multi_requests", "stream", "get", "post", "head", "put", "patch", "delete",
+                "options", "handle_async_request", "connect_tcp")):
+            kind = "network_helper"
+        else:
+            return monitor.DISABLE
+        with log.open("a", encoding="ascii") as stream:
+            stream.write(kind + "\n")
+
+    monitor.register_callback(tool, monitor.events.PY_START, entered)
+    monitor.set_events(tool, monitor.events.PY_START)
+
+
 def serve_backend(settings_file, upstream_port, observations, resume_search):
     from werkzeug.serving import make_server
 
@@ -69,6 +97,7 @@ def serve_backend(settings_file, upstream_port, observations, resume_search):
 
     if not Path(webapp.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
         raise RuntimeError("native MCP backend was not loaded from the installed wheel")
+    monitor_native_calls(observations)
 
     def observe(environ, start_response):
         if environ["PATH_INFO"] == "/config":
@@ -683,6 +712,10 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
     environment = dict(env, WAG_ROOT=str(root), PATH=f"{root}:{env['PATH']}")
     configs = observations.with_suffix(".config")
     prior_configs = configs.read_text().splitlines() if configs.exists() else []
+    calls = observations.with_suffix(".calls")
+    prior_calls = calls.read_text().splitlines()
+    if "network_helper" not in prior_calls:
+        raise RuntimeError("native call observer missed the positive release search")
     passed = phase in ("fresh", "restarted", "second_worker")
     proxy_log = observations.parent.parent / "proxy-accepts.txt"
     initial_accepts = proxy_log.read_bytes() if phase != "search_only" else None
@@ -727,6 +760,10 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
     reads = configs.read_text().splitlines()
     if reads != prior_configs + ["config"]:
         raise RuntimeError("cold and cached readiness must share a single native config lookup")
+    observed = calls.read_text().splitlines()
+    if observed != prior_calls + ["config"]:
+        raise RuntimeError("expected only the native config handler during readiness")
+    polled = observed[len(prior_calls):]
     # Two shell invocations also contact /healthz and /mcp directly. Only the
     # gateway checks /readyz and contributes the third Playwright request.
     crawler_reads = core_requests.count((11235, "/readyz"))
@@ -741,6 +778,8 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
         raise RuntimeError("health polling attempted a search, upstream request, or public probe")
     return {"core_only_exit": exits[0], "full_exit": exits[1], "http_status": ready["http_status"],
             "crawler_ready_reads": crawler_reads, "playwright_reads_including_shell": playwright_reads,
+            "config_handlers": polled.count("config"), "engine_initializations": polled.count("engine_init"),
+            "network_helpers": polled.count("network_helper"),
             "config_reads": len(reads) - len(prior_configs), "backend_searches": searches, "upstream_headers": headers,
             "upstream_connections": connections, "proxy_connections": len(proxy_connections),
             "search_status": search["status"], "result_count": search.get("result_count"),

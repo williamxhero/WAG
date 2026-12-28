@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #60 Preserved search-layer failure diagnostics across the real MCP tool boundary. A focused fixture forced an empty first pass and a filtered fallback with an unresponsive engine. The caller received the filtered count/reason, dropped time-range warning and engine timeout classification. Passed all 19 runnable tests in `gateway/server-search.test.mjs`, with two Windows-only release cases skipped.
+
 - [x] #107 [Both installed profiles](https://github.com/williamxhero/WAG/actions/runs/52395040030) at 6b809f1d1 rejected three duplicate MCP calls across two live gateways during one admitted synthetic release. Only one backend search occurred. Both profiles also passed native initialization and network helper counts.
 
 - [x] #107 [Installed native job](https://github.com/williamxhero/WAG/actions/runs/52394512721/job/162067198526) passed the call counters at c708bcc02. The release search exercised the network observer. Each readiness phase ran one native config handler and zero monitored engine initialization or network helper calls.
@@ -102,7 +104,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138) — P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. The refused Baidu canary made no dispatch.
 - [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141) — The disabled 91-route catalog exists in `sources/feeds.yaml`. Live deployment and first approved subscription remain. All 91 candidates are not yet eligible. No first-subscription evidence.
 - [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142) — Collect independent page labels across the frozen cohort and WeChat, measure extraction accuracy ≥95% and strict-day verified coverage ≥80%, with zero unverified strict results.
-- [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60) — Verify two independent engines on ≥80% of ≥20 protected queries, p95 ≤4s, and publication-date coverage improvement.
+- [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60) — MCP now surfaces filtered results, fallback time-range status and engine failure classes. Verify two independent engines on ≥80% of ≥20 protected queries, p95 ≤4s, and publication-date coverage improvement.
 - [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74) — Provider-specific live paired supply, latency, breaker and recovery evidence remain. Cooldowns do not count as quality passes.
 - [ ] [#82 Chinese-first search supply enhancement](https://github.com/williamxhero/WAG/issues/82) — Parent SPEC thresholds remain: gateway success ≥99%, two independent sources ≥60% of queries, recall@10 ≥70%, first-result relevance ≥80%, strict-day ≥80% verified coverage, date-label accuracy ≥95%, and public-account query hits ≥60%.
 - [ ] [#159 End-to-end delivery and mainline integration](https://github.com/williamxhero/WAG/issues/159) — Reconcile constituent evidence, owner decisions, exact-head jobs, mainline merge and release gates before closure.

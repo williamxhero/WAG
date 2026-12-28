@@ -548,6 +548,35 @@ test('normal web_search stays compatible: no news keys and unchanged engine orde
   assert.equal(typeof payload.trace_id, 'string');
 });
 
+test('web_search preserves filtered-result, dropped-time-range and engine-failure diagnostics', { timeout: 30000 }, async t => {
+  let calls = 0;
+  const { search } = await searchFixture(t, () => {
+    calls += 1;
+    if (calls === 1) return { results: [], number_of_results: 0, unresponsive_engines: [['yandex', 'timeout']] };
+    return {
+      results: [
+        { title: '404 Not Found', url: 'https://publisher.example/missing', content: '' },
+        { title: 'Detailed report on the event', url: 'https://publisher.example/2026/10/09/report',
+          content: 'The full story of the event.', engine: 'quark' },
+      ],
+      number_of_results: 2,
+      unresponsive_engines: [['yandex', 'timeout']],
+    };
+  });
+
+  const result = await search({ query: 'report', time_range: 'day' });
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  assert.equal(calls, 2);
+  assert.equal(result.structuredContent.filtered_out, 1);
+  assert.deepEqual(result.structuredContent.filtered_reasons, { http_error_page: 1 });
+  assert.equal(result.structuredContent.time_range, 'day');
+  assert.equal(result.structuredContent.time_range_applied, false);
+  assert.equal(result.structuredContent.time_range_enforced, false);
+  assert.match(result.structuredContent.time_range_note, /retry dropped it/);
+  assert.deepEqual(result.structuredContent.unresponsive_engines, [['yandex', 'timeout']]);
+  assert.deepEqual(result.structuredContent.failure_classes, { timeout: 1 });
+});
+
 test('web_search advertises the news_mode union and the verified-only controls in its tool schema', { timeout: 30000 }, async t => {
   const { client } = await searchFixture(t);
   const { tools } = await client.listTools();

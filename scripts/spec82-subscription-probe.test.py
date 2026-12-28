@@ -25,6 +25,17 @@ CATALOG = ROOT / "docs/subscription-validation-20261013.json"
 CLOCK = "2026-10-13T04:00:00.000Z"
 
 
+def openssl_executable():
+    executable = shutil.which("openssl")
+    if executable:
+        return executable
+    candidates = (
+        Path(os.environ.get("ProgramFiles", "")) / "Git/usr/bin/openssl.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Git/usr/bin/openssl.exe",
+    )
+    return next((str(path) for path in candidates if path.is_file()), None)
+
+
 @contextlib.contextmanager
 def fixture(respond, tls=None):
     received = []
@@ -89,6 +100,17 @@ class ProbeTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="wag99-synthetic-")
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
+
+    def test_openssl_lookup_finds_git_for_windows_fallback_without_path(self):
+        openssl = self.directory / "Git/usr/bin/openssl.exe"
+        openssl.parent.mkdir(parents=True)
+        openssl.write_bytes(b"fixture")
+        with patch("shutil.which", return_value=None), patch.dict(
+            os.environ,
+            {"ProgramFiles": str(self.directory), "LOCALAPPDATA": str(self.directory / "local")},
+            clear=True,
+        ):
+            self.assertEqual(openssl_executable(), str(openssl))
 
     def poll_module(self):
         spec = importlib.util.spec_from_file_location("poll", ROOT / "scripts/spec82-subscription-poll.py")
@@ -910,7 +932,7 @@ class ProbeTests(unittest.TestCase):
 
     def tls_fixture_contexts(self):
         key, cert = self.directory / 'synthetic-key.pem', self.directory / 'synthetic-cert.pem'
-        openssl = shutil.which('openssl')
+        openssl = openssl_executable()
         self.assertIsNotNone(openssl, 'local TLS acceptance requires openssl, never silently skipped')
         subprocess.run([openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(key), '-out', str(cert),
                         '-days', '1', '-subj', '/CN=synthetic.example', '-addext', 'subjectAltName=DNS:synthetic.example'],

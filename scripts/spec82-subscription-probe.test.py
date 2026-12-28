@@ -29,11 +29,14 @@ def openssl_executable():
     executable = shutil.which("openssl")
     if executable:
         return executable
-    candidates = (
-        Path(os.environ.get("ProgramFiles", "")) / "Git/usr/bin/openssl.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Git/usr/bin/openssl.exe",
-    )
-    return next((str(path) for path in candidates if path.is_file()), None)
+    for variable, suffix in (
+        ("ProgramFiles", "Git/usr/bin/openssl.exe"),
+        ("LOCALAPPDATA", "Programs/Git/usr/bin/openssl.exe"),
+    ):
+        root = Path(os.environ.get(variable, ""))
+        if root.is_absolute() and (root / suffix).is_file():
+            return str(root / suffix)
+    return None
 
 
 @contextlib.contextmanager
@@ -111,6 +114,23 @@ class ProbeTests(unittest.TestCase):
             clear=True,
         ):
             self.assertEqual(openssl_executable(), str(openssl))
+
+    def test_openssl_lookup_supports_per_user_git(self):
+        openssl = self.directory / "Programs/Git/usr/bin/openssl.exe"
+        openssl.parent.mkdir(parents=True)
+        openssl.write_bytes(b"fixture")
+        with patch("shutil.which", return_value=None), patch.dict(
+            os.environ, {"LOCALAPPDATA": str(self.directory)}, clear=True
+        ):
+            self.assertEqual(openssl_executable(), str(openssl))
+
+    def test_openssl_fallback_ignores_missing_and_relative_roots(self):
+        for env in ({}, {"ProgramFiles": ".", "LOCALAPPDATA": "relative"}):
+            with self.subTest(env=env), patch("shutil.which", return_value=None), patch.dict(
+                os.environ, env, clear=True
+            ), patch.object(Path, "is_file", return_value=True) as exists:
+                self.assertIsNone(openssl_executable())
+                exists.assert_not_called()
 
     def poll_module(self):
         spec = importlib.util.spec_from_file_location("poll", ROOT / "scripts/spec82-subscription-poll.py")

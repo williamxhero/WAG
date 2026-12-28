@@ -4,6 +4,9 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #141 handler-source limit corrected. The pinned China Tax route selects up to 10 rows; offline source-map and inventory binding tests pass 19/19.
+- [x] #141 Windows subscription-probe portability regression expanded for per-user Git, absent and relative roots. Suite ran 46 tests with 33 passes and 13 designed skips.
+
 - [x] #129 ChinaSo route split and offline Docker acceptance. Issue closed.
 - [x] #130 SPEC103-A outbound protection and CAPTCHA circuit-breaker scope. Issue closed; offline/native engineering acceptance is tracked by subsequent reliability receipts.
 - [x] #131 SearXNG latest-stable source upgrade and Chinese-engine assessment. Issue closed for source-upgrade/assessment AC; production deployment and live search quality remain tracked by #108, #82, and #159.
@@ -14,8 +17,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 - [x] #60/#74/#138 focused health, quality and server tests passed 44 tests with 2 existing skips. No offline implementation gap was found; production supply and provider settlement gates remain open.
 - [x] #138 bounded live provider observations now cover q008 and q026 for all three providers. Four calls returned 10 results each. Tencent returned two invalid responses because `Response.Pages` was absent. One initial Baidu preflight failed before send and reserved nothing. The ledger is ¥0.35 of ¥10.00. Evidence is in `docs/spec138-provider-live-observations-20261228.md/json`.
 - [x] Posted the bounded P1 provider evidence to parent #82, child #138, and PR #385. All remain open for quality, supply-duration and settlement evidence.
-- [x] #141 pinned RSSHub source and exact-route robots evidence. 63 publisher hosts and 91 routes inventoried. 17 terms/policy pages reviewed. The 13-route handler follow-up plus NBS, NPC, CSRC and MIIT handler/policy reviews are recorded. Both exact-handler supplements keep their candidate routes disabled because evidence does not establish aggregation permission. All candidate routes remain disabled.
-- [x] #141 offline subscription probe suite passed 44 tests with 13 designed skips after adding Git for Windows OpenSSL discovery and a regression test. This is local tooling acceptance only and does not authorize or sample any feed.
+- [x] #141 pinned RSSHub source and exact-route robots evidence. 63 publisher hosts and 91 routes inventoried. 17 terms/policy pages reviewed. The 13-route handler follow-up plus NBS, NPC, CSRC, MIIT and China Tax handler/policy reviews are recorded. All five exact-handler supplements keep their candidate routes disabled because evidence does not establish aggregation permission. All candidate routes remain disabled.
+- [x] #141 offline subscription probe suite ran 44 tests with 31 passes and 13 designed skips after adding Git for Windows OpenSSL discovery and a regression test. This is local tooling acceptance only and does not authorize or sample any feed.
 - [x] WAG PR #385 exact head `e202754be7dc5ebdc16fa65a7f46d8aae1b0866` passed reliability run [52315801083](https://github.com/williamxhero/WAG/actions/runs/52315801083), including SPEC103 installed-native acceptance.
 - [x] Target read-only release status verified: `runtime-nn8hxiti`, release `9ce9277567dd47ad9d9d3d8f24c48d21`, committed, admission available, public readiness degraded. No new release check was sent.
 - [x] Backfilled exact-head reliability run 52315801083 to WAG issues #103, #107, #108, and PR #385; all three jobs passed. The comments state the production gates that remain.
@@ -27,7 +30,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108). CI and disposable migration pass. Existing protected release record must remain intact. Do not issue a replacement release ID.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Full 150-query golden-set and threshold evidence remain. Two previous capture batches remain stopped and quarantined. Do not retry or score them as ordinary captures.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Multi-sample relevance/quality, Tencent response diagnosis and monthly settlement evidence remain.
-- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). Continue review of the remaining publisher hosts and route-level handlers. Exact-handler evidence now includes 17 candidates across the existing follow-up and four supplements. Each candidate needs source-specific rights and route-level policy before any sample. Current routes stay disabled.
+- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). Continue review of the remaining publisher hosts and route-level handlers. Exact-handler evidence now includes 18 candidates across the existing follow-up and five supplements. Each candidate needs source-specific rights and route-level policy before any sample. Current routes stay disabled.
 - [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142). Labeled-page corpus and verified strict-day threshold evidence remain.
 - [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60). Stable degraded readiness is recorded. Current protected multi-engine supply and measured publication-date coverage remain.
 - [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74). Required live paired supply, latency, breaker and recovery evidence remain.

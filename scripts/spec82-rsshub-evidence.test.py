@@ -33,6 +33,7 @@ CSRC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-csrc-handler-policy-followup
 CSRC_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-csrc-handler-policy-followup-20261229.md"
 MIIT_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-miit-handler-policy-followup-20261229.json"
 MIIT_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-miit-handler-policy-followup-20261229.md"
+CHINATAX_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-chinatax-handler-policy-followup-20261229.json"
 
 
 def canonical_digest(path):
@@ -58,6 +59,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.npc_followup = json.loads(NPC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.csrc_followup = json.loads(CSRC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.miit_followup = json.loads(MIIT_FOLLOWUP_PATH.read_text(encoding="utf-8"))
+        cls.chinatax_followup = json.loads(CHINATAX_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -526,6 +528,38 @@ class RSSHubEvidenceTests(unittest.TestCase):
         summary = MIIT_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("does not grant permission", summary)
         self.assertIn("keep the route disabled", summary)
+
+    def test_chinatax_handler_policy_followup_binds_actual_host_and_missing_rights(self):
+        evidence = self.chinatax_followup
+        self.assertEqual(evidence["pinned_rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(evidence["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(evidence["candidate_route"], "/gov/chinatax/latest")
+        self.assertFalse(evidence["candidate_enabled"])
+        handler = evidence["handler"]
+        self.assertEqual(handler["actual_request_host"], "fgk.chinatax.gov.cn")
+        self.assertEqual(handler["max_items"], 10)
+        route = evidence["candidate_route"]
+        mapped, = [row for row in self.source_map["routes"] if row["route"] == route]
+        recorded, = [row for row in self.handler_hosts["routes"] if row["route"] == route]
+        self.assertEqual(handler["sha256"], recorded["handler_sha256"])
+        self.assertEqual(handler["source_path"], "lib/" + mapped["route_handler_source"])
+        self.assertEqual(mapped["route_handler_source"], recorded["handler_source"])
+        self.assertEqual(mapped["route_handler_url"], handler["actual_request_host"] + handler["list_path"])
+        robots = evidence["robots_observation"]
+        self.assertEqual(robots["status"], 404)
+        self.assertIn("does_not_grant_permission", robots["path_decision"])
+        candidate = evidence["homepage_terms_link_candidate"]
+        self.assertNotEqual(candidate["publisher_homepage_host"], candidate["handler_host"])
+        self.assertEqual(candidate["handler_host"], handler["actual_request_host"])
+        self.assertEqual(candidate["publisher_homepage_host"], mapped["publisher_url"])
+        self.assertEqual(candidate["source_report_sha256"], canonical_digest(REMAINING_LINKS_PATH))
+        publisher, = [row for row in self.remaining_links["hosts"] if row["host"] == mapped["publisher_url"]]
+        self.assertIn(
+            {key: candidate[key] for key in ("label", "url", "classification")},
+            publisher["legal_link_candidates"],
+        )
+        self.assertFalse(evidence["terms_reviewed"])
+        self.assertEqual(evidence["decision"], "keep_disabled")
 
 
 if __name__ == "__main__":

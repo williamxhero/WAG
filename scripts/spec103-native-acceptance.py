@@ -219,7 +219,7 @@ def serve(scratch):
             proxy.serve_forever()
 
 
-def run_probe(manifest_path, origin_port, proxy_port):
+def run_probe(manifest_path, origin_port, proxy_port, *, second_pair=False):
     manifest = json.loads(manifest_path.read_text())
     scratch = manifest_path.parent
     probe = probe_module()
@@ -244,8 +244,9 @@ def run_probe(manifest_path, origin_port, proxy_port):
             yield transport
 
     probe.OneSendTransport.runtime = tls_runtime
-    (scratch / "settings.yml").write_text("engines:\n  - {name: bing, engine: bing, disabled: false, categories: [general]}\n")
-    (scratch / "proxies.yml").write_text(f"all://: http://127.0.0.1:{proxy_port}\n")
+    if not second_pair:
+        (scratch / "settings.yml").write_text("engines:\n  - {name: bing, engine: bing, disabled: false, categories: [general]}\n")
+        (scratch / "proxies.yml").write_text(f"all://: http://127.0.0.1:{proxy_port}\n")
     args = SimpleNamespace(manifest=str(manifest_path), manifest_digest=digest(manifest_path), isolated_dir=str(scratch),
                            settings=str(scratch / "settings.yml"), proxy_map=str(scratch / "proxies.yml"))
     ledger = Path(manifest["root"])
@@ -255,6 +256,8 @@ def run_probe(manifest_path, origin_port, proxy_port):
     if (report["partial"] or [s["result_count"] for s in samples] != [1, 1]
             or [s["http_attempts"] for s in samples] != [1, 2]):
         raise RuntimeError("required direct and CONNECT positives failed")
+    if second_pair:
+        return
     with sqlite3.connect((ledger / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
         rows = db.execute("SELECT caller,phase,outcome,connection_attempted,http_attempted FROM attempts ORDER BY attempt_id").fetchall()
     events = (scratch / "events.txt").read_text().splitlines()
@@ -277,9 +280,39 @@ def run_probe(manifest_path, origin_port, proxy_port):
         if baseline["arms"][arm]["wire"] != expected:
             raise RuntimeError("protected baseline accounting does not match the ledger and wire")
     verify_release_egress(manifest_path, manifest)
+    shared = verify_shared_limit(manifest_path, manifest, origin_port, proxy_port)
     print(json.dumps({"positive_arms": 2, "connection_attempts": 2, "http_headers": 3, "ledger_rows": len(rows),
+                      "shared_limit": shared,
                       "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1,
                       "route_probe_report": saved, "route_probe_baseline": baseline}))
+
+
+def verify_shared_limit(manifest_path, manifest, origin_port, proxy_port):
+    """Two probe workers exhaust one synthetic engine budget before native admission."""
+    from wag_protection import Refusal, open_store
+
+    # A clean interpreter keeps the probe supervisor free of native imports.
+    run(sys.executable, "-I", "-S", "-B", __file__, "--second-pair", manifest_path, origin_port, proxy_port)
+    root = Path(manifest["root"])
+    events = manifest_path.parent / "events.txt"
+    expected = ["GET", "CONNECT", "GET", "CONNECT", "HEAD", "GET", "CONNECT", "GET"]
+    callbacks = []
+
+    def unexpected(*args):
+        callbacks.append(True)
+        raise RuntimeError("native caller crossed the shared rate limit")
+
+    store = open_store(str(root), manifest=manifest, mode="synthetic")
+    result = store.run_engine("bing", caller="native_search", deadline_mono=time.monotonic() + 3,
+                              build=unexpected, send=unexpected, parse=unexpected)
+    with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        rows = db.execute("SELECT caller,phase,outcome,connection_attempted,http_attempted "
+                          "FROM attempts ORDER BY attempt_id").fetchall()
+    if (not isinstance(result, Refusal) or result.reason != "engine_rate" or callbacks
+            or rows != EXPECTED_ROWS * 2 or events.read_text().splitlines() != expected):
+        raise RuntimeError("cross-process probe and native engine accounting disagreed")
+    return {"probe_pairs": 2, "ledger_rows": len(rows), "native_refusal": result.reason,
+            "native_callbacks": len(callbacks)}
 
 
 def verify_release_egress(manifest_path, manifest):
@@ -419,6 +452,8 @@ def main():
         return parser_gate(Path(sys.argv[2]))
     if len(sys.argv) == 5 and sys.argv[1] == "--probe-gate":
         return run_probe(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+    if len(sys.argv) == 5 and sys.argv[1] == "--second-pair":
+        return run_probe(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), second_pair=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fork-source", type=Path, required=True)
     parser.add_argument("--wheel", type=Path, required=True)

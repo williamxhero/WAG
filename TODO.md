@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #107 [Both installed profiles](https://github.com/williamxhero/WAG/actions/runs/52395040030) at 6b809f1d1 rejected three duplicate MCP calls across two live gateways during one admitted synthetic release. Only one backend search occurred. Both profiles also passed native initialization and network helper counts.
+
 - [x] #107 [Installed native job](https://github.com/williamxhero/WAG/actions/runs/52394512721/job/162067198526) passed the call counters at c708bcc02. The release search exercised the network observer. Each readiness phase ran one native config handler and zero monitored engine initialization or network helper calls.
 - [x] #107 Extended the in-flight duplicate MCP check to two live gateway processes and three clients. Linux receipt tests passed 11/11. Installed evidence is pending CI.
 
@@ -94,7 +96,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 ## Open issues
 
 - [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103) — Production shared-protection needs authenticated live MCP/parser, native positive/refused dispatches and durable CAPTCHA pause/resume across gateway and probe. The target recorded one admitted Yandex result set and a Bing cooldown. Cross-process persistence remains unverified in production.
-- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — Confirm cross-worker duplicate ingress and reconcile remaining B acceptance evidence. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — Confirm shared engine limits across probe and native workers and reconcile remaining B acceptance evidence. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108) — Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132) — Combine the verified 30-query historical replay with 120 protected live queries and human review for the gateway baseline. The archive lacks 12 targets. The candidate needs 20 more queries with two publishers to reach 60%. Two quarantined batches stay excluded.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138) — P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. The refused Baidu canary made no dispatch.

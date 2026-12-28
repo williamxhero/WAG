@@ -724,7 +724,7 @@ class LocalSearchTests(unittest.TestCase):
 
     def test_golden_v2_changes_only_the_leap_year_reference(self):
         directory = SCRIPTS.parent / "eval"
-        original = (directory / "spec82-golden-v1.json").read_bytes().replace(b"\r\n", b"\n")
+        original = (directory / "spec82-golden-v1.json").read_bytes()
         self.assertEqual(hashlib.sha256(original).hexdigest(),
                          "e733411fac394e5848ce70e2fe864693110e13e19b0c6a6d98b12a941358cf95")
         expected = json.loads(original)

@@ -1,0 +1,13 @@
+{
+  "schema": "wag.spec138.provider-live-observations.v1",
+  "captured_at_utc": "2026-12-28",
+  "release_id": "9ce9277567dd47ad9d9d3d8f24c48d21",
+  "observations": [
+    {"observation_id":"1db7167d-319d-4948-8d93-5c2c2829063a","provider":"baidu","query_id":"q008","attempted_at":"2026-12-28T14:05:19.305Z","elapsed_ms":309,"response_received":true,"headers_ms":271,"status":"success","resultcount":10,"reserved_cents":0},
+    {"observation_id":"cd80e7ba-58c1-4cf1-9077-09e5251d3660","provider":"aliyun","query_id":"q008","attempted_at":"2026-12-28T14:05:32.767Z","elapsed_ms":510,"response_received":true,"headers_ms":507,"status":"success","resultcount":10,"reserved_cents":1},
+    {"observation_id":"3bf0c82d-b969-4b23-979b-f142a43179cd","provider":"tencent","query_id":"q026","attempted_at":"2026-12-28T14:05:33.783Z","elapsed_ms":209,"response_received":true,"headers_ms":207,"status":"invalid_response","resultcount":0,"reserved_cents":3,"diagnostic":{"stage":"pages_array","auth_success":null,"kind":"invalid_response","pages_type":"undefined","response_keys":["RequestId","Query","Version"]}}
+  ],
+  "post_batch_ledger_snapshot":{"month":"2026-12","global_monthly_cents":31,"monthly_cap_cents":1000,"providers":{"baidu":{"monthly_calls":6,"monthly_cents":0},"aliyun":{"monthly_calls":7,"monthly_cents":7},"tencent":{"monthly_calls":8,"monthly_cents":24}}},
+  "target_release_readiness":{"status":"degraded","core_ok":true,"public_connectivity_ok":false,"admission":"available","public_dependencies":{"searxng_search":{"public_unknown":true,"status":"not_checked","lookup_reason":"evidence_unknown"},"egress_proxy":{"public_unknown":true,"status":"not_checked","lookup_reason":"evidence_unknown"}}},
+  "scope":"One single-attempt observation per provider. No service environment or configuration changed. No retry or fallback. Response bodies, credentials, and content were not retained. Tencent's failed attempt still consumed a conservative reservation."
+}

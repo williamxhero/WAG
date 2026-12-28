@@ -18,27 +18,12 @@ retained = helpers["retained"]
 
 
 def revision(db, prior, target, label):
-    # A source revision has no live-hold changes. The audit records the full
-    # registry pair and uses an empty list for the set of released holds.
-    if prior["registry_digest"] == target["registry_digest"]:
-        raise ValueError("unchanged registry")
-    if db.execute("SELECT registry_digest FROM contract_meta").fetchall() != [(prior["registry_digest"],)]:
-        raise ValueError("wrong starting version")
-    if db.execute("SELECT 1 FROM registry_amendments WHERE authorization=?", (label,)).fetchone():
-        raise ValueError("duplicate revision")
-    for old, new in zip(prior["registry"], target["registry"], strict=True):
-        if dict(old, source_digest=new["source_digest"]) != new:
-            raise ValueError("changed engine policy")
-        cursor = db.execute(
-            "UPDATE engine_identities SET source_digest=? WHERE engine=? AND source_digest=?",
-            (new["source_digest"], old["engine"], old["source_digest"]),
-        )
-        if cursor.rowcount != 1:
-            raise ValueError("missing engine")
-    db.execute("UPDATE contract_meta SET registry_digest=? WHERE singleton=1", (target["registry_digest"],))
-    db.execute(
-        "INSERT INTO registry_amendments VALUES (NULL, ?, ?, ?, '[]', 100, 101, 'fixture')",
-        (label, prior["registry_digest"], target["registry_digest"]),
+    """Run the pinned candidate wheel's transaction on the disposable store."""
+    from wag_protection import ledger, source_revision
+
+    return source_revision._record_revision(
+        db, prior, target, prior_digest=ledger.json_digest(prior),
+        replacement_digest=ledger.json_digest(target), authorization=label, clock=ledger._clock(),
     )
 
 
@@ -48,11 +33,30 @@ def exercise(baseline, candidate):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         prepare([baseline, candidate], directory)
+        candidate_root = directory / "1"
+        sys.path.insert(0, str(candidate_root))
+        from wag_protection import ledger, source_revision
+
+        for module in (ledger, source_revision):
+            if Path(module.__file__).resolve().parent != candidate_root / "wag_protection":
+                raise RuntimeError("unexpected transaction implementation")
         manifests = []
         for index in ("0", "1"):
             doc = json.loads((directory / index / "fixture.json").read_bytes())
             data = json.dumps(doc["registry"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             doc["registry_digest"] = helpers["digest"](data.encode())
+            doc.update(
+                contract="wag.outbound.v2", schema="wag.protection-artifact.v2",
+                root=str(directory / "ledger-0"), mode="synthetic",
+                module_root=str(directory / index), shared_gid=os.getgid(),
+                allowed_uids=sorted({0, os.getuid()}), distributions={}, wheels={},
+                python_executable=str(Path(sys.executable).resolve()),
+                python_digest=helpers["digest"](Path(sys.executable).resolve().read_bytes()),
+                config_digest=helpers["read"]("protection-artifact.json")["config_digest"],
+            )
+            doc["artifact_digest"] = ledger.json_digest(
+                {key: doc[key] for key in source_revision.ARTIFACT_FIELDS}
+            )
             manifests.append(doc)
         root = directory / "ledger-0"
 
@@ -79,6 +83,18 @@ def exercise(baseline, candidate):
             for step, (a, b) in enumerate(((0, 1), (1, 0)), 1):
                 label = "fixture:source:" + str(step)
                 before = list(db.iterdump())
+                if step == 2:
+                    try:
+                        with db:
+                            db.execute("BEGIN IMMEDIATE")
+                            revision(db, manifests[a], manifests[b], "fixture:source:1")
+                    except ledger.ProtectionError as error:
+                        if error.reason != "capability_refused":
+                            raise
+                    else:
+                        raise RuntimeError("accepted reused authorization")
+                    if list(db.iterdump()) != before:
+                        raise RuntimeError("replay changed ledger")
                 db.execute("CREATE TEMP TRIGGER fail_audit BEFORE INSERT ON registry_amendments "
                            "BEGIN SELECT RAISE(ABORT, 'fixture interruption'); END")
                 try:
@@ -105,7 +121,18 @@ def exercise(baseline, candidate):
                     raise RuntimeError("integrity failure")
                 if db.execute("SELECT count(*) FROM registry_amendments").fetchone() != (step,):
                     raise RuntimeError("missing revision history")
-                print("fixture revision", a, b, "rollback on fault and retained state verified")
+                audit = db.execute(
+                    "SELECT authorization, old_registry_digest, new_registry_digest, engines_json "
+                    "FROM registry_amendments ORDER BY amendment_id"
+                ).fetchall()
+                expected = [
+                    (f"fixture:source:{n + 1}", manifests[n]["registry_digest"],
+                     manifests[1 - n]["registry_digest"], "[]")
+                    for n in range(step)
+                ]
+                if audit != expected:
+                    raise RuntimeError("incorrect revision audit")
+                print("wheel transaction", a, b, "rollback on fault and retained state verified")
 
 
 if __name__ == "__main__":

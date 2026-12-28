@@ -117,6 +117,47 @@ class BrowserProbeTests(unittest.TestCase):
 
 
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
+    def test_historical_manifest_cannot_be_substituted_for_committed_release_pin(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tx = root / "releases/current"
+            tx.mkdir(parents=True)
+            marker = root / ".release-current"
+            marker.write_text(str(tx))
+            helper = "scripts/searxng-protection-state.py"
+            (root / "scripts").mkdir()
+            (root / helper).write_bytes(b"installed")
+            inventory = {helper: {"sha256": release.digest(b"installed")}}
+            manifests = []
+            for suffix, artifact in (("current", "a"), ("historical", "b")):
+                manifest = root / f"{suffix}.json"
+                manifest.write_text(json.dumps(dict(
+                    artifact_digest=artifact*64, registry_digest="c"*64, config_digest="d"*64,
+                    schema="wag.protection-artifact.v2", contract="wag.outbound.v2",
+                    mode="production", python_executable="/usr/bin/python3.12",
+                    module_root="/opt/wag-searxng/artifacts/" + artifact*64 + "/runtime")))
+                manifests.append(manifest)
+            binding = release.protection_binding(manifests[0])
+            (root / "secrets").mkdir()
+            (root / "secrets/gateway.env").write_text(
+                f"WAG_PROTECTION_MANIFEST={manifests[0]}\n"
+                f"WAG_PROTECTION_MANIFEST_SHA256={binding['manifest_sha256']}\n")
+            state = dict(inventory=inventory, protection=binding, status="committed", searxng=True,
+                         release_id="e"*32)
+            release.save(tx / "provenance.json", dict(inventory=inventory, protection=binding,
+                                                     verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
+            with patch.object(release, "run") as run:
+                run.side_effect = release.ReleaseError("fixture native refusal")
+                with self.assertRaises(release.ReleaseError):
+                    release.inspect_current_claim(tx, state, root, root / "units")
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[argv.index("--manifest")+1], manifests[0])
+                self.assertNotEqual(argv[argv.index("--manifest")+1], manifests[1])
+                self.assertEqual(argv[argv.index("--release-id")+1], state["release_id"])
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
     def test_current_admission_only_uses_verified_committed_pin_once(self):
         spec = importlib.util.spec_from_file_location("release", SOURCE)

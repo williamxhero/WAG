@@ -17,7 +17,7 @@
 
 已按 RSSHub 固定提交 `acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6` 检查六个映射路由涉及的 handler。首页精选从 `m.thepaper.cn` 读取页面并由共享 `utils.ProcessItem` 处理项目。频道 handler 读取 `m.thepaper.cn` 页面及 `api.thepaper.cn/contentapi/nodeCont/getByChannelId`。侧边栏读取 `cache.thepaper.cn/contentapi/wwwIndex/rightSidebar`。这五条澎湃站内路由应由已取得的澎湃声明覆盖审查，但书面授权条件尚未满足。
 
-`/thepaper/factpaper` 的 handler 则请求 `api.factpaper.cn` 列表和详情接口，并通过 `factpaper.cn` 链接展示核查内容。该来源主机与权利主体需独立确认，不能仅凭澎湃声明推定其许可。
+`/thepaper/factpaper` 的 handler 则请求 `api.factpaper.cn` 列表和详情接口，并通过 `factpaper.cn` 链接展示核查内容。该来源主机与权利主体需独立确认，不能仅凭澎湃声明推定其许可。对 `https://www.factpaper.cn/` 只请求了一次首页，得到 HTTP 200、1,357 字节 HTML，没有 title 或法律链接，响应 SHA-256 为 `bb18890ad5c7942909ee7159a014b05f5b513e23ce2428f574b1678713e53953`。裸域 `https://factpaper.cn/` 的 TLS 连接失败，没有尝试绕过 TLS 或回退 HTTP。没有请求事实核查列表或详情 API。
 
 ## 决定
 

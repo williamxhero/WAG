@@ -65,8 +65,25 @@
       "api.factpaper.cn",
       "www.factpaper.cn"
     ],
-    "factpaper_requires_separate_rights_review": true
+    "factpaper_requires_separate_rights_review": true,
+    "factpaper_homepage_observations": {
+      "www.factpaper.cn": {
+        "url": "https://www.factpaper.cn/",
+        "status": 200,
+        "content_type": "text/html",
+        "bytes": 1357,
+        "sha256": "bb18890ad5c7942909ee7159a014b05f5b513e23ce2428f574b1678713e53953",
+        "title_present": false,
+        "legal_links_found": false
+      },
+      "factpaper.cn": {
+        "url": "https://factpaper.cn/",
+        "status": "tls_connection_error",
+        "details": "No TLS bypass or HTTP fallback was attempted."
+      }
+    },
+    "factpaper_terms_status": "not_established_keep_route_disabled"
   },
   "decision": "terms_obtained_written_authorization_missing_keep_thepaper_routes_disabled_factpaper_separate_review_required",
-  "scope": "No RSSHub route, feed endpoint, article endpoint, factpaper content endpoint, or production service was requested. An earlier request to the wrong same-site API hostname returned 302 and was not followed. Repeated requests to the correct API returned stable statement content with changing top-level response time metadata; the statement-content hash is the stable evidence digest."
+  "scope": "No RSSHub route, feed endpoint, article endpoint, factpaper content endpoint, or production service was requested. An earlier request to the wrong same-site API hostname returned 302 and was not followed. Repeated requests to the correct API returned stable statement content with changing top-level response time metadata; the statement-content hash is the stable evidence digest. The factpaper review made one homepage GET to www.factpaper.cn and did not request factpaper API/list/detail content."
 }

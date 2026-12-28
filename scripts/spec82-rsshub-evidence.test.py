@@ -270,6 +270,10 @@ class RSSHubEvidenceTests(unittest.TestCase):
             "m.thepaper.cn", "api.thepaper.cn", "cache.thepaper.cn",
         ])
         self.assertTrue(handler_scope["factpaper_requires_separate_rights_review"])
+        factpaper_home = handler_scope["factpaper_homepage_observations"]["www.factpaper.cn"]
+        self.assertEqual(factpaper_home["status"], 200)
+        self.assertFalse(factpaper_home["legal_links_found"])
+        self.assertEqual(handler_scope["factpaper_terms_status"], "not_established_keep_route_disabled")
         self.assertEqual(
             followup["decision"],
             "terms_obtained_written_authorization_missing_keep_thepaper_routes_disabled_factpaper_separate_review_required",
@@ -278,6 +282,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertIn("声明正文已取得", markdown)
         self.assertIn("书面授权", markdown)
         self.assertIn("factpaper.cn", markdown)
+        self.assertIn("没有 title 或法律链接", markdown)
         self.assertIn("继续禁用", markdown)
 
     def test_actual_handler_paths_replace_namespace_route_inference(self):

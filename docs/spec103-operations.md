@@ -8,6 +8,23 @@ When `core_ok` is true and public connectivity is unknown, inspect `lookup_reaso
 
 ## Inspect one release claim without changing the ledger
 
+For a committed deployment, run the coordinator from a reviewed checkout with
+access to the release inventory. Read the transaction path from the deployment
+marker. The coordinator checks it again under the release lock.
+
+```sh
+python3 scripts/release.py inspect-current-claim "$(cat /data/web-access-gateway/.release-current)"
+```
+
+The command requires a committed coordinated release, no pending transaction
+or sender holds, and matching provenance, installed files and manifest pin.
+It takes the ID and manifest from that transaction and calls the installed
+read-only adapter once. A historical manifest left in the configuration
+directory can refer to a different registry and produce `schema_error`.
+Check the transaction binding before diagnosing ledger damage. A complete
+claim with stale evidence confirms previous consumption only. It cannot
+refresh readiness or authorize another search.
+
 If the release helper reports `status=unknown`, `reason=storage_error` and
 `backend_transactions=0` while claiming an ID, keep the reported `release_id`.
 SQLite may already have committed the claim before a directory sync or lock

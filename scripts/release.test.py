@@ -142,11 +142,14 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
             (root / "secrets").mkdir()
             env = root / "secrets/gateway.env"
             env.write_text(f"WAG_PROTECTION_MANIFEST={manifest}\nWAG_PROTECTION_MANIFEST_SHA256={pin}\n")
-            state = dict(inventory=inventory, protection=binding, status="committed", searxng=True)
+            state = dict(inventory=inventory, protection=binding, status="committed", searxng=True,
+                         release_id="d"*32)
             release.save(tx / "provenance.json", dict(inventory=inventory, protection=binding,
                                                      verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
             def check():
                 release.check_current_admission(tx, state, root, root / "units")
+            def inspect():
+                return release.inspect_current_claim(tx, state, root, root / "units")
             with patch.object(release, "run") as run:
                 for file, value in [(marker, "other"), (root / ".release-pending", "pending"),
                                     (env, "wrong"), (manifest, manifest.read_text()+" "),
@@ -155,6 +158,8 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
                     file.write_text(value)
                     with self.assertRaises(release.ReleaseError):
                         check()
+                    with self.assertRaises(release.ReleaseError):
+                        inspect()
                     if old is None:
                         file.unlink()
                     else:
@@ -167,6 +172,24 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[4:6], [root / helper, "check-admission"])
                 self.assertEqual(argv[-2:], ["--manifest-digest", pin])
+                run.reset_mock()
+                claim = dict(release_id=state["release_id"], state="complete", ingress_used=True,
+                             evidence_state="stale", boot_matches=True)
+                receipt = dict(enabled=True, descriptor=dict(fields, version=2, contract="wag.outbound.v2"),
+                               release_claim=dict(claim, age_s=300))
+                run.return_value = (json.dumps(receipt), 0)
+                self.assertEqual(inspect(), claim)
+                run.assert_called_once()
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[4:6], [root / helper, "reconcile-release-claim"])
+                self.assertEqual(argv[-6:], ["--manifest", manifest, "--manifest-digest", pin,
+                                             "--release-id", state["release_id"]])
+                for wrong in (dict(receipt, descriptor=dict(receipt["descriptor"], registry_digest="f"*64)),
+                              dict(receipt, release_claim=dict(claim, release_id="e"*32)),
+                              dict(receipt, release_claim=dict(claim, ingress_used=1))):
+                    run.return_value = (json.dumps(wrong), 0)
+                    with self.assertRaises(release.ReleaseError):
+                        inspect()
                 run.reset_mock()
                 run.side_effect = release.ReleaseError("refused")
                 with self.assertRaises(release.ReleaseError):

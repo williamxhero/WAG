@@ -1539,21 +1539,54 @@ def held_activation(tx, state, root, unit_dir, *, rotating=False):
         raise
 
 
-def check_current_admission(tx, state, root, unit_dir):
+def verified_current_helper(tx, state, root, unit_dir):
     """Under the coordinator lock, use only the committed release's verified pin."""
     marker = root / ".release-current"
     if (state.get("status") != "committed" or exists(root / ".release-pending")
             or marker.is_symlink() or not marker.is_file() or marker.read_text().strip() != str(tx)):
-        raise ReleaseError("admission requires the current committed release with no pending transaction")
+        raise ReleaseError("requires the current committed release with no pending transaction")
     if not state.get("protection") or not state.get("searxng"):
-        raise ReleaseError("admission requires a coordinated protected release")
+        raise ReleaseError("requires a coordinated protected release")
     reject_sender_holds(unit_dir)
     verify_transaction_binding(tx, state, root)
     helper = "scripts/searxng-protection-state.py"
     if helper not in state["inventory"]:
         raise ReleaseError("missing installed protection helper")
     verify(root, state["inventory"])
-    verify_recovery_ready(state["protection"], installed_cli=root / helper)
+    return root / helper
+
+
+def check_current_admission(tx, state, root, unit_dir):
+    helper = verified_current_helper(tx, state, root, unit_dir)
+    verify_recovery_ready(state["protection"], installed_cli=helper)
+
+
+def inspect_current_claim(tx, state, root, unit_dir):
+    helper = verified_current_helper(tx, state, root, unit_dir)
+    attempt = state.get("release_id")
+    if not valid_release_id(attempt):
+        raise ReleaseError("missing committed release ID")
+    binding = state["protection"]
+    manifest = Path(binding["manifest"])
+    interpreter = load(manifest).get("python_executable")
+    if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
+        raise ReleaseError("missing approved interpreter")
+    output, _ = run([interpreter, "-I", "-S", "-B", helper, "reconcile-release-claim",
+                     "--root", "/var/lib/wag-route-probe", "--manifest", manifest,
+                     "--manifest-digest", binding["manifest_sha256"], "--release-id", attempt],
+                    "committed claim audit", timeout=30)
+    receipt = recovery_json(output)
+    descriptor = dict(version=2, contract="wag.outbound.v2",
+                      **{k: binding[k] for k in ("artifact_digest", "registry_digest", "config_digest")})
+    claim = receipt.get("release_claim") if isinstance(receipt, dict) else None
+    # The installed adapter validates age and state transitions. Return only bounded audit fields.
+    if (not isinstance(claim, dict) or claim.get("release_id") != attempt
+            or receipt.get("enabled") is not True or canonical(receipt.get("descriptor")) != canonical(descriptor)
+            or claim.get("state") not in ("claimed", "complete", "unknown")
+            or claim.get("evidence_state") not in ("absent", "invalid", "stale", "valid")
+            or any(type(claim.get(k)) is not bool for k in ("ingress_used", "boot_matches"))):
+        raise ReleaseError("committed claim mismatch")
+    return {k: claim[k] for k in ("release_id", "state", "ingress_used", "evidence_state", "boot_matches")}
 
 
 def recovery_json(output):
@@ -1826,6 +1859,7 @@ def main():
     reconcile.add_argument("transaction")
     reconcile.add_argument("--release-id", required=True)
     reconcile.add_argument("--inspect-only", action="store_true")
+    sub.add_parser("inspect-current-claim").add_argument("transaction")
     for name in ("activate", "bootstrap", "commit", "abort", "restore", "status", "check-admission"):
         sub.add_parser(name).add_argument("transaction")
     held = sub.add_parser("activate-held", help="install coordinated files while protected senders remain held")
@@ -1893,6 +1927,9 @@ def main():
             tx, state, locked_root, unit_dir = transaction(args.transaction)
             if root != locked_root:
                 raise ReleaseError("release transaction moved between roots")
+            if args.command == "inspect-current-claim":
+                print(json.dumps(inspect_current_claim(tx, state, root, unit_dir)))
+                return
             if args.command == "check-admission":
                 check_current_admission(tx, state, root, unit_dir)
                 print(json.dumps({"release_id": state["release_id"], "admission": "available",

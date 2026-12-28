@@ -6,6 +6,8 @@ Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `
 
 ## Completed
 
+- [x] #60/#103/#107/#159 Read-only target healthcheck on 2026-12-28 19:39 UTC. Core checks passed. SearXNG search and egress remained not_checked/evidence_unknown, so readiness returned 503. No search or release check was sent. Published to [#60](https://github.com/williamxhero/WAG/issues/60#issuecomment-8162118565), [#107](https://github.com/williamxhero/WAG/issues/107#issuecomment-8162119416), [#103](https://github.com/williamxhero/WAG/issues/103#issuecomment-8162120127), [#159](https://github.com/williamxhero/WAG/issues/159#issuecomment-8162121010) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8162121772).
+
 - [x] Exact-head checks passed at `b64a4cc215a319eefada80866a23c292b82f5fb6`: full WAG CI [52368077599](https://github.com/williamxhero/WAG/actions/runs/52368077599) and RSSHub offline [52368077590](https://github.com/williamxhero/WAG/actions/runs/52368077590). Results are recorded on [#138](https://github.com/williamxhero/WAG/issues/138#issuecomment-8162052844), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8162053368) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8162054414).
 
 - [x] #138 Updated the [Tencent response diagnostic contract](docs/spec82-tencent-response-diagnostics.md) to match the closed response-field allowlist and query-echo boolean. Missing `Pages` remains fail-closed. The live Tencent root cause is still unknown.
@@ -63,7 +65,7 @@ Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `
 ## Open issues
 
 - [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103). Exact-head installed-native evidence passes. Production shared-protection and durable CAPTCHA acceptance remain.
-- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107). Target core-only healthcheck passes. Public evidence remains not_checked, so full readiness is degraded. CI passed at the recorded revision. Target release lifecycle evidence remains.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107). Latest target check confirms core healthy while public evidence remains not_checked/evidence_unknown and readiness 503. No new release check was sent.
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108). CI and disposable migration pass. Existing protected release record must remain intact. Do not issue a replacement release ID.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Full 150-query golden-set and threshold evidence remain. Two previous capture batches remain stopped and quarantined. Do not retry or score them as ordinary captures.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Relevance and date quality remain unmeasured. Offline diagnostics cannot explain Tencent's live missing-Pages responses. Time-series hours are incomplete, and monthly settlement awaits authentic statements.
@@ -76,7 +78,7 @@ Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Tencent diagnostics and full deterministic checks passed at `b64a4cc215a319eefada80866a23c292b82f5fb6`. Outstanding production, quality, source-permission and owner gates remain, so keep draft.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Tencent diagnostics and full deterministic checks passed at `b64a4cc215a319eefada80866a23c292b82f5fb6`. The subsequent read-only target observation found public evidence unknown. Outstanding production, quality, source-permission and owner gates remain, so keep draft.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at verified head `024923981a6bc561fa84aed7d0653eea14e3e4e7`, with its exact-head CI green. Production quality is not inferred from CI.
 
 ## Guardrails

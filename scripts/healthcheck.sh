@@ -7,6 +7,11 @@ ROOT="${WAG_ROOT:-/data/web-access-gateway}"
 mode="${1:-}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+if (( $# > 1 )); then
+  printf '{"layer":"healthcheck","ok":false,"error":{"kind":"invalid_argument"}}\n' >&2
+  exit 2
+fi
+
 case "$mode" in
   --help|-h)
     printf 'Usage: %s [--core-only]\n' "${0##*/}"

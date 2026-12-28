@@ -44,6 +44,13 @@ class HealthcheckCliTests(unittest.TestCase):
         self.assertEqual(result.stderr.strip(),
                          '{"layer":"healthcheck","ok":false,"error":{"kind":"invalid_argument"}}')
 
+    def test_extra_argument_fails_before_reading_secrets_or_probing(self):
+        result = self.invoke("--core-only", "unexpected")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr.strip(),
+                         '{"layer":"healthcheck","ok":false,"error":{"kind":"invalid_argument"}}')
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@
   "request_user_agent": "WAG-Source-Review/0.1",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings",
-  "scope": "Nine route decisions are bound to pinned RSSHub handler sources. One read-only robots lookup per actual request host, redirects not followed. No feed, article, API response or publisher content fetched.",
+  "scope": "Twelve route decisions are bound to pinned RSSHub handler sources. One read-only robots lookup per actual request host, redirects not followed. No feed, article, API response or publisher content fetched.",
   "route_references": {
     "/weibo/search/hot": {
       "handler_source": "routes/weibo/search/hot.tsx",
@@ -82,6 +82,30 @@
         "www.gov.cn/"
       ],
       "status": "no matching disallow was observed; site statement does not establish aggregation permission."
+    },
+    "/bilibili/hot-search": {
+      "handler_source": "routes/bilibili/hot-search.ts",
+      "handler_sha256": "59053fdf3399a8030a3a4a63520e51863729f20870017a2c75434cdd9c0f8921",
+      "actual_source_paths": [
+        "api.bilibili.com/x/web-interface/wbi/search/square"
+      ],
+      "status": "api.bilibili.com robots has User-agent: * Disallow: /; the actual API request path is disallowed."
+    },
+    "/bilibili/popular/all": {
+      "handler_source": "routes/bilibili/popular.ts",
+      "handler_sha256": "3a0c68afa869028b2954b58125656122d91936f141085d5627aca75811a997b0",
+      "actual_source_paths": [
+        "api.bilibili.com/x/web-interface/popular"
+      ],
+      "status": "api.bilibili.com robots has User-agent: * Disallow: /; the actual API request path is disallowed."
+    },
+    "/xueqiu/hots": {
+      "handler_source": "routes/xueqiu/hots.ts",
+      "handler_sha256": "f322f1283d35d652c8ba5e717f25aff39ebad03e9cbff7a3dcf7b29c58746275",
+      "actual_source_paths": [
+        "api.xueqiu.com/statuses/hots.json"
+      ],
+      "status": "api.xueqiu.com robots has User-agent: * Disallow: /; the actual API request path is disallowed."
     }
   },
   "host_observations": [
@@ -254,6 +278,47 @@
         }
       ],
       "note": "not disallowed"
+    },
+    {
+      "host": "api.bilibili.com",
+      "url": "https://api.bilibili.com/robots.txt",
+      "checked_paths": [
+        "/x/web-interface/wbi/search/square",
+        "/x/web-interface/popular"
+      ],
+      "status": 200,
+      "bytes": 30,
+      "sha256": "c3ed3b5665fe59826dc5859796097af6f1340df9056c521de4928639aa9bffef",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/x/web-interface/wbi/search/square",
+          "can_fetch": false
+        },
+        {
+          "path": "/x/web-interface/popular",
+          "can_fetch": false
+        }
+      ],
+      "note": "User-agent: * Disallow: /."
+    },
+    {
+      "host": "api.xueqiu.com",
+      "url": "https://api.xueqiu.com/robots.txt",
+      "checked_paths": [
+        "/statuses/hots.json"
+      ],
+      "status": 200,
+      "bytes": 26,
+      "sha256": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/statuses/hots.json",
+          "can_fetch": false
+        }
+      ],
+      "note": "User-agent: * Disallow: /."
     }
   ],
   "all_routes_remain_disabled": true,

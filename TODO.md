@@ -1,0 +1,45 @@
+# WAG issue delivery TODO
+
+Last verified 2026-12-28. GitHub is the source of truth for issue and PR state. This file tracks the open delivery scope and the evidence still needed to close it.
+
+Issue count: #129 is closed; 11 related issues remain open (1 of 12 closed).
+
+Latest provider budget snapshot: 2026-12-28 read-only target ledger query reported 27 cents reserved for the month against the 1000-cent cap. Ledger `quick_check=ok`, schema 1. Breakdown: Baidu 5 calls / 0 cents, Aliyun 6 calls / 6 cents, Tencent 7 calls / 21 cents. Daily totals reconcile with monthly calls. This is WAG ledger reservation evidence only, not provider billing settlement or P1 quality acceptance.
+
+## Completed work
+
+- [x] #129 ChinaSo route split and offline Docker acceptance. Issue closed.
+- [x] WAG `e956ebb55f38cafce751e7cef064bbcad1a7d368` passed reliability run [52280304332](https://github.com/williamxhero/WAG/actions/runs/52280304332), including deterministic tests and both SPEC103 native jobs.
+- [x] SearXNG PR #32 exact head `024923981a6bc561fa84aed7d0653eea14e3e4e7` has green checks. WAG native CI built and exercised its pinned wheel.
+- [x] One protected release check was executed and retained. It returned partial results, Bing cooldown, and date coverage 0/6. Egress HEAD was not sent under the quality-failure rule. This is a recorded attempt, not a passing release gate.
+- [x] Reconciled RSSHub review coverage against the pinned source map: 63 publisher hosts and 91 routes, with 15 hosts reviewed across 17 terms pages. The remaining 48 hosts and 70 routes lack a terms-page decision. All routes remain disabled.
+- [x] RSSHub source evidence integrity tests passed 13/13.
+- [x] #141 exact-route robots review now binds 12 routes to pinned RSSHub handler hashes. The Bilibili hot-search/popular and Xueqiu hot handlers target API paths covered by saved `User-agent: * Disallow: /` responses. All three routes remain disabled. RSSHub evidence suite passes 13/13.
+- [x] #60 diagnostic fields are already forwarded and covered by code tests. Live supply and publication-date measurements remain outstanding.
+- [x] #60 read-only readiness window: 31 authenticated `/readyz` GETs over 60.003 seconds against target release `runtime-nn8hxiti` / release ID `9ce9277567dd47ad9d9d3d8f24c48d21`, reviewed WAG revision `10a7fe2f1063b1d496dc8d5bdb0aa4b4c8aed319`. All 31 returned HTTP 503 with `core_ok=true`, `public_connectivity_ok=false`, `status=degraded`; zero transport errors. The exact target readiness/server files match the tested `e956ebb` files. This was stable degraded readiness, not public readiness. No search or egress request was sent. Sanitized row digest `86598f834a0c302dde16df31ef4ca6f14c37f4136c20967b7513ad866f6ff646`.
+
+## Open issues
+
+- [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103). Exact-head installed-native evidence passes. Production shared-protection and durable CAPTCHA acceptance remain unverified.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107). CI covers the engineering path. Production lifecycle evidence remains incomplete.
+- [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108). Disposable migration and CI pass. The consumed release attempt must remain unchanged. Existing acceptance notes prohibit issuing a new release ID to replace it.
+- [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Need the full 150-query golden-set report and threshold calibration. Existing route samples are partial and do not include strict-day page evidence.
+- [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Provider contract and offline budget gates pass. Live quality is incomplete, including the retained Tencent invalid-response result. Month settlement evidence is not complete.
+- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). Docker and candidate YAML checks pass. Review the remaining 48 publisher hosts and 70 routes. Exact-route robots evidence now covers 12 routes, including three explicit API-path denials. Only sample sources with adequate source-specific permission and route-level policy evidence.
+- [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142). Need the real labeled-page corpus and verified strict-day result meeting the issue threshold.
+- [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60). The 60-second readiness observation is complete and consistently degraded. Still need current protected multi-engine samples and measured `published_at` coverage.
+- [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74). Need the required live paired supply, latency, breaker and recovery evidence.
+- [ ] [#82 Chinese-first search supply enhancement](https://github.com/williamxhero/WAG/issues/82). Parent issue remains open until its P0–P3 quality and source gates pass.
+- [ ] [#159 End-to-end delivery and mainline integration](https://github.com/williamxhero/WAG/issues/159). Depends on the outstanding SPEC103, search-quality, source-permission and final owner gates.
+
+## Pull requests
+
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft and open. Exact-head CI passes. Mark ready and merge only after the required issue acceptance gates are satisfied.
+- [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft and open with clean merge state and green exact-head CI. Production quality evidence is not inferred from CI.
+
+## Operating notes
+
+- Bing cooldown is retained as a non-blocking observation, while quality and supply thresholds remain independently evaluated.
+- Do not replay the consumed Release Check or replace it with a new ID.
+- Keep RSSHub routes disabled until each source has a reviewed basis for access and use. Robots observations alone do not grant content rights.
+- Preserve existing untracked workspace artifacts. Update this file when issue state or acceptance evidence changes.

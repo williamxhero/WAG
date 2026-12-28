@@ -20,6 +20,7 @@ REMAINING_LINKS_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-remainin
 REMAINING_LINKS_MD_PATH = ROOT / "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.md"
 HANDLER_HOSTS_PATH = ROOT / "docs/spec82-rsshub-handler-host-inventory-20261228.json"
 HANDLER_HOSTS_MD_PATH = ROOT / "docs/spec82-rsshub-handler-host-inventory-20261228.md"
+HANDLER_ROBOTS_PATH = ROOT / "docs/spec82-rsshub-handler-robots-review-20261228.json"
 UNOBSERVED_HOSTS_PATH = ROOT / "docs/spec82-rsshub-unobserved-handler-hosts-20261228.json"
 UNOBSERVED_HOSTS_MD_PATH = ROOT / "docs/spec82-rsshub-unobserved-handler-hosts-20261228.md"
 
@@ -40,6 +41,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.route_policy = json.loads(ROUTE_POLICY_PATH.read_text(encoding="utf-8"))
         cls.remaining_links = json.loads(REMAINING_LINKS_PATH.read_text(encoding="utf-8"))
         cls.handler_hosts = json.loads(HANDLER_HOSTS_PATH.read_text(encoding="utf-8"))
+        cls.handler_robots = json.loads(HANDLER_ROBOTS_PATH.read_text(encoding="utf-8"))
         cls.unobserved_hosts = json.loads(UNOBSERVED_HOSTS_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
@@ -238,12 +240,16 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertEqual(set(refs), {
             "/weibo/search/hot", "/baidu/top", "/zhihu/hot", "/zhihu/daily",
             "/eeo/kuaixun", "/chinanews", "/sspai/index", "/infzm/hot",
-            "/gov/zhengce/zuixin",
+            "/gov/zhengce/zuixin", "/bilibili/hot-search", "/bilibili/popular/all",
+            "/xueqiu/hots",
         })
         for route, evidence in refs.items():
             self.assertEqual(evidence["handler_source"], mapped[route]["route_handler_source"])
             self.assertEqual(len(evidence["handler_sha256"]), 64)
             self.assertTrue(evidence["actual_source_paths"])
+        pinned_inventory = {row["route"]: row for row in self.handler_hosts["routes"]}
+        for route, evidence in refs.items():
+            self.assertEqual(evidence["handler_sha256"], pinned_inventory[route]["handler_sha256"])
         host_rows = {row["host"]: row for row in self.route_policy["host_observations"]}
         self.assertEqual(host_rows["s.weibo.com"]["status"], 302)
         self.assertEqual(host_rows["top.baidu.com"]["status"], 404)
@@ -261,9 +267,33 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertTrue(host_rows["sspai.com"]["path_decisions"][0]["can_fetch"])
         self.assertTrue(host_rows["www.infzm.com"]["path_decisions"][0]["can_fetch"])
         self.assertTrue(host_rows["www.gov.cn"]["path_decisions"][0]["can_fetch"])
+        self.assertEqual(host_rows["api.bilibili.com"]["path_decisions"], [
+            {"path": "/x/web-interface/wbi/search/square", "can_fetch": False},
+            {"path": "/x/web-interface/popular", "can_fetch": False},
+        ])
+        self.assertEqual(host_rows["api.xueqiu.com"]["path_decisions"], [
+            {"path": "/statuses/hots.json", "can_fetch": False},
+        ])
+        self.assertEqual(
+            host_rows["api.bilibili.com"]["sha256"],
+            "c3ed3b5665fe59826dc5859796097af6f1340df9056c521de4928639aa9bffef",
+        )
+        self.assertEqual(
+            host_rows["api.xueqiu.com"]["sha256"],
+            "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+        )
+        root_observations = {row["publisher_host"]: row for row in self.handler_robots["hosts"]}
+        for host in ("api.bilibili.com", "api.xueqiu.com"):
+            observed = root_observations[host]
+            self.assertEqual(observed["robots_sha256"], host_rows[host]["sha256"])
+            self.assertTrue(any(
+                group["agents"] == ["*"] and
+                {rule["directive"]: rule["value"] for rule in group["rules"]}.get("disallow") == "/"
+                for group in observed["groups"]
+            ))
         summary = ROUTE_POLICY_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("corrects the earlier namespace-host attribution", summary)
-        self.assertIn("all nine candidate routes remain disabled", summary)
+        self.assertIn("all twelve candidate routes remain disabled", summary)
 
     def test_remaining_terms_link_inventory_is_bounded_and_non_admitting(self):
         digest = canonical_digest(MAP_PATH)

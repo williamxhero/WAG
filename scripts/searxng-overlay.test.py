@@ -34,12 +34,12 @@ WRAPPER = SOURCE / "scripts" / "searxng-apply-overlay.sh"
 OVERLAY = SOURCE / "config" / "searxng" / "settings-overlay.yml"
 
 # Engines the reviewed overlay turns on for a default (general) or news query.
-ENABLED = {"yandex", "quark", "bing", "chinaso news"}
+ENABLED = {"yandex", "bing", "chinaso news"}
 # Engines the reviewed overlay keeps off, with the measured failure mode that
 # justifies it.  google news is listed on purpose: it is not a workaround for
 # google in this SearXNG release, it answers 403 from the same retired endpoint.
 DISABLED = {
-    "google", "google news", "brave", "mojeek", "duckduckgo", "qwant",
+    "quark", "google", "google news", "brave", "mojeek", "duckduckgo", "qwant",
     "baidu", "sogou", "360search", "startpage", "crowdview", "mwmbl",
     "naver", "privacywall",
 }
@@ -108,13 +108,20 @@ class OverlayReviewTests(unittest.TestCase):
 
     def test_reviewed_enabled_and_disabled_pool_is_exactly_what_was_measured(self):
         merged = self.engines(self.merged)
-        enabled = {name for name in self.names if not merged[name]["disabled"]}
-        disabled = {name for name in self.names if merged[name]["disabled"]}
+        enabled = {name for name in self.names if not merged[name]["disabled"]
+                   and not merged[name].get("inactive", False)}
+        disabled = {name for name in self.names if merged[name]["disabled"]
+                    or merged[name].get("inactive", False)}
         self.assertEqual(enabled, ENABLED)
         self.assertEqual(disabled, DISABLED)
         # Explicit regression guard: switching google to google news would only
         # trade one 403 engine for another in this SearXNG release.
         self.assertTrue(merged["google news"]["disabled"])
+
+    def test_live_hold_remains_inactive(self):
+        quark = self.engines(self.merged)["quark"]
+        self.assertTrue(quark["inactive"])
+        self.assertTrue(quark["disabled"])
 
     def test_overlay_re_disables_a_stale_local_setting(self):
         stale = self.helper.merge({"engines": []}, yaml.safe_load(BASE))
@@ -231,7 +238,7 @@ class OverlayReviewTests(unittest.TestCase):
             self.assertEqual(engines[name]["disabled"], False, name)
             self.assertEqual(engines[name]["timeout"], BUDGET, name)
             self.assertTrue(engines[name]["categories"], name)
-        self.assertEqual(engines["quark"]["categories"], ["general", "news"])
+        self.assertTrue(engines["quark"]["inactive"])
         self.assertEqual(engines["chinaso news"]["categories"], ["news"])
         blob = json.dumps(projection, sort_keys=True)
         for secret in ("dummy-settings-secret", "dummy-engine-secret", "dummy-user", "dummy-password"):
@@ -242,7 +249,8 @@ class OverlayReviewTests(unittest.TestCase):
         mutations = {
             "budget": lambda s: s["outgoing"].__setitem__("request_timeout", 8.0),
             "ceiling": lambda s: s["outgoing"].__setitem__("max_request_timeout", 8.0),
-            "engine state": lambda s: self.engines(s)["quark"].__setitem__("disabled", True),
+            "engine state": lambda s: self.engines(s)["quark"].__setitem__("disabled", False),
+            "engine activity": lambda s: self.engines(s)["quark"].__setitem__("inactive", False),
             "engine timeout": lambda s: self.engines(s)["bing"].__setitem__("timeout", 5.0),
             "engine categories": lambda s: self.engines(s)["chinaso news"].__setitem__("categories", ["general"]),
         }

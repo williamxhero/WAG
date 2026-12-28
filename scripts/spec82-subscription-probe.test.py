@@ -172,6 +172,12 @@ class ProbeTests(unittest.TestCase):
                                  ("discovery_url", base + "/other"), ("host", "elsewhere.example")):
                 with patch.dict(entry, {key: invalid}), self.assertRaises(ValueError):
                     tick(0)
+            approval = entry.pop("robots_terms_approved")
+            try:
+                with self.assertRaises(ValueError):
+                    tick(0)
+            finally:
+                entry["robots_terms_approved"] = approval
             self.assertEqual(requests, [])
             first = tick(10)
             self.assertEqual((first["due"], first["processed"], first["requests"]), (2, 2, 4))
@@ -449,7 +455,7 @@ class ProbeTests(unittest.TestCase):
         rows = probe.load_catalog(CATALOG)
         route = rows[0]["route"]
         entry = dict(source_id="example", publisher="publisher", tier="T2", host="news.example",
-                     body_selector="private-selector")
+                     body_selector="private-selector", robots_terms_approved=True)
         data = dict(version=1, catalog_sha256=probe.digest(CATALOG.read_bytes()), origin=origin,
                     routes={route: entry})
         policy.write_bytes(probe.canonical(data))
@@ -469,6 +475,12 @@ class ProbeTests(unittest.TestCase):
                                                        publisher="publisher", tier="T2", host="news.example")])
             self.assertNotIn("private-selector", str(report))
         self.assertEqual(list(self.directory.glob("*.jsonl")), [])
+        entry.pop("robots_terms_approved")
+        policy.write_bytes(probe.canonical(data))
+        with patch.object(probe.sys, "stderr") as stderr:
+            self.assertEqual(probe.main(["preview", "--origin", origin, "--coverage-policy", str(policy)]), 1)
+            stderr.write.assert_called_once_with("subscription_probe_failed_closed\n")
+        entry["robots_terms_approved"] = True
         for raw in (probe.canonical(dict(data, origin=origin + "1")),
                     probe.canonical(dict(data, catalog_sha256="0" * 64)),
                     probe.canonical(dict(data, version=True)),
@@ -482,13 +494,17 @@ class ProbeTests(unittest.TestCase):
 
     def test_policy_rejects_malformed_route_keys_and_source_entries_before_identity_lookup(self):
         row = probe.load_catalog(CATALOG)[0]
-        valid = {"source_id": "news", "publisher": "example", "tier": "T1", "host": "news.example"}
+        valid = {"source_id": "news", "publisher": "example", "tier": "T1", "host": "news.example",
+                 "robots_terms_approved": True}
         cases = [
             {"version": 1, "routes": {1: valid}},
             {"version": 1, "routes": {"news.example": valid}},
             {"version": 1, "routes": {row["route"]: {"source_id": "news"}}},
             {"version": 1, "routes": {row["route"]: None}},
         ]
+        unapproved = dict(valid)
+        del unapproved["robots_terms_approved"]
+        cases.append({"version": 1, "routes": {row["route"]: unapproved}})
         for data in cases:
             path = self.directory / "malformed-policy.json"
             path.write_bytes(probe.canonical(data))
@@ -502,7 +518,7 @@ class ProbeTests(unittest.TestCase):
         rows = probe.load_catalog(CATALOG)
         proxy = next(row for row in rows if row["note"] == "走代理")
         entry = dict(source_id="news", publisher="example", tier="T1", host="news.example",
-                     enabled=True, proxy=False)
+                     enabled=True, proxy=False, robots_terms_approved=True)
         artifact = self.directory / "direct.jsonl"
         with patch.object(probe, "SafeHTTP") as client, patch.object(probe, "Journal") as journal, \
                 patch.object(probe.sys, "stderr"):
@@ -545,7 +561,8 @@ class ProbeTests(unittest.TestCase):
         origin = "http://127.0.0.1:18081"
         policy = self.directory / "review.json"
         row = probe.load_catalog(CATALOG)[0]
-        entry = dict(source_id="news", publisher="example", tier="T1", host="news.example")
+        entry = dict(source_id="news", publisher="example", tier="T1", host="news.example",
+                     robots_terms_approved=True)
         data = dict(version=1, routes={row["route"]: entry})
         policy.write_bytes(probe.canonical(data))
         selected = probe.preview(CATALOG, origin, policy, False)["selection_sha256"]
@@ -988,6 +1005,7 @@ class ProbeTests(unittest.TestCase):
         allowlist.write_text(json.dumps({"version": 1, "routes": {source["route"]: {
             "source_id": "official-test", "publisher": "publisher-test", "tier": "T1",
             "host": "synthetic.example", "body_selector": "article", "title_selector": "h2.heading",
+            "robots_terms_approved": True,
             "cluster_title_selector": "h3.lead",
         }}}), encoding="utf-8")
         routes, sources, policy_sha = probe.read_policy(allowlist, [source])
@@ -1195,7 +1213,8 @@ class ProbeTests(unittest.TestCase):
     def test_article_limit_is_bound_to_reviewed_coverage_and_recorded_on_the_wire(self):
         route = "/gov/zhengce/zuixin"
         policy = self.directory / "policy.json"
-        source = dict(source_id="official-test", publisher="publisher-test", tier="T1", host="synthetic.example")
+        source = dict(source_id="official-test", publisher="publisher-test", tier="T1", host="synthetic.example",
+                      robots_terms_approved=True)
         with fixture(lambda h: reply(h, status=429)) as (port, requests):
             origin = f"http://127.0.0.1:{port}"
             policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
@@ -1246,7 +1265,8 @@ class ProbeTests(unittest.TestCase):
             route = row["route"]
             policy = self.directory / f"policy{i}.json"
             path = self.directory / f"sample{i}.jsonl"
-            source = dict(source_id=f"source{i}", publisher="test", tier="T1", host="synthetic.example")
+            source = dict(source_id=f"source{i}", publisher="test", tier="T1", host="synthetic.example",
+                          robots_terms_approved=True)
             policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
             selection = probe.preview(CATALOG, origin, policy, False)["selection_sha256"]
             binding = probe.make_binding(CATALOG, origin, CLOCK, "rolling_24h")
@@ -1277,7 +1297,8 @@ class ProbeTests(unittest.TestCase):
                 policy = self.directory / f"source{i}.json"
                 journal = self.directory / f"sample{i}.jsonl"
                 route = probe.load_catalog(CATALOG)[i]["route"]
-                entry = dict(source_id=f"source{i}", publisher="test", tier="T1", host="synthetic.example")
+                entry = dict(source_id=f"source{i}", publisher="test", tier="T1", host="synthetic.example",
+                             robots_terms_approved=True)
                 policy.write_bytes(probe.canonical(dict(version=1, routes={route: entry})))
                 sha = probe.preview(CATALOG, origin, policy, mode == "snapshot")["selection_sha256"]
                 subprocess.check_output([*command, "run", "--operator-approved", "--origin", origin,
@@ -1309,7 +1330,7 @@ class ProbeTests(unittest.TestCase):
         policy = self.directory / "limited.json"
         route = "/gov/zhengce/zuixin"
         source = dict(source_id="official-test", publisher="publisher-test", tier="T1",
-                      host="synthetic.example", rsshub_article_limit=3)
+                      host="synthetic.example", rsshub_article_limit=3, robots_terms_approved=True)
         policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
         path = self.directory / "limited.jsonl"
         command = [sys.executable, str(ROOT / "scripts/spec82-subscription-probe.py")]
@@ -1333,7 +1354,7 @@ class ProbeTests(unittest.TestCase):
         row = probe.load_catalog(CATALOG)[0]
         policy.write_text(json.dumps({"version": 1, "routes": {row["route"]: {
             "source_id": "official-test", "publisher": "publisher-test", "tier": "T1",
-            "host": "synthetic.example", "body_selector": "article"}}}), encoding="utf-8")
+            "host": "synthetic.example", "body_selector": "article", "robots_terms_approved": True}}}), encoding="utf-8")
         path = self.directory / "coverage.jsonl"
         def redirect(handler):
             reply(handler, status=302, headers={"Location": "/not-approved"})

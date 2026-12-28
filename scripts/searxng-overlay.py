@@ -125,8 +125,9 @@ def effective(settings, names):
         if name not in engines:
             raise ReleaseError("effective reviewed engine missing")
         engine = engines[name]
-        item = {"name": name, "disabled": engine.get("disabled", False)}
-        if type(item["disabled"]) is not bool:
+        item = {"name": name, "disabled": engine.get("disabled", False),
+                "inactive": engine.get("inactive", False)}
+        if type(item["disabled"]) is not bool or type(item["inactive"]) is not bool:
             raise ReleaseError("invalid effective engine state")
         for key in ("engine", "categories", "timeout"):
             if key in engine:

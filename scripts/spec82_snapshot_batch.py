@@ -54,7 +54,7 @@ def read_policy(path, catalog, *, origin=None, catalog_sha256=None):
     required = {"source_id", "publisher", "tier", "host"}
     if any(not required.issubset(entry) for entry in routes.values()):
         raise ValueError("invalid snapshot source policy")
-    if any(entry.get("robots_terms_approved", True) is not True for entry in routes.values()):
+    if any(entry.get("robots_terms_approved") is not True for entry in routes.values()):
         raise ValueError("publisher not approved")
     try:
         sources = validate_source_identities(routes)

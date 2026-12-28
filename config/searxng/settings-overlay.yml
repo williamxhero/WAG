@@ -60,7 +60,8 @@ engines:
     categories: [general, news]
     timeout: 3.0
   - name: quark
-    disabled: false
+    disabled: true
+    inactive: true
     categories: [general, news]
     timeout: 3.0
   - name: bing
@@ -75,6 +76,7 @@ engines:
   # working engine at all (see the report's findings section).
   - name: chinaso news
     disabled: false
+    inactive: false
     categories: [news]
     timeout: 3.0
     # ChinaSo was verified on the native target as direct. Make that default

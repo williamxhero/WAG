@@ -1,0 +1,25 @@
+{
+  "schema": "wag.spec82.date-source-audit.v1",
+  "golden_sha256": "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc",
+  "report_sha256": [
+    "0736cb08e31b8c489c2b6ecbea81d367f1a3781ab8b1324f1788f5f725b8a99f",
+    "09263a0fd467f5c1835647b4019d6765a73354c7eca28ef80e19299d43293a0c",
+    "69f5e2be2abb1d7fb6f0e8aead92c07f5ec9880885a6140da1e1e6a62e926a2b",
+    "a40f1e732b3e802c48f26b06e651e8ad95cce678c707e010a5c76afcb2e5f6ea",
+    "af09cd644348087878659ee58e47eb4cbd8d6d90de7ae43a5ba67a921ff5221c"
+  ],
+  "golden_zh_queries": 84,
+  "golden_hosts": 36,
+  "legacy_zh_searches": 10,
+  "empty_searches": 2,
+  "excluded_searches": 5,
+  "result_rows": 116,
+  "distinct_zh_queries": 2,
+  "observed_hosts": 44,
+  "observed_hosts_short_of_50": 6,
+  "hosts_by_distinct_query_count": {
+    "1": 44
+  },
+  "overlap_with_golden": 1,
+  "observed_wechat_host": false
+}

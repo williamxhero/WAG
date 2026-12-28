@@ -6,6 +6,8 @@ Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `
 
 ## Completed
 
+- [x] #142/#82 Audited [five historical reports](docs/spec142-date-source-audit-20261229.md) on the target without sending searches. The 116 results covered two distinct queries and 44 hosts. No host occurred across both queries. Four offline audit tests passed.
+
 - [x] #141 Completed the [static entry review for all 91 candidates](docs/spec82-rsshub-handler-entry-review-20261229.md). Checked nine additional robots origins. The pinned networkless Docker image reproduced an invalid NetEase category and an NBD redirect. The probe now reports those outcomes and eight robots holds without dispatch in policy-bound runs. Evidence tests passed 27/27. Probe tests passed 34 with 13 platform skips.
 
 - [x] Published the protected observations and route reviews to [#138](https://github.com/williamxhero/WAG/issues/138#issuecomment-8160299464), [#141](https://github.com/williamxhero/WAG/issues/141#issuecomment-8160300952), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8160302875) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8160304259).
@@ -56,7 +58,7 @@ Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Full 150-query golden-set and threshold evidence remain. Two previous capture batches remain stopped and quarantined. Do not retry or score them as ordinary captures.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Relevance and date quality remain unmeasured, Tencent response diagnosis remains open, time-series hours are incomplete, and monthly settlement awaits authentic statements.
 - [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). All 91 entry points reviewed. Resolve source rights, downstream hosts, rate controls and date evidence. NetEase category and NBD redirect require candidate review before sampling. No live subscription accepted.
-- [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142). Labeled-page corpus and verified strict-day threshold evidence remain.
+- [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142). Select 50 common hosts using independent usage data and cover WeChat separately. Collect independent page labels and measure extraction accuracy and strict-day verification.
 - [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60). Stable degraded readiness is recorded. Current protected multi-engine supply and measured publication-date coverage remain.
 - [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74). Required live paired supply, latency, breaker and recovery evidence remain.
 - [ ] [#82 Chinese-first search supply enhancement](https://github.com/williamxhero/WAG/issues/82). Parent remains open until P0–P3 quality and source gates pass.

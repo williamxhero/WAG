@@ -158,7 +158,7 @@ def serve(scratch):
 
         def do_GET(self):
             from urllib.parse import parse_qs, urlsplit
-            if parse_qs(urlsplit(self.path).query).get("q") != ["娴滃搫浼愰弲楦垮厴"]:
+            if parse_qs(urlsplit(self.path).query).get("q") != ["人工智能"]:
                 self.send_error(400)
                 return
             event("GET")
@@ -266,7 +266,7 @@ def run_probe(manifest_path, origin_port, proxy_port, *, second_pair=False):
     saved = json.dumps(report, sort_keys=True, allow_nan=False)
     if (report.get("corpus_sha256") != probe.BASELINE_CORPUS_SHA256
             or [sample.get("query_id") for sample in samples] != ["q002", "q002"]
-            or "娴滃搫浼愰弲楦垮厴" in json.dumps(report, ensure_ascii=False)):
+            or "人工智能" in json.dumps(report, ensure_ascii=False)):
         raise RuntimeError("protected corpus identity or report projection differs")
     score = runpy.run_path(str(HERE / "spec82-p0-baseline-score.py"))["score"]
     baseline = score(saved.encode("utf-8"))

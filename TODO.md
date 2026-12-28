@@ -6,7 +6,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
-- [x] #107 Added synthetic crash checks in ee6db5138 for lock ownership during parse and unfinished reservations after worker exit. Receipt validation rejects swapped refusals or an incorrect row count. Local wheel tests passed 10 with one skip. Both Linux profiles passed the crash assertions but failed the subsequent positive probe in run 52402903861. Retest with isolated fixture directories pending.
+- [x] #107 Added synthetic crash checks in ee6db5138 for lock ownership during parse and unfinished reservations after worker exit. Receipt validation rejects swapped refusals or an incorrect row count. Local wheel tests passed 10 with one skip. Both Linux profiles passed the crash assertions but failed the subsequent positive probe in run 52402903861. A second run reproduced the failure in isolation. Restored the UTF-8 query and redaction assertion damaged by a Windows encoding conversion. Linux retest pending.
 
 - [x] #138 Reproduced both published hourly summaries with LF-normalized source hashes. Run `node scripts/spec138-replay.mjs` offline for all four reports. The 13 buckets include 12 dispatches and two unsent refusals. Three legacy IDs without schema/start time are listed separately. No new calls or billing evidence.
 

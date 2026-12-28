@@ -29,6 +29,8 @@ NBS_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-stats-handler-policy-followup
 NBS_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-stats-handler-policy-followup-20261229.md"
 NPC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-npc-handler-policy-followup-20261229.json"
 NPC_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-npc-handler-policy-followup-20261229.md"
+CSRC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-csrc-handler-policy-followup-20261229.json"
+CSRC_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-csrc-handler-policy-followup-20261229.md"
 
 
 def canonical_digest(path):
@@ -52,6 +54,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.thepaper_followup = json.loads(THEPAPER_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.nbs_followup = json.loads(NBS_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.npc_followup = json.loads(NPC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
+        cls.csrc_followup = json.loads(CSRC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -476,6 +479,27 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertTrue(any("No category listing" in item for item in evidence["not_performed"]))
         summary = NPC_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("no terms or copyright page was reviewed", summary)
+        self.assertIn("keep the route disabled", summary)
+
+    def test_csrc_handler_policy_followup_rejects_html_robots_as_policy(self):
+        evidence = self.csrc_followup
+        self.assertEqual(evidence["pinned_rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(evidence["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(evidence["candidate_route"], "/gov/csrc/news")
+        self.assertFalse(evidence["candidate_enabled"])
+        handler = evidence["handler"]
+        self.assertEqual(handler["source_path"], "lib/routes/gov/csrc/news.tsx")
+        self.assertEqual(handler["sha256"], "87186adc870416146905a89fe51df893daa60cedfe749e782c855c2584535229")
+        self.assertTrue(any("arbitrary suffix" in item for item in handler["observed_behavior"]))
+        robots = evidence["robots_observation"]
+        self.assertEqual(robots["status"], 200)
+        self.assertEqual(robots["content_type"], "text/html")
+        self.assertIn("No robots path decision", robots["interpretation"])
+        self.assertEqual(evidence["terms_observation"]["status"], 200)
+        self.assertEqual(evidence["decision"], "keep_disabled")
+        self.assertTrue(any("No CSRC list" in item for item in evidence["not_performed"]))
+        summary = CSRC_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("it was an html homepage response", summary)
         self.assertIn("keep the route disabled", summary)
 
 

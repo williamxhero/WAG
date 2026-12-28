@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #107 Added synthetic crash checks in ee6db5138 for lock ownership during parse and unfinished reservations after worker exit. Receipt validation rejects swapped refusals or an incorrect row count. Local wheel tests passed 10 with one skip. Both Linux profiles passed the crash assertions but failed the subsequent positive probe in run 52402903861. Retest with isolated fixture directories pending.
+
 - [x] #138 Reproduced both published hourly summaries with LF-normalized source hashes. Run `node scripts/spec138-replay.mjs` offline for all four reports. The 13 buckets include 12 dispatches and two unsent refusals. Three legacy IDs without schema/start time are listed separately. No new calls or billing evidence.
 
 - [x] #60 Preserved search-layer failure diagnostics across the real MCP tool boundary. A focused fixture forced an empty first pass and a filtered fallback with an unresponsive engine. The caller received the filtered count/reason, dropped time-range warning and engine timeout classification. Passed all 19 runnable tests in `gateway/server-search.test.mjs`, with two release cases skipped on Windows.
@@ -100,7 +102,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 ## Open issues
 
 - [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103) — Production shared-protection needs authenticated live MCP/parser, native positive/refused dispatches and durable CAPTCHA pause/resume across gateway and probe. The target recorded one admitted Yandex result set and a Bing cooldown. Cross-process persistence remains unverified in production.
-- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — All SPEC103-B offline acceptance gates pass at code head 31d43b0a3. Production evidence remains distinct, with no fresh matching public receipt.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — The earlier gate passed at 31d43b0a3. Recheck B7 and the full suite after extending crash coverage. Production evidence remains distinct, with no fresh matching public receipt.
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108) — Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132) — Combine the verified 30-query historical replay with 120 protected live queries and human review for the gateway baseline. The archive lacks 12 targets. The candidate needs 20 more queries with two publishers to reach 60%. Two quarantined batches stay excluded.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138) — P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. The refused Baidu canary made no dispatch.

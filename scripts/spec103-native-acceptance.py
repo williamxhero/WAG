@@ -483,7 +483,6 @@ def run_gate(fork, wheel, evidence, profile="native"):
         scratch = Path(folder).resolve()
         with redirect_stdout(io.StringIO()):
             manifest = create_fixture(fork, wheel, scratch)
-        crash = verify_worker_crash(fork, wheel, scratch / "crash")
         child = [sys.executable, "-I", "-S", "-B", __file__]
         run(*child, "--parser-gate", manifest)
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=www.bing.com",
@@ -496,7 +495,7 @@ def run_gate(fork, wheel, evidence, profile="native"):
                     if not ready.select(timeout=8):
                         raise RuntimeError("loopback fixtures did not start")
                 origin, proxy = server.stdout.readline().split()
-                wire = json.loads(run(*child, "--probe-gate", manifest, origin, proxy, capture_output=True).stdout)
+                wire = json.loads(run(*child, "--probe-gate", manifest, origin, proxy, stdout=subprocess.PIPE).stdout)
                 # Keep the TLS fixture alive for a separate disposable ledger and a real MCP release.
                 lifecycle = scratch / "lifecycle"
                 lifecycle.mkdir()
@@ -508,6 +507,9 @@ def run_gate(fork, wheel, evidence, profile="native"):
         proxy_scratch.mkdir()
         observer = run_mcp_fixture("--proxy-observer", fork, manifest, proxy_scratch, timeout=45)
         mcp = run_mcp_fixture(fork, manifest, scratch, timeout=75)
+        # The interrupted dispatch must never share the positive fixture directory.
+        with tempfile.TemporaryDirectory(prefix="wag-probe-crash-") as crash_root:
+            crash = verify_worker_crash(fork, wheel, Path(crash_root) / "crash")
         document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel), "verified_wheel_files": verified,

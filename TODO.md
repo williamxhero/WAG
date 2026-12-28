@@ -43,4 +43,5 @@ Latest provider budget snapshot: 2026-12-28 read-only target ledger query report
 - Bing cooldown is retained as a non-blocking observation, while quality and supply thresholds remain independently evaluated.
 - Do not replay the consumed Release Check or replace it with a new ID.
 - Keep RSSHub routes disabled until each source has a reviewed basis for access and use. Robots observations alone do not grant content rights.
+- 2026-12-28 follow-up: no production search was sent from this workspace because `GATEWAY_TOKEN` is absent and `yosef-server:8930` is unreachable. Retained production receipts above are unchanged.
 - Preserve existing untracked workspace artifacts. Update this file when issue state or acceptance evidence changes.

@@ -238,6 +238,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         followup = self.thepaper_followup
         self.assertEqual(followup["publisher_host"], "thepaper.cn")
         self.assertEqual(followup["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(followup["rsshub_commit"], self.source_map["rsshub_commit"])
         mapped_routes = sorted(
             row["route"] for row in self.source_map["routes"]
             if row["publisher_url"] == "thepaper.cn"
@@ -248,15 +249,32 @@ class RSSHubEvidenceTests(unittest.TestCase):
         statement = followup["statement_page_observation"]
         self.assertEqual(statement["status"], 200)
         self.assertRegex(statement["sha256"], r"^[0-9a-f]{64}$")
-        self.assertEqual(followup["statement_data_observation"]["status"], 302)
-        self.assertEqual(followup["statement_data_observation"]["location"], "https://www.thepaper.cn")
-        self.assertFalse(followup["statement_data_observation"]["redirect_followed_for_review"])
+        statement_data = followup["statement_data_observation"]
+        self.assertEqual(statement_data["url"], "https://api.thepaper.cn/html/staticres/get?url=statement")
+        self.assertEqual(statement_data["status"], 200)
+        self.assertEqual(statement_data["bytes"], 12130)
+        self.assertEqual(
+            statement_data["sha256"],
+            "28aa1a6b5f231f8be0182c79a6e33a0df18b7fb63ca59c7befdfe82aba4c039d",
+        )
+        self.assertFalse(statement_data["authorization_evidence_for_wag"])
+        handler_scope = followup["handler_scope"]
+        self.assertCountEqual(handler_scope["thepaper_host_routes"], [
+            "/thepaper/featured", "/thepaper/channel/25950", "/thepaper/channel/25951",
+            "/thepaper/channel/119908", "/thepaper/sidebar",
+        ])
+        self.assertCountEqual(handler_scope["thepaper_hosts_observed_in_handlers"], [
+            "m.thepaper.cn", "api.thepaper.cn", "cache.thepaper.cn",
+        ])
+        self.assertTrue(handler_scope["factpaper_requires_separate_rights_review"])
         self.assertEqual(
             followup["decision"],
-            "terms_text_not_retrieved_permission_unestablished_keep_all_routes_disabled",
+            "terms_obtained_written_authorization_missing_keep_thepaper_routes_disabled_factpaper_separate_review_required",
         )
         markdown = THEPAPER_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
-        self.assertIn("未取得法律声明正文", markdown)
+        self.assertIn("声明正文已取得", markdown)
+        self.assertIn("书面授权", markdown)
+        self.assertIn("factpaper.cn", markdown)
         self.assertIn("继续禁用", markdown)
 
     def test_actual_handler_paths_replace_namespace_route_inference(self):

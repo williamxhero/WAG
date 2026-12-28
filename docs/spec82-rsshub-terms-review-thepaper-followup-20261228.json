@@ -3,6 +3,7 @@
   "reviewed_on_utc": "2026-12-28",
   "publisher_host": "thepaper.cn",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
   "source_map_routes": [
     "/thepaper/featured",
     "/thepaper/channel/25950",
@@ -24,14 +25,43 @@
     "content_type": "text/html; charset=utf-8",
     "bytes": 10355,
     "sha256": "a92887dc1eb63806394df93f1dfd2c574e62c129f4659ff1b6a84f2af97a1980",
-    "finding": "Rendered HTML was a page shell. The statement body is loaded by a same-site static-resource API."
+    "finding": "Rendered HTML is an application shell. The page script identifies api.thepaper.cn as the statement data API."
   },
   "statement_data_observation": {
-    "url": "https://www.thepaper.cn/html/staticres/get?url=statement",
-    "status": 302,
-    "location": "https://www.thepaper.cn",
-    "redirect_followed_for_review": false
+    "url": "https://api.thepaper.cn/html/staticres/get?url=statement",
+    "status": 200,
+    "content_type": "application/json",
+    "bytes": 12130,
+    "sha256": "28aa1a6b5f231f8be0182c79a6e33a0df18b7fb63ca59c7befdfe82aba4c039d",
+    "title": "法律声明",
+    "terms_summary": [
+      "Requires explicit written authorization",
+      "Requires attribution and source marking within the authorization scope",
+      "Mentions copyright fees"
+    ],
+    "authorization_evidence_for_wag": false
   },
-  "decision": "terms_text_not_retrieved_permission_unestablished_keep_all_routes_disabled",
-  "scope": "No RSSHub route, feed endpoint, article endpoint or production service was requested. One initial statement-data GET followed the server redirect before redirect behavior was confirmed; the returned homepage body was discarded and not used as terms evidence."
+  "handler_scope": {
+    "rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+    "thepaper_host_routes": [
+      "/thepaper/featured",
+      "/thepaper/channel/25950",
+      "/thepaper/channel/25951",
+      "/thepaper/channel/119908",
+      "/thepaper/sidebar"
+    ],
+    "thepaper_hosts_observed_in_handlers": [
+      "m.thepaper.cn",
+      "api.thepaper.cn",
+      "cache.thepaper.cn"
+    ],
+    "factpaper_route": "/thepaper/factpaper",
+    "factpaper_hosts_observed_in_handler": [
+      "api.factpaper.cn",
+      "www.factpaper.cn"
+    ],
+    "factpaper_requires_separate_rights_review": true
+  },
+  "decision": "terms_obtained_written_authorization_missing_keep_thepaper_routes_disabled_factpaper_separate_review_required",
+  "scope": "No RSSHub route, feed endpoint, article endpoint, factpaper content endpoint, or production service was requested. An earlier request to the wrong same-site API hostname returned 302 and was not followed. The correct API response above is the reviewed statement evidence."
 }

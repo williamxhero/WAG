@@ -35,7 +35,7 @@ Latest provider budget snapshot: 2026-12-28 read-only target ledger query report
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft and open. Exact-head CI passes. Mark ready and merge only after the required issue acceptance gates are satisfied.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft and open. Commit `6f564f2cc` is pushed; its [WAG reliability gate](https://github.com/williamxhero/WAG/actions/runs/52295529156) is queued and the [RSSHub offline deployment check](https://github.com/williamxhero/WAG/actions/runs/52295529132) is running. The previous head passed. Keep draft until current checks and required issue acceptance gates are satisfied.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft and open with clean merge state and green exact-head CI. Production quality evidence is not inferred from CI.
 
 ## Operating notes

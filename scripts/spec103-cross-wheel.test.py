@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -64,6 +65,38 @@ def prepare(wheels, directory):
         (target / "fixture.json").write_text(json.dumps(data), encoding="utf8")
 
 
+def seed_history(root, ledger, manifest):
+    """Exercise retained restrictions and accounting only on a newly created fixture."""
+    now = ledger._clock()
+    mono = now["mono"]
+    with sqlite3.connect(root / "ledger.sqlite") as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("INSERT INTO pauses VALUES (?, ?, ?)", ("quark", 3, now["wall"] + 3600))
+        db.execute(
+            "INSERT INTO attempts (dispatch_id, engine, domestic, stamp, outcome, "
+            "reserved_mono, finished_mono, account_boot, account_mono, caller, phase, "
+            "connection_attempted, http_attempted, elapsed, source) "
+            "VALUES ('fixture', 'bing', 0, ?, 'rate_limited', ?, ?, ?, ?, "
+            "'native_search', 'engine_http', 1, 1, 0, 'v2')",
+            (now["wall"], mono, mono, now["boot"], mono),
+        )
+        db.execute("INSERT INTO poison VALUES (?)", ("clock_error",))
+        db.execute(
+            "INSERT INTO release_checks VALUES (?, ?, ?, ?, ?, ?, 'unknown', 1, NULL, NULL)",
+            ("a" * 32, manifest["artifact_digest"], manifest["config_digest"],
+             now["boot"], mono, mono + 60),
+        )
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise RuntimeError("fixture integrity failed")
+
+
+def retained(root):
+    with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True) as db:
+        return {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+                for table in ("state", "attempts", "pauses", "poison", "release_checks",
+                              "recoveries", "recovery_attempts", "recovery_pauses", "aliases")}
+
+
 def check(directory, owner, reader):
     target = directory / reader
     sys.path.insert(0, str(target))
@@ -85,6 +118,7 @@ def check(directory, owner, reader):
         {key: manifest[key] for key in contract.ARTIFACT_FIELDS})
     if not root.exists() and reader == owner:
         ledger.initialize_fixture(root, registry=manifest["registry"], clock=ledger._clock)
+        seed_history(root, ledger, manifest)
 
     def snapshot():
         return {p.name: digest(p.read_bytes()) for p in [*root.iterdir(), root.with_suffix(".identity")]}
@@ -109,7 +143,7 @@ def check(directory, owner, reader):
             raise RuntimeError("hold amendment accepted source changes")
     if snapshot() != before:
         raise RuntimeError("read changed fixture")
-    print(owner, reader, getattr(result, "reason", "ok"))
+    print(owner, reader, getattr(result, "reason", "ok"), flush=True)
 
 
 if __name__ == "__main__":
@@ -119,8 +153,16 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as temp:
             prepare(list(map(Path, sys.argv[1:])), Path(temp))
             for a, b in [("0", "1"), ("1", "0")]:
+                history = None
                 for version in (a, b, a):
                     subprocess.run([sys.executable, "-IB", __file__, temp, a, version], check=True)
+                    current = retained(Path(temp) / ("ledger-" + a))
+                    if history is None:
+                        history = current
+                        if not all(history[key] for key in ("attempts", "pauses", "poison", "release_checks")):
+                            raise RuntimeError("missing retained evidence")
+                    elif history != current:
+                        raise RuntimeError("history changed between processes")
     elif len(sys.argv) == 4 and sys.argv[2] in ("0", "1") and sys.argv[3] in ("0", "1"):
         check(Path(sys.argv[1]), *sys.argv[2:])
     else:

@@ -23,7 +23,12 @@ release = runpy.run_path(str(HERE / 'release.py'))
 adapter = runpy.run_path(str(HERE / 'searxng-protection-state.py'))
 LIMIT = 1024 * 1024
 TOTAL_S = 10
-EXPIRY_SIGNALS = (signal.SIGALRM, signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+# ``SIGALRM`` and ``setitimer`` are POSIX-only.  The bounded child calls and
+# monotonic deadline checks below still enforce the operation budget on hosts
+# without them, so importing the release checker remains possible on Windows.
+EXPIRY_SIGNALS = tuple(signal_value for signal_name in ('SIGALRM', 'SIGTERM', 'SIGINT', 'SIGHUP')
+                        if (signal_value := getattr(signal, signal_name, None)) is not None)
+HAS_REAL_TIMER = hasattr(signal, 'setitimer') and hasattr(signal, 'ITIMER_REAL')
 MCP_DEADLINE_EXIT = 124
 EGRESS_S = 1.5
 EVIDENCE_RESERVE_S = 0.25
@@ -357,7 +362,8 @@ def main():
     observed = {'backend_transactions': 0}
     for event in EXPIRY_SIGNALS:
         signal.signal(event, expire)
-    signal.setitimer(signal.ITIMER_REAL, TOTAL_S)
+    if HAS_REAL_TIMER:
+        signal.setitimer(signal.ITIMER_REAL, TOTAL_S)
     try:
         result = check(args, started + TOTAL_S, observed)
     except (DeadlineExceeded, subprocess.TimeoutExpired):
@@ -367,7 +373,8 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, ImportError, release['ReleaseError']):
         result = {'status': 'unknown' if 'release_id' in observed else 'not_checked', 'reason': 'provenance_error'}
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        if HAS_REAL_TIMER:
+            signal.setitimer(signal.ITIMER_REAL, 0)
     print(json.dumps({**result, **observed, 'elapsed_ms': round((time.monotonic() - started) * 1000)}))
     return 0 if (result.get('search_status') == 'passed'
                  and (not args.check_egress or result.get('egress_status') == 'passed')) else 1

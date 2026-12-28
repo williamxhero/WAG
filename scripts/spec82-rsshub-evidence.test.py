@@ -241,7 +241,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
             "/weibo/search/hot", "/baidu/top", "/zhihu/hot", "/zhihu/daily",
             "/eeo/kuaixun", "/chinanews", "/sspai/index", "/infzm/hot",
             "/gov/zhengce/zuixin", "/bilibili/hot-search", "/bilibili/popular/all",
-            "/xueqiu/hots",
+            "/xueqiu/hots", "/gov/pbc/goutongjiaoliu",
         })
         for route, evidence in refs.items():
             self.assertEqual(evidence["handler_source"], mapped[route]["route_handler_source"])
@@ -274,6 +274,9 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertEqual(host_rows["api.xueqiu.com"]["path_decisions"], [
             {"path": "/statuses/hots.json", "can_fetch": False},
         ])
+        self.assertEqual(host_rows["www.pbc.gov.cn"]["path_decisions"], [
+            {"path": "/goutongjiaoliu/113456/113469/index.html", "can_fetch": False},
+        ])
         self.assertEqual(
             host_rows["api.bilibili.com"]["sha256"],
             "c3ed3b5665fe59826dc5859796097af6f1340df9056c521de4928639aa9bffef",
@@ -281,6 +284,10 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertEqual(
             host_rows["api.xueqiu.com"]["sha256"],
             "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+        )
+        self.assertEqual(
+            host_rows["www.pbc.gov.cn"]["sha256"],
+            "87d70c024099460438ffbeafe4e620241544c934cf19e026c33bed8e00d5facf",
         )
         root_observations = {row["publisher_host"]: row for row in self.handler_robots["hosts"]}
         for host in ("api.bilibili.com", "api.xueqiu.com"):
@@ -291,9 +298,16 @@ class RSSHubEvidenceTests(unittest.TestCase):
                 {rule["directive"]: rule["value"] for rule in group["rules"]}.get("disallow") == "/"
                 for group in observed["groups"]
             ))
+        pbc = root_observations["www.pbc.gov.cn"]
+        self.assertEqual(pbc["robots_sha256"], host_rows["www.pbc.gov.cn"]["sha256"])
+        self.assertTrue(any(
+            "*" in group["agents"] and
+            any(rule["directive"] == "disallow" and rule["value"] == "/" for rule in group["rules"])
+            for group in pbc["groups"]
+        ))
         summary = ROUTE_POLICY_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("corrects the earlier namespace-host attribution", summary)
-        self.assertIn("all twelve candidate routes remain disabled", summary)
+        self.assertIn("all thirteen candidate routes remain disabled", summary)
 
     def test_remaining_terms_link_inventory_is_bounded_and_non_admitting(self):
         digest = canonical_digest(MAP_PATH)

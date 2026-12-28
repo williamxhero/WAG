@@ -2,7 +2,7 @@
 
 ## Scope
 
-This follow-up corrects the earlier namespace-host attribution for twelve candidate routes. The exact handler files were read from RSSHub commit `acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6`. One read-only `robots.txt` request was made per actual request host. Redirects were not followed. The [machine-readable evidence](spec82-rsshub-route-source-robots-followup-20261228.json) binds the handler source hashes, source paths, response digests, and path decisions.
+This follow-up corrects the earlier namespace-host attribution for thirteen candidate routes. The exact handler files were read from RSSHub commit `acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6`. One read-only `robots.txt` request was made per actual request host. Redirects were not followed. The [machine-readable evidence](spec82-rsshub-route-source-robots-followup-20261228.json) binds the handler source hashes, source paths, response digests, and path decisions.
 
 ## Findings
 
@@ -20,5 +20,6 @@ This follow-up corrects the earlier namespace-host attribution for twelve candid
 | `/bilibili/hot-search` | `api.bilibili.com/x/web-interface/wbi/search/square` | The host robots file says `User-agent: *` and `Disallow: /`. The handler's actual API request path is disallowed. | Keep disabled. |
 | `/bilibili/popular/all` | `api.bilibili.com/x/web-interface/popular` | The host robots file says `User-agent: *` and `Disallow: /`. The handler's actual API request path is disallowed. | Keep disabled. |
 | `/xueqiu/hots` | `api.xueqiu.com/statuses/hots.json` | The host robots file says `User-agent: *` and `Disallow: /`. The handler's actual API request path is disallowed. | Keep disabled. |
+| `/gov/pbc/goutongjiaoliu` | `www.pbc.gov.cn/goutongjiaoliu/113456/113469/index.html` | The robots file allows `Baiduspider` but gives `User-agent: *` a `Disallow: /` rule. The review client is covered by the wildcard group, so the handler's actual path is disallowed. | Keep disabled. |
 
-These path checks apply to the listed handler references only. They do not infer a terms license, test a feed, or authorize any request beyond the single robots lookup. All twelve candidate routes remain disabled.
+These path checks apply to the listed handler references only. They do not infer a terms license, test a feed, or authorize any request beyond the single robots lookup. All thirteen candidate routes remain disabled.

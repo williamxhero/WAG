@@ -4,7 +4,7 @@
   "request_user_agent": "WAG-Source-Review/0.1",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings",
-  "scope": "Twelve route decisions are bound to pinned RSSHub handler sources. One read-only robots lookup per actual request host, redirects not followed. No feed, article, API response or publisher content fetched.",
+  "scope": "Thirteen route decisions are bound to pinned RSSHub handler sources. One read-only robots lookup per actual request host, redirects not followed. No feed, article, API response or publisher content fetched.",
   "route_references": {
     "/weibo/search/hot": {
       "handler_source": "routes/weibo/search/hot.tsx",
@@ -106,6 +106,14 @@
         "api.xueqiu.com/statuses/hots.json"
       ],
       "status": "api.xueqiu.com robots has User-agent: * Disallow: /; the actual API request path is disallowed."
+    },
+    "/gov/pbc/goutongjiaoliu": {
+      "handler_source": "routes/gov/pbc/goutongjiaoliu.ts",
+      "handler_sha256": "878a6d2d8255d758ecf05f08647e3489510d3b8cb1c5d4fbfa2fbfad3a00f856",
+      "actual_source_paths": [
+        "www.pbc.gov.cn/goutongjiaoliu/113456/113469/index.html"
+      ],
+      "status": "www.pbc.gov.cn robots allows Baiduspider but has User-agent: * Disallow: /; the actual request path is disallowed for this client."
     }
   },
   "host_observations": [
@@ -319,6 +327,24 @@
         }
       ],
       "note": "User-agent: * Disallow: /."
+    },
+    {
+      "host": "www.pbc.gov.cn",
+      "url": "https://www.pbc.gov.cn/robots.txt",
+      "checked_paths": [
+        "/goutongjiaoliu/113456/113469/index.html"
+      ],
+      "status": 200,
+      "bytes": 64,
+      "sha256": "87d70c024099460438ffbeafe4e620241544c934cf19e026c33bed8e00d5facf",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/goutongjiaoliu/113456/113469/index.html",
+          "can_fetch": false
+        }
+      ],
+      "note": "User-agent: * Disallow: /; the Baiduspider allow does not override the wildcard group for this client."
     }
   ],
   "all_routes_remain_disabled": true,

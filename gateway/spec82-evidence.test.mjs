@@ -787,6 +787,19 @@ test('publication context cannot cross blocks or reuse embedded descriptions as 
   assert.deepEqual(page.conflicts, []);
 });
 
+test('document layout flags keep article evidence while hidden roots suppress all dates', () => {
+  const content = '<head><meta name="PubDate" content="2026-10-13">'
+    + '<script type="application/ld+json">{"datePublished":"2026-10-13"}</script></head>'
+    + '<body><main><div class="sidebar"><p>发布时间：2026-10-12</p></div>'
+    + '<p>发布时间：2026-10-13</p></main></body></html>';
+  const page = extract('<html class="light sidebar-visible">' + content);
+  assert.ok(page.publication_candidates.length >= 2);
+  assert.ok(page.publication_candidates.every(row => row.on === '2026-10-13'));
+  for (const flag of ['hidden', 'aria-hidden="true"', 'style="display:none"', 'style="visibility:collapse"']) {
+    assert.deepEqual(extract(`<html ${flag}>` + content).publication_candidates, []);
+  }
+});
+
 test('publication extraction ignores sidebar, footer, comments, recommendations and today sections', () => {
   const noise = [
     '<aside><p>发布时间：2026年10月13日</p></aside>',

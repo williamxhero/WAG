@@ -777,6 +777,33 @@ class LocalSearchTests(unittest.TestCase):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 scorer["validate_plan"]([{**strict, **changed}])
 
+    def test_product_glossary_requires_two_distinct_nonoverlapping_terms_and_one_product(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "terms.json"
+            config = {"glossaries": {"Wind": {"数据": "data", "数据库": "database", "表格": "tables"},
+                                     "Breeze": {"表格": "tables"}}}
+            path.write_text(json.dumps(config))
+            for query in ("Wind 数据库", "Wind 表格表格", "Windy 数据库 表格", "Wind Breeze 数据库 表格"):
+                self.assertEqual(query_variants(query, path), [query])
+            query = "WIND 的数据库和表格如何使用"
+            self.assertEqual(query_variants(query, path), [query, "wind database tables"])
+            config["technology"] = {query: "specific full translation"}
+            path.write_text(json.dumps(config))
+            self.assertEqual(query_variants(query, path), [query, "specific full translation"])
+            for bad in ([], {"Wind": {}}, {"Wind": {"表格": 42}}, {"Wind": {"表格": "unbounded; text"}},
+                        {"Wind": {"表格": "tables"}, "wind": {"数据": "data"}}, {"Wind": {".*": "any"}}):
+                path.write_text(json.dumps({"glossaries": bad}))
+                with self.assertRaises(ValueError):
+                    query_variants(query, path)
+
+    def test_qualified_project_alias_can_span_a_version_without_losing_the_owner(self):
+        from spec82_index import github_release_request
+        projects = {"wind 北方": ("north", "wind"), "wind 南方": ("south", "wind")}
+        self.assertEqual(github_release_request("Wind 2.5.1 北方官方仓库版本", projects),
+                         ("2.5.1", ("north", "wind"), False))
+        self.assertIsNone(github_release_request("Wind 2.5.1 官方仓库版本", projects))
+        self.assertIsNone(github_release_request("Wind 2.5.1 其它北方官方仓库版本", projects))
+
     def test_expansion_deduplicates_bounds_and_matches_complete_ascii_tokens(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "expansion.json"

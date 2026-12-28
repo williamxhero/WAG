@@ -325,6 +325,14 @@ function declaredConflicts(candidates, allowMatchingDay) {
 
 // Opt-in only: do not let clocks or dates in peripheral page regions become article evidence.
 function removePublicationNoise(document, byline) {
+  const root = document.documentElement;
+  // A document cannot contain a text node in place of its root. A hidden
+  // root suppresses all evidence, including metadata and JSON-LD.
+  if (root.matches('[hidden], [aria-hidden="true"]') || /^none$/i.test(root.style.display)
+      || /^(hidden|collapse)$/i.test(root.style.visibility)) {
+    root.replaceChildren();
+    return;
+  }
   // A quoted document can declare its own publication metadata. Keep a boundary
   // so inline text on either side cannot form a new label/date pair.
   for (const node of document.querySelectorAll('blockquote, q, cite, aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template, noscript')) node.replaceWith('\uFFFC');
@@ -332,6 +340,8 @@ function removePublicationNoise(document, byline) {
     if (/^none$/i.test(node.style?.display) || /^(hidden|collapse)$/i.test(node.style?.visibility)) node.replaceWith('\uFFFC');
   }
   for (const node of document.querySelectorAll('[class], [id], [role]')) {
+    // Page-wide layout flags such as sidebar-visible do not identify a widget.
+    if (node === root) continue;
     const hook = `${node.id} ${node.className} ${node.getAttribute('role') ?? ''}`;
     if (/sidebar|comment|recommend|related|today|侧栏|评论|推荐|今日/i.test(hook)) node.replaceWith('\uFFFC');
   }

@@ -180,6 +180,10 @@ python3 scripts/spec82-index-ingest.py --rebuild-from /private/old.sqlite --data
 
 同时启用 `--ascii-fallback` 时，若整句及原查询的英文关键词均未命中，检索器还会逐个尝试纯 ASCII 扩展。每个扩展须独立达到原有的词项匹配门槛，不能跨别名拼凑。先按扩展顺序取各自第 1 名，再取各自第 2 名，依此类推。按文档去重后最多保留 20 条。strict 模式下，只有原有中文片段和字段回退也未找到候选，才尝试英文扩展的关键词检索，避免过期文章挤掉可验证的结果。带中文限定词的扩展不进入这一步。例如“固态电池”可尝试 `solid-state battery` 的分散词项，而“固态电池回收”不会因为“固态电池”有英文别名就忽略“回收”。
 
+可选的 `glossaries` 按产品配置中文术语，例如 `{"glossaries":{"wind":{"数据库":"database","表格":"tables"}}}`。原查询须命中恰好一个已配置产品词和至少两个不同、互不重叠的术语。同一位置优先匹配较长术语。整句 `technology` 翻译优先。术语扩展只保留产品和命中的译词，可能丢失其他限定词，需逐题检查相关性。仓库别名允许版本号位于项目名与厂商之间，仍须满足别名中的厂商限定。
+
+`eval/spec82-technical-vocabulary.json` 仅供显式选用的离线实验。维护词表时请使用独立术语和项目别名，避免写入评测题、答案或目标网址。生产启用前仍须独立验证。网关以 `python3 -E -s` 启动检索，OpenCC 需安装在该解释器环境中。
+
 ### 6.7 对最终索引结果计分
 
 `python scripts/spec82-index-acceptance.py --plan <labels.json> --database <index.sqlite> --publishers <publishers.json> --now <ISO 时间>` 将现有 SQLite 索引复制为只读评测快照，逐条调用本地索引的正式查询 CLI。快照、来源注册表和计划都记录 SHA-256。

@@ -41,7 +41,7 @@ def load_expansion(path, expected_digest=None):
     if expected_digest is not None and hashlib.sha256(raw).hexdigest() != expected_digest:
         raise ValueError("query expansion configuration changed")
     data = json.loads(raw, object_pairs_hook=unique_fields)
-    if not isinstance(data, dict) or data.keys() - {"aliases", "technology", "github_projects"}:
+    if not isinstance(data, dict) or data.keys() - {"aliases", "technology", "github_projects", "glossaries"}:
         raise ValueError("invalid query expansion configuration")
 
     aliases = {}
@@ -66,7 +66,43 @@ def load_expansion(path, expected_digest=None):
         if phrase in translations or not isinstance(target, str) or not re.fullmatch(r"[a-zA-Z0-9 -]+", target):
             raise ValueError("invalid technology query mapping")
         translations[phrase] = configured_term(target)
-    return aliases, translations, project_aliases(data.get("github_projects", {}))
+    return aliases, translations, project_aliases(data.get("github_projects", {})), glossaries(data.get("glossaries", {}))
+
+
+def glossaries(groups):
+    """Map unambiguous ASCII product tokens to reviewed Chinese terminology."""
+    result = {}
+    if not isinstance(groups, dict):
+        raise ValueError("invalid glossary")
+    for product, entries in groups.items():
+        key = product.lower()
+        if (not re.fullmatch(r"[a-z][a-z0-9]{1,31}", key) or key in result
+                or not isinstance(entries, dict) or not entries):
+            raise ValueError("invalid glossary product")
+        result[key] = {}
+        for term, english in entries.items():
+            if (not re.fullmatch(r"[㐀-鿿]{2,16}", term) or not isinstance(english, str)
+                    or not re.fullmatch(r"[A-Za-z]{2,32}(?: [A-Za-z]{2,32}){0,3}", english)):
+                raise ValueError("invalid glossary term")
+            result[key][term] = english.lower().split()
+    return result
+
+
+def glossary_variant(query, groups):
+    products = groups.keys() & set(tokens(query))
+    if len(products) != 1:
+        return None
+    product, = products
+    entries = groups[product]
+    # Match longest first, never count overlapping terms twice.
+    words = {product: None}
+    matched = set()
+    for match in re.finditer("|".join(sorted(entries, key=len, reverse=True)), query):
+        matched.add(match[0])
+        words.update(dict.fromkeys(entries[match[0]]))
+    if len(matched) >= 2 and 3 <= len(words) <= 24 and len(" ".join(words)) <= MAX_TERM_LENGTH:
+        return tuple(words)
+    return None
 
 
 def project_aliases(repositories):
@@ -103,10 +139,10 @@ def alias_variants(query, aliases):
                 break
 
 
-def unique_phrases(forms, aliases, translations):
+def unique_phrases(forms, aliases, translations, glossary=None):
     seen = set()
     english = next((translations[form] for form in forms if form in translations), None)
-    for phrase in (*forms, english):
+    for phrase in (*forms, english or glossary):
         if phrase and phrase not in seen:
             seen.add(phrase)
             yield phrase
@@ -123,7 +159,7 @@ def expand_query_forms(query, path=None, *, convert_chinese=False, expected_dige
         return [query], {}, []
     if len(query) > MAX_TERM_LENGTH:
         raise ValueError("query expansion input exceeds 256 characters")
-    aliases, translations, projects = load_expansion(path, expected_digest) if path else ({}, {}, {})
+    aliases, translations, projects, groups = load_expansion(path, expected_digest) if path else ({}, {}, {}, {})
     raw_forms = {tokens(query): query}
     if convert_chinese and re.search(r"[㐀-鿿]", query):
         from opencc import OpenCC
@@ -134,7 +170,7 @@ def expand_query_forms(query, path=None, *, convert_chinese=False, expected_dige
     forms = list(raw_forms)
     if not forms[0]:
         return [query], projects, []
-    supplemental = islice(unique_phrases(forms, aliases, translations), 1, MAX_VARIANTS + 1)
+    supplemental = islice(unique_phrases(forms, aliases, translations, glossary_variant(query, groups)), 1, MAX_VARIANTS + 1)
     queries = [query, *(raw_forms.get(phrase, " ".join(phrase)) for phrase in supplemental)]
     return queries, projects, list(raw_forms.values())[1:]
 

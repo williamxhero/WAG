@@ -223,7 +223,8 @@ def matched_projects(text, projects):
     # A Han name may run directly into a release intent. Keep the full name
     # when a shorter alias occupies part of the same phrase (Tool / Tool Kit).
     text = re.sub(r"https?://\S+", " ", text.lower())
-    text = RELEASE_VERSION.sub(" ", text)
+    # An intervening version leaves several spaces between project and owner.
+    text = " ".join(RELEASE_VERSION.sub(" ", text).split())
     spans = []
     for name, target in projects.items():
         if name not in text:

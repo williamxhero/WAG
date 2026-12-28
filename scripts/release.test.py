@@ -117,6 +117,7 @@ class BrowserProbeTests(unittest.TestCase):
 
 
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
     def test_historical_manifest_cannot_be_substituted_for_committed_release_pin(self):
         spec = importlib.util.spec_from_file_location("release", SOURCE)
         release = importlib.util.module_from_spec(spec)
@@ -150,6 +151,10 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
             release.save(tx / "provenance.json", dict(inventory=inventory, protection=binding,
                                                      verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
             with patch.object(release, "run") as run:
+                substituted = dict(state, protection=release.protection_binding(manifests[1]))
+                with self.assertRaisesRegex(release.ReleaseError, "differs from provenance"):
+                    release.inspect_current_claim(tx, substituted, root, root / "units")
+                run.assert_not_called()
                 run.side_effect = release.ReleaseError("fixture native refusal")
                 with self.assertRaises(release.ReleaseError):
                     release.inspect_current_claim(tx, state, root, root / "units")

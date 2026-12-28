@@ -2,11 +2,14 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-Latest pushed revision is `9c634b2e54264049d5af30240c85ce2391cb7ffd` on `codex/continue-all-specs`. Offline Linux release unit run passed 9 tests with one optional browser skip. Exact-head WAG and RSSHub workflows passed at 92d80dabe771169c34137bc186314364fe8576a5. Test, installed-native and claim-candidate jobs all passed. Current follow-up commit CI remains in progress. Prior exact-head `a79a767bf1a4ed8f5032dc3d4cc769769d978956` passed all checks. CI is offline engineering evidence.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. The last verified baseline was `da18a8791341c03d460ba6c2cc4d29a8b75eda9d`. [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52381222417) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52381222441) passed. CI covers offline engineering only.
 
 ## Completed
 
-- [x] #108 Added [inspect-current-claim](docs/spec103-operations.md) to bind read-only inspection to the committed release. Offline Linux release tests passed 8 with one optional browser skip. Exact-head native and claim-candidate CI passed at 92d80dabe. The new coordinator command has not been deployed. A lock-free read-only snapshot lacks public evidence.
+- [x] #142 Generated the private [50-domain evaluation cohort](docs/spec142-ranked-host-audit-20261229.md) from 56 ranked matches across 62 candidate domains. The benchmark accepted the frozen array. Four domains overlap the 84 Chinese reference queries. Keep WeChat separate.
+- [x] #108 Verified actual substitution of a historical manifest is refused before execution. The Linux release suite passed nine tests with one optional skip.
+
+- [x] #108 Added [inspect-current-claim](docs/spec103-operations.md) to bind read-only inspection to the committed release. Offline Linux release tests passed 8 with one optional browser skip. Exact-head native and claim-candidate CI passed at 92d80dabe. The new coordinator command has not been deployed. A read-only snapshot lacks public evidence.
 - [x] #108 Reconciled committed release `9ce9277567dd47ad9d9d3d8f24c48d21` using its pinned review.json SHA-256 `d68a869c89225fc49c7f02ad846a69fc8a6b1ea7d8ca738429e51474d6379085`. The installed SearXNG revision matches PR #32. Native claim complete, ingress consumed, boot matches, evidence stale. Original search recorded one backend transaction, six results and partial protection. Bing cooldown contributed zero reservations and does not block. Yandex succeeded with six results. All six lacked publication dates. No replay. Corrected 11 comments in place.
 
 - [x] #138 Saved the refused q008 canary row and [reproducible offline classification](docs/spec138-provider-observation-refusal-20261229.md). Aggregation records one not-attempted decision with no success or latency denominator. Sampling stopped without changing flags. Published to [#138](https://github.com/williamxhero/WAG/issues/138#issuecomment-8162730258), [#74](https://github.com/williamxhero/WAG/issues/74#issuecomment-8162730924), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8162731514) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8162732744).
@@ -71,33 +74,19 @@ Latest pushed revision is `9c634b2e54264049d5af30240c85ce2391cb7ffd` on `codex/c
 - [x] Posted the exact-head deterministic gateway/health/shared-proxy acceptance result from run 52352005093 to issues #60, #74 and PR #385. Comments preserve the production-readiness boundary.
 - [x] Posted final exact-head WAG reliability and RSSHub offline deployment receipts to the relevant open issues #60, #74, #82, #103, #107, #108, #132, #138, #141, #142, #159 and PR #385. Each comment states the still-open production or quality gates.
 
-## Acceptance remaining by issue
-
-- [ ] #103 Production shared-protection needs authenticated live MCP/parser, native positive/refused dispatches and durable CAPTCHA pause/resume across gateway and probe. Current positive evidence is disposable CI.
-- [ ] #107 Accept zero-search readiness across cold, repeated, multiworker and restart observations. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
-- [ ] #108 Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
-- [ ] #132 Full 150-query golden evaluation, threshold report and calibrated P0 baseline remain. Two quarantined batches stay excluded.
-- [ ] #138 P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. Baidu refusal is not attempted evidence.
-- [ ] #141 RSSHub deployment and a source-reviewed sources/feeds.yaml remain. All 91 candidates are not yet eligible. No first-subscription evidence.
-- [ ] #142 Independently select 50 hosts and cover WeChat, label pages, measure extraction accuracy ≥95% and strict-day verified coverage ≥80%, with zero unverified strict results.
-- [ ] #60 Verify two independent engines on ≥80% of ≥20 protected queries, p95 ≤4s, and publication-date coverage improvement.
-- [ ] #74 Provider-specific live paired supply, latency, breaker and recovery evidence remain. Cooldowns do not count as quality passes.
-- [ ] #82 Parent SPEC thresholds remain: gateway success ≥99%, two independent sources ≥60% of queries, recall@10 ≥70%, first-result relevance ≥80%, strict-day ≥80% verified coverage, date-label accuracy ≥95%, and public-account query hits ≥60%.
-- [ ] #159 Reconcile constituent evidence, owner decisions, exact-head jobs, mainline merge and release gates before closure.
-
 ## Open issues
 
-- [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103). Exact-head installed-native evidence passes. Production shared-protection and durable CAPTCHA acceptance remain.
-- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107). Latest target check confirms core healthy while public evidence remains not_checked/evidence_unknown and readiness 503. No new release check was sent.
-- [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108). CI and disposable migration pass. Current claim reconciled. Original result partial and stale. Positive lifecycle and compatible production rollback evidence remain. Preserve the consumed ID.
-- [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Full 150-query golden-set and threshold evidence remain. Two previous capture batches remain stopped and quarantined. Do not retry or score them as ordinary captures.
-- [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Relevance and date quality remain unmeasured. Offline diagnostics cannot explain Tencent's live missing-Pages responses. Baidu's fixed canary was refused as unconfigured before dispatch. Time-series hours are incomplete, and monthly settlement awaits authentic statements.
-- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). All 91 entry points reviewed. Resolve source rights, downstream hosts, rate controls and date evidence. NetEase category and NBD redirect require candidate review before sampling. No live subscription accepted.
-- [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142). Select 50 common hosts using independent usage data and cover WeChat separately. Collect independent page labels and measure extraction accuracy and strict-day verification.
-- [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60). Stable degraded readiness is recorded. Current protected multi-engine supply and measured publication-date coverage remain.
-- [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74). Required live paired supply, latency, breaker and recovery evidence remain.
-- [ ] [#82 Chinese-first search supply enhancement](https://github.com/williamxhero/WAG/issues/82). Parent remains open until P0–P3 quality and source gates pass.
-- [ ] [#159 End-to-end delivery and mainline integration](https://github.com/williamxhero/WAG/issues/159). Depends on SPEC103, search-quality, source-permission and final owner gates.
+- [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103) — Production shared-protection needs authenticated live MCP/parser, native positive/refused dispatches and durable CAPTCHA pause/resume across gateway and probe. The target recorded one admitted Yandex result set and a Bing cooldown. Cross-process persistence remains unverified in production.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — Accept zero-search readiness across cold, repeated, multiworker and restart observations. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
+- [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108) — Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
+- [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132) — Full 150-query golden evaluation, threshold report and calibrated P0 baseline remain. Two quarantined batches stay excluded.
+- [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138) — P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. The refused Baidu canary made no dispatch.
+- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141) — The disabled 91-route catalog exists in `sources/feeds.yaml`. Live deployment and first approved subscription remain. All 91 candidates are not yet eligible. No first-subscription evidence.
+- [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142) — Collect independent page labels across the frozen cohort and WeChat, measure extraction accuracy ≥95% and strict-day verified coverage ≥80%, with zero unverified strict results.
+- [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60) — Verify two independent engines on ≥80% of ≥20 protected queries, p95 ≤4s, and publication-date coverage improvement.
+- [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74) — Provider-specific live paired supply, latency, breaker and recovery evidence remain. Cooldowns do not count as quality passes.
+- [ ] [#82 Chinese-first search supply enhancement](https://github.com/williamxhero/WAG/issues/82) — Parent SPEC thresholds remain: gateway success ≥99%, two independent sources ≥60% of queries, recall@10 ≥70%, first-result relevance ≥80%, strict-day ≥80% verified coverage, date-label accuracy ≥95%, and public-account query hits ≥60%.
+- [ ] [#159 End-to-end delivery and mainline integration](https://github.com/williamxhero/WAG/issues/159) — Reconcile constituent evidence, owner decisions, exact-head jobs, mainline merge and release gates before closure.
 
 ## Pull requests
 

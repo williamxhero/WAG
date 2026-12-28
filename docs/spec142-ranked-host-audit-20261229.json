@@ -1,0 +1,15 @@
+{
+  "schema": "wag.spec142.ranked-host-sample.v1",
+  "inventory_lf_sha256": "8c8e837f14b432eb48cfd85363950229c422d7af0f3da92f58aac39b7dcec5ab",
+  "inventory_route_count": 91,
+  "candidate_host_count": 62,
+  "eligible_ranked_candidates": 56,
+  "ranking_rows": 1000000,
+  "excluded_placeholders": 2,
+  "target_count": 50,
+  "target_hosts_sha256": "37a377d432d46f96838e820f6301b2f5602cc8eca12fa218af11919294ec7975",
+  "rank_source_sha256": "979519fc3eea1f1f42606e97da383dfff8457267c6c965f03ac700078d19beab",
+  "rank_list_id": "X8LJN",
+  "rank_list_date": "2026-12-27",
+  "rank_source_url": "https://tranco-list.eu/download/X8LJN/1000000"
+}

@@ -23,6 +23,8 @@ HANDLER_HOSTS_MD_PATH = ROOT / "docs/spec82-rsshub-handler-host-inventory-202612
 HANDLER_ROBOTS_PATH = ROOT / "docs/spec82-rsshub-handler-robots-review-20261228.json"
 UNOBSERVED_HOSTS_PATH = ROOT / "docs/spec82-rsshub-unobserved-handler-hosts-20261228.json"
 UNOBSERVED_HOSTS_MD_PATH = ROOT / "docs/spec82-rsshub-unobserved-handler-hosts-20261228.md"
+THEPAPER_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-terms-review-thepaper-followup-20261228.json"
+THEPAPER_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-terms-review-thepaper-followup-20261228.md"
 
 
 def canonical_digest(path):
@@ -43,6 +45,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.handler_hosts = json.loads(HANDLER_HOSTS_PATH.read_text(encoding="utf-8"))
         cls.handler_robots = json.loads(HANDLER_ROBOTS_PATH.read_text(encoding="utf-8"))
         cls.unobserved_hosts = json.loads(UNOBSERVED_HOSTS_PATH.read_text(encoding="utf-8"))
+        cls.thepaper_followup = json.loads(THEPAPER_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -230,6 +233,31 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertIn("all 91 candidate routes remain disabled", markdown)
         self.assertIn("seventeen publisher terms", markdown)
         self.assertIn("does not authorize sampling", markdown)
+
+    def test_thepaper_statement_followup_is_bound_and_keeps_routes_disabled(self):
+        followup = self.thepaper_followup
+        self.assertEqual(followup["publisher_host"], "thepaper.cn")
+        self.assertEqual(followup["source_map_sha256"], canonical_digest(MAP_PATH))
+        mapped_routes = sorted(
+            row["route"] for row in self.source_map["routes"]
+            if row["publisher_url"] == "thepaper.cn"
+        )
+        self.assertEqual(sorted(followup["source_map_routes"]), mapped_routes)
+        self.assertEqual(followup["homepage_observation"]["status"], 200)
+        self.assertFalse(followup["homepage_observation"]["footer_anchor_has_href"])
+        statement = followup["statement_page_observation"]
+        self.assertEqual(statement["status"], 200)
+        self.assertRegex(statement["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(followup["statement_data_observation"]["status"], 302)
+        self.assertEqual(followup["statement_data_observation"]["location"], "https://www.thepaper.cn")
+        self.assertFalse(followup["statement_data_observation"]["redirect_followed_for_review"])
+        self.assertEqual(
+            followup["decision"],
+            "terms_text_not_retrieved_permission_unestablished_keep_all_routes_disabled",
+        )
+        markdown = THEPAPER_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("未取得法律声明正文", markdown)
+        self.assertIn("继续禁用", markdown)
 
     def test_actual_handler_paths_replace_namespace_route_inference(self):
         digest = canonical_digest(MAP_PATH)

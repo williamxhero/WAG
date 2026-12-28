@@ -18,6 +18,10 @@
 
 该复核没有重新拉取镜像或启动服务。现有精确 manifest 的隔离静态核验仍是前一节所列 receipt。补充核对固定源码的 `setup.py` 后，声明为 `python_requires >=3.10`，因此不能把官方镜像的 Python 3.14 ABI 直接表述为源码不支持 3.12。现有 Python 3.12 保护工件仍不能直接验证新源码：需合并下游保护改动、适配上游 transport/依赖变更、重锁并重建工件，再跑精确 ABI 和保护验收。生产升级和中文引擎准入仍未发生。
 
+### 2026-12-28 local amd64 manifest refresh
+
+Pulled the current `latest` Linux amd64 manifest by digest `sha256:2d5bd0f63c5be84fa0ee9aed4a6482078d1e0c3914c565e33cd788a4d87636e5`. OCI labels identify version `2026.12.26-34c191342`, revision `34c191342322802232b0769e07c3bf5c48e22a93`, and creation time `2026-12-26T12:41:59Z`. Copied only `searx/settings.yml` from a stopped container and verified SHA-256 `db07591d5cf375a9a7df7939b984bba7039ab7cb0ee06edb40d473c507adaf50`, matching the existing `receipt-34c191342.json`. No SearXNG process or service was started. This refresh confirms the previously recorded latest manifest and static default-engine receipt; it does not change deployment or live acceptance status.
+
 ### 2026-12-28 Python 3.12 source compatibility and protected merge preflight
 
 在独立 bare object database 中将用户 fork `wag-production`（fork tip `3129c0f5965034145369dec3962cbd93e5ad9ccf`）与上游 `34c191342322802232b0769e07c3bf5c48e22a93` 做 Git merge-tree 预检。共同基线为 `9fea41204fdfa7a5cfa15b0ebd12904c520478ce`。结果是 7 个文件存在 17 处内容冲突，包含 `requirements.txt`、`searx/network/client.py`、`searx/network/network.py`、`searx/results.py`、`searx/settings_defaults.py`、`searx/utils.py` 和 `tests/unit/network/test_network.py`。上游已将通用网络客户端由 `httpx` 改为 `curl_cffi`，而受保护传输及当前锁仍直接依赖 `httpx`/`httpcore`。保护 dispatch、reservation、refusal、部分结果和 transport shutdown 都必须在移植时逐项保留。

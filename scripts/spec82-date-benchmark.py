@@ -295,6 +295,7 @@ def score_pages(pages, node, target_hosts, provenance):
     bodies = {}
     wechat_articles = 0
     wechat_correct = 0
+    mismatches = Counter()
     for directory, sample, digest in pages:
         expected = sample["expected"]
         result = evaluate(node, sample, read_snapshot(directory, sample))
@@ -316,6 +317,13 @@ def score_pages(pages, node, target_hosts, provenance):
             extraction = "missing"
         else:
             extraction = "correct" if actual == publication else "mismatch"
+        # Assign one primary difference per incorrect tuple. A matching
+        # publication day alone cannot establish a verified instant.
+        mismatch = None
+        if extraction == "mismatch":
+            mismatch = next(key for key in ("published_on", "precision", "published_at")
+                            if actual[key] != publication[key])
+            mismatches[mismatch] += 1
         date_match = extraction == "correct" if publication is not None else None
         if date_match is not None:
             stats["dated"] += 1
@@ -327,6 +335,7 @@ def score_pages(pages, node, target_hosts, provenance):
         outcomes.append({
             **({"batch_sha256": digest} if digest else {}),
             "id": sample["id"], "date_match": date_match, "extraction": extraction,
+            **({"mismatch_field": mismatch} if mismatch else {}),
             "expected_status": expected["status"], "status": result["status"],
             "reason": reason, "publication": actual,
             **({"expected_reason": expected["reason"], "reason_match": reason == expected["reason"]}
@@ -359,6 +368,7 @@ def score_pages(pages, node, target_hosts, provenance):
         "dates_correct": dates_correct,
         "dates_missing": extraction_counts["missing"],
         "dates_mismatched": extraction_counts["mismatch"],
+        "mismatches_by_field": {key: mismatches[key] for key in DATE_FIELDS},
         "dates_rejected": extraction_counts["rejected"],
         "unscored_publications": extraction_counts["unscored"],
         "verified_without_reference_date": sum(row["status"] == "verified" and row["date_match"] is None

@@ -2,9 +2,11 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. The last verified baseline was `885c5e2f31150ef21ad9503f8af6bd512c338f79`. [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52383952369) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52383952338) passed. CI covers offline engineering only.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. The last verified baseline was `663e5ca2046301f13a923f22c9d6815fccd08111`. [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52389106838) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52389106827) passed. CI covers offline engineering only.
 
 ## Completed
+
+- [x] #142 Added [date mismatch diagnostics](docs/spec132-archive-20261229.md#publication-metadata-diagnostic-for-142) and verified identical existing scores on 150 archived pages. All 48 mismatches concerned precision. Passed 26/26 benchmark tests. No independent labels added.
 
 - [x] #132/#82 Diagnosed all eight retained misses in the [paired retrieval experiment](docs/spec132-archive-20261229.md#paired-retrieval-experiment). Rebuilt all 328 archived pages, ran both 150-query arms and verified 30/30 historical dates with the candidate. Search tests passed 25/25 and evidence tests 37/37. Vocabulary remains opt-in.
 

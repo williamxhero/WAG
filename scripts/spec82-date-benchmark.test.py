@@ -121,10 +121,27 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual([row["extraction"] for row in report["outcomes"]], ["mismatch", "rejected"])
+        self.assertEqual(report["mismatches_by_field"], {"published_on": 1, "precision": 0, "published_at": 0})
+        self.assertNotIn("mismatch_field", report["outcomes"][1])
         self.assertEqual((report["dates_missing"], report["dates_mismatched"], report["dates_rejected"]), (0, 1, 1))
         self.assertEqual((report["false_verified"], report["verified_without_reference_date"]), (1, 0))
         self.assertEqual(report["date_denominator"], 2)
         self.assertEqual(report["date_accuracy"], 0)
+
+    def test_same_day_does_not_hide_precision_or_instant_mismatches(self):
+        day = {"published_on": "2026-10-13", "published_at": None, "precision": "day"}
+        instant = {**day, "published_at": "2026-10-13T01:00:00.000Z", "precision": "instant"}
+        result = self.run_benchmark([
+            self.sample("precision", '<meta name="pubdate" content="2026-10-13 09:00">',
+                        {"status": "verified", "publication": day}),
+            self.sample("time", '<meta name="pubdate" content="2026-10-13T02:00:00Z">',
+                        {"status": "verified", "publication": instant}),
+        ])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["mismatches_by_field"], {"published_on": 0, "precision": 1, "published_at": 1})
+        self.assertEqual([row["mismatch_field"] for row in report["outcomes"]], ["precision", "published_at"])
+        self.assertEqual((report["dates_mismatched"], report["date_accuracy"]), (2, 0))
 
     def test_coverage_distinguishes_unlabelled_domains_and_wechat(self):
         publication = {"published_on": "2026-10-13", "published_at": None, "precision": "day"}

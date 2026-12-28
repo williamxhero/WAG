@@ -8,7 +8,7 @@
 
 - 主页 `https://www.thepaper.cn/` 返回 HTTP 200，页脚出现“法律声明”，锚点没有 `href`。
 - `https://www.thepaper.cn/statement` 返回 HTTP 200 和 10,355 字节 HTML。响应 SHA-256 为 `a92887dc1eb63806394df93f1dfd2c574e62c129f4659ff1b6a84f2af97a1980`。它是应用页面壳，声明正文由 API 加载。
-- 页面脚本指向 `https://api.thepaper.cn/html/staticres/get?url=statement`。该接口返回 HTTP 200 JSON，12,130 字节，`data.title` 为“法律声明”。连续请求的声明正文一致，但顶层 `time` 字段变化，因此整份响应哈希不稳定。2026-12-28 13:39:05 UTC 采样的声明正文为 11,828 UTF-8 字节，SHA-256 为 `b470df21994d335756fb37e5c616d95bc0c3f752d199bfeabd8f55021a997568`。
+- 页面脚本指向 `https://api.thepaper.cn/html/staticres/get?url=statement`。该接口返回 HTTP 200 JSON，12,130 字节，`data.title` 为“法律声明”。连续请求的声明正文一致，但顶层 `time` 字段变化，因此整份响应哈希不稳定。2026-12-28 13:53:17.679405 UTC 采样的声明正文为 11,828 UTF-8 字节，SHA-256 为 `b470df21994d335756fb37e5c616d95bc0c3f752d199bfeabd8f55021a997568`。
 - 声明要求取得明确书面授权，在授权范围内署名并标注来源，并说明版权费用要求。现有材料没有证明 WAG/RSSHub 已获此授权。
 
 早先对错误主机 `www.thepaper.cn/html/staticres/get?url=statement` 的请求返回 302。该次请求没有跟随重定向。另一次早期自动跟随请求返回的首页内容已丢弃，未作为声明证据。正确 API 主机的后续 200 响应是本次审查使用的声明证据。

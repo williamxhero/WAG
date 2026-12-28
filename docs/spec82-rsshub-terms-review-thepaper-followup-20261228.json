@@ -34,7 +34,7 @@
     "response_bytes": 12130,
     "response_sha256": "e17d11e69e4c61c247d60cdf967146470c2469a13c97c37d01f99f2c89ad2640",
     "response_hash_scope": "Full JSON response, including a volatile top-level time field",
-    "captured_at_utc": "2026-12-28T13:39:05Z",
+    "captured_at_utc": "2026-12-28T13:53:17.6794050Z",
     "title": "法律声明",
     "statement_content_bytes": 11828,
     "statement_content_sha256": "b470df21994d335756fb37e5c616d95bc0c3f752d199bfeabd8f55021a997568",

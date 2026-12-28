@@ -1,0 +1,216 @@
+{
+  "schema": "wag.spec138.provider-supply-summary.v1",
+  "generated_on_local_date": "2026-12-29",
+  "aggregator": "gateway/news-quality.mjs summarizeProviderObservations",
+  "source_reports": [
+    {
+      "path": "docs/spec138-provider-live-observations-20261228.json",
+      "sha256": "dca992193989be7fa16013df85778f2c6ec4d0a1771f5a015cbd78d22c92cd74"
+    },
+    {
+      "path": "docs/spec138-provider-live-followup-20261229.json",
+      "sha256": "5d2d31283d20b4ce200f7884cc7132bfd8c2021a7b66df144b5ab01fd3e42887"
+    }
+  ],
+  "input_selection": "Uses 4 prior rows carrying the required wag.provider-observation.v1 schema plus all 5 follow-up rows. Three earliest rows lacking schema and started_at are excluded. One prior provider_unconfigured preflight is retained as not attempted.",
+  "hourly": [
+    {
+      "hour": "2026-12-28T15:00:00.000Z",
+      "provider": "aliyun",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 502,
+        "p95_ms": 502
+      },
+      "latency_samples": 1,
+      "p50_ms": 505,
+      "p95_ms": 505
+    },
+    {
+      "hour": "2026-12-28T15:00:00.000Z",
+      "provider": "baidu",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 1,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 643,
+        "p95_ms": 643
+      },
+      "latency_samples": 1,
+      "p50_ms": 735,
+      "p95_ms": 735
+    },
+    {
+      "hour": "2026-12-28T15:00:00.000Z",
+      "provider": "tencent",
+      "query_id": "q008",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 0,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 0,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 272,
+        "p95_ms": 272
+      },
+      "latency_samples": 1,
+      "p50_ms": 274,
+      "p95_ms": 274
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "aliyun",
+      "query_id": "q008",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 521,
+        "p95_ms": 521
+      },
+      "latency_samples": 1,
+      "p50_ms": 524,
+      "p95_ms": 524
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "aliyun",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 576,
+        "p95_ms": 576
+      },
+      "latency_samples": 1,
+      "p50_ms": 579,
+      "p95_ms": 579
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "baidu",
+      "query_id": "q008",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 256,
+        "p95_ms": 256
+      },
+      "latency_samples": 1,
+      "p50_ms": 300,
+      "p95_ms": 300
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "baidu",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 408,
+        "p95_ms": 408
+      },
+      "latency_samples": 1,
+      "p50_ms": 443,
+      "p95_ms": 443
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "tencent",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 0,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 0,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 179,
+        "p95_ms": 179
+      },
+      "latency_samples": 1,
+      "p50_ms": 181,
+      "p95_ms": 181
+    }
+  ],
+  "limitations": [
+    "Two observed UTC hours are not a complete coverage plan; the gap between hours is not inferred as supply.",
+    "Canary output retains counts and latency, not result content, so this is not relevance or date-quality evidence.",
+    "Tencent produced invalid_response in both observed q026 hours and one q008 hour. Further Tencent canary sampling stopped pending diagnosis.",
+    "Provider reservation totals are not settlement evidence."
+  ]
+}

@@ -1,6 +1,6 @@
 """Disposable SQLite experiment for SPEC103. No production or external ledger input.
 
-Run with the same two pinned wheels as spec103-cross-wheel.test.py.
+Run with the same two pinned wheels as spec103-cross-wheel-acceptance.py.
 Tests data compatibility only. Does not authorize a maintenance operation.
 """
 import json
@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-helpers = runpy.run_path(str(Path(__file__).with_name("spec103-cross-wheel.test.py")))
+helpers = runpy.run_path(str(Path(__file__).with_name("spec103-cross-wheel-acceptance.py")))
 prepare = helpers["prepare"]
 retained = helpers["retained"]
 

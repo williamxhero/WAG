@@ -27,6 +27,8 @@ THEPAPER_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-terms-review-thepaper-follow
 THEPAPER_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-terms-review-thepaper-followup-20261228.md"
 NBS_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-stats-handler-policy-followup-20261229.json"
 NBS_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-stats-handler-policy-followup-20261229.md"
+NPC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-npc-handler-policy-followup-20261229.json"
+NPC_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-npc-handler-policy-followup-20261229.md"
 
 
 def canonical_digest(path):
@@ -49,6 +51,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.unobserved_hosts = json.loads(UNOBSERVED_HOSTS_PATH.read_text(encoding="utf-8"))
         cls.thepaper_followup = json.loads(THEPAPER_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.nbs_followup = json.loads(NBS_FOLLOWUP_PATH.read_text(encoding="utf-8"))
+        cls.npc_followup = json.loads(NPC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -449,6 +452,31 @@ class RSSHubEvidenceTests(unittest.TestCase):
         markdown = NBS_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("the handler uses http", markdown)
         self.assertIn("no sampling or source access was performed", markdown)
+
+    def test_npc_handler_policy_followup_binds_http_robots_and_non_admission(self):
+        evidence = self.npc_followup
+        self.assertEqual(evidence["pinned_rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(evidence["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(evidence["candidate_route"], "/gov/npc/c12435")
+        self.assertFalse(evidence["candidate_enabled"])
+        handler = evidence["handler"]
+        self.assertEqual(handler["source_path"], "lib/routes/gov/npc/index.ts")
+        self.assertEqual(handler["bytes"], 2908)
+        self.assertEqual(handler["sha256"], "77f6ac726684cef52dfecd61a54e66d72e0bb8ac81e1d9b5998d1a7d0a243520")
+        self.assertTrue(any("full #Zoom HTML" in item for item in handler["observed_behavior"]))
+        self.assertTrue(any("No explicit maximum" in item for item in handler["observed_behavior"]))
+        robots = evidence["robots_observations"]
+        http_robots = next(row for row in robots if row["url"].startswith("http://"))
+        self.assertEqual(http_robots["status"], 200)
+        self.assertTrue(http_robots["can_fetch_category_path"])
+        https_robots = next(row for row in robots if row["url"].startswith("https://"))
+        self.assertIsNone(https_robots["status"])
+        self.assertFalse(evidence["terms_reviewed"])
+        self.assertEqual(evidence["decision"], "keep_disabled")
+        self.assertTrue(any("No category listing" in item for item in evidence["not_performed"]))
+        summary = NPC_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
+        self.assertIn("no terms or copyright page was reviewed", summary)
+        self.assertIn("keep the route disabled", summary)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,76 @@
+{
+  "schema": "wag.spec82.rsshub-route-handler-policy-followup.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "pinned_rsshub_repository": "DIYgod/RSSHub",
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_path": "docs/spec82-rsshub-source-map-20261228.json",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "candidate_route": "/gov/npc/c12435",
+  "candidate_enabled": false,
+  "handler": {
+    "source_path": "lib/routes/gov/npc/index.ts",
+    "source_url": "https://raw.githubusercontent.com/DIYgod/RSSHub/acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6/lib/routes/gov/npc/index.ts",
+    "bytes": 2908,
+    "sha256": "77f6ac726684cef52dfecd61a54e66d72e0bb8ac81e1d9b5998d1a7d0a243520",
+    "category_path": "/npc/c2/${caty}/",
+    "observed_behavior": [
+      "Requests the HTTP category listing at /npc/c2/${caty}/.",
+      "Extracts all .clist article links from the returned listing. No explicit maximum item count is present in the handler.",
+      "Fetches non-PDF article pages with concurrency 3 and extracts the full #Zoom HTML as feed description.",
+      "Uses an in-process cache for article responses."
+    ],
+    "source_lines": {
+      "category_request_and_parse": "35-53",
+      "dynamic_article_requests_and_html": "54-80",
+      "feed_construction": "82-88"
+    }
+  },
+  "robots_observations": [
+    {
+      "url": "http://www.npc.gov.cn/robots.txt",
+      "status": 200,
+      "content_type": "text/plain",
+      "response_bytes": 40,
+      "sha256": "fcccf55444d06a90bbe0d38e34f5bb200ed0e7a193f1c1f126415143ea4e8189",
+      "parsed_rules": [
+        "User-agent: YisouSpider",
+        "Disallow: /"
+      ],
+      "review_user_agent": "WAG-Source-Review/0.1",
+      "can_fetch_category_path": true
+    },
+    {
+      "url": "https://www.npc.gov.cn/robots.txt",
+      "status": null,
+      "error": "URLError",
+      "response_bytes": null,
+      "sha256": null,
+      "note": "HTTPS robots request did not produce an HTTP response."
+    }
+  ],
+  "homepage_observations": [
+    {
+      "url": "http://www.npc.gov.cn/",
+      "status": 301,
+      "response_bytes": 178,
+      "sha256": "bd9df047d51943acc4bc6cf55d88edb5b6785a53337ee2a0f74dd521aedde87d",
+      "redirect_location": "http://www.npc.gov.cn/npc/index.html"
+    },
+    {
+      "url": "http://www.npc.gov.cn/npc/index.html",
+      "status": 200,
+      "response_bytes": 87720,
+      "content_type": "text/html",
+      "sha256": "e4e94d2527b08c47005dabe7897c6f40d9f9f2948e37911d58bfb8072009e5d3"
+    }
+  ],
+  "terms_reviewed": false,
+  "permission_assessment": "No terms, copyright statement or written permission was established in this review. Robots allowance does not grant aggregation or redistribution rights. Dynamic full-HTML article extraction and an unbounded listing are not admitted.",
+  "decision": "keep_disabled",
+  "not_performed": [
+    "No category listing was requested.",
+    "No article was requested.",
+    "No RSSHub route or feed was requested.",
+    "No source terms page was reviewed."
+  ]
+}

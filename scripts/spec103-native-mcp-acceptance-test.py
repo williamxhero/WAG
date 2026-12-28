@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import fcntl
 import hashlib
@@ -539,9 +540,32 @@ def claim_timeout_check(command, env, tx, observations, ledger, retained_attempt
     before = observations.read_bytes()
     pending, command = stage_attempt(command, tx, "runtime-claim-timeout", CLAIM_RELEASE_ID)
     slowed = [*command[:4], __file__, "--stall-after-claim", *command[4:]]
-    first = subprocess.run(slowed, env=env, capture_output=True, text=True, timeout=14)
+    # Exercise authentication while ingress is still available on a committed claim.
+    started = time.monotonic()
+    with running(slowed, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+        with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True, timeout=1) as db:
+            while db.execute("SELECT state, ingress_used FROM release_checks WHERE release_id=?",
+                             (CLAIM_RELEASE_ID,)).fetchone() != ("claimed", 0):
+                if first.poll() is not None or time.monotonic() - started > 5:
+                    raise RuntimeError("claim not available for authentication check")
+                time.sleep(0.02)
+        proof = hashlib.sha256("\0".join((CLAIM_RELEASE_ID, env["WAG_PROTECTION_MANIFEST"],
+                                         env["WAG_PROTECTION_MANIFEST_SHA256"])).encode()).hexdigest()
+        client = HTTPConnection("127.0.0.1", int(env["GATEWAY_PORT"]), timeout=2)
+        try:
+            client.request("POST", "/mcp", body=json.dumps({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "web_search", "arguments": {"query": QUERY}},
+            }), headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                         "X-WAG-Release-Attempt": CLAIM_RELEASE_ID, "X-WAG-Manifest-Proof": proof})
+            response = client.getresponse()
+            if response.status != 401 or json.load(response) != {"error": "unauthorized"} or first.poll() is not None:
+                raise RuntimeError("unauthenticated MCP call did not fail before ingress")
+        finally:
+            client.close()
+        stdout, _ = first.communicate(timeout=max(1, 14 - (time.monotonic() - started)))
     repeat = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
-    expired, refused = json.loads(first.stdout), json.loads(repeat.stdout)
+    expired, refused = json.loads(stdout), json.loads(repeat.stdout)
     with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
         row = db.execute("SELECT state, ingress_used, finished_mono, evidence_json FROM release_checks WHERE release_id=?",
                          (CLAIM_RELEASE_ID,)).fetchone()
@@ -553,7 +577,7 @@ def claim_timeout_check(command, env, tx, observations, ledger, retained_attempt
             or refused["backend_transactions"] != 0 or row != ("claimed", 0, None, None) or attempts != retained_attempts
             or observations.read_bytes() != before or (pending / "search-evidence.json").exists()):
         raise RuntimeError(f"native claim deadline or same-ID refusal disagreed: {expired}, {refused}, {row is not None}")
-    return {"status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
+    return {"unauthenticated_http": response.status, "status": expired["status"], "reason": expired["reason"], "elapsed_ms": expired["elapsed_ms"],
             "backend_searches": expired["backend_transactions"], "same_id_repeat_transactions": refused["backend_transactions"],
             "ledger_state": row[0], "ingress_used": row[1]}
 

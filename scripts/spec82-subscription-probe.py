@@ -155,7 +155,7 @@ ROBOTS_HOLDS = frozenset({
 HANDLER_NOTES = {
     **{route: ["robots_review_hold"] for route in ROBOTS_HOLDS},
     INVALID_RANK: ["unsupported_rank_category"],
-    DAILY_REDIRECT: ["redirect_to_nbd_332", "policy_bound_feed_redirect_forbidden"],
+    DAILY_REDIRECT: ["redirect_to_nbd_332", "policy_bound_feed_redirect_forbidden", "unsafe_feed_redirect"],
     POLICY_ROUTE: ["article_reads_before_feed", "limit_alone_does_not_bound_reads"],
     "/gov/zhengce/wenjian": ["http_index", "article_reads_before_feed", "upstream_may_ignore_limit"],
     "/gov/zhengce/zhengceku/bmwj": ["http_index", "non_utf8_index_refetch"],
@@ -438,13 +438,12 @@ class SafeHTTP:
                 if status in {301, 302, 303, 307, 308}:
                     if hops >= self.policy["max_redirects"] or not location:
                         raise ValueError("redirect_cap")
-                    target = urljoin(url, location)
-                    if kind == "page":
-                        target = publisher_url(target)
-                        if publisher is not None and not permitted(target, publisher):
-                            raise ValueError("publisher_not_admitted")
-                    elif publisher is not None or not target.startswith(self.origin + "/") or urlsplit(target).netloc != urlsplit(self.origin).netloc or urlsplit(target).query or urlsplit(target).fragment:
+                    # A same-origin RSSHub path can invoke a different publisher handler.
+                    if kind != "page":
                         raise ValueError("unsafe_feed_redirect")
+                    target = publisher_url(urljoin(url, location))
+                    if publisher is not None and not permitted(target, publisher):
+                        raise ValueError("publisher_not_admitted")
                     url, hops = target, hops + 1
                     continue
                 if status != 200:
@@ -517,8 +516,8 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
             refusal = "robots_review_hold"
         elif not direct and row["route"] == INVALID_RANK:
             refusal = "unsupported_rank_category"
-        elif not direct and publisher is not None and row["route"] == DAILY_REDIRECT:
-            refusal = "policy_bound_feed_redirect_forbidden"
+        elif not direct and row["route"] == DAILY_REDIRECT:
+            refusal = "policy_bound_feed_redirect_forbidden" if publisher is not None else "unsafe_feed_redirect"
         if refusal:
             # Keep the full denominator and never resume page reads for an old feed.
             if feed is None:

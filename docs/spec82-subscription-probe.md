@@ -189,8 +189,10 @@ In a full catalog run without a selection policy, the three proxy-only routes re
 in the denominator. The probe records them as blocked with cause `proxy_required`
 and makes no feed or article requests for them.
 
-Both modes require a private POSIX journal directory and reject feed redirects before fetching a
-second route. Publisher redirects must remain on the admitted HTTPS host. The journal binds the mode
+Both modes require a private POSIX journal directory. All modes, including full catalog runs,
+reject feed redirects before fetching a second route. The pinned `/nbd/daily` handler redirects
+to `/nbd/332`, so the probe reserves its three sample slots without contacting RSSHub.
+Publisher page redirects must remain on the admitted HTTPS host when a policy is supplied. The journal binds the mode
 and exact policy bytes. Reuse both on resume and aggregation. The operator approval and isolated
 upstream controls above still apply. The denominator is three publisher samples per selected route.
 

@@ -2,9 +2,11 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. The last verified baseline was `da18a8791341c03d460ba6c2cc4d29a8b75eda9d`. [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52381222417) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52381222441) passed. CI covers offline engineering only.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. The last verified baseline was `885c5e2f31150ef21ad9503f8af6bd512c338f79`. [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52383952369) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52383952338) passed. CI covers offline engineering only.
 
 ## Completed
+
+- [x] #141 Full catalog and policy-bound probes now reject RSSHub feed redirects. The known daily redirect consumes no requests. A loopback test confirms another handler receives no request on initial collection or resume, with six sample slots retained for two routes. All 48 Linux probe tests and 27 source evidence tests passed. No live feed was requested.
 
 - [x] #142 Confirmed the [National Bureau of Statistics terms page](https://www.stats.gov.cn/wzgl/202302/t20230217_1912857.html) shows 2022-09-02 despite a 2023 URL. The same page SHA-256 `fcb330d080046d9700e53c9a6416b3a97ca52a5cea770e7d467c2ea98589b5fe` produced unknown before the fix and out_of_window afterward for calendar_today. Rolling 24h remains unknown without a timezone. Passed 36 extraction and 25 benchmark tests. This diagnostic contributes no formal labels or RSSHub permissions.
 

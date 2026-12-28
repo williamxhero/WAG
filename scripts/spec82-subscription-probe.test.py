@@ -606,6 +606,20 @@ class ProbeTests(unittest.TestCase):
                     self.assertIn(entry["cause"], probe.HANDLER_NOTES[route])
             self.assertEqual(requests, [])
 
+    def test_full_catalog_never_follows_another_rsshub_handler_on_resume(self):
+        rows = probe.load_catalog(CATALOG)
+        rows = [rows[0], next(row for row in rows if row["route"] == "/nbd/daily")]
+        journal = self.journal(catalog=rows)
+        def redirect(handler):
+            reply(handler, status=302, headers={"Location": "/nbd/332"})
+        with fixture(redirect) as (port, requests):
+            for _ in range(2):
+                report = probe.run_probe(rows, journal, self.http(journal, port))
+                self.assertEqual(report["sample_denominator"], 6)
+                self.assertEqual(report["raw_event_counts"]["attempt"], 1)
+                self.assertEqual([r["cause"] for r in report["sources"]], ["unsafe_feed_redirect"] * 2)
+                self.assertEqual([r["path"] for r in requests], [rows[0]["route"]])
+
     def test_full_catalog_keeps_proxy_only_slots_without_contacting_rsshub_on_resume(self):
         rows = [row for row in probe.load_catalog(CATALOG) if row["note"] == "走代理"]
         self.assertEqual(len(rows), 3)
@@ -1182,6 +1196,7 @@ class ProbeTests(unittest.TestCase):
         rows = probe.load_catalog(CATALOG)
         expected = ['proxy_required' if row['note'] == '走代理' else
                     'robots_review_hold' if row['route'] in probe.ROBOTS_HOLDS else
+                    'unsafe_feed_redirect' if row['route'] == '/nbd/daily' else
                     'unsupported_rank_category' if row['route'] == '/163/news/rank/whole/click/day'
                     else 'host_stopped' for row in rows[1:]]
         window = probe.evidence_bridge({'operation': 'window', 'now': CLOCK, 'window': 'rolling_24h'})

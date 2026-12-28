@@ -6,6 +6,7 @@ import runpy
 import shutil
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -176,6 +177,51 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         result = self.command("prepare", self.source, "--target", self.root, "--units", self.units, **env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path(json.loads(result.stdout)["transaction"])
+
+    def test_native_source_revision_gate_requires_exact_pair_before_registry_switch(self):
+        import runpy
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        previous = {"config_digest": "c" * 64, "registry_digest": "b" * 64,
+                    "manifest": "/prior/review.json", "manifest_sha256": "1" * 64}
+        replacement = {"config_digest": "c" * 64, "registry_digest": "d" * 64,
+                       "manifest": str(self.base / "replacement.json"), "manifest_sha256": "2" * 64}
+        Path(replacement["manifest"]).write_text(json.dumps({"python_executable": str(Path(sys.executable).resolve())}))
+        valid = json.dumps({"verified": True, "old_registry_digest": "b" * 64,
+                            "new_registry_digest": "d" * 64, "engines": ["bing", "yandex"]})
+        native_check = Mock(return_value=(valid, ""))
+        with patch.dict(release["verify_artifact_registry_transition"].__globals__, run=native_check):
+            release["verify_artifact_registry_transition"](previous, replacement, self.source)
+        argv = native_check.call_args.args[0]
+        self.assertIn("check-source-revision", argv)
+        self.assertIn("--prior-manifest-digest", argv)
+        self.assertIn("/prior/review.json", argv)
+
+    def test_native_source_revision_gate_rejects_unverified_or_config_changes(self):
+        import runpy
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        previous = {"config_digest": "c" * 64, "registry_digest": "b" * 64,
+                    "manifest": "/prior/review.json", "manifest_sha256": "1" * 64}
+        replacement = {"config_digest": "c" * 64, "registry_digest": "d" * 64,
+                       "manifest": str(self.base / "replacement.json"), "manifest_sha256": "2" * 64}
+        Path(replacement["manifest"]).write_text(json.dumps({"python_executable": str(Path(sys.executable).resolve())}))
+        invalid = json.dumps({"verified": True, "old_registry_digest": "b" * 64,
+                              "new_registry_digest": "e" * 64, "engines": ["bing"]})
+        with patch.dict(release["verify_artifact_registry_transition"].__globals__,
+                        run=Mock(return_value=(invalid, ""))):
+            with self.assertRaisesRegex(release["ReleaseError"], "source revision validation"):
+                release["verify_artifact_registry_transition"](previous, replacement, self.source)
+        replacement["config_digest"] = "f" * 64
+        with self.assertRaisesRegex(release["ReleaseError"], "cannot change configuration"):
+            release["verify_artifact_registry_transition"](previous, replacement, self.source)
+
+    def test_same_registry_artifact_rotation_does_not_need_source_revision(self):
+        import runpy
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        previous = {"config_digest": "c" * 64, "registry_digest": "b" * 64}
+        replacement = {"config_digest": "c" * 64, "registry_digest": "b" * 64}
+        with patch.dict(release["verify_artifact_registry_transition"].__globals__,
+                        run=Mock(side_effect=AssertionError("unexpected native call"))):
+            release["verify_artifact_registry_transition"](previous, replacement, self.source)
 
     def test_prepare_binds_external_protection_manifest_without_copying_it(self):
         import hashlib

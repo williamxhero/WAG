@@ -692,6 +692,39 @@ def prepare(args):
         raise
 
 
+def verify_artifact_registry_transition(previous, replacement, source):
+    """Allow a registry change only when the replacement A artifact validates it."""
+    if previous["config_digest"] != replacement["config_digest"]:
+        raise ReleaseError("artifact switch cannot change configuration")
+    if previous["registry_digest"] == replacement["registry_digest"]:
+        return
+    manifest = load(Path(replacement["manifest"]))
+    interpreter = manifest.get("python_executable")
+    if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
+        raise ReleaseError("source revision manifest has no approved interpreter")
+    helper = Path(source) / "scripts/searxng-protection-state.py"
+    output, _ = run([
+        interpreter, "-I", "-S", "-B", helper, "check-source-revision",
+        "--root", "/var/lib/wag-route-probe",
+        "--manifest", replacement["manifest"],
+        "--manifest-digest", replacement["manifest_sha256"],
+        "--prior-manifest", previous["manifest"],
+        "--prior-manifest-digest", previous["manifest_sha256"],
+    ], "reviewed native source revision", timeout=30)
+    try:
+        receipt = recovery_json(output)
+        engines = receipt.get("engines")
+        if (receipt.get("verified") is not True
+                or receipt.get("old_registry_digest") != previous["registry_digest"]
+                or receipt.get("new_registry_digest") != replacement["registry_digest"]
+                or not isinstance(engines, list) or not engines
+                or any(type(engine) is not str for engine in engines)
+                or len(set(engines)) != len(engines)):
+            raise ValueError("invalid native source revision receipt")
+    except (ValueError, TypeError, KeyError):
+        raise ReleaseError("native source revision validation is invalid") from None
+
+
 def obsolete(root, entries):
     names = set()
     for prefix in MAPPING.values():
@@ -1745,8 +1778,7 @@ def main():
                     if not target or target[0]["artifact_digest"] == state["protection"]["artifact_digest"]:
                         raise ReleaseError("artifact switch needs a verified distinct rollback target")
                     previous = target[0]
-                    if any(previous[key] != state["protection"][key] for key in ("config_digest", "registry_digest")):
-                        raise ReleaseError("artifact switch cannot change registry or configuration")
+                    verify_artifact_registry_transition(previous, state["protection"], args.source)
                     verify_gateway_binding(root, previous)
                     gateway_update(root, previous, state["protection"])
                     state["switch_from"] = previous

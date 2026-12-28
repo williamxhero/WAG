@@ -206,7 +206,8 @@ The command verifies both manifest file digests and canonical bytes, the pinned 
 
 ## Rotate an approved native artifact
 
-Use this path only for a healthy, committed protected release with an independently validated replacement. Keep both external artifacts and manifests available. Confirm the actual systemd unit reads the intended INI, stop independent probes and evaluators, and check that the registry and resolved configuration digests match across versions. A change to either digest requires a separate review.
+Use this path only for a healthy, committed protected release with an independently validated replacement. Keep both external artifacts and manifests available. Confirm the actual systemd unit reads the intended INI, stop independent probes and evaluators, and check that the registry and resolved configuration digests match across versions. A change to the resolved configuration digest is rejected during prepare. A registry digest change is accepted only when the replacement artifact's approved interpreter runs the read-only `check-source-revision` adapter against the exact prior and replacement manifest paths and SHA-256 pins. The adapter verifies canonical manifest bytes and installed source identities through A's source-revision verifier without opening the native ledger. A missing, stale, mismatched, or refused pair rejects prepare and removes the incomplete transaction before `.release-pending` is written. After prepare, the separately authorized `source-revision` maintenance action still requires all senders stopped and its own audit receipt before activation.
+
 
 During the maintenance window, use the reviewed coordinator with the usual explicit source, target and unit roots. Supply all three prepare options together.
 

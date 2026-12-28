@@ -196,12 +196,35 @@ def load_package(args, *, manifest_digest=None):
 
 
 def execute(args):
-    readonly = args.command in ('snapshot', 'check-admission', 'reconcile-release-claim')
+    readonly = args.command in ('snapshot', 'check-admission', 'reconcile-release-claim',
+                                'check-source-revision')
     if args.manifest is None and args.manifest_digest is None and args.command == 'snapshot' and not args.synthetic:
         return {'enabled': False}
     if args.command in ('consume-release-ingress', 'reconcile-release-claim') and not RELEASE_ID.fullmatch(args.release_id):
         raise AdapterError('invalid_release_id')
     protection, manifest, root, mode = load_package(args, manifest_digest=args.manifest_digest)
+    if args.command == 'check-source-revision':
+        if mode != 'production':
+            raise AdapterError('invalid_mode')
+        prior_path = canonical(args.prior_manifest)
+        raw = prior_path.read_bytes()
+        if len(raw) > MAX_MANIFEST or file_digest(prior_path) != args.prior_manifest_digest:
+            raise AdapterError('provenance_error')
+        prior = json.loads(raw, object_pairs_hook=pairs)
+        if protection.contract.canonical_json(prior).encode('utf-8') != raw:
+            raise AdapterError('provenance_error')
+        try:
+            from wag_protection import source_revision
+            changes = source_revision.verify_installations(
+                prior, manifest, prior_digest=args.prior_manifest_digest,
+                replacement_digest=args.manifest_digest)
+        except protection.ProtectionError as error:
+            raise AdapterError(error.reason) from None
+        if not changes:
+            raise AdapterError('provenance_error')
+        return {'verified': True, 'old_registry_digest': prior['registry_digest'],
+                'new_registry_digest': manifest['registry_digest'],
+                'engines': [change[0] for change in changes]}
     handle = protection.open_store(root, manifest=manifest, mode=mode, readonly=readonly)
     if isinstance(handle, protection.Refusal):
         raise AdapterError(handle.reason)
@@ -266,7 +289,8 @@ def execute(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('snapshot', 'check-admission', 'consume-release-ingress', 'reconcile-release-claim'):
+    for name in ('snapshot', 'check-admission', 'consume-release-ingress', 'reconcile-release-claim',
+                 'check-source-revision'):
         command = commands.add_parser(name)
         command.add_argument('--root', required=True)
         command.add_argument('--manifest')
@@ -274,6 +298,9 @@ def main():
         command.add_argument('--synthetic', action='store_true')
         if name in ('consume-release-ingress', 'reconcile-release-claim'):
             command.add_argument('--release-id', required=True)
+        if name == 'check-source-revision':
+            command.add_argument('--prior-manifest', required=True)
+            command.add_argument('--prior-manifest-digest', required=True)
     args = parser.parse_args()
     try:
         output = json.dumps(execute(args), separators=(',', ':'), allow_nan=False)

@@ -35,8 +35,12 @@ def verify_outcomes(native, migration, pin, wheel_files):
                    release_egress_connects=1, release_egress_heads=1)
     require_fields(native.get("proxy_observer"), tests=2, skips=0)
     require_fields(native.get("release_mcp"), status="passed", backend_searches=1, sealed_results=2,
-                   ledger_rows=2, concurrent_transactions=0, duplicate_mcp_transactions=0,
+                   ledger_rows=2, concurrent_transactions=0, duplicate_mcp_transactions=0, duplicate_mcp_workers=2,
                    same_id_repeat_transactions=0, replay_transactions=0)
+    refusals = native["release_mcp"].get("duplicate_mcp_refusals")
+    if (not isinstance(refusals, list) or len(refusals) != 3 or "release_consumed" not in refusals
+            or any(reason not in ("release_consumed", "lock_busy") for reason in refusals)):
+        raise RuntimeError("missing cross-worker duplicate ingress refusals")
     require_fields(native["release_mcp"].get("storage_claim_fixture"),
                    status="unknown", reason="storage_error", backend_searches=0,
                    repeat_reason="release_consumed", same_id_repeat_transactions=0,

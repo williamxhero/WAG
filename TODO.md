@@ -2,9 +2,12 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. The last verified baseline was `663e5ca2046301f13a923f22c9d6815fccd08111`. [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52389106838) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52389106827) passed. CI covers offline engineering only.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. The last verified baseline was `d7b908c23419206cb5abcbde572e8a4e347f723d`. [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52392814875) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52392814902) passed. CI covers offline engineering only.
 
 ## Completed
+
+- [x] #107 [Installed native job](https://github.com/williamxhero/WAG/actions/runs/52394512721/job/162067198526) passed the call counters at c708bcc02. The release search exercised the network observer. Each readiness phase ran one native config handler and zero monitored engine initialization or network helper calls.
+- [x] #107 Extended the in-flight duplicate MCP check to two live gateway processes and three clients. Linux receipt tests passed 11/11. Installed evidence is pending CI.
 
 - [x] #107 [Both installed profiles](https://github.com/williamxhero/WAG/actions/runs/52393681379) passed the overlapping worker check at 5631de42b. Each phase recorded one config read, one crawler readiness request, three Playwright requests including two shell checks, and zero new searches or public connections. Both fresh workers reported HTTP 200. After natural expiry the remaining worker reported 503, core-only exit 0 and full exit 1. Isolated loopback only.
 
@@ -91,7 +94,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 ## Open issues
 
 - [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103) — Production shared-protection needs authenticated live MCP/parser, native positive/refused dispatches and durable CAPTCHA pause/resume across gateway and probe. The target recorded one admitted Yandex result set and a Bing cooldown. Cross-process persistence remains unverified in production.
-- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — Verify internal native initialization and network helper counts across cold, repeated, multiworker and restart observations. Reconcile remaining B acceptance evidence. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — Confirm cross-worker duplicate ingress and reconcile remaining B acceptance evidence. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108) — Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132) — Combine the verified 30-query historical replay with 120 protected live queries and human review for the gateway baseline. The archive lacks 12 targets. The candidate needs 20 more queries with two publishers to reach 60%. Two quarantined batches stay excluded.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138) — P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. The refused Baidu canary made no dispatch.

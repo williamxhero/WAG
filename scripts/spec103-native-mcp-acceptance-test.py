@@ -236,19 +236,28 @@ if (unavailable) {
     return value
 
 
-def duplicate_mcp_checks(node, root, environment):
+def peer_environment(env):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    return dict(env, GATEWAY_PORT=str(port), GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp")
+
+
+def duplicate_mcp_checks(node, root, environment, peer):
     code = """
 import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createHash } from 'node:crypto';
-const { releaseId, query } = JSON.parse(readFileSync(0, 'utf8'));
+const { releaseId, query, peerEndpoint } = JSON.parse(readFileSync(0, 'utf8'));
 const endpoint = new URL(process.env.GATEWAY_EVAL_URL);
-const clients = Array.from({ length: 2 }, (_, index) =>
+const endpoints = [endpoint, endpoint, new URL(peerEndpoint)];
+if (new Set(endpoints.map(url => url.origin)).size !== 2) throw new Error('expected two gateway origins');
+const clients = endpoints.map((_, index) =>
   new Client({ name: `native-duplicate-${index}`, version: '1.0.0' }));
 const signal = AbortSignal.timeout(4000);
 try {
-  await Promise.all(clients.map(client => client.connect(new StreamableHTTPClientTransport(endpoint, {
+  await Promise.all(clients.map((client, index) => client.connect(new StreamableHTTPClientTransport(endpoints[index], {
     requestInit: { headers: { authorization: `Bearer ${process.env.GATEWAY_TOKEN}`, 'X-WAG-Release-Attempt': releaseId,
       'X-WAG-Manifest-Proof': createHash('sha256').update([releaseId, process.env.WAG_PROTECTION_MANIFEST,
         process.env.WAG_PROTECTION_MANIFEST_SHA256].join('\\0')).digest('hex') } }
@@ -269,7 +278,8 @@ try {
 }
 """
     result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
-                            input=json.dumps({"releaseId": RELEASE_ID, "query": QUERY}), env=environment,
+                            input=json.dumps({"releaseId": RELEASE_ID, "query": QUERY,
+                                              "peerEndpoint": peer["GATEWAY_EVAL_URL"]}), env=environment,
                             stdout=subprocess.PIPE, text=True, check=True, timeout=5)
     return json.loads(result.stdout)
 
@@ -808,10 +818,7 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
     with start_gateway() as primary:
         # Both workers share the installed manifest and ledger but have separate
         # caches. Sequence the polls so the nonblocking ledger reads do not race.
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            port = listener.getsockname()[1]
-        peer_env = dict(env, GATEWAY_PORT=str(port), GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp")
+        peer_env = peer_environment(env)
         with start_gateway(peer_env) as peer:
             restarted = check_native_readiness(root, env, observations, wire, phase="restarted")
             second = check_native_readiness(root, peer_env, observations, wire, phase="second_worker")
@@ -915,9 +922,13 @@ dns.lookup = (host, options) => {
             return release_lifecycle(start_gateway, commands[0], transactions[0], env, observations,
                                      fixture.tls_server, manifest_path)
         with start_gateway() as gateway:
-            winner, first, duplicates, claim_refusal = simultaneous_check(
-                commands, env, observations, resume_search,
-                lambda: duplicate_mcp_checks(node, root, env))
+            peer_env = peer_environment(env)
+            with start_gateway(peer_env) as peer:
+                winner, first, duplicates, claim_refusal = simultaneous_check(
+                    commands, env, observations, resume_search,
+                    lambda: duplicate_mcp_checks(node, root, env, peer_env))
+                if peer.poll() is not None or gateway.poll() is not None or peer.pid == gateway.pid:
+                    raise RuntimeError("duplicate ingress checks require two live gateway workers")
             tx, command = transactions[winner], commands[winner]
             readiness = check_native_readiness(root, env, observations, fixture.tls_server)
             reused = replay(node, tx.parents[1], tx, store, manifest_path, env)
@@ -967,6 +978,7 @@ dns.lookup = (host, options) => {
                                     "winner_transactions": first["backend_transactions"], "loser_transactions": 0,
                                     "loser_reason": claim_refusal, "same_id_refusals": len(commands)},
             "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
+            "duplicate_mcp_workers": 2,
             "readiness": readiness,
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,

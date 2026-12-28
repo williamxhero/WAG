@@ -1,0 +1,37 @@
+{
+  "schema": "wag.spec82.rsshub-terms-review-followup.v1",
+  "reviewed_on_utc": "2026-12-28",
+  "publisher_host": "thepaper.cn",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "source_map_routes": [
+    "/thepaper/featured",
+    "/thepaper/channel/25950",
+    "/thepaper/channel/25951",
+    "/thepaper/factpaper",
+    "/thepaper/channel/119908",
+    "/thepaper/sidebar"
+  ],
+  "homepage_observation": {
+    "url": "https://www.thepaper.cn/",
+    "status": 200,
+    "title": "澎湃新闻-专注时政与思想-ThePaper.cn",
+    "footer_label": "法律声明",
+    "footer_anchor_has_href": false
+  },
+  "statement_page_observation": {
+    "url": "https://www.thepaper.cn/statement",
+    "status": 200,
+    "content_type": "text/html; charset=utf-8",
+    "bytes": 10355,
+    "sha256": "a92887dc1eb63806394df93f1dfd2c574e62c129f4659ff1b6a84f2af97a1980",
+    "finding": "Rendered HTML was a page shell. The statement body is loaded by a same-site static-resource API."
+  },
+  "statement_data_observation": {
+    "url": "https://www.thepaper.cn/html/staticres/get?url=statement",
+    "status": 302,
+    "location": "https://www.thepaper.cn",
+    "redirect_followed_for_review": false
+  },
+  "decision": "terms_text_not_retrieved_permission_unestablished_keep_all_routes_disabled",
+  "scope": "No RSSHub route, feed endpoint, article endpoint or production service was requested. One initial statement-data GET followed the server redirect before redirect behavior was confirmed; the returned homepage body was discarded and not used as terms evidence."
+}

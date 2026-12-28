@@ -97,7 +97,7 @@ def retained(root):
                               "recoveries", "recovery_attempts", "recovery_pauses", "aliases")}
 
 
-def check(directory, owner, reader):
+def check(directory, owner, reader, *, expect_open=False, initialize=True):
     target = directory / reader
     sys.path.insert(0, str(target))
     from wag_protection import ledger, contract
@@ -116,7 +116,7 @@ def check(directory, owner, reader):
                     distributions={}, wheels={})
     manifest["artifact_digest"] = contract.json_digest(
         {key: manifest[key] for key in contract.ARTIFACT_FIELDS})
-    if not root.exists() and reader == owner:
+    if initialize and not root.exists() and reader == owner:
         ledger.initialize_fixture(root, registry=manifest["registry"], clock=ledger._clock)
         seed_history(root, ledger, manifest)
 
@@ -126,7 +126,7 @@ def check(directory, owner, reader):
     before = snapshot()
     contract.validate_manifest(manifest, root, "synthetic")
     result = ledger.open_store(root, manifest=manifest, mode="synthetic", readonly=True)
-    if reader == owner:
+    if expect_open or reader == owner:
         if not isinstance(result, ledger.Store):
             raise RuntimeError(repr(result))
     else:

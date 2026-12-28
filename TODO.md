@@ -4,6 +4,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #141 NDRC handler review bound to pinned source, unresolved 403 robots receipt and terms-inventory error. Offline evidence suite passed 20/20; candidate remains disabled.
 - [x] #141 handler-source limit corrected. The pinned China Tax route selects up to 10 rows; offline source-map and inventory binding tests pass 19/19.
 - [x] #141 Windows subscription-probe portability regression expanded for per-user Git, absent and relative roots. Suite ran 46 tests with 33 passes and 13 designed skips.
 - [x] #129 ChinaSo route split and offline Docker acceptance. Issue closed.
@@ -29,7 +30,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108). CI and disposable migration pass. Existing protected release record must remain intact. Do not issue a replacement release ID.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Full 150-query golden-set and threshold evidence remain. Two previous capture batches remain stopped and quarantined. Do not retry or score them as ordinary captures.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Multi-sample relevance/quality, Tencent response diagnosis and monthly settlement evidence remain.
-- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). Continue review of the remaining publisher hosts and route-level handlers. Exact-handler evidence includes 18 unique routes across the main follow-up and five supplemental reviews. Each candidate needs source-specific rights and route-level policy before any sample. Current routes stay disabled.
+- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). Continue review of the remaining publisher hosts and route-level handlers. Exact-handler evidence includes 19 unique routes across the main follow-up and six supplemental reviews. Each candidate needs source-specific rights and route-level policy before any sample. Current routes stay disabled.
 - [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142). Labeled-page corpus and verified strict-day threshold evidence remain.
 - [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60). Stable degraded readiness is recorded. Current protected multi-engine supply and measured publication-date coverage remain.
 - [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74). Required live paired supply, latency, breaker and recovery evidence remain.

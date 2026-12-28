@@ -25,6 +25,14 @@ function captureEndpoint() {
   return parsed.href;
 }
 
+function isBingCooldownOnly(protection) {
+  if (protection?.status !== 'partial' || protection.retryable !== false) return false;
+  const failed = protection.engines.filter(entry => entry.status === 'unfinished' || entry.status === 'refused'
+    || entry.status === 'admitted' && !['ok', 'empty'].includes(entry.outcome));
+  return failed.length === 1 && failed[0].status === 'refused'
+    && failed[0].engine.toLowerCase() === 'bing' && failed[0].reason === 'cooldown';
+}
+
 async function search(args, token, send, endpoint) {
   const deadline = AbortSignal.timeout(30000);
   let failure = 'connection';
@@ -109,11 +117,15 @@ export async function capture(argv, token, send = fetch) {
   const payload = result.response?.structuredContent;
   const failures = probeFailureClasses(payload);
   const status = payload?.http_status ?? payload?.status;
+  const protection = parseSearchProtection(payload);
+  const benignBingCooldown = isBingCooldownOnly(protection);
   if (result.response?.isError || payload?.query !== item.arguments.query || !Array.isArray(payload.results)
-      || payload.error != null || payload.blocked_reason != null || stopSignal(payload)
+      || payload.error != null || payload.blocked_reason != null || stopSignal(payload) && !benignBingCooldown
       || (status != null && (status < 200 || status >= 300)) || failures.captcha || failures.rate_limited
       || stopsProviderBatch(payload.provider_attempts)
-      || payload.degraded === true || payload.retryable !== true || parseSearchProtection(payload)?.status !== 'complete') throw new Error();
+      || payload.degraded === true && !benignBingCooldown
+      || payload.retryable !== true && !benignBingCooldown
+      || protection?.status !== 'complete' && !benignBingCooldown) throw new Error();
   if (strict) {
     // Reuse the offline page-proof checks before unlocking the next query.
     const script = fileURLToPath(new URL('../scripts/spec82-date-benchmark.py', import.meta.url));
@@ -122,7 +134,10 @@ export async function capture(argv, token, send = fetch) {
       ['-B', script, '--strict-plan', plan, '--strict-captures', record],
       { env, timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
     const row = JSON.parse(output).strict_day.outcomes.find(entry => entry.id === id);
-    if (!['returned', 'empty'].includes(row?.status) || row.nonverified !== 0 || row.protection !== 'complete') throw new Error();
+    const partialBingCooldown = benignBingCooldown && row?.protection === 'partial';
+    const scoredStatus = ['returned', 'empty'].includes(row?.status)
+      || partialBingCooldown && row?.status === 'invalid_response';
+    if (!scoredStatus || row.nonverified !== 0 || row.protection !== 'complete' && !partialBingCooldown) throw new Error();
   }
   unlinkSync(lock);
 }

@@ -77,6 +77,8 @@ python3 -B scripts/spec82-gateway-benchmark.py --captures live/a.json live/b.jso
 - `coverage.both_slices_captured` 只表示两组回执齐全。超时和拒绝都算有回执，不能据此判定验收通过。
 - 各组 `partial_responses` 统计带出站保护 `partial` 的有效非空响应。这些响应计入网关成功率。`nonpartial_success_rate` 以全部计划题为分母，仅计无部分拒绝的成功响应。`nonpartial_zero_rate` 只在这些成功响应内计算空集占比。带部分拒绝的空集按异常响应处理。新闻验证中的来源不足与出站保护分开判断。
 
+- 采集器仅对一个明确的部分拒绝允许继续计划：唯一失败引擎必须是 Bing，状态为 `refused`，原因必须是 `cooldown`，其余引擎只能成功或跳过。该响应仍记为 `partial`，不计入 `nonpartial_success_rate`。其他引擎失败、验证码、限流、预算故障、锁冲突或保护状态异常仍会锁住批次。strict-day 中符合此例外的结果会保留为 `invalid_response`，不贡献 verified 查询或标注命中率，后续计划题仍可采集。
+
 - strict-day 的 verified 查询比例以全部计划题为分母。只有正常返回、出站保护未报告 `partial` 且至少有一条 verified 结果的题目计入分子。顶层 `degraded=true` 或 `retryable=false` 的响应不计入分子。逐题保留 verified 证据，所有非 verified 条目仍计入泄漏总数。标注命中的查询比例采用相同规则。
 
 ### 复核两组结果的相关性与原发来源

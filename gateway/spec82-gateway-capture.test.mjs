@@ -33,18 +33,31 @@ function fixture(t, status = 200) {
     const protection = { version: 2, enabled: true, contract: 'wag.outbound.v2', status: 'complete',
       artifact_digest: 'a'.repeat(64), registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64),
       retryable: true, engines: [] };
+    const bingCooldown = { engine: 'bing', category: 'general', status: 'refused', reason: 'cooldown', outcome: null,
+      reservations: 0, connection_attempts: 0, http_attempts: 0, result_count: 0, elapsed_s: null,
+      deadline_exceeded: false };
+    const yandexSuccess = { engine: 'yandex', category: 'general', status: 'admitted', reason: null, outcome: 'ok',
+      reservations: 1, connection_attempts: 1, http_attempts: 1, result_count: 15, elapsed_s: 0.2,
+      deadline_exceeded: false };
+    const yandexError = { ...yandexSuccess, outcome: 'runtime_error', result_count: 0 };
+    const partialProtection = status => ({ ...protection, status: 'partial', retryable: false,
+      engines: status === 'bing-cooldown' ? [yandexSuccess, bingCooldown]
+        : status === 'bing-cooldown-and-error' ? [yandexError, bingCooldown] : [] });
     const structuredContent = {
-      query: params.arguments.query, results: [], retryable: status !== 'partial',
+      query: params.arguments.query,
+      results: status === 'bing-cooldown' ? [{ url: 'https://result.example/item' }] : [],
+      retryable: !['partial', 'bing-cooldown', 'bing-cooldown-and-error'].includes(status),
       ...(params.arguments.time_window_strict ? {
         time_range: 'day', time_window_strict: true, time_range_applied: true, evidence_policy: 'spec82_page_only',
         news_verification: { window: 'calendar_today', evaluated_at: new Date().toISOString() },
         results: status === 'leak' ? [{ url: 'https://publisher.example/a' }] : [],
       } : {}),
       ...(typeof status === 'object' ? { provider_attempts: [status] } : {}),
-      ...(status === 'degraded' ? { degraded: true } : {}),
+      ...(['degraded', 'bing-cooldown', 'bing-cooldown-and-error'].includes(status) ? { degraded: true } : {}),
       ...(status === 'masked' ? { failure_classes: {}, unresponsive_engines: [['bing', 'captcha']] } : {}),
       ...(status === 'limited' ? { http_status: 200, status: 429 } : {}),
-      outbound_protection: status === 'partial' ? { ...protection, status, retryable: false } : protection };
+      outbound_protection: ['partial', 'bing-cooldown', 'bing-cooldown-and-error'].includes(status)
+        ? partialProtection(status) : protection };
     const text = JSON.stringify(status === 'conflict' ? { error: { kind: 'lock_busy' } } : structuredContent);
     return reply({ content: [{ type: 'text', text }], structuredContent });
   }
@@ -142,6 +155,42 @@ for (const status of [302, 429, 503, 'partial', 'degraded']) test('stops batch o
   else assert.equal(attempt.failure, status === 503 ? 'upstream_error' : 'refused');
   assert.equal(f.calls.filter(c => c[2] === 'POST').length, 3);
   assert.ok(f.calls.every(c => c[0] === 'http://127.0.0.1:8930/mcp' && c[1] === 'manual'));
+});
+
+test('Bing-only cooldown stays partial but does not stop later planned queries', async t => {
+  const f = fixture(t, 'bing-cooldown');
+  const ids = queries.filter(q => !q.reference_clock).slice(0, 2).map(q => q.id);
+  await f.run(ids[0]);
+  await f.run(ids[1]);
+  assert.equal(f.calls.filter(c => c[2] === 'POST').length, 6);
+  for (const id of ids) {
+    const attempt = JSON.parse(readFileSync(f.record(id), 'utf8')).attempts[0];
+    assert.equal(attempt.response.structuredContent.outbound_protection.status, 'partial');
+    assert.equal(attempt.response.structuredContent.results.length, 1);
+  }
+  const report = JSON.parse(execFileSync(python, ['-B', script, '--captures', ...ids.map(f.record)]));
+  assert.equal(report.nonhistorical.partial_responses, 2);
+  assert.equal(report.nonhistorical.nonpartial_success_rate, 0);
+});
+
+test('Bing cooldown plus another failing engine still stops the batch', async t => {
+  const f = fixture(t, 'bing-cooldown-and-error');
+  await assert.rejects(f.run(queries[0].id));
+  const count = f.calls.length;
+  await assert.rejects(f.run(queries[1].id));
+  assert.equal(f.calls.length, count);
+});
+
+test('strict-day Bing cooldown stays unverified and allows the next planned query', async t => {
+  const f = fixture(t, 'bing-cooldown');
+  writeFileSync(f.plan, readFileSync(currentPlan));
+  const ids = ['current-zh-01', 'current-zh-02'];
+  await f.strict(ids[0]);
+  await f.strict(ids[1]);
+  const report = JSON.parse(execFileSync(python, ['-B', fileURLToPath(new URL('../scripts/spec82-date-benchmark.py', import.meta.url)),
+    '--strict-plan', f.plan, '--strict-captures', f.record(ids[0]), '--strict-captures', f.record(ids[1])]));
+  assert.deepEqual(report.strict_day.statuses, { invalid_response: 2, not_run: 28 });
+  assert.equal(f.calls.filter(c => c[2] === 'POST').length, 6);
 });
 
 for (const status of ['rate_limited', 'budget_storage_error', 'budget_clock_invalid',

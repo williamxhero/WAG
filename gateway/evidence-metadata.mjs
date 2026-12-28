@@ -339,7 +339,7 @@ function removePublicationNoise(document, byline) {
     if (!heading.isConnected || !/今日|今天|相关推荐|评论/.test(heading.textContent)) continue;
     const region = heading.closest('section, div, article, main');
     // Keep topical headlines while excluding standalone widget titles.
-    if (heading.matches('h1') && byline && (region?.querySelector(byline.selector) ||
+    if (heading.matches('h1') && byline && ((byline.selector && region?.querySelector(byline.selector)) ||
       (byline.publicationDaySelector && region?.querySelector(byline.publicationDaySelector)))) continue;
     const label = heading.textContent.replace(/\s+/g, '');
     if (heading.matches('h1') && heading.closest('article, main')
@@ -380,6 +380,7 @@ function hongKongDateline(raw) {
 }
 
 // Publisher templates that place a labeled article byline outside main/article.
+const NBS_PUBLICATION_HEADER = 'div.detail-content > div.detail-title > h1 + div.detail-title-des > h2:first-child > p:first-child';
 const PUBLICATION_BYLINES = {
   'https://mp.weixin.qq.com': {
     path: /^\/s\/[A-Za-z0-9_-]+$/,
@@ -506,13 +507,17 @@ const PUBLICATION_BYLINES = {
     selector: 'div.main.m_main > div.xl > h2.xl_title + h2.xl_title_sub + div.xl_title2 > div.fl_all > span:first-child',
     pattern: ['publication_label', /^(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)$/g],
   },
-  'https://www.stats.gov.cn': {
+  'https://www.stats.gov.cn': [{
     path: /^\/sj\/zxfb\/\d{6}\/t\d{8}_\d+\.html$/,
     selector: 'div.detail-content > div.detail-text-content > div.txt-content > div.trs_editor_view > div > p:first-child',
-    publicationDaySelector: 'div.detail-content > div.detail-title > h1 + div.detail-title-des > h2:first-child > p:first-child',
+    publicationDaySelector: NBS_PUBLICATION_HEADER,
     nextLabel: /^国家统计局$/,
     pattern: ['publication_label', /^[（(]\s*(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)\s*[）)]$/g],
-  },
+  }, {
+    // Site management pages share the release header, but lack the release body dateline.
+    path: /^\/wzgl\/\d{6}\/t\d{8}_\d+\.html$/,
+    publicationDaySelector: NBS_PUBLICATION_HEADER,
+  }],
   'https://www.forestry.gov.cn': {
     path: /^\/lyj\/1\/(?:mrtt|tpxw)\/\d{8}\/\d+\.html$/,
     selector: 'div.in_box > div.new_name > p',

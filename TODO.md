@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #142 Confirmed the [National Bureau of Statistics terms page](https://www.stats.gov.cn/wzgl/202302/t20230217_1912857.html) shows 2022-09-02 despite a 2023 URL. The same page SHA-256 `fcb330d080046d9700e53c9a6416b3a97ca52a5cea770e7d467c2ea98589b5fe` produced unknown before the fix and out_of_window afterward for calendar_today. Rolling 24h remains unknown without a timezone. Passed 36 extraction and 25 benchmark tests. This diagnostic contributes no formal labels or RSSHub permissions.
+
 - [x] #142 Generated the private [50-domain evaluation cohort](docs/spec142-ranked-host-audit-20261229.md) from 56 ranked matches across 62 candidate domains. The benchmark accepted the frozen array. Four domains overlap the 84 Chinese reference queries. Keep WeChat separate.
 - [x] #108 Verified actual substitution of a historical manifest is refused before execution. The Linux release suite passed nine tests with one optional skip.
 

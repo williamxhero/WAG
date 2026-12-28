@@ -510,6 +510,23 @@ test('an NBS release header and matching PubDate corroborate only the civil publ
   assert.equal(evaluate(meta + visible, url, 'calendar_today', disagreement).reason, 'conflicting_evidence');
 });
 
+test('NBS site management dates require matching header and metadata despite a later URL', () => {
+  const address = 'https://www.stats.gov.cn/wzgl/202302/t20230217_123.html';
+  const meta = '<meta name="PubDate" content="2022/09/02 17:13">';
+  const header = '<div class="detail-content"><div class="detail-title"><h1>测试</h1>'
+    + '<div class="detail-title-des"><h2><p>2022/09/02 17:13</p></h2></div></div></div>';
+  const evaluate = (html, url = address, window = 'calendar_today') => evaluateSpec82Evidence(
+    extractPageEvidence(html, url, {}, CLOCK, { chinesePublicationDates: true }),
+    resolveNewsWindow({ now: CLOCK, window }));
+  const result = evaluate(meta + header);
+  assert.deepEqual([result.status, result.precision, result.published_on, result.published_at],
+    ['out_of_window', 'day', '2022-09-02', null]);
+  assert.equal(evaluate(meta + header, address, 'rolling_24h').status, 'unknown');
+  for (const html of [meta, header, meta + header + header, meta + header.replace('17:13', '17:14'),
+    meta + header.replace('<p>', '<p hidden>')]) assert.equal(evaluate(html).status, 'unknown');
+  assert.equal(evaluate(meta + header, address.replace('/wzgl/', '/other/')).status, 'unknown');
+});
+
 test('the China News byline stops before nested widgets even inside an article', () => {
   const url = 'https://www.chinanews.com.cn/gj/2026/10-13/123.shtml';
   const html = '<main><div class="content_maincontent_more"><div class="content_left_time">'

@@ -35,6 +35,7 @@ MIIT_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-miit-handler-policy-followup
 MIIT_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-miit-handler-policy-followup-20261229.md"
 CHINATAX_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-chinatax-handler-policy-followup-20261229.json"
 NDRC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-ndrc-handler-policy-followup-20261229.json"
+WENJIAN_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-wenjian-handler-policy-followup-20261229.json"
 
 
 def canonical_digest(path):
@@ -62,6 +63,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.miit_followup = json.loads(MIIT_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.chinatax_followup = json.loads(CHINATAX_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.ndrc_followup = json.loads(NDRC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
+        cls.wenjian_followup = json.loads(WENJIAN_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -530,6 +532,31 @@ class RSSHubEvidenceTests(unittest.TestCase):
         summary = MIIT_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("does not grant permission", summary)
         self.assertIn("keep the route disabled", summary)
+
+    def test_wenjian_handler_policy_followup_binds_upstream_and_unresolved_permission(self):
+        evidence = self.wenjian_followup
+        self.assertEqual(evidence["pinned_rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(evidence["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(evidence["candidate_route"], "/gov/zhengce/wenjian")
+        self.assertFalse(evidence["candidate_enabled"])
+        handler = evidence["handler"]
+        mapped, = [row for row in self.source_map["routes"] if row["route"] == evidence["candidate_route"]]
+        recorded, = [row for row in self.handler_hosts["routes"] if row["route"] == evidence["candidate_route"]]
+        self.assertEqual(handler["sha256"], "726bad18ce0b57f72541607b24113c909da4d8ac4d1589eaab00c48cd382aa20")
+        self.assertEqual(handler["sha256"], recorded["handler_sha256"])
+        self.assertEqual(handler["source_path"], "lib/" + mapped["route_handler_source"])
+        self.assertEqual(handler["actual_request_host"], recorded["literal_request_hosts"][0])
+        self.assertEqual(handler["default_limit"], 20)
+        self.assertIn("#UCAP-CONTENT", handler["content_behavior"])
+        robots = evidence["robots_observation"]
+        self.assertEqual(robots["source_report_sha256"], canonical_digest(HANDLER_ROBOTS_PATH))
+        self.assertIsNone(robots["previous_status"])
+        self.assertEqual(robots["current_result"], "RemoteDisconnected")
+        self.assertFalse(robots["follow_redirects"])
+        terms = evidence["terms_observation"]
+        self.assertEqual(terms["source_report_sha256"], canonical_digest(TERMS_PATH))
+        self.assertIn("does not evidence permission", terms["assessment"])
+        self.assertEqual(evidence["decision"], "keep_disabled")
 
     def test_ndrc_handler_policy_followup_binds_source_and_unresolved_robots(self):
         evidence = self.ndrc_followup

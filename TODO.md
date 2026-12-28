@@ -6,6 +6,8 @@ Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `
 
 ## Completed
 
+- [x] Exact-head checks passed at `b64a4cc215a319eefada80866a23c292b82f5fb6`: full WAG CI [52368077599](https://github.com/williamxhero/WAG/actions/runs/52368077599) and RSSHub offline [52368077590](https://github.com/williamxhero/WAG/actions/runs/52368077590). Results are recorded on [#138](https://github.com/williamxhero/WAG/issues/138#issuecomment-8162052844), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8162053368) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8162054414).
+
 - [x] #138 Updated the [Tencent response diagnostic contract](docs/spec82-tencent-response-diagnostics.md) to match the closed response-field allowlist and query-echo boolean. Missing `Pages` remains fail-closed. The live Tencent root cause is still unknown.
 
 - [x] Exact-head WAG reliability run [52364286879](https://github.com/williamxhero/WAG/actions/runs/52364286879) and RSSHub offline run [52364286944](https://github.com/williamxhero/WAG/actions/runs/52364286944) passed at `4023bc003fd18c25f72e204b3427be9a53ef7e5c`. Recorded to [#138](https://github.com/williamxhero/WAG/issues/138#issuecomment-8161519557), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8161520172) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8161520874). Provider production quality and settlement remain open.
@@ -74,7 +76,7 @@ Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Tencent diagnostics and the full deterministic suite passed at `4023bc003fd18c25f72e204b3427be9a53ef7e5c`. Outstanding production, quality, source-permission and owner gates remain, so keep draft.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Tencent diagnostics and full deterministic checks passed at `b64a4cc215a319eefada80866a23c292b82f5fb6`. Outstanding production, quality, source-permission and owner gates remain, so keep draft.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at verified head `024923981a6bc561fa84aed7d0653eea14e3e4e7`, with its exact-head CI green. Production quality is not inferred from CI.
 
 ## Guardrails

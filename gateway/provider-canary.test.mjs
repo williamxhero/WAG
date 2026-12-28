@@ -96,6 +96,31 @@ test('fixed Tencent observation retains only its projected response-shape diagno
   assert.equal(summarizeProviderObservations([row])[0].attempted, 1);
 });
 
+test('fixed observations count date claims without exposing content or backfilling legacy rows', async () => {
+  const row = await observeProvider(['--observe', 'baidu', 'q008', '--confirm-send'], {
+    request(url, options, callback) { callback({}); },
+    runtimeFactory: deps => ({ close() {}, async dispatch() {
+      deps.request(null, {}, () => {});
+      return { attempts: [{ status: 'success' }], reserved_cents: 0,
+        results: [{ claimed_date: '2026-12-21', title: 'private' }, { claimed_date: ' ' }] };
+    } }),
+  });
+  assert.deepEqual(row.e4counts, { claimed: 1, unknown: 1 });
+  assert.doesNotMatch(JSON.stringify(row), /private|claimed_date/);
+  const legacy = { ...row, observation_id: 'f70ca229-4553-492a-ae07-a1b530986ea0' };
+  delete legacy.e4counts;
+  assert.equal(summarizeProviderObservations([legacy])[0].e4counts, undefined);
+  const [bucket] = summarizeProviderObservations([row, legacy]);
+  assert.equal(bucket.nonempty, 2);
+  assert.deepEqual(bucket.e4counts, { observations: 1, claimed: 1, unknown: 1 });
+  for (const e4counts of [null, { claimed: 1, unknown: 0 }, { claimed: -1, unknown: 3 },
+    { claimed: .5, unknown: 1.5 }, { ...row.e4counts, verified: 1 }]) {
+    assert.throws(() => summarizeProviderObservations([{ ...row, e4counts }]), /Invalid/);
+  }
+  assert.throws(() => summarizeProviderObservations([{ ...row, status: 'cache_hit', attempted_at: null,
+    elapsed_ms: null, headers_ms: null, response_received: false }]), /Invalid/);
+});
+
 test('offline provider summary distinguishes timeout, empty response and nonempty response across UTC hours', () => {
   const rows = ['timeout', 'success', 'empty'].map((status, index) => ({
     schema: 'wag.provider-observation.v1', provider: 'baidu', query_id: 'q008',

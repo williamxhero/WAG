@@ -17,20 +17,25 @@
     "dynamic_content_url": true,
     "detail_requests_concurrent": true,
     "full_article_content_in_feed": true,
-    "cold_cache_max_observed_from_source": {
-      "list_requests": 1,
-      "detail_requests": 30,
-      "dynamic_content_requests": 30,
-      "dynamic_content_host_paths_known_without_api_call": false
-    }
+    "local_item_cap": false,
+    "dynamic_content_host_paths_known_without_api_call": false
   },
   "robots": {
     "url": "https://www.infoq.cn/robots.txt",
-    "user_agents": ["WAG-Source-Review/0.1", "PowerShell default user agent"],
+    "user_agents": [
+      "WAG-Source-Review/0.1"
+    ],
     "status": 200,
     "bytes": 206,
     "sha256": "1e4c6eb0a4aaf3610cfe4185584578c15cfa7cdb4bceb4568b1ed3fafe37c30e",
-    "wildcard_disallow": ["/data/", "/plus/", "/content/", "/*.php$", "/*.asp$", "/feed/"],
+    "wildcard_disallow": [
+      "/data/",
+      "/plus/",
+      "/content/",
+      "/*.php$",
+      "/*.asp$",
+      "/feed/"
+    ],
     "literal_api_paths_match_disallow": false,
     "dynamic_content_path_assessable_without_api_request": false
   },
@@ -43,12 +48,13 @@
   },
   "decision": "disabled_permission_and_dynamic_path_unresolved",
   "network_actions": {
-    "rsshub_pinned_source_gets": 2,
+    "rsshub_pinned_source_gets": 3,
     "robots_gets": 2,
     "about_page_gets": 4,
     "rsshub_route_requests": 0,
     "publisher_api_requests": 0,
     "article_requests": 0,
-    "dynamic_content_requests": 0
+    "dynamic_content_requests": 0,
+    "homepage_gets": 1
   }
 }

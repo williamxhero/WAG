@@ -19,6 +19,13 @@ export function summarizeProviderObservations(rows) {
     const attempted = row.attempted_at !== null;
     const success = row.status === 'success';
     const empty = row.status === 'empty';
+    const dates = row.e4counts;
+    if (dates !== undefined && (!success || !dates || Object.keys(dates).length !== 2 ||
+        !Number.isSafeInteger(dates.claimed) || dates.claimed < 0 ||
+        !Number.isSafeInteger(dates.unknown) || dates.unknown < 0 ||
+        dates.claimed + dates.unknown !== row.resultcount)) {
+      throw new Error('Invalid provider date counts');
+    }
     if (row.schema !== 'wag.provider-observation.v1' || typeof row.observation_id !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(row.observation_id) ||
         seen.has(row.observation_id) || !['baidu', 'aliyun', 'tencent'].includes(row.provider) ||
@@ -51,6 +58,12 @@ export function summarizeProviderObservations(rows) {
     bucket.times.push(row.elapsed_ms);
     if (row.response_received) { bucket.responses++; bucket.headerTimes.push(row.headers_ms); }
     if (success) bucket.nonempty++;
+    if (dates) {
+      const totals = bucket.e4counts ??= { observations: 0, claimed: 0, unknown: 0 };
+      totals.observations++;
+      totals.claimed += dates.claimed;
+      totals.unknown += dates.unknown;
+    }
     if (empty) bucket.empty++;
     if (row.status === 'rate_limited') bucket.rate_limited++;
   }

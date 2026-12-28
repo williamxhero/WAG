@@ -150,6 +150,7 @@ export async function observeProvider(args, { request = httpsRequest, runtimeFac
     attempted_at: attempt?.at ?? null, elapsed_ms: attempt ? Math.round(performance.now() - attempt.start) : null,
     response_received: headersMs !== null, headers_ms: headersMs, status: result.status, resultcount: result.resultcount,
     reserved_cents: result.spend_cents,
+    ...(attempt && headersMs !== null && result.status === 'success' ? { e4counts: result.e4counts } : {}),
     ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}) };
 }
 

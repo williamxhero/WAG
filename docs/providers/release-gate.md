@@ -124,6 +124,14 @@ contributes to either latency or success. The API contracts expose throttling,
 so the report counts it separately and leaves CAPTCHA rate unknown. A positive
 reservation alone cannot establish an attempt or a settlement.
 
+Successful nonempty HTTP observations include optional `e4counts`. Each result
+with a nonblank provider date contributes to `claimed`, all others to `unknown`.
+The hourly summary counts only observations carrying these fields. Compare
+`e4counts.observations` with `nonempty` to identify gaps in older samples.
+The summary omits this section when no counts were recorded. These counts
+measure availability of date claims. Accuracy and strict-day eligibility
+still require independent publisher evidence.
+
 ### Audit planned hours offline
 
 Save the expected series and UTC window in a private plan before evaluating

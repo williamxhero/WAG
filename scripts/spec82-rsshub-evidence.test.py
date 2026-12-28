@@ -403,6 +403,22 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertIn("leads only", summary)
         self.assertIn("all 91 routes remain disabled", summary)
 
+    def test_infoq_review_binds_helper_and_leaves_dynamic_content_unapproved(self):
+        path = ROOT / "docs/spec82-rsshub-infoq-handler-policy-followup-20261228.json"
+        review = json.loads(path.read_text(encoding="utf-8"))
+        source = review["source"]
+        pinned = next(r for r in self.handler_hosts["routes"] if r["route"] == "/infoq/recommend")
+        self.assertEqual(source["route"], pinned["route"])
+        self.assertEqual(source["commit"], self.handler_hosts["rsshub_commit"])
+        self.assertEqual(source["handler_sha256"], pinned["handler_sha256"])
+        self.assertEqual(source["helper_sha256"], "05a15d7a9567fb98b7889d1cd5ee50871e3e8dad295f6bfa56acce1faba69e20")
+        self.assertFalse(review["handler"]["local_item_cap"])
+        self.assertFalse(review["robots"]["dynamic_content_path_assessable_without_api_request"])
+        self.assertFalse(review["terms"]["aggregation_permission_established"])
+        self.assertEqual(review["decision"], "disabled_permission_and_dynamic_path_unresolved")
+        for key in ("rsshub_route_requests", "publisher_api_requests", "article_requests", "dynamic_content_requests"):
+            self.assertEqual(review["network_actions"][key], 0)
+
     def test_handler_host_inventory_is_bound_to_all_pinned_routes(self):
         digest = canonical_digest(MAP_PATH)
         self.assertEqual(self.handler_hosts["source_map_sha256"], digest)

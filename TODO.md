@@ -2,12 +2,15 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-Current branch head is `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `codex/continue-all-specs`. Exact-head RSSHub offline deployment and all three WAG reliability jobs passed. The checks are offline engineering evidence and do not satisfy production, live-quality, source-permission or settlement gates.
+Last fully verified revision was `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `codex/continue-all-specs`. Exact-head RSSHub offline deployment and all three WAG reliability jobs passed. The checks are offline engineering evidence and do not satisfy production, live-quality, source-permission or settlement gates.
 
 ## Completed
 
+- [x] #138 Fixed observations now retain aggregate E4 claimed and unknown date counts on nonempty HTTP success. Hourly reports distinguish missing legacy counts and reject inconsistent totals. Provider canary and news quality tests passed 26/26. No new live calls or verified dates.
+- [x] #141 Corrected InfoQ request accounting and added a source-binding regression. RSSHub evidence tests passed 24/24.
+
 - [x] #141 NDRC, State Council-document and two government-news handler branches reviewed against pinned sources. NDRC robots remains unresolved 403 HTML; State Council search robots returned no HTTP response. Government-news list paths have no matching saved robots denial, while the publisher statement still requires authorization. All four routes remain disabled. RSSHub source-binding suite passes 23/23.
-- [x] #141 InfoQ `/infoq/recommend` handler and helper reviewed at the pinned RSSHub commit. The route can concurrently fetch up to 30 article details plus dynamic full-content URLs. The literal API paths are not disallowed by robots, while `/content/` is disallowed and dynamic content paths are unknown. No content aggregation permission was found. Route remains disabled, and no publisher API or feed was requested.
+- [x] #141 InfoQ `/infoq/recommend` handler and helper reviewed at the pinned RSSHub commit. The default requested size is 30. The helper processes all returned entries concurrently without a local cap. The literal API paths are not disallowed by robots, while `/content/` is disallowed and dynamic content paths are unknown. No content aggregation permission was found. Route remains disabled, and no publisher API or feed was requested.
 - [x] #60/#107 target-local core-only healthcheck exited 0 with gateway and crawler HTTP 200, SearXNG config 3 categories/3 engines, and core_ok=true. Full readiness correctly remains degraded because public search and egress are not_checked/evidence_unknown. Proxy restart count is 0. No search, provider call or egress probe was made. Receipt in docs/spec103-target-readiness-observation-20261229.md/json.
 - [x] #138 Five further target-host one-shot observations recorded without retry. Four returned 10 results and Tencent failed response parsing. Cross-hour aggregation keeps both observed hours explicit and excludes three legacy rows missing schema/time fields.
 - [x] #141 handler-source limit corrected. The pinned China Tax route selects up to 10 rows; offline source-map and inventory binding tests pass 19/19.
@@ -25,7 +28,7 @@ Current branch head is `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `codex/cont
 - [x] #141 pinned RSSHub source and exact-route robots evidence. 63 publisher hosts and 91 routes inventoried. 17 terms/policy pages reviewed. The 13-route handler follow-up plus NBS, NPC, CSRC, MIIT and China Tax handler/policy reviews are recorded. All seven exact-handler supplements keep their candidate routes disabled because evidence does not establish aggregation permission. All candidate routes remain disabled.
 - [x] #141 offline subscription probe suite ran 44 tests with 31 passes and 13 designed skips after adding Git for Windows OpenSSL discovery and a regression test. This earlier result is superseded by the 46-test expanded suite above. This is local tooling acceptance only and does not authorize or sample any feed.
 - [x] WAG PR #385 exact head `e202754be7dc5ebdc16fa65a7f46d8aae1b0866` passed reliability run [52315801083](https://github.com/williamxhero/WAG/actions/runs/52315801083), including SPEC103 installed-native acceptance.
-- [x] Exact head `1d49a565d98508b94b1da22ea7427bb8c1d97906` passed `SPEC103 installed native acceptance` and `SPEC103 read-only claim candidate` in [run 52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093). The full `test` job was still in progress at the latest check. Offline CI only, with no new production recovery or release check.
+- [x] Exact head `1d49a565d98508b94b1da22ea7427bb8c1d97906` passed `SPEC103 installed native acceptance` and `SPEC103 read-only claim candidate` in [run 52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093). Offline CI only, with no new production recovery or release check.
 - [x] The same run passed `Deterministic gateway, evaluator, UI, health and shared-proxy acceptance`, plus `Provider contract, P1 quality and monthly cost release gate`. These are offline engineering checks and do not establish target readiness, live search quality or month-end settlement.
 - [x] WAG reliability run [52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093) completed successfully at exact head `1d49a565d98508b94b1da22ea7427bb8c1d97906`. The full deterministic test, installed-native acceptance and read-only claim candidate jobs all passed.
 - [x] Target read-only release status verified: `runtime-nn8hxiti`, release `9ce9277567dd47ad9d9d3d8f24c48d21`, committed, admission available, public readiness degraded. No new release check was sent.
@@ -38,7 +41,7 @@ Current branch head is `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `codex/cont
 ## Open issues
 
 - [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103). Exact-head installed-native evidence passes. Production shared-protection and durable CAPTCHA acceptance remain.
-- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107). Target core-only healthcheck passes. Public evidence remains not_checked, so full readiness is degraded. Exact-head CI and release lifecycle evidence remain.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107). Target core-only healthcheck passes. Public evidence remains not_checked, so full readiness is degraded. CI passed at the recorded revision. Target release lifecycle evidence remains.
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108). CI and disposable migration pass. Existing protected release record must remain intact. Do not issue a replacement release ID.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Full 150-query golden-set and threshold evidence remain. Two previous capture batches remain stopped and quarantined. Do not retry or score them as ordinary captures.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Relevance and date quality remain unmeasured, Tencent response diagnosis remains open, time-series hours are incomplete, and monthly settlement awaits authentic statements.
@@ -51,7 +54,7 @@ Current branch head is `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `codex/cont
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open at exact head `1d49a565d98508b94b1da22ea7427bb8c1d97906`. RSSHub offline run [52352004981](https://github.com/williamxhero/WAG/actions/runs/52352004981) and WAG reliability run [52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093) passed. This does not close outstanding production, quality, source-permission or owner gates, so keep draft.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Last fully verified revision was `1d49a565d98508b94b1da22ea7427bb8c1d97906`. RSSHub offline run [52352004981](https://github.com/williamxhero/WAG/actions/runs/52352004981) and WAG reliability run [52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093) passed. This does not close outstanding production, quality, source-permission or owner gates, so keep draft.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at verified head `024923981a6bc561fa84aed7d0653eea14e3e4e7`, with its exact-head CI green. Production quality is not inferred from CI.
 
 ## Guardrails

@@ -18,9 +18,9 @@ default list size of 30. The helper processes all returned list entries with
 `Promise.all`. For each entry it POSTs to
 `https://www.infoq.cn/public/v1/article/getDetail`, then may GET a
 `content_url` from that response. The helper includes parsed article content
-in the resulting feed description. A cold-cache default run can therefore
-fan out to one list request, up to 30 detail requests, and up to 30 dynamic
-content requests, with the detail requests launched concurrently. The
+in the resulting feed description. For N returned entries the helper can launch N parallel
+detail loads on cache misses and fetch up to N additional content URLs.
+The requested size of 30 does not cap the returned array locally. The
 `content_url` hosts and paths cannot be determined without invoking the
 publisher API, which was not done.
 
@@ -29,8 +29,8 @@ publisher API, which was not done.
 On 2026-12-28 UTC, `https://www.infoq.cn/robots.txt` returned HTTP 200,
 206 UTF-8 bytes, SHA-256
 `1e4c6eb0a4aaf3610cfe4185584578c15cfa7cdb4bceb4568b1ed3fafe37c30e`.
-Two read-only GETs were made to inspect and hash this policy resource, one
-with `WAG-Source-Review/0.1` and one with the PowerShell default user agent.
+Two read-only GETs were made to inspect and hash this policy resource, both
+with `WAG-Source-Review/0.1`. One homepage GET identified the About link.
 The applicable wildcard group disallows `/data/`, `/plus/`, `/content/`,
 `/*.php$`, `/*.asp$` and `/feed/`. The two literal API paths in the pinned
 handler do not match those disallow rules. This does not decide the unknown
@@ -51,7 +51,7 @@ redistribution or display of article content is not established. The
 unresolved dynamic content URL may also enter a path disallowed by robots.
 Do not invoke the RSSHub route, publisher API, article endpoint or content
 URL until source-specific rights and every dynamic host/path are reviewed.
-The two pinned GitHub source files were fetched for static review. This review
+Static review fetched the handler once and its helper twice. This review
 made no feed, article, detail API or RSSHub route requests and does not
 complete #141.
 

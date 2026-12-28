@@ -287,6 +287,82 @@ def run_probe(manifest_path, origin_port, proxy_port, *, second_pair=False):
                       "route_probe_report": saved, "route_probe_baseline": baseline}))
 
 
+def accounting_gate(fork, wheel, scratch):
+    """Exercise parser suspension and transport failure accounting on disposable state."""
+    with redirect_stdout(io.StringIO()):
+        manifest = json.loads(create_fixture(fork, wheel, scratch).read_bytes())
+    import httpx
+    import wag_protection as package
+    from unittest.mock import patch
+
+    probe = probe_module()
+    root = Path(manifest["root"])
+
+    def open_fixture():
+        return package.open_store(str(root), manifest=manifest, mode="synthetic")
+
+    with probe.native_settings(manifest):
+        quark, bing = [probe.load_engine(package, manifest, {
+            "name": name, "engine": name, "disabled": False, "categories": ["general", "news"],
+        }) for name in ("quark", "bing")]
+    request = quark.build("general")
+    response = probe.parser_response(200, request=httpx.Request("GET", request["url"]),
+                                     text='{"action":"captcha","url":"https://example.invalid/"}')
+    try:
+        quark.parse(response, request)
+    except package.EngineFailure as error:
+        if error.outcome != "captcha" or error.suspension_s != 900:
+            raise
+    else:
+        raise RuntimeError("native Quark challenge not detected")
+    challenge = SimpleNamespace(send=lambda *args: response)
+    first, repeat = [probe.attempt_arm(open_fixture(), quark, challenge, request, arm, time.monotonic() + 3)
+                     for arm in ("direct", "proxy")]
+    if first["status"] != "captcha" or repeat["status"] != "cooldown" or repeat["reserved"] is not False:
+        raise RuntimeError("Quark pause did not survive store reopen and route change")
+
+    # The first address is reserved locally but not listening. The second accepts
+    # TCP and never answers TLS. Audit real socket calls independently of the ledger.
+    connects = []
+    sys.addaudithook(lambda event, args: connects.append(args[1]) if event == "socket.connect" else None)
+    with socket.socket() as refused, socket.socket() as silent:
+        refused.bind(("127.0.0.1", 0))
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        bad, good = refused.getsockname(), silent.getsockname()
+        addresses = [bad, good]
+
+        def resolve(host, port, *args, **kwargs):
+            if host != "www.bing.com" or port != 443:
+                raise RuntimeError("unexpected fixture host")
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", addr) for addr in addresses]
+
+        with patch.object(socket, "getaddrinfo", resolve), probe.OneSendTransport(
+                {"all://": "http://127.0.0.1:7895"}).runtime() as transport:
+            for index, category in enumerate(("general", "news") * 3 + ("general",)):
+                addresses = [good, bad] if index == 1 else [bad, good]
+                params = bing.build(category)
+                result = probe.attempt_arm(open_fixture(), bing, transport, params, "direct", time.monotonic() + 12)
+                expected = "engine_rate" if index == 6 else "timeout" if index == 1 else "error"
+                if params["category"] != category or result["status"] != expected:
+                    raise RuntimeError(f"unexpected {category} admission {index}: {result['status']}")
+        if connects != [bad, good, bad, bad, bad, bad]:
+            raise RuntimeError("unexpected address fallback or retry")
+
+    with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        pause = db.execute("SELECT strikes, until - finished_mono FROM pauses JOIN attempts USING(engine) "
+                           "WHERE engine='quark' AND outcome='captcha'").fetchall()
+        rows = db.execute("SELECT outcome,connection_attempted,http_attempted FROM attempts "
+                          "WHERE engine='bing' ORDER BY attempt_id").fetchall()
+    if len(pause) != 1 or pause[0][0] != 1 or pause[0][1] < 1800:
+        raise RuntimeError("Quark challenge did not receive the required suspension floor")
+    if rows != [("error", 1, 0), ("timeout", 1, 0)] + [("error", 1, 0)] * 4:
+        raise RuntimeError("failed connects or timeout not charged exactly once")
+    print(json.dumps({"quark_floor_seconds": int(pause[0][1]), "reopened": repeat["status"],
+                      "connections": len(connects), "charged": len(rows), "timeout_rows": rows.count(("timeout", 1, 0)),
+                      "cross_category": result["status"]}))
+
+
 def crash_supervisor(fork, wheel, scratch):
     """Keep the synthetic dispatch alive in parse while its supervisor exits."""
     with redirect_stdout(io.StringIO()):
@@ -485,6 +561,9 @@ def run_gate(fork, wheel, evidence, profile="native"):
             manifest = create_fixture(fork, wheel, scratch)
         child = [sys.executable, "-I", "-S", "-B", __file__]
         run(*child, "--parser-gate", manifest)
+        with tempfile.TemporaryDirectory(prefix="wag-probe-accounting-") as accounting_root:
+            accounting = json.loads(run(sys.executable, "-I", "-B", __file__, "--accounting", fork, wheel,
+                                        accounting_root, stdout=subprocess.PIPE).stdout)
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=www.bing.com",
             "-addext", "subjectAltName=DNS:www.bing.com,DNS:example.com", "-keyout", scratch / "key.pem", "-out", scratch / "cert.pem",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -510,7 +589,7 @@ def run_gate(fork, wheel, evidence, profile="native"):
         # The interrupted dispatch must never share the positive fixture directory.
         with tempfile.TemporaryDirectory(prefix="wag-probe-crash-") as crash_root:
             crash = verify_worker_crash(fork, wheel, Path(crash_root) / "crash")
-        document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
+        document = {"schema": "wag.spec103.native-ci.v1", "probe_accounting": accounting, "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
                     **checks["runtime_identity"](), "httpx": importlib.metadata.version("httpx"),
@@ -525,6 +604,8 @@ def run_gate(fork, wheel, evidence, profile="native"):
 
 def main():
     require_loopback()
+    if len(sys.argv) == 5 and sys.argv[1] == "--accounting":
+        return accounting_gate(*map(Path, sys.argv[2:]))
     if len(sys.argv) == 5 and sys.argv[1] == "--crash":
         return crash_supervisor(*map(Path, sys.argv[2:]))
     if len(sys.argv) == 3 and sys.argv[1] == "--serve":

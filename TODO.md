@@ -2,12 +2,12 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-Latest pushed revision is `9c634b2e54264049d5af30240c85ce2391cb7ffd` on `codex/continue-all-specs`. Offline Linux release unit run passed 9 tests with one optional browser skip. CI is pending. Prior exact-head `a79a767bf1a4ed8f5032dc3d4cc769769d978956` passed all checks. CI is offline engineering evidence.
+Latest pushed revision is `9c634b2e54264049d5af30240c85ce2391cb7ffd` on `codex/continue-all-specs`. Offline Linux release unit run passed 9 tests with one optional browser skip. Exact-head test, installed-native acceptance and claim-candidate workflows remain in progress. Prior exact-head `a79a767bf1a4ed8f5032dc3d4cc769769d978956` passed all checks. CI is offline engineering evidence.
 
 ## Completed
 
-- [x] #108 Added [inspect-current-claim](docs/spec103-operations.md) to bind read-only inspection to the committed release. Offline Linux release tests passed 8 with one optional browser skip. The new coordinator command has not been deployed.
-- [x] #108 Reconciled committed release `9ce9277567dd47ad9d9d3d8f24c48d21` using its pinned review.json SHA-256 `d68a869c89225fc49c7f02ad846a69fc8a6b1ea7d8ca738429e51474d6379085`. The installed SearXNG revision matches PR #32. Native claim complete, ingress consumed, boot matches, evidence stale. Snapshot enabled without public evidence. Original check recorded one backend transaction and six results with partial protection status. No replay. Corrected 11 comments in place.
+- [x] #108 Added [inspect-current-claim](docs/spec103-operations.md) to bind read-only inspection to the committed release. Offline Linux release tests passed 8 with one optional browser skip. The new coordinator command has not been deployed. A lock-free read-only snapshot lacks public evidence.
+- [x] #108 Reconciled committed release `9ce9277567dd47ad9d9d3d8f24c48d21` using its pinned review.json SHA-256 `d68a869c89225fc49c7f02ad846a69fc8a6b1ea7d8ca738429e51474d6379085`. The installed SearXNG revision matches PR #32. Native claim complete, ingress consumed, boot matches, evidence stale. Original search recorded one backend transaction, six results and partial protection. Bing cooldown contributed zero reservations and does not block. Yandex succeeded with six results. All six lacked publication dates. No replay. Corrected 11 comments in place.
 
 - [x] #138 Saved the refused q008 canary row and [reproducible offline classification](docs/spec138-provider-observation-refusal-20261229.md). Aggregation records one not-attempted decision with no success or latency denominator. Sampling stopped without changing flags. Published to [#138](https://github.com/williamxhero/WAG/issues/138#issuecomment-8162730258), [#74](https://github.com/williamxhero/WAG/issues/74#issuecomment-8162730924), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8162731514) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8162732744).
 
@@ -70,6 +70,20 @@ Latest pushed revision is `9c634b2e54264049d5af30240c85ce2391cb7ffd` on `codex/c
 - [x] Posted the exact-head provider contract/P1 offline gate result from run 52352005093 to issues #82, #138 and PR #385. The comments state that live provider quality and monthly settlement remain open.
 - [x] Posted the exact-head deterministic gateway/health/shared-proxy acceptance result from run 52352005093 to issues #60, #74 and PR #385. Comments preserve the production-readiness boundary.
 - [x] Posted final exact-head WAG reliability and RSSHub offline deployment receipts to the relevant open issues #60, #74, #82, #103, #107, #108, #132, #138, #141, #142, #159 and PR #385. Each comment states the still-open production or quality gates.
+
+## Acceptance remaining by issue
+
+- [ ] #103 Production shared-protection needs authenticated live MCP/parser, native positive/refused dispatches and durable CAPTCHA pause/resume across gateway and probe. Current positive evidence is disposable CI.
+- [ ] #107 Accept zero-search readiness across cold, repeated, multiworker and restart observations. Target is 503 degraded with evidence_unknown and no fresh matching public receipt.
+- [ ] #108 Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
+- [ ] #132 Full 150-query golden evaluation, threshold report and calibrated P0 baseline remain. Two quarantined batches stay excluded.
+- [ ] #138 P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. Baidu refusal is not attempted evidence.
+- [ ] #141 RSSHub deployment and a source-reviewed sources/feeds.yaml remain. All 91 candidates are not yet eligible. No first-subscription evidence.
+- [ ] #142 Independently select 50 hosts and cover WeChat, label pages, measure extraction accuracy ≥95% and strict-day verified coverage ≥80%, with zero unverified strict results.
+- [ ] #60 Verify two independent engines on ≥80% of ≥20 protected queries, p95 ≤4s, and publication-date coverage improvement.
+- [ ] #74 Provider-specific live paired supply, latency, breaker and recovery evidence remain. Cooldowns do not count as quality passes.
+- [ ] #82 Parent SPEC thresholds remain: gateway success ≥99%, two independent sources ≥60% of queries, recall@10 ≥70%, first-result relevance ≥80%, strict-day ≥80% verified coverage, date-label accuracy ≥95%, and public-account query hits ≥60%.
+- [ ] #159 Reconcile constituent evidence, owner decisions, exact-head jobs, mainline merge and release gates before closure.
 
 ## Open issues
 

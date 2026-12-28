@@ -336,7 +336,8 @@ class OverlayCliTests(unittest.TestCase):
         engines = {e["name"]: e for e in merged["engines"]}
         self.assertEqual(merged["outgoing"]["request_timeout"], BUDGET)
         self.assertEqual(merged["outgoing"]["max_request_timeout"], BUDGET)
-        self.assertEqual(engines["quark"]["disabled"], False)
+        self.assertTrue(engines["quark"]["disabled"])
+        self.assertTrue(engines["quark"]["inactive"])
         self.assertTrue(engines["brave"]["disabled"])
         # A secret-bearing key of an operator engine entry is left untouched.
         self.assertEqual(engines["google"]["api_key"], "dummy-engine-secret")

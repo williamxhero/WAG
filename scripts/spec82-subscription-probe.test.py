@@ -291,7 +291,8 @@ class ProbeTests(unittest.TestCase):
         policy = self.directory / "policy.json"
         database = self.directory / "index.sqlite"
         sources = {row["route"]: dict(source_id=f"test-{i}", publisher="gov", tier="T1",
-                   host="synthetic.example", interval_minutes=interval, enabled=True, proxy=False)
+                   host="synthetic.example", interval_minutes=interval, enabled=True, proxy=False,
+                   robots_terms_approved=True)
                    for i, (row, interval) in enumerate(zip(rows, [10, 120]))}
         registry = {s["source_id"]: dict(publisher="gov", tier="T1") for s in sources.values()}
         (self.directory / "publishers.json").write_text(json.dumps(registry))

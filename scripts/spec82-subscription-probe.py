@@ -141,7 +141,21 @@ POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
 POLICY_ROUTE = "/gov/zhengce/zuixin"
 POLICY_QUERY = "sorted=false&limit=3"
 REGISTRY = Path(__file__).with_name("spec82-rsshub-registry.json")
+# The pinned router matches both paths, but it never runs the handler during
+# registry discovery. Recheck these against rank.ts and daily.ts on image changes.
+INVALID_RANK = "/163/news/rank/whole/click/day"
+DAILY_REDIRECT = "/nbd/daily"
+# Reviewed entry paths with a matching robots exclusion. Re-evaluate when
+# either the pinned handler or the publisher's rules change. Other routes
+# still require the ordinary approval process.
+ROBOTS_HOLDS = frozenset({
+    "/weibo/search/hot", "/zhihu/hot", "/zhihu/daily", "/eeo/kuaixun",
+    "/bilibili/hot-search", "/bilibili/popular/all", "/xueqiu/hots", "/huxiu/article",
+})
 HANDLER_NOTES = {
+    **{route: ["robots_review_hold"] for route in ROBOTS_HOLDS},
+    INVALID_RANK: ["unsupported_rank_category"],
+    DAILY_REDIRECT: ["redirect_to_nbd_332", "policy_bound_feed_redirect_forbidden"],
     POLICY_ROUTE: ["article_reads_before_feed", "limit_alone_does_not_bound_reads"],
     "/gov/zhengce/wenjian": ["http_index", "article_reads_before_feed", "upstream_may_ignore_limit"],
     "/gov/zhengce/zhengceku/bmwj": ["http_index", "non_utf8_index_refetch"],
@@ -459,7 +473,8 @@ SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "r
                "header_cap", "byte_cap", "unsupported_encoding", "transport_error", "tls_failed", "http_403", "http_429",
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
                "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted",
-               "subscription_disabled", "proxy_required"}
+               "subscription_disabled", "proxy_required", "unsupported_rank_category",
+               "policy_bound_feed_redirect_forbidden", "robots_review_hold"}
 
 
 def safe_cause(error):
@@ -495,11 +510,20 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
             source_url = bounded
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
+        refusal = None
         if row["note"] == "走代理":
+            refusal = "proxy_required"
+        elif not direct and row["route"] in ROBOTS_HOLDS:
+            refusal = "robots_review_hold"
+        elif not direct and row["route"] == INVALID_RANK:
+            refusal = "unsupported_rank_category"
+        elif not direct and publisher is not None and row["route"] == DAILY_REDIRECT:
+            refusal = "policy_bound_feed_redirect_forbidden"
+        if refusal:
             # Keep the full denominator and never resume page reads for an old feed.
             if feed is None:
                 journal.append({"type": "feed", "source": row, "source_url": source_url,
-                                "status": "blocked", "cause": "proxy_required", "no_request": True, "items": []})
+                                "status": "blocked", "cause": refusal, "no_request": True, "items": []})
             continue
         if health and not health.check(row["route"], publisher):
             if feed is None:

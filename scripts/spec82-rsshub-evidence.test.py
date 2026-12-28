@@ -403,6 +403,37 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertIn("leads only", summary)
         self.assertIn("all 91 routes remain disabled", summary)
 
+    def test_entry_review_covers_remaining_handlers_and_binds_robots_by_origin(self):
+        docs = ROOT / "docs"
+        report = json.loads((docs / "spec82-rsshub-handler-entry-review-20261229.json").read_bytes())
+        extra = json.loads((docs / "spec82-rsshub-additional-robots-20261229.json").read_bytes())
+        pinned = {row["route"]: row for row in self.handler_hosts["routes"]}
+        self.assertEqual(report["commit"], self.handler_hosts["rsshub_commit"])
+        previous = set(self.route_policy["route_references"]) | {"/infoq/recommend"}
+        previous.update(route for route in pinned if route.startswith(("/gov/", "/cctv/")))
+        self.assertCountEqual([row["route"] for row in report["routes"]], set(pinned) - previous)
+        observations = {}
+        for source, data, key in (("robots-review", self.robots, "publisher_namespace_host"),
+                                  ("handler-robots-review", self.handler_robots, "publisher_host")):
+            for item in data["hosts"]:
+                observations[item[key]] = dict(source=source, status=item["status"], outcome=item["outcome"])
+        missing = set()
+        for row in report["routes"]:
+            route = row["route"]
+            for key in ("handler_source", "handler_sha256"):
+                self.assertEqual(row[key], pinned[route][key])
+            self.assertIs(row["enabled"], False)
+            self.assertEqual(row["entry"] is None, route in {"/nbd/daily", "/163/news/rank/whole/click/day"})
+            url = urlsplit(row["entry"] or "")
+            saved = observations.get(url.hostname) if url.scheme == "https" else None
+            self.assertEqual(row["https_robots_observation"], saved)
+            if url.scheme == "https" and saved is None:
+                missing.add(url.hostname)
+        self.assertEqual(set(extra), missing)
+        self.assertEqual(len(missing), 9)
+        self.assertEqual(extra["api-web-article.huxiu.com"]["groups"],
+                         [{"agents": ["*"], "rules": [{"directive": "disallow", "value": "/"}]}])
+
     def test_cctv_categories_bind_news_helper_and_detail_hosts(self):
         path = ROOT / "docs/spec82-rsshub-cctv-handler-review-20261229.json"
         review = json.loads(path.read_text(encoding="utf-8"))

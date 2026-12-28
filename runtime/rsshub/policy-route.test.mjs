@@ -42,6 +42,17 @@ registerHooks({
     return next(specifier, context);
   },
 });
+// Registry pattern matches alone do not prove these candidates are dispatchable.
+const { default: registry } = await import('./dist/routes-Cua2hXVv.mjs');
+const { route: rank } = await registry['163'].routes['/news/rank/:category/:type?/:time?'].module();
+await assert.rejects(async () => rank.handler({
+  req: { param: key => ({ category: 'whole', type: 'click', time: 'day' })[key] },
+}), { name: 'InvalidParameterError', message: /^Bad category/ });
+const { route: daily } = await registry.nbd.routes['/daily'].module();
+const redirects = [];
+await daily.handler({ set: (key, value) => redirects.push([key, value]) });
+assert.deepEqual(redirects, [['redirect', '/nbd/332']]);
+assert.deepEqual(calls, []);
 const { route } = await import('./dist/gov-zuixin-mPawuq21.mjs');
 assert.equal(route.path, '/zuixin');
 async function check(query, expected) {

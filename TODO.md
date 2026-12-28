@@ -2,9 +2,11 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-Last fully verified revision was `5d508e3ac8558174fd344f86150eb00abae55371` on `codex/continue-all-specs`. Exact-head RSSHub offline deployment and all three WAG reliability jobs passed. The checks are offline engineering evidence and do not satisfy production, live-quality, source-permission or settlement gates.
+Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `codex/continue-all-specs`. Exact-head RSSHub offline deployment and all three WAG reliability jobs passed. The checks are offline engineering evidence and do not satisfy production, live-quality, source-permission or settlement gates.
 
 ## Completed
+
+- [x] #141 Completed the [static entry review for all 91 candidates](docs/spec82-rsshub-handler-entry-review-20261229.md). Checked nine additional robots origins. The pinned networkless Docker image reproduced an invalid NetEase category and an NBD redirect. The probe now reports those outcomes and eight robots holds without dispatch in policy-bound runs. Evidence tests passed 27/27. Probe tests passed 34 with 13 platform skips.
 
 - [x] Published the protected observations and route reviews to [#138](https://github.com/williamxhero/WAG/issues/138#issuecomment-8160299464), [#141](https://github.com/williamxhero/WAG/issues/141#issuecomment-8160300952), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8160302875) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8160304259).
 
@@ -53,7 +55,7 @@ Last fully verified revision was `5d508e3ac8558174fd344f86150eb00abae55371` on `
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108). CI and disposable migration pass. Existing protected release record must remain intact. Do not issue a replacement release ID.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Full 150-query golden-set and threshold evidence remain. Two previous capture batches remain stopped and quarantined. Do not retry or score them as ordinary captures.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Relevance and date quality remain unmeasured, Tencent response diagnosis remains open, time-series hours are incomplete, and monthly settlement awaits authentic statements.
-- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). Continue review of the remaining publisher hosts and route-level handlers. Exact-handler evidence includes 37 unique routes, including all 21 /gov/ candidates. Each candidate needs source-specific rights and route-level policy before any sample. Current routes stay disabled.
+- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). All 91 entry points reviewed. Resolve source rights, downstream hosts, rate controls and date evidence. NetEase category and NBD redirect require candidate review before sampling. No live subscription accepted.
 - [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142). Labeled-page corpus and verified strict-day threshold evidence remain.
 - [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60). Stable degraded readiness is recorded. Current protected multi-engine supply and measured publication-date coverage remain.
 - [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74). Required live paired supply, latency, breaker and recovery evidence remain.
@@ -62,7 +64,7 @@ Last fully verified revision was `5d508e3ac8558174fd344f86150eb00abae55371` on `
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Last fully verified revision was `5d508e3ac8558174fd344f86150eb00abae55371`. RSSHub offline run [52356674168](https://github.com/williamxhero/WAG/actions/runs/52356674168) and WAG reliability run [52356673130](https://github.com/williamxhero/WAG/actions/runs/52356673130) passed. This does not close outstanding production, quality, source-permission or owner gates, so keep draft.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba`. RSSHub offline run [52359197311](https://github.com/williamxhero/WAG/actions/runs/52359197311) and WAG reliability run [52359197333](https://github.com/williamxhero/WAG/actions/runs/52359197333) passed. This does not close outstanding production, quality, source-permission or owner gates, so keep draft.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at verified head `024923981a6bc561fa84aed7d0653eea14e3e4e7`, with its exact-head CI green. Production quality is not inferred from CI.
 
 ## Guardrails

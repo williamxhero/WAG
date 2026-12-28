@@ -585,6 +585,27 @@ class ProbeTests(unittest.TestCase):
                                          "--artifact", str(artifact), "--now", CLOCK]), 0)
             client.assert_not_called()
 
+    def test_matched_but_unusable_handlers_are_blocked_before_policy_bound_requests(self):
+        causes = {**{route: "robots_review_hold" for route in probe.ROBOTS_HOLDS},
+                  "/163/news/rank/whole/click/day": "unsupported_rank_category",
+                  "/nbd/daily": "policy_bound_feed_redirect_forbidden"}
+        rows = [row for row in probe.load_catalog(CATALOG) if row["route"] in causes]
+        routes = {path: dict(source_id=str(i), host="news.example", tier="T1", publisher="news")
+                  for i, path in enumerate(causes)}
+        journal = self.journal(catalog=rows, coverage_policy_sha256="b" * 64)
+        with fixture(lambda handler: reply(handler)) as (port, requests):
+            for _ in range(2):
+                report = probe.run_probe(rows, journal, self.http(journal, port), coverage_routes=routes)
+                self.assertEqual(report["sample_denominator"], 3 * len(causes))
+                self.assertEqual(report["raw_event_counts"]["attempt"], 0)
+                self.assertEqual(report["raw_event_counts"]["feed"], len(causes))
+                for entry in report["sources"]:
+                    route = entry["source"]["route"]
+                    self.assertEqual(entry["feed_status"], "blocked")
+                    self.assertEqual(entry["cause"], causes[route])
+                    self.assertIn(entry["cause"], probe.HANDLER_NOTES[route])
+            self.assertEqual(requests, [])
+
     def test_full_catalog_keeps_proxy_only_slots_without_contacting_rsshub_on_resume(self):
         rows = [row for row in probe.load_catalog(CATALOG) if row["note"] == "走代理"]
         self.assertEqual(len(rows), 3)
@@ -1159,7 +1180,10 @@ class ProbeTests(unittest.TestCase):
 
     def test_interrupted_attempts_and_requests_never_resend_and_origin_stop(self):
         rows = probe.load_catalog(CATALOG)
-        expected = ['proxy_required' if row['note'] == '走代理' else 'host_stopped' for row in rows[1:]]
+        expected = ['proxy_required' if row['note'] == '走代理' else
+                    'robots_review_hold' if row['route'] in probe.ROBOTS_HOLDS else
+                    'unsupported_rank_category' if row['route'] == '/163/news/rank/whole/click/day'
+                    else 'host_stopped' for row in rows[1:]]
         window = probe.evidence_bridge({'operation': 'window', 'now': CLOCK, 'window': 'rolling_24h'})
         with fixture(lambda handler: reply(handler, b'<html>not an RSS feed SECRET-BODY</html>')) as (port, received):
             journal = self.journal('origin-stop', now=CLOCK, window=window)

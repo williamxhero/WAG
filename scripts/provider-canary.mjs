@@ -149,7 +149,8 @@ export async function observeProvider(args, { request = httpsRequest, runtimeFac
   return { schema: 'wag.provider-observation.v1', observation_id, provider, query_id, started_at,
     attempted_at: attempt?.at ?? null, elapsed_ms: attempt ? Math.round(performance.now() - attempt.start) : null,
     response_received: headersMs !== null, headers_ms: headersMs, status: result.status, resultcount: result.resultcount,
-    reserved_cents: result.spend_cents };
+    reserved_cents: result.spend_cents,
+    ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}) };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

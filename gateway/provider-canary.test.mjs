@@ -62,6 +62,40 @@ test('fixed provider observation goes through the ledger and makes one HTTP atte
   }
 });
 
+test('fixed Tencent observation retains only its projected response-shape diagnostic', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'wag-observe-tencent-diagnostic-'));
+  const databasePath = path.join(root, 'budget.sqlite');
+  const ledger = createPersistentBudgetLedger({ databasePath, initialize: true });
+  t.after(() => { ledger.close(); return rm(root, { recursive: true, force: true }); });
+  let calls = 0;
+  const row = await observeProvider(['--observe', 'tencent', 'q026', '--confirm-send'], {
+    runtimeFactory: deps => createSearchProviderRuntime({ ...deps, databasePath,
+      env: { WAG_SEARCH_TENCENT_ENABLED: '1', WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED: '1',
+        TENCENTCLOUD_SECRET_ID: 'dummy-id', TENCENTCLOUD_SECRET_KEY: 'dummy-key' } }),
+    request(url, options, callback) {
+      calls++;
+      const req = new EventEmitter();
+      req.destroy = () => {};
+      req.end = () => {
+        const res = Readable.from([JSON.stringify({ Response: { Version: 'general', Query: 'private-query',
+          RequestId: 'private-request-id' } })]);
+        res.statusCode = 200;
+        res.headers = {};
+        queueMicrotask(() => callback(res));
+      };
+      return req;
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(row.status, 'invalid_response');
+  assert.equal(row.resultcount, 0);
+  assert.equal(row.reserved_cents, 3);
+  assert.deepEqual(row.diagnostic, { stage: 'pages_array', auth_success: null, kind: 'invalid_response',
+    pages_type: 'undefined', response_keys: ['Version', 'Query', 'RequestId'] });
+  assert.doesNotMatch(JSON.stringify(row), /private|dummy|general/);
+  assert.equal(summarizeProviderObservations([row])[0].attempted, 1);
+});
+
 test('offline provider summary distinguishes timeout, empty response and nonempty response across UTC hours', () => {
   const rows = ['timeout', 'success', 'empty'].map((status, index) => ({
     schema: 'wag.provider-observation.v1', provider: 'baidu', query_id: 'q008',

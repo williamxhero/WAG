@@ -10,6 +10,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 - [x] #60 31 authenticated readiness checks over 60.003 seconds. Stable degraded state recorded, with core healthy and public connectivity false.
 - [x] #132 capture tooling treats a sole Bing cooldown as non-blocking for batch continuation. Cooldown remains a partial result and earns no strict-day credit.
 - [x] #132 offline benchmark verifier passed 35/35; regenerated plan is 24,207 bytes and matches the pinned SHA-256 745d0edf2659980caca68dd92a045d35574dc56cf7440c29485d3f2e1b28c9ed. This does not replace live or historical replay coverage.
+- [x] #142 offline date benchmark suite passed 25/25 on 2026-12-29. This verifies local scoring and evidence-boundary behavior only. The labeled-page corpus and strict-day thresholds remain open.
 - [x] #60/#74/#138 focused health, quality and server tests passed 44 tests with 2 existing skips. No offline implementation gap was found; production supply and provider settlement gates remain open.
 - [x] #138 bounded live provider observations now cover q008 and q026 for all three providers. Four calls returned 10 results each. Tencent returned two invalid responses because `Response.Pages` was absent. One initial Baidu preflight failed before send and reserved nothing. The ledger is ¥0.35 of ¥10.00. Evidence is in `docs/spec138-provider-live-observations-20261228.md/json`.
 - [x] Posted the bounded P1 provider evidence to parent #82, child #138, and PR #385. All remain open for quality, supply-duration and settlement evidence.

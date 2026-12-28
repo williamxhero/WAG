@@ -12,6 +12,7 @@ Last verified 2026-12-28. GitHub is authoritative for issue and PR state. Keep t
 - [x] #132 offline benchmark verifier passed 35/35; regenerated plan is 24,207 bytes and matches the pinned SHA-256 745d0edf2659980caca68dd92a045d35574dc56cf7440c29485d3f2e1b28c9ed. This does not replace live or historical replay coverage.
 - [x] #60/#74/#138 focused health, quality and server tests passed 44 tests with 2 existing skips. No offline implementation gap was found; production supply and provider settlement gates remain open.
 - [x] #138 bounded live provider observations now cover q008 and q026 for all three providers. Four calls returned 10 results each. Tencent returned two invalid responses because `Response.Pages` was absent. One initial Baidu preflight failed before send and reserved nothing. The ledger is ¥0.35 of ¥10.00. Evidence is in `docs/spec138-provider-live-observations-20261228.md/json`.
+- [x] Posted the bounded P1 provider evidence to parent #82, child #138, and PR #385. All remain open for quality, supply-duration and settlement evidence.
 - [x] #141 pinned RSSHub source and exact-route robots evidence. 63 publisher hosts and 91 routes inventoried. 17 terms/policy pages reviewed. 13 routes have exact-route robots evidence. The Paper terms follow-up and 14-test evidence suite are recorded. All routes remain disabled.
 - [x] WAG PR #385 exact head `e202754be7dc5ebdc16fa65a7f46d8aae1b0866` passed reliability run [52315801083](https://github.com/williamxhero/WAG/actions/runs/52315801083), including SPEC103 installed-native acceptance.
 - [x] Target read-only release status verified: `runtime-nn8hxiti`, release `9ce9277567dd47ad9d9d3d8f24c48d21`, committed, admission available, public readiness degraded. No new release check was sent.
@@ -33,7 +34,7 @@ Last verified 2026-12-28. GitHub is authoritative for issue and PR state. Keep t
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Provider evidence commit `2f337977b` passed exact-head reliability run [52324669196](https://github.com/williamxhero/WAG/actions/runs/52324669196), including the full test job and both SPEC103 jobs. Keep draft until all issue acceptance gates are met.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Provider evidence commit `2f337977b` passed run [52324669196](https://github.com/williamxhero/WAG/actions/runs/52324669196). The current status-refresh head `998eb16e4` also passed run [52327840202](https://github.com/williamxhero/WAG/actions/runs/52327840202), including the full test job and both SPEC103 jobs. Keep draft until all issue acceptance gates are met.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at verified head `024923981a6bc561fa84aed7d0653eea14e3e4e7`, with its exact-head CI green. Production quality is not inferred from CI.
 
 ## Guardrails

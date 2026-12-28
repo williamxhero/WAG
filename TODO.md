@@ -6,6 +6,8 @@ Last fully verified revision was `5d508e3ac8558174fd344f86150eb00abae55371` on `
 
 ## Completed
 
+- [x] Published the protected observations and route reviews to [#138](https://github.com/williamxhero/WAG/issues/138#issuecomment-8160299464), [#141](https://github.com/williamxhero/WAG/issues/141#issuecomment-8160300952), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8160302875) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8160304259).
+
 - [x] #141 Traced [four CCTV handlers](docs/spec82-rsshub-cctv-handler-review-20261229.json) to two additional CNTV detail hosts. Both robots requests returned 404. All four routes remain disabled. RSSHub evidence tests passed 26/26.
 - [x] #138 Offline replay now checks all three recorded batches and the latest daily and monthly ledger deltas. Provider canary and quality tests passed 27/27.
 
@@ -34,14 +36,14 @@ Last fully verified revision was `5d508e3ac8558174fd344f86150eb00abae55371` on `
 - [x] #141 pinned RSSHub source and exact-route robots evidence. 63 publisher hosts and 91 routes inventoried. 17 terms/policy pages reviewed. The 13-route handler follow-up plus NBS, NPC, CSRC, MIIT and China Tax handler/policy reviews are recorded. All seven exact-handler supplements keep their candidate routes disabled because evidence does not establish aggregation permission. All candidate routes remain disabled.
 - [x] #141 offline subscription probe suite ran 44 tests with 31 passes and 13 designed skips after adding Git for Windows OpenSSL discovery and a regression test. This earlier result is superseded by the 46-test expanded suite above. This is local tooling acceptance only and does not authorize or sample any feed.
 - [x] WAG PR #385 exact head `e202754be7dc5ebdc16fa65a7f46d8aae1b0866` passed reliability run [52315801083](https://github.com/williamxhero/WAG/actions/runs/52315801083), including SPEC103 installed-native acceptance.
-- [x] Exact head `5d508e3ac8558174fd344f86150eb00abae55371` passed `SPEC103 installed native acceptance` and `SPEC103 read-only claim candidate` in [run 52356673130](https://github.com/williamxhero/WAG/actions/runs/52356673130). Offline CI only, with no new production recovery or release check.
+- [x] Exact head `1d49a565d98508b94b1da22ea7427bb8c1d97906` passed `SPEC103 installed native acceptance` and `SPEC103 read-only claim candidate` in [run 52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093). Offline CI only, with no new production recovery or release check.
 - [x] The same run passed `Deterministic gateway, evaluator, UI, health and shared-proxy acceptance`, plus `Provider contract, P1 quality and monthly cost release gate`. These are offline engineering checks and do not establish target readiness, live search quality or month-end settlement.
-- [x] WAG reliability run [52356673130](https://github.com/williamxhero/WAG/actions/runs/52356673130) completed successfully at exact head `5d508e3ac8558174fd344f86150eb00abae55371`. The full deterministic test, installed-native acceptance and read-only claim candidate jobs all passed.
+- [x] WAG reliability run [52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093) completed successfully at exact head `1d49a565d98508b94b1da22ea7427bb8c1d97906`. The full deterministic test, installed-native acceptance and read-only claim candidate jobs all passed.
 - [x] Target read-only release status verified: `runtime-nn8hxiti`, release `9ce9277567dd47ad9d9d3d8f24c48d21`, committed, admission available, public readiness degraded. No new release check was sent.
 - [x] Backfilled exact-head reliability run 52315801083 to WAG issues #103, #107, #108, and PR #385; all three jobs passed. The comments state the production gates that remain.
-- [x] Posted the exact-head SPEC103 job results from run 52356673130 to issues #103, #107, #108 and PR #385. Comments explicitly retain the distinction between offline CI and production acceptance.
-- [x] Posted the exact-head provider contract/P1 offline gate result from run 52356673130 to issues #82, #138 and PR #385. The comments state that live provider quality and monthly settlement remain open.
-- [x] Posted the exact-head deterministic gateway/health/shared-proxy acceptance result from run 52356673130 to issues #60, #74 and PR #385. Comments preserve the production-readiness boundary.
+- [x] Posted the exact-head SPEC103 job results from run 52352005093 to issues #103, #107, #108 and PR #385. Comments explicitly retain the distinction between offline CI and production acceptance.
+- [x] Posted the exact-head provider contract/P1 offline gate result from run 52352005093 to issues #82, #138 and PR #385. The comments state that live provider quality and monthly settlement remain open.
+- [x] Posted the exact-head deterministic gateway/health/shared-proxy acceptance result from run 52352005093 to issues #60, #74 and PR #385. Comments preserve the production-readiness boundary.
 - [x] Posted final exact-head WAG reliability and RSSHub offline deployment receipts to the relevant open issues #60, #74, #82, #103, #107, #108, #132, #138, #141, #142, #159 and PR #385. Each comment states the still-open production or quality gates.
 
 ## Open issues

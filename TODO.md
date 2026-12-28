@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #107 Added an installed readiness check for two simultaneously running gateway processes sharing one native ledger. Each worker runs core-only and full checks against its own cache. The receipt verifier requires positive config, Crawl4AI and Playwright counts alongside zero public traffic. All 11 Linux receipt tests passed. Installed execution is tracked separately in PR CI.
+
 - [x] #142 Added [date mismatch diagnostics](docs/spec132-archive-20261229.md#publication-metadata-diagnostic-for-142) and verified identical existing scores on 150 archived pages. All 48 mismatches concerned precision. Passed 26/26 benchmark tests. No independent labels added.
 
 - [x] #132/#82 Diagnosed all eight retained misses in the [paired retrieval experiment](docs/spec132-archive-20261229.md#paired-retrieval-experiment). Rebuilt all 328 archived pages, ran both 150-query arms and verified 30/30 historical dates with the candidate. Search tests passed 25/25 and evidence tests 37/37. Vocabulary remains opt-in.

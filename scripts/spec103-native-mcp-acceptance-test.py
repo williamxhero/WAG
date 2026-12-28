@@ -656,6 +656,7 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
 def check_native_readiness(root, env, observations, wire, *, phase="search_only"):
     """Run both staged shell modes after the one-shot search with loopback core peers."""
     proxy_connections = []
+    core_requests = []
 
     class RejectProxy(BaseRequestHandler):
         def handle(self):
@@ -666,6 +667,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
             if self.path not in ("/readyz", "/healthz", "/mcp"):
                 self.send_error(404)
                 return
+            core_requests.append((self.server.server_port, self.path))
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b'{"ok":true,"initialized":true,"lifecycle":"ready"}')
@@ -681,7 +683,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
     environment = dict(env, WAG_ROOT=str(root), PATH=f"{root}:{env['PATH']}")
     configs = observations.with_suffix(".config")
     prior_configs = configs.read_text().splitlines() if configs.exists() else []
-    passed = phase in ("fresh", "restarted")
+    passed = phase in ("fresh", "restarted", "second_worker")
     proxy_log = observations.parent.parent / "proxy-accepts.txt"
     initial_accepts = proxy_log.read_bytes() if phase != "search_only" else None
     initial_searches = observations.read_text().splitlines()
@@ -725,6 +727,12 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
     reads = configs.read_text().splitlines()
     if reads != prior_configs + ["config"]:
         raise RuntimeError("cold and cached readiness must share a single native config lookup")
+    # Two shell invocations also contact /healthz and /mcp directly. Only the
+    # gateway checks /readyz and contributes the third Playwright request.
+    crawler_reads = core_requests.count((11235, "/readyz"))
+    playwright_reads = core_requests.count((8931, "/mcp"))
+    if (crawler_reads, core_requests.count((11235, "/healthz")), playwright_reads) != (1, 2, 3):
+        raise RuntimeError(f"unexpected cold and cached core traffic: {core_requests}")
     searches = len(observations.read_text().splitlines()) - len(initial_searches)
     connections = wire.accepts - initial_connections
     headers = wire.headers - initial_headers
@@ -732,6 +740,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
             or (initial_accepts is not None and proxy_log.read_bytes() != initial_accepts)):
         raise RuntimeError("health polling attempted a search, upstream request, or public probe")
     return {"core_only_exit": exits[0], "full_exit": exits[1], "http_status": ready["http_status"],
+            "crawler_ready_reads": crawler_reads, "playwright_reads_including_shell": playwright_reads,
             "config_reads": len(reads) - len(prior_configs), "backend_searches": searches, "upstream_headers": headers,
             "upstream_connections": connections, "proxy_connections": len(proxy_connections),
             "search_status": search["status"], "result_count": search.get("result_count"),
@@ -739,7 +748,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
 
 
 def release_lifecycle(start_gateway, command, tx, env, observations, wire, manifest_path):
-    """One release, two gateway processes, and natural expiry on the installed ledger."""
+    """One release, overlapping gateway workers and natural expiry on the installed ledger."""
     scratch = observations.parent
     events = scratch.parent / "events.txt"
     accepts = scratch.parent / "proxy-accepts.txt"
@@ -757,8 +766,18 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
                 or first["search_status"] != "passed" or first["egress_status"] != "passed"):
             raise RuntimeError("the combined release did not record both checks")
         fresh = check_native_readiness(root, env, observations, wire, phase="fresh")
-    with start_gateway():
-        restarted = check_native_readiness(root, env, observations, wire, phase="restarted")
+    with start_gateway() as primary:
+        # Both workers share the installed manifest and ledger but have separate
+        # caches. Sequence the polls so the nonblocking ledger reads do not race.
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        peer_env = dict(env, GATEWAY_PORT=str(port), GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp")
+        with start_gateway(peer_env) as peer:
+            restarted = check_native_readiness(root, env, observations, wire, phase="restarted")
+            second = check_native_readiness(root, peer_env, observations, wire, phase="second_worker")
+            if primary.poll() is not None or peer.poll() is not None or primary.pid == peer.pid:
+                raise RuntimeError("both gateway workers must stay alive throughout readiness checks")
         reused = replay(node, root, tx, store, manifest_path, env)
         # Exercise the actual lifetime without changing either the clock or the database.
         time.sleep(max(0, finished + 61 - time.monotonic()))
@@ -781,6 +800,7 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
             or accepts.read_text().splitlines() != connections + ["accept"]):
         raise RuntimeError("release lifecycle ledger or wire accounting disagreed")
     return {"fresh": fresh, "restarted": restarted, "expired": expired, "expiry_elapsed_ms": elapsed_ms,
+            "second_worker": second, "overlapping_workers": 2,
             "expired_replay": stale["reason"], "repeat_reason": refused["reason"],
             "backend_searches": len(searches), "upstream_headers": wire.headers, "ledger_rows": len(rows),
             "connection_attempts": sum(row[2] for row in rows), "upstream_connections": wire.accepts,
@@ -842,12 +862,13 @@ dns.lookup = (host, options) => {
 };
 """, encoding="utf-8")
         @contextmanager
-        def start_gateway():
-            with gateway_log.open("w", encoding="utf-8") as gateway_output, running(
+        def start_gateway(worker_env=env):
+            log = gateway_log if worker_env is env else scratch / "native-gateway-peer.log"
+            with log.open("w", encoding="utf-8") as gateway_output, running(
                 [node, "--import", preload.as_uri(), root / "runtime/gateway/server.mjs"],
-                env=env, stdout=gateway_output, stderr=gateway_output,
+                env=worker_env, stdout=gateway_output, stderr=gateway_output,
             ) as gateway:
-                wait_for_gateway(gateway, gateway_log)
+                wait_for_gateway(gateway, log)
                 yield gateway
 
         if lifecycle:

@@ -46,6 +46,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_outcomes_require_actual_execution_and_no_repeat_dispatch(self):
         ready = dict(backend_searches=0, upstream_connections=0, upstream_headers=0, proxy_connections=0,
+                     config_reads=1, crawler_ready_reads=1, playwright_reads_including_shell=3,
                      core_only_exit=0, full_exit=0, http_status=200, search_status="passed", egress_status="passed")
         expired = dict(ready, full_exit=1, http_status=503, search_status="not_checked", egress_status="not_checked")
         native = dict(schema="wag.spec103.native-ci.v1", scope="offline-only", fork_tree="tree",
@@ -65,7 +66,8 @@ class ReceiptTests(unittest.TestCase):
                                              repeat_reason="release_consumed", expired_replay="release_evidence_unavailable",
                                              quality_checks=["expected-domain", "has-results", "recorded-release-supply",
                                                              "search-provenance"],
-                                             fresh=ready, restarted=ready, expired=expired))
+                                             fresh=ready, restarted=ready, second_worker=dict(ready),
+                                             overlapping_workers=2, expired=expired))
         reasons = dict(permissive_mode="identity_error", readonly_mount="storage_error", replaced_identity="identity_error",
                        symlink="schema_error", wrong_group="storage_error", wrong_member="provenance_error")
         replacements = [dict(boundary=i, entry=name, migration="identity_error",
@@ -94,6 +96,12 @@ class ReceiptTests(unittest.TestCase):
                 (native["release_mcp"]["storage_claim_fixture"], "ingress_used", 1),
                 (native["release_mcp"]["storage_claim_fixture"], "backend_searches", 1),
                 (native["release_lifecycle"], "quality_checks", ["has-results"]),
+                (native["release_lifecycle"], "overlapping_workers", 1),
+                (native["release_lifecycle"], "second_worker", None),
+                (native["release_lifecycle"]["second_worker"], "config_reads", 0),
+                (native["release_lifecycle"]["second_worker"], "crawler_ready_reads", 0),
+                (native["release_lifecycle"]["second_worker"], "playwright_reads_including_shell", 2),
+                (native["release_lifecycle"]["second_worker"], "proxy_connections", 1),
                 (expired, "http_status", 200), (ready, "backend_searches", 1),
                 (migration, "pause_preserved", 1), (migration, "verified_wheel_files", 9),
                 (migration["loopback"]["refusals"]["wrong_member"], "connections", 1),

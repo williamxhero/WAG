@@ -918,7 +918,11 @@ class ProbeTests(unittest.TestCase):
             for path, cause in cases:
                 with self.subTest(path=path):
                     journal = self.journal(path)
-                    http = self.http(journal, port, policy={**probe.POLICY, 'max_bytes': 100, 'timeout': 0.15})
+                    # A short overall deadline is needed for the deliberately slow
+                    # response. Keep the duplicate-redirect assertion independent
+                    # from shared-runner scheduling delays before the first response.
+                    timeout = 1.0 if path == 'redirect' else 0.15
+                    http = self.http(journal, port, policy={**probe.POLICY, 'max_bytes': 100, 'timeout': timeout})
                     with self.assertRaisesRegex(ValueError, cause):
                         http.fetch('http://synthetic.example/' + path, 'page', 'page:' + path)
                     self.assertNotIn('SECRET-BODY', journal.path.read_text(encoding="utf-8"))

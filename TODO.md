@@ -2,7 +2,7 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. The last verified baseline was `d7b908c23419206cb5abcbde572e8a4e347f723d`. [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52392814875) and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52392814902) passed. CI covers offline engineering only.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. Latest verification is PR head `a4986248fa884591ffff08b64e019aa513987e7e`. [Offline CI run 52395829621](https://github.com/williamxhero/WAG/actions/runs/52395829621) and both installed SPEC103 jobs in [run 52395829742](https://github.com/williamxhero/WAG/actions/runs/52395829742) passed. The full deterministic test job is still running. CI covers offline engineering only.
 
 ## Completed
 

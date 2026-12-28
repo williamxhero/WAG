@@ -1,0 +1,56 @@
+{
+  "schema": "wag.spec82.rsshub-route-handler-policy-followup.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "pinned_rsshub_repository": "DIYgod/RSSHub",
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_path": "docs/spec82-rsshub-source-map-20261228.json",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "candidate_route": "/gov/zhengce/zhengceku/bmwj",
+  "candidate_enabled": false,
+  "handler": {
+    "source_path": "lib/routes/gov/zhengce/zhengceku.ts",
+    "source_url": "https://raw.githubusercontent.com/DIYgod/RSSHub/acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6/lib/routes/gov/zhengce/zhengceku.ts",
+    "bytes": 1388,
+    "sha256": "ed44ff77385112ad3697db16bcaddec7bdf43b0207d8894ce33bc41ca349a763",
+    "actual_request_url": "http://www.gov.cn/zhengce/zhengceku/bmwj/",
+    "behavior": "Uses the list page as feed source and projects title, article URL and date from matching list items. This route handler does not fetch article details.",
+    "source_lines": {
+      "handler_entry_and_list_url": "23-29",
+      "list_projection": "27-39"
+    }
+  },
+  "robots_observations": {
+    "http_no_follow": {
+      "url": "http://www.gov.cn/robots.txt",
+      "status": 301,
+      "location": "https://www.gov.cn/robots.txt",
+      "response_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "redirect_target_followed_once": {
+      "url": "https://www.gov.cn/robots.txt",
+      "status": 200,
+      "response_bytes": 811,
+      "sha256": "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375",
+      "scope": "The saved wildcard rules do not match /zhengce/zhengceku/bmwj/ with a Disallow."
+    },
+    "source_report": "docs/spec82-rsshub-robots-review-20261228.json",
+    "source_report_sha256": "0ded26d8671a55eee57bec289aac6ccb05aa47ee33bc5ad0c2d8d7f38cc4d2e7"
+  },
+  "terms_observation": {
+    "source_report": "docs/spec82-rsshub-terms-review-20261228.json",
+    "source_report_sha256": "82cc49ff970b7943daecdc3668533c6b90c737f759328303d78f3f60c1d5044d",
+    "publisher_host": "www.gov.cn",
+    "url": "https://www.gov.cn/home/2014-02/23/content_5046258.htm",
+    "status": 200,
+    "sha256": "35a655fb198ed41eb643c2c25ec6fbdd45943e637bba662dbcffea0b176733d4",
+    "assessment": "The statement restricts commercial verbatim republication and says internet sites must obtain authorization before reposting content or services supplied by other units. It does not establish permission to create or redistribute this feed."
+  },
+  "decision": "keep_disabled",
+  "not_performed": [
+    "No category listing was requested.",
+    "No article detail was requested.",
+    "No RSSHub route or feed was requested.",
+    "No content reuse permission was inferred from the robots path outcome."
+  ]
+}

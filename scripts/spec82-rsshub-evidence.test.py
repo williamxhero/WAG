@@ -37,6 +37,7 @@ CHINATAX_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-chinatax-handler-policy-
 NDRC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-ndrc-handler-policy-followup-20261229.json"
 WENJIAN_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-wenjian-handler-policy-followup-20261229.json"
 CN_NEWS_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-cn-news-branch-policy-followup-20261229.json"
+ZHENGCEKU_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-zhengceku-bmwj-policy-followup-20261229.json"
 
 
 def canonical_digest(path):
@@ -66,6 +67,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.ndrc_followup = json.loads(NDRC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.wenjian_followup = json.loads(WENJIAN_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.cn_news_followup = json.loads(CN_NEWS_FOLLOWUP_PATH.read_text(encoding="utf-8"))
+        cls.zhengceku_followup = json.loads(ZHENGCEKU_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -534,6 +536,31 @@ class RSSHubEvidenceTests(unittest.TestCase):
         summary = MIIT_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("does not grant permission", summary)
         self.assertIn("keep the route disabled", summary)
+
+    def test_zhengceku_followup_binds_http_redirect_robots_and_reuse_limits(self):
+        evidence = self.zhengceku_followup
+        self.assertEqual(evidence["pinned_rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(evidence["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(evidence["candidate_route"], "/gov/zhengce/zhengceku/bmwj")
+        self.assertFalse(evidence["candidate_enabled"])
+        mapped, = [row for row in self.source_map["routes"] if row["route"] == evidence["candidate_route"]]
+        recorded, = [row for row in self.handler_hosts["routes"] if row["route"] == evidence["candidate_route"]]
+        handler = evidence["handler"]
+        self.assertEqual(handler["sha256"], "ed44ff77385112ad3697db16bcaddec7bdf43b0207d8894ce33bc41ca349a763")
+        self.assertEqual(handler["sha256"], recorded["handler_sha256"])
+        self.assertEqual(handler["source_path"], "lib/" + mapped["route_handler_source"])
+        self.assertEqual(handler["actual_request_url"], "http://www.gov.cn/zhengce/zhengceku/bmwj/")
+        self.assertIn("does not fetch article details", handler["behavior"])
+        robots = evidence["robots_observations"]
+        self.assertEqual(robots["source_report_sha256"], canonical_digest(ROBOTS_PATH))
+        self.assertEqual(robots["http_no_follow"]["status"], 301)
+        self.assertEqual(robots["http_no_follow"]["location"], "https://www.gov.cn/robots.txt")
+        self.assertEqual(robots["redirect_target_followed_once"]["sha256"], "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375")
+        terms = evidence["terms_observation"]
+        self.assertEqual(terms["source_report_sha256"], canonical_digest(TERMS_PATH))
+        page, = [row for row in self.terms["pages"] if row["url"] == terms["url"]]
+        self.assertEqual(page["sha256"], terms["sha256"])
+        self.assertEqual(evidence["decision"], "keep_disabled")
 
     def test_cn_news_branch_followup_binds_actual_hosts_and_no_permission(self):
         evidence = self.cn_news_followup

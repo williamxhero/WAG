@@ -97,7 +97,11 @@ def generate_candidate(settings, template):
         engine = engines.get(name)
         reason = ("missing" if engine is None else "disabled" if engine.get("disabled")
                   else "inactive" if engine.get("inactive") else "filled")
-        if engine is not None and ("proxies" in engine or "network" in engine):
+        # SearXNG creates a private engine network when neither override is
+        # present. That network inherits outgoing.proxies, so this is not a
+        # direct route when the global egress is proxied. An empty engine
+        # proxies mapping explicitly clears the inherited proxy.
+        if engine is not None and ("network" in engine or ("proxies" in engine and engine["proxies"] is not None)):
             # Upstream ignores top-level network parameters when an explicit network exists.
             reason = "operator_choice"
         changes.append({"name": name, "status": "changed" if reason == "filled" else "not_changed", "reason": reason})
@@ -290,6 +294,32 @@ class OneSendTransport:
                 raise ProbeError("proxy_invalid")
         self.proxies = proxies
 
+    def proxy_for(self, runtime, arm):
+        if arm not in ("direct", "proxy"):
+            raise ProbeError("proxy_invalid")
+        if arm == "direct":
+            return None
+        engine = runtime.entry
+        if "network" in engine:
+            network = engine["network"]
+            if not isinstance(network, dict) or not network.get("proxies"):
+                raise ProbeError("proxy_invalid")
+            routes = network["proxies"]
+        elif "proxies" in engine:
+            routes = engine["proxies"]
+        else:
+            routes = self.proxies
+        if not isinstance(routes, dict):
+            raise ProbeError("proxy_invalid")
+        value = routes.get("https://", routes.get("all://"))
+        if isinstance(value, list):
+            if len(value) != 1:
+                raise ProbeError("proxy_invalid")
+            value = value[0]
+        if not isinstance(value, str):
+            raise ProbeError("proxy_invalid")
+        return value
+
     @contextmanager
     def runtime(self):
         import httpx
@@ -318,9 +348,10 @@ class OneSendTransport:
                 or target.port not in (None, 443) or target.username or target.password or target.fragment
                 or len(url) > 8192):
             raise package.EngineFailure("request_refused")
-        proxy = self.proxies.get("https://", self.proxies.get("all://")) if arm == "proxy" else None
-        if arm == "proxy" and proxy is None:
-            raise package.EngineFailure("request_refused")
+        try:
+            proxy = self.proxy_for(runtime, arm)
+        except ProbeError:
+            raise package.EngineFailure("request_refused") from None
 
         async def exchange():
             httpx = self.httpx

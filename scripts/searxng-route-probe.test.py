@@ -67,7 +67,7 @@ class CandidateTests(unittest.TestCase):
         probe = helper()
         template = {"engines": [{"name": n, "proxies": {}} for n in probe.DOMESTIC]}
         for field in ({"proxies": {"all://": "http://dummy-secret@localhost:9"}},
-                      {"proxies": {}}, {"proxies": None},
+                      {"proxies": {}},
                       {"network": {"proxies": {}}}, {"network": "operator-network"}):
             with self.subTest(field=field):
                 result = probe.generate_candidate({"engines": [{"name": "quark", "disabled": False, **field}]}, template)
@@ -109,6 +109,34 @@ class CandidateTests(unittest.TestCase):
         result = probe.generate_candidate(settings, template)
         self.assertEqual(result["overlay"], {"engines": []})
         self.assertEqual(result["changes"][0]["reason"], "operator_choice")
+
+    def test_global_proxy_inheritance_generates_direct_override(self):
+        probe = helper()
+        template = {"engines": [{"name": n, "proxies": {}} for n in probe.DOMESTIC]}
+        base = {"outgoing": {"proxies": {"all://": ["http://proxy.invalid:7890"]}},
+                "engines": [{"name": "chinaso news", "engine": "chinaso", "disabled": False,
+                             "inactive": False}]}
+        proposal = probe.generate_candidate(base, template)
+        self.assertEqual(proposal["overlay"], {"engines": [{"name": "chinaso news", "proxies": {}}]})
+        merged = probe.validate_candidate(base, proposal, template)
+        self.assertEqual(merged["engines"][0]["proxies"], {})
+
+    def test_enabled_direct_engine_can_clear_inherited_default_proxy(self):
+        probe = helper()
+        template = {"engines": [{"name": n, "proxies": {}} for n in probe.DOMESTIC]}
+        base = {"outgoing": {"proxies": {"all://": ["http://proxy.invalid:7890"]}},
+                "engines": [{"name": "chinaso news", "engine": "chinaso", "disabled": False,
+                             "inactive": False, "proxies": {}}]}
+        runtime = SimpleNamespace(entry=base["engines"][0])
+        transport = probe.OneSendTransport({"all://": "http://proxy.invalid:7890"})
+        self.assertIsNone(transport.proxy_for(runtime, "direct"))
+        with self.assertRaises(probe.ProbeError):
+            transport.proxy_for(runtime, "proxy")
+
+        for proxies, expected in (({"all://": ["http://proxy.invalid:7890"]}, "http://proxy.invalid:7890"),
+                                  ({"all://": "http://operator.invalid:8123"}, "http://operator.invalid:8123")):
+            runtime.entry = {"name": "chinaso news", "proxies": proxies}
+            self.assertEqual(transport.proxy_for(runtime, "proxy"), expected)
 
 
 def plan(*engines):

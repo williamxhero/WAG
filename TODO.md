@@ -33,7 +33,7 @@ Last verified 2026-12-28. GitHub is authoritative for issue and PR state. Keep t
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open at exact head `e202754be7dc5ebdc16fa65a7f46d8aae1b0866`. Exact-head reliability run [52315801083](https://github.com/williamxhero/WAG/actions/runs/52315801083) passed. Keep draft until all issue acceptance gates are met.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Provider evidence commit `2f337977b` passed exact-head reliability run [52324669196](https://github.com/williamxhero/WAG/actions/runs/52324669196), including the full test job and both SPEC103 jobs. Keep draft until all issue acceptance gates are met.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at verified head `024923981a6bc561fa84aed7d0653eea14e3e4e7`, with its exact-head CI green. Production quality is not inferred from CI.
 
 ## Guardrails

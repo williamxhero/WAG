@@ -322,7 +322,7 @@ def accounting_gate(fork, wheel, scratch):
         raise RuntimeError("Quark pause did not survive store reopen and route change")
 
     # The first address is reserved locally but not listening. The second accepts
-    # TCP and never answers TLS. Audit real socket calls independently of the ledger.
+    # TCP and never answers CONNECT. Audit real socket calls independently of the ledger.
     connects = []
     sys.addaudithook(lambda event, args: connects.append(args[1]) if event == "socket.connect" else None)
     with socket.socket() as refused, socket.socket() as silent:
@@ -333,7 +333,8 @@ def accounting_gate(fork, wheel, scratch):
         addresses = [bad, good]
 
         def resolve(host, port, *args, **kwargs):
-            if host != "www.bing.com" or port != 443:
+            expected_host = ("127.0.0.1", 7895) if addresses[0] == good else ("www.bing.com", 443)
+            if (host, port) != expected_host:
                 raise RuntimeError("unexpected fixture host")
             return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", addr) for addr in addresses]
 
@@ -342,10 +343,16 @@ def accounting_gate(fork, wheel, scratch):
             for index, category in enumerate(("general", "news") * 3 + ("general",)):
                 addresses = [good, bad] if index == 1 else [bad, good]
                 params = bing.build(category)
-                result = probe.attempt_arm(open_fixture(), bing, transport, params, "direct", time.monotonic() + 12)
+                arm = "proxy" if index == 1 else "direct"
+                result = probe.attempt_arm(open_fixture(), bing, transport, params, arm, time.monotonic() + 12)
                 expected = "engine_rate" if index == 6 else "timeout" if index == 1 else "error"
                 if params["category"] != category or result["status"] != expected:
                     raise RuntimeError(f"unexpected {category} admission {index}: {result['status']}")
+        silent.settimeout(2)
+        with silent.accept()[0] as peer:
+            peer.settimeout(2)
+            if not peer.makefile("rb").readline(4096).startswith(b"CONNECT www.bing.com:443 "):
+                raise RuntimeError("expected one CONNECT before timeout")
         if connects != [bad, good, bad, bad, bad, bad]:
             raise RuntimeError("unexpected address fallback or retry")
 
@@ -356,10 +363,10 @@ def accounting_gate(fork, wheel, scratch):
                           "WHERE engine='bing' ORDER BY attempt_id").fetchall()
     if len(pause) != 1 or pause[0][0] != 1 or pause[0][1] < 1800:
         raise RuntimeError("Quark challenge did not receive the required suspension floor")
-    if rows != [("error", 1, 0), ("timeout", 1, 0)] + [("error", 1, 0)] * 4:
+    if rows != [("error", 1, 0), ("timeout", 1, 1)] + [("error", 1, 0)] * 4:
         raise RuntimeError("failed connects or timeout not charged exactly once")
     print(json.dumps({"quark_floor_seconds": int(pause[0][1]), "reopened": repeat["status"],
-                      "connections": len(connects), "charged": len(rows), "timeout_rows": rows.count(("timeout", 1, 0)),
+                      "connections": len(connects), "charged": len(rows), "timeout_rows": rows.count(("timeout", 1, 1)),
                       "cross_category": result["status"]}))
 
 

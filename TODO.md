@@ -6,7 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
-- [x] #107 Implemented installed-wheel checks for the Quark 900-second challenge, persistent pause floor, multi-address dispatch, TLS timeout charging and shared category rate limit. Receipt validation rejects six corrupted fields. Linux results pending.
+- [x] #107 Implemented installed-wheel checks for the Quark 900-second challenge, persistent pause floor, multi-address dispatch, CONNECT timeout charging and shared category rate limit. Receipt validation rejects six corrupted fields. Linux results pending.
+- [ ] #107 Both previous wheels stalled on silent TLS handshake cleanup in run 52404561993. Reproduced locally with Python 3.12. Verify the fork fix separately from CONNECT timeout accounting.
 
 - [x] #107 [Native and claim receipts](https://github.com/williamxhero/WAG/issues/107#issuecomment-8167095589) at 0765e3026 verified against both pinned wheel hashes and fork commits. During parse after supervisor exit both returned lock_busy. After worker exit both retained one unfinished row and refused native admission with unfinished_attempt. [PR update](https://github.com/williamxhero/WAG/pull/385#issuecomment-8167096450) includes [#138 offline replay](https://github.com/williamxhero/WAG/issues/138#issuecomment-8166927454).
 

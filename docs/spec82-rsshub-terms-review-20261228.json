@@ -1,8 +1,8 @@
 {
   "schema": "wag.spec82.rsshub-terms-page-review.v1",
-  "reviewed_on_utc": "2026-12-28T00:00:00+00:00",
+  "reviewed_on_utc": "2026-12-28T03:27:25+00:00",
   "request_user_agent": "WAG-Source-Review/0.1",
-  "scope": "Fifteen publisher terms, copyright or policy page candidates. Earlier page request counts are recorded per entry. Two additional ifanr page candidates received two read-only HTTPS GETs each because the slash-terminated URL redirected; redirects were not followed. One Sina corporate copyright page on a separate policy host was reviewed; its robots response was a 302 and was not followed. No article, feed, RSSHub route, production service or shared proxy was contacted.",
+  "scope": "Seventeen publisher terms, copyright or policy page candidates. Earlier page request counts are recorded per entry. Two additional ifanr page candidates received two read-only HTTPS GETs each because the slash-terminated URL redirected; redirects were not followed. One Sina corporate copyright page on a separate policy host was reviewed; its robots response was a 302 and was not followed. No article, feed, RSSHub route, production service or shared proxy was contacted. The latest follow-up made four GETs per new site statement for extraction and encoding checks, three for the existing NMPA guide and homepage reads for MEE, NMPA and MIIT. The client allowed redirects. No subscription was sampled.",
   "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
   "all_91_routes_remain_disabled": true,
   "pages": [
@@ -130,7 +130,8 @@
       "redirect_location": null,
       "candidate_routes": [
         "/huanqiu/news/china"
-      ]
+      ],
+      "policy_host": "corp.huanqiu.com"
     },
     {
       "publisher_host": "huanqiu.com",
@@ -146,7 +147,8 @@
       "redirect_location": null,
       "candidate_routes": [
         "/huanqiu/news/china"
-      ]
+      ],
+      "policy_host": "corp.huanqiu.com"
     },
     {
       "publisher_host": "www.csrc.gov.cn",
@@ -241,6 +243,38 @@
       "candidate_routes": [
         "/sina/finance/china",
         "/sina/rollnews"
+      ]
+    },
+    {
+      "publisher_host": "www.mee.gov.cn",
+      "url": "https://www.mee.gov.cn/home/wzsm/",
+      "robots_note": "Previous robots.txt response was HTTP 302. Handler permissions remain unresolved.",
+      "review_summary": "The statement restricts commercial republication in the original format and prohibits distortion or tampering. Media and websites need authorization from the supplying organization to republish third-party material.",
+      "assessment": "explicit_content_republication_restriction_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "request_count": 4,
+      "bytes": 34384,
+      "sha256": "308b09182ec3d5d963a1888e8a857374acf678713925c9050b26116cf1428bc4",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/mee/ywdt/hjywnews"
+      ]
+    },
+    {
+      "publisher_host": "www.nmpa.gov.cn",
+      "url": "https://www.nmpa.gov.cn/hudong/wzhshm/index.html",
+      "robots_note": "Previous robots.txt response was HTTP 403. Handler permissions remain unresolved.",
+      "review_summary": "The statement restricts commercial republication in the original format and prohibits distortion or tampering. Media and websites need authorization from the supplying organization to republish third-party material.",
+      "assessment": "explicit_content_republication_restriction_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "request_count": 4,
+      "bytes": 16008,
+      "sha256": "bcb398fd1f1ab7e0ad7611d313db2093db1dee0ca018c8b9c3584c61231d4271",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/nmpa/xxgk/ggtg"
       ]
     }
   ],

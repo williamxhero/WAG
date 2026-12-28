@@ -160,10 +160,15 @@ class RSSHubEvidenceTests(unittest.TestCase):
             "SHA-256 of UTF-8 JSON bytes with LF line endings",
         )
         self.assertTrue(self.terms["all_91_routes_remain_disabled"])
-        self.assertEqual(len(self.terms["pages"]), 15)
+        self.assertEqual(len(self.terms["pages"]), 17)
         self.assertTrue(all(page["status"] == 200 and page["sha256"] for page in self.terms["pages"]))
-        reviewed_route_map = {page["publisher_host"]: set(page["candidate_routes"]) for page in self.terms["pages"]}
-        for host, routes in reviewed_route_map.items():
+        # Multiple policy pages can belong to the same host. Check each one.
+        self.assertEqual(len({page["url"] for page in self.terms["pages"]}), len(self.terms["pages"]))
+        for page in self.terms["pages"]:
+            host = page["publisher_host"]
+            routes = set(page["candidate_routes"])
+            self.assertEqual(urlsplit(page["url"]).hostname, page.get("policy_host", host))
+            self.assertRegex(page["sha256"], r"^[0-9a-f]{64}$")
             mapped_routes = {
                 row["route"]
                 for row in self.source_map["routes"]
@@ -188,6 +193,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
                 "conditional_cc_by_nc_attribution_and_api_policy_unverified_keep_route_disabled",
                 "privacy_policy_no_content_license_keep_route_disabled",
                 "written_permission_required_for_sina_owned_content_keep_route_disabled",
+                "explicit_content_republication_restriction_keep_route_disabled",
             },
         )
         candidates = self.terms_links["hosts"]
@@ -220,7 +226,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         )
         markdown = TERMS_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("all 91 candidate routes remain disabled", markdown)
-        self.assertIn("fifteen publisher terms", markdown)
+        self.assertIn("seventeen publisher terms", markdown)
         self.assertIn("does not authorize sampling", markdown)
 
     def test_actual_handler_paths_replace_namespace_route_inference(self):

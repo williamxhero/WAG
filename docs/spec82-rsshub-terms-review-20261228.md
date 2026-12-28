@@ -1,10 +1,10 @@
-# RSSHub publisher terms review — 2026-12-28 (updated 2026-12-27 UTC)
+# RSSHub publisher terms review — 2026-12-28
 
 ## Scope
 
-This is a limited review of fifteen publisher terms, copyright or policy pages. Earlier page request counts are recorded in the machine-readable report. On 2026-12-28 UTC, two ifanr page candidates each received two read-only HTTPS GETs because the slash-terminated URL redirected. Redirects were not followed. The [homepage-link candidate file](spec82-rsshub-terms-link-candidates-20261228.json) retains status, response digest, and links matching broad legal-page keywords. A matching link is only a lead. It does not establish permission.
+This is a limited review of seventeen publisher terms, copyright or policy pages. Earlier page request counts are recorded in the machine-readable report. On 2026-12-28 UTC, two ifanr page candidates each received two read-only HTTPS GETs because the slash-terminated URL redirected. The ifanr checks did not follow redirects. The [homepage-link candidate file](spec82-rsshub-terms-link-candidates-20261228.json) retains status, response digest, and links matching broad legal-page keywords. A matching link is only a lead. It does not establish permission.
 
-The fifteen publisher terms or policy pages were reviewed. Their response bodies are not stored. The [machine-readable review](spec82-rsshub-terms-review-20261228.json) records page digests and concise findings. No article, feed, RSSHub route, production service, or shared proxy was contacted.
+The seventeen publisher terms or policy pages were reviewed. Their response bodies are not stored. The [machine-readable review](spec82-rsshub-terms-review-20261228.json) records page digests and concise findings. No article, feed, RSSHub route, production service, or shared proxy was contacted.
 
 ## Findings
 
@@ -25,6 +25,10 @@ The fifteen publisher terms or policy pages were reviewed. Their response bodies
 | 爱范儿 (`www.ifanr.com`) | `/ifanr/digest` | [Contribution page](https://www.ifanr.com/about/contribute) | The footer states that commercial use needs permission and non-commercial use is under CC BY-NC 4.0. The RSSHub handler returns full post content from `sso.ifanr.com/api/v5/wp/buzz` and also fetches `/digest`. The feed response does not establish CC attribution compliance. `sso.ifanr.com/robots.txt` returned 404, so API path policy is unknown. | Conditional license and unresolved API policy. Keep disabled pending attribution and route-policy review. |
 | 爱范儿 (`www.ifanr.com`) | `/ifanr/digest` | [Privacy policy](https://www.ifanr.com/privacypolicy) | The page describes personal information handling and grants no content aggregation or reuse permission. | Not a content license. Keep disabled. |
 | 新浪财经 (`finance.sina.com.cn`) | `/sina/finance/china`, `/sina/rollnews` | [Sina copyright statement](https://corp.sina.com.cn/chn/copyright.html) | The statement says Sina-owned content may not be copied, mirrored, or otherwise used without written permission, subject to law. It also notes joint rights with content providers. `corp.sina.com.cn/robots.txt` returned HTTP 302; the redirect was not followed, so policy-host robots status is unknown. | Permission for the routes' content and any third-party rights is not established. Keep disabled. |
+| 生态环境部 (www.mee.gov.cn) | /gov/mee/ywdt/hjywnews | [Site statement](https://www.mee.gov.cn/home/wzsm/) | The statement restricts commercial republication in the original format and prohibits distortion or tampering. Media and websites need authorization from the supplying organization to republish third-party material. | Robots HTTP 302. Keep disabled pending route and rights review. |
+| 国家药品监督管理局 (www.nmpa.gov.cn) | /gov/nmpa/xxgk/ggtg | [Site statement](https://www.nmpa.gov.cn/hudong/wzhshm/index.html) | The statement restricts commercial republication in the original format and prohibits distortion or tampering. Media and websites need authorization from the supplying organization to republish third-party material. | Robots HTTP 403. Keep disabled pending route and rights review. |
+
+The follow-up checked each new statement four times while resolving text encoding and extracting evidence. The new NMPA statement supplements the usage guide. Neither statement establishes permission for the full RSSHub route.
 
 Other homepage matches did not establish publisher permission. Some lead to a different corporate host whose robots policy was not reviewed. A privacy policy is not a content license. A homepage link containing a legal keyword is not treated as a grant. No positive permission was inferred from silence, a missing robots file, an inconclusive page, or a redirect.
 

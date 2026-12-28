@@ -793,7 +793,10 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
     def test_artifact_rotation_refused_before_switch_keeps_senders_held(self):
         self.exercise_rotation(refused=True)
 
-    def exercise_rotation(self, *, refused):
+    def test_reconcile_consumed_rotation_preserves_claim_and_checks_holds(self):
+        self.exercise_rotation(refused=False, reconcile=True)
+
+    def exercise_rotation(self, *, refused, reconcile=False):
         import hashlib
         import yaml
         manifest = self.protected_overlay_fixture()
@@ -809,7 +812,11 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
             return subprocess.run(["python3", script, *args], env={**self.env, **env},
                                   capture_output=True, text=True, timeout=30)
         self.command = invoke
-        self.stub("native", """if [[ "$*" == *check-admission* ]]; then
+        self.stub("native", """if [[ "$*" == *check-source-revision* ]]; then
+  echo "$TEST_PAIR"
+elif [[ "$*" == *reconcile-release-claim* ]]; then
+  echo "$TEST_CLAIM"
+elif [[ "$*" == *check-admission* ]]; then
   printf '%s\\n' "$TEST_RECOVERY_RESULT"
 else
   printf '%064d\\n' 0
@@ -820,6 +827,10 @@ fi""")
                    python_executable=str(self.bin / "native"), config_digest="0"*64,
                    python_digest=hashlib.sha256((self.bin / "native").read_bytes()).hexdigest())
         new = dict(old, artifact_digest="d"*64, module_root=str(artifacts / ("d"*64) / "runtime"))
+        if reconcile:
+            new["registry_digest"] = "e"*64
+            self.env["TEST_PAIR"] = json.dumps(dict(verified=True, old_registry_digest="b"*64,
+                                                    new_registry_digest="e"*64, engines=["bing"]))
         candidate = artifacts / new["artifact_digest"] / "review.json"
         for file, item in ((manifest, old), (candidate, new)):
             (Path(item["module_root"]) / "searx").mkdir(parents=True)
@@ -868,6 +879,39 @@ fi""")
             self.assertTrue(list(self.units.rglob("90-wag-protection-rollback.conf")))
             return
         config.write_text(config.read_text().replace("a"*64, "d"*64))
+        if reconcile:
+            config.write_text(config.read_text().replace("b"*64, "e"*64))
+            self.env["TEST_RECOVERY_RESULT"] = self.env["TEST_RECOVERY_RESULT"].replace("b"*64, "e"*64)
+            active = invoke("activate", tx)
+            self.assertEqual(active.returncode, 0, active.stderr)
+            attempt = json.loads(active.stdout)["release_id"]
+            self.assertNotEqual(invoke("commit", tx).returncode, 0)
+            self.assertEqual(json.loads((tx / "state.json").read_bytes())["status"], "activated")
+            self.assertEqual(invoke("abort", tx).returncode, 0)
+            command = ("reconcile-rotation", tx, "--release-id", attempt)
+            self.effects.write_text("")
+            denied = invoke(*command, TEST_CLAIM="{}")
+            self.assertIn("rotation claim mismatch", denied.stderr)
+            claim = json.loads(self.env["TEST_RECOVERY_RESULT"])
+            del claim["admission"]
+            claim["release_claim"] = dict(release_id=attempt, state="unknown", ingress_used=True,
+                                          evidence_state="absent", boot_matches=True, age_s=None)
+            self.env["TEST_CLAIM"] = json.dumps(claim)
+            audit = invoke(*command, "--inspect-only")
+            self.assertEqual(audit.returncode, 0, audit.stderr)
+            self.assertEqual(json.loads(audit.stdout)["rotation"], "verified")
+            self.assertFalse((tx / "held-rollback").exists())
+            self.assertFalse((self.root / ".release-pending").exists())
+            self.assertNotIn("service start", self.effects.read_text())
+            recovered = invoke(*command)
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            self.assertEqual(json.loads(recovered.stdout)["release_id"], attempt)
+            self.assertIsNone(json.loads(recovered.stdout)["rollback_readiness"])
+            self.assertEqual(json.loads((tx / "held-rollback/claim.json").read_bytes()), claim)
+            self.assertNotEqual(invoke(*command).returncode, 0)
+            committed = invoke("commit", tx, OVERLAY_INACTIVE="0", PRIOR_ACTIVE_UNIT="web-access-gateway.service")
+            self.assertEqual(committed.returncode, 0, committed.stderr)
+            return
         for action in ("activate", "commit"):
             result = invoke(action, tx)
             self.assertEqual(result.returncode, 0, result.stderr)

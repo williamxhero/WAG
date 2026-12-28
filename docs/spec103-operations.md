@@ -219,6 +219,17 @@ Prepare leaves the active bindings unchanged. Use ordinary `activate` on the ret
 
 Check the native descriptor and core readiness before commit. A rotation does not issue a recovery receipt or run a public search. Keep public readiness degraded until matching evidence exists. On failure inspect the journal and service holds. Use the same coordinator and transaction for abort or restore. Aborting before activation retires the prepared journal without stopping services. Once rotation starts, cross-artifact restore keeps senders held even after restoring the old files. An admission refusal also leaves the holds in place. Never reuse a recovery ID to restart them.
 
+For a restored registry rotation with a consumed unknown claim, first run
+`release.py reconcile-rotation TRANSACTION --release-id ORIGINAL_ID --inspect-only`.
+Expect `rotation=verified` with the original holds intact. This checks the stopped
+senders, prior installation, retained candidate, reviewed registry pair, native
+admission and same-boot claim without sending a query. Stop on any mismatch.
+Run the same command without `--inspect-only` once to archive both journals and
+the claim under `held-rollback/` and restore core through held activation.
+If interrupted, preserve the archive and pending marker for inspection.
+Commit the same activated transaction with native and gateway services running.
+The consumed claim stays unknown and public readiness stays degraded.
+
 ## Roll back a release
 
 Restore the WAG code and SearXNG configuration only after confirming compatibility with the current schema-v2 ledger, the same external identity, and the prior approved artifact. Confirm the WAG caller has zero-search readiness and a compatible protection adapter. If either side is incompatible or unverified, keep the affected search process and automated callers stopped. Report degraded readiness until a compatible configuration is verified.

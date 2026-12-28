@@ -1734,6 +1734,63 @@ def start_held(tx, state, root, unit_dir, recovery_id):
         raise
 
 
+def reconcile_rotation(tx, state, root, unit_dir, attempt, *, inspect_only=False):
+    """Restore core service after a consumed, unknown check and held rollback."""
+    previous, binding = state.get("switch_from"), state.get("protection")
+    backup = tx / "searxng"
+    archive = tx / "held-rollback"
+    if (state["status"] != "restored" or state.get("rollback_readiness") != "held"
+            or not previous or not binding or previous["registry_digest"] == binding["registry_digest"]
+            or not valid_release_id(attempt) or state.get("release_id") != attempt
+            or exists(root / ".release-pending") or exists(archive)
+            or "sender_recovery" in state or "recovery_id" in state
+            or exists(tx / "search-evidence.json")):
+        raise ReleaseError("not an unused held source rotation")
+    require_sender_holds(unit_dir)
+    for unit in PROTECTED_SENDERS:
+        status, _ = run(["systemctl", "is-active", unit], "rotation stop proof", allowed=(3,))
+        if status not in ("inactive", "failed"):
+            raise ReleaseError("rotation sender still running")
+    prior = rollback_target(state, root)
+    overlay = load(backup / "state.json")
+    if (not prior or prior[0] != previous or overlay["status"] != "restored"
+            or overlay.get("native_held") is not True or overlay.get("release_id") != attempt
+            or overlay.get("provenance") != state["searxng"]):
+        raise ReleaseError("held rotation snapshot mismatch")
+    verify(root, prior[1])
+    prove_native(previous, "prove-rollback-settings", tx)
+    validate_candidate(tx, dict(state, status="prepared"), root)
+    candidate = tx / "candidate"
+    verify_artifact_registry_transition(previous, binding, candidate)
+    cli = candidate / "scripts/searxng-protection-state.py"
+    verify_recovery_ready(binding, installed_cli=cli)
+    interpreter = load(Path(binding["manifest"]))["python_executable"]
+    output, _ = run([interpreter, "-I", "-S", "-B", cli, "reconcile-release-claim",
+                     "--root", "/var/lib/wag-route-probe", "--manifest", binding["manifest"],
+                     "--manifest-digest", binding["manifest_sha256"], "--release-id", attempt],
+                    "rotation claim audit", timeout=30)
+    expected = {"release_id": attempt, "state": "unknown", "ingress_used": True,
+                "evidence_state": "absent", "boot_matches": True, "age_s": None}
+    receipt = recovery_json(output)
+    descriptor = dict(version=2, contract="wag.outbound.v2",
+                      **{k: binding[k] for k in ("artifact_digest", "registry_digest", "config_digest")})
+    if canonical(receipt) != canonical(dict(enabled=True, descriptor=descriptor, release_claim=expected)):
+        raise ReleaseError("rotation claim mismatch")
+    if inspect_only:
+        return
+    archive.mkdir(mode=0o700)
+    save(archive / "state.json", state)
+    save(archive / "overlay.json", overlay)
+    save(archive / "claim.json", receipt)
+    text(root / ".release-pending", str(tx))
+    state["reconciled_claim"] = expected
+    state.pop("rollback_readiness")
+    save(backup / "state.json", dict(overlay, status="prepared"))
+    write_state(tx, state, "prepared")
+    held_activation(tx, state, root, unit_dir, rotating=True)
+    start_held(tx, state, root, unit_dir, None)
+
+
 def interrupt(signum, frame):
     raise Interrupted("transaction interrupted")
 
@@ -1748,6 +1805,10 @@ def main():
     stage.add_argument("--searxng-settings", help="opt in to coordinated reviewed overlay and runtime release")
     stage.add_argument("--protection-manifest", help="bind an externally approved A artifact to this release")
     stage.add_argument("--switch-manifest-sha256", help="rotate a committed artifact using this reviewed manifest pin")
+    reconcile = sub.add_parser("reconcile-rotation", help="recover core only after held source rollback")
+    reconcile.add_argument("transaction")
+    reconcile.add_argument("--release-id", required=True)
+    reconcile.add_argument("--inspect-only", action="store_true")
     for name in ("activate", "bootstrap", "commit", "abort", "restore", "status", "check-admission"):
         sub.add_parser(name).add_argument("transaction")
     held = sub.add_parser("activate-held", help="install coordinated files while protected senders remain held")
@@ -1820,7 +1881,9 @@ def main():
                 print(json.dumps({"release_id": state["release_id"], "admission": "available",
                                   "public_readiness": state.get("public_readiness")}))
                 return
-            if args.command == "activate":
+            if args.command == "reconcile-rotation":
+                reconcile_rotation(tx, state, root, unit_dir, args.release_id, inspect_only=args.inspect_only)
+            elif args.command == "activate":
                 activation(tx, state, root, unit_dir)
             elif args.command == "activate-held":
                 held_activation(tx, state, root, unit_dir)
@@ -1834,6 +1897,9 @@ def main():
                 pending(root, tx)
                 if state["status"] != "activated":
                     raise ReleaseError("only an activated transaction can commit")
+                if state.get("switch_from") and state["switch_from"]["registry_digest"] != state["protection"]["registry_digest"]:
+                    run(["systemctl", "is-active", "searxng.service"], "native commit prerequisite")
+                    run(["systemctl", "is-active", "web-access-gateway.service"], "gateway commit prerequisite")
                 try:
                     validate_candidate(tx, state, root)
                     if state.get("searxng"):
@@ -1863,6 +1929,8 @@ def main():
                     raise ReleaseError("use restore for a committed release")
                 restore(tx, state, root, unit_dir)
     history = {}
+    if args.command == "reconcile-rotation":
+        history["rotation"] = "verified" if args.inspect_only else "core_restored"
     if args.command in {"recover-held", "status"} and "sender_recovery" in state:
         record = state["sender_recovery"]
         history["sender_recovery"] = {k: record[k] for k in (

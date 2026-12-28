@@ -31,12 +31,17 @@
     "url": "https://api.thepaper.cn/html/staticres/get?url=statement",
     "status": 200,
     "content_type": "application/json",
-    "bytes": 12130,
-    "sha256": "28aa1a6b5f231f8be0182c79a6e33a0df18b7fb63ca59c7befdfe82aba4c039d",
+    "response_bytes": 12130,
+    "response_sha256": "e17d11e69e4c61c247d60cdf967146470c2469a13c97c37d01f99f2c89ad2640",
+    "response_hash_scope": "Full JSON response, including a volatile top-level time field",
+    "captured_at_utc": "2026-12-28T13:39:05Z",
     "title": "法律声明",
+    "statement_content_bytes": 11828,
+    "statement_content_sha256": "b470df21994d335756fb37e5c616d95bc0c3f752d199bfeabd8f55021a997568",
+    "content_matched_on_immediate_repeat": true,
     "terms_summary": [
       "Requires explicit written authorization",
-      "Requires attribution and source marking within the authorization scope",
+      "Requires author attribution and source marking within the authorization scope",
       "Mentions copyright fees"
     ],
     "authorization_evidence_for_wag": false
@@ -63,5 +68,5 @@
     "factpaper_requires_separate_rights_review": true
   },
   "decision": "terms_obtained_written_authorization_missing_keep_thepaper_routes_disabled_factpaper_separate_review_required",
-  "scope": "No RSSHub route, feed endpoint, article endpoint, factpaper content endpoint, or production service was requested. An earlier request to the wrong same-site API hostname returned 302 and was not followed. The correct API response above is the reviewed statement evidence."
+  "scope": "No RSSHub route, feed endpoint, article endpoint, factpaper content endpoint, or production service was requested. An earlier request to the wrong same-site API hostname returned 302 and was not followed. Repeated requests to the correct API returned stable statement content with changing top-level response time metadata; the statement-content hash is the stable evidence digest."
 }

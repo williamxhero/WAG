@@ -252,11 +252,14 @@ class RSSHubEvidenceTests(unittest.TestCase):
         statement_data = followup["statement_data_observation"]
         self.assertEqual(statement_data["url"], "https://api.thepaper.cn/html/staticres/get?url=statement")
         self.assertEqual(statement_data["status"], 200)
-        self.assertEqual(statement_data["bytes"], 12130)
+        self.assertEqual(statement_data["response_bytes"], 12130)
+        self.assertEqual(statement_data["statement_content_bytes"], 11828)
         self.assertEqual(
-            statement_data["sha256"],
-            "28aa1a6b5f231f8be0182c79a6e33a0df18b7fb63ca59c7befdfe82aba4c039d",
+            statement_data["statement_content_sha256"],
+            "b470df21994d335756fb37e5c616d95bc0c3f752d199bfeabd8f55021a997568",
         )
+        self.assertTrue(statement_data["content_matched_on_immediate_repeat"])
+        self.assertIn("volatile", statement_data["response_hash_scope"])
         self.assertFalse(statement_data["authorization_evidence_for_wag"])
         handler_scope = followup["handler_scope"]
         self.assertCountEqual(handler_scope["thepaper_host_routes"], [

@@ -136,6 +136,32 @@ def source_inventory(baseline_files, wheel, root):
     return {key: digest((root / key).read_bytes()) for key in sorted(paths)}
 
 
+def check_version(version, commit):
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("invalid fork commit")
+    short = commit[:7]
+    # PEP 440 normalizes an all-numeric local segment to an integer.
+    local = str(int(short)) if short.isdigit() else short
+    if version.partition("+")[2] != local:
+        raise ValueError("wheel version differs from fork commit")
+
+
+def direct_route(manifest, pair, json_digest):
+    prior, replacement = pair
+    if ((manifest["registry_digest"], manifest["config_digest"]) != prior
+            or json_digest(manifest["registry"]) != prior[0]):
+        raise ValueError("unreviewed route baseline")
+    rows = list(manifest["registry"])
+    index, = [i for i, row in enumerate(rows) if row["engine"] == "chinaso news"]
+    profile = rows[index]["profile"]
+    if profile["live_hold"] is not False or "proxy_digest" in profile:
+        raise ValueError("unexpected ChinaSo profile")
+    rows[index] = dict(rows[index], profile=dict(profile, proxy_digest=json_digest({})))
+    if json_digest(rows) != replacement[0]:
+        raise ValueError("unreviewed route replacement")
+    manifest.update(registry=rows, registry_digest=replacement[0], config_digest=replacement[1])
+
+
 def build(args):
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         raise RuntimeError("use isolated Python with -I -S -B")
@@ -150,8 +176,7 @@ def build(args):
     if not name.startswith("searxng-") or not name.endswith(".whl"):
         raise ValueError("expected a SearXNG wheel")
     version = name.split("-")[1]
-    if not version.endswith("+" + pin["fork_commit"][:7]):
-        raise ValueError("wheel version differs from fork commit")
+    check_version(version, pin["fork_commit"])
     if (args.dependency_lock is None) != (args.dependency_dir is None):
         raise ValueError("supply both dependency lock and wheel directory")
     if args.dependency_lock is not None:
@@ -179,6 +204,9 @@ def build(args):
         wheels.append(target)
     sys.path.insert(0, str(root))
     from wag_protection import contract
+    if args.chinaso_direct:
+        from wag_protection.source_revision import CHINASO_ROUTE
+        direct_route(manifest, CHINASO_ROUTE, contract.json_digest)
     for wheel in wheels:
         install_scripts(contract, wheel, root, files, python)
     files.update(source_inventory(manifest["files"], root / "review_wheels" / name, root))
@@ -215,5 +243,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--dependency-lock", type=Path)
     parser.add_argument("--dependency-dir", type=Path)
-    parser.add_argument("--engine-review", type=Path)
+    review = parser.add_mutually_exclusive_group()
+    review.add_argument("--engine-review", type=Path)
+    review.add_argument("--chinaso-direct", action="store_true",
+                        help="stage the pinned ChinaSo-only direct route on the reviewed baseline")
     build(parser.parse_args())

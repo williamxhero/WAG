@@ -1,5 +1,6 @@
 from pathlib import Path
 import runpy
+import json
 import tempfile
 import unittest
 import zipfile
@@ -7,6 +8,32 @@ import zipfile
 stage = runpy.run_path(str(Path(__file__).with_name("spec103-stage-bundle.py")))
 resolve = stage["locked_dependencies"]
 digest = stage["digest"]
+
+
+class RouteBundle(unittest.TestCase):
+    def test_local_version(self):
+        check = stage["check_version"]
+        check("2026.12.28+249239", "0249239" + "a" * 33)
+        check("1+00abcde", "00abcde" + "f" * 33)
+        for version in ("1+abcde", "1+0+00abcde", "1+00abcdf"):
+            with self.assertRaises(ValueError):
+                check(version, "00abcde" + "f" * 33)
+
+    def test_route_pair(self):
+        def sha(value):
+            return digest(json.dumps(value, sort_keys=True).encode())
+        held = {"engine": "quark", "profile": {"live_hold": True}}
+        rows = [held, {"engine": "chinaso news", "profile": {"live_hold": False}}]
+        expected = [held, dict(rows[1], profile=dict(rows[1]["profile"], proxy_digest=sha({})))]
+        doc = dict(registry=rows, registry_digest=sha(rows), config_digest="old")
+        prior = (sha(rows), "old")
+        target = (sha(expected), "new")
+        for pair in (((sha(rows), "other"), target), (prior, ("wrong", "new"))):
+            with self.assertRaises(ValueError):
+                stage["direct_route"](doc, pair, sha)
+            self.assertNotIn("proxy_digest", rows[1]["profile"])
+        stage["direct_route"](doc, (prior, target), sha)
+        self.assertEqual(doc, dict(registry=expected, registry_digest=sha(expected), config_digest="new"))
 
 
 class LockedDependencies(unittest.TestCase):

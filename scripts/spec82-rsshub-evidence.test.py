@@ -36,6 +36,7 @@ MIIT_FOLLOWUP_MD_PATH = ROOT / "docs/spec82-rsshub-gov-miit-handler-policy-follo
 CHINATAX_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-chinatax-handler-policy-followup-20261229.json"
 NDRC_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-ndrc-handler-policy-followup-20261229.json"
 WENJIAN_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-wenjian-handler-policy-followup-20261229.json"
+CN_NEWS_FOLLOWUP_PATH = ROOT / "docs/spec82-rsshub-gov-cn-news-branch-policy-followup-20261229.json"
 
 
 def canonical_digest(path):
@@ -64,6 +65,7 @@ class RSSHubEvidenceTests(unittest.TestCase):
         cls.chinatax_followup = json.loads(CHINATAX_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.ndrc_followup = json.loads(NDRC_FOLLOWUP_PATH.read_text(encoding="utf-8"))
         cls.wenjian_followup = json.loads(WENJIAN_FOLLOWUP_PATH.read_text(encoding="utf-8"))
+        cls.cn_news_followup = json.loads(CN_NEWS_FOLLOWUP_PATH.read_text(encoding="utf-8"))
 
     def test_source_map_matches_catalog_and_pinned_revision(self):
         catalog_path = ROOT / self.source_map["catalog_path"]
@@ -532,6 +534,37 @@ class RSSHubEvidenceTests(unittest.TestCase):
         summary = MIIT_FOLLOWUP_MD_PATH.read_text(encoding="utf-8").lower()
         self.assertIn("does not grant permission", summary)
         self.assertIn("keep the route disabled", summary)
+
+    def test_cn_news_branch_followup_binds_actual_hosts_and_no_permission(self):
+        evidence = self.cn_news_followup
+        self.assertEqual(evidence["pinned_rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual(evidence["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertFalse(evidence["candidates_enabled"])
+        expected = {
+            "/gov/cn/news/bm": "https://www.gov.cn/lianbo/YAOWENLIEBIAO.json",
+            "/gov/cn/news/yw": "https://www.gov.cn/yaowen/liebiao/YAOWENLIEBIAO.json",
+        }
+        self.assertEqual({row["route"]: row["actual_list_url"] for row in evidence["candidate_routes"]}, expected)
+        handler = evidence["handler"]
+        self.assertEqual(handler["sha256"], "ede8f479c43800c50261c1f23ac69275ef906aab77477301ff8a822d9e8f6c45")
+        for route in expected:
+            mapped, = [row for row in self.source_map["routes"] if row["route"] == route]
+            recorded, = [row for row in self.handler_hosts["routes"] if row["route"] == route]
+            self.assertEqual(mapped["route_handler_source"], recorded["handler_source"])
+            self.assertEqual(handler["sha256"], recorded["handler_sha256"])
+            self.assertEqual(mapped["route_handler_source"], "routes/gov/cn/news/index.ts")
+        robots = evidence["robots_observation"]
+        self.assertEqual(robots["source_report_sha256"], canonical_digest(ROBOTS_PATH))
+        self.assertEqual(robots["sha256"], "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375")
+        gov_robots, = [row for row in self.robots["hosts"] if row["publisher_namespace_host"] == "www.gov.cn"]
+        self.assertNotIn("/lianbo/", " ".join(rule["value"] for group in gov_robots["groups"] for rule in group["rules"]))
+        self.assertNotIn("/yaowen/liebiao/", " ".join(rule["value"] for group in gov_robots["groups"] for rule in group["rules"]))
+        terms = evidence["terms_observation"]
+        self.assertEqual(terms["source_report_sha256"], canonical_digest(TERMS_PATH))
+        page, = [row for row in self.terms["pages"] if row["url"] == terms["url"]]
+        self.assertEqual(page["sha256"], terms["sha256"])
+        self.assertEqual(page["assessment"], "reuse_permission_not_established_keep_route_disabled")
+        self.assertEqual(evidence["decision"], "keep_disabled")
 
     def test_wenjian_handler_policy_followup_binds_upstream_and_unresolved_permission(self):
         evidence = self.wenjian_followup

@@ -1,0 +1,62 @@
+{
+  "schema": "wag.spec82.rsshub-route-handler-policy-followup.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "pinned_rsshub_repository": "DIYgod/RSSHub",
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_path": "docs/spec82-rsshub-source-map-20261228.json",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "candidate_routes": [
+    {
+      "route": "/gov/cn/news/bm",
+      "uid": "bm",
+      "actual_list_url": "https://www.gov.cn/lianbo/YAOWENLIEBIAO.json"
+    },
+    {
+      "route": "/gov/cn/news/yw",
+      "uid": "yw",
+      "actual_list_url": "https://www.gov.cn/yaowen/liebiao/YAOWENLIEBIAO.json"
+    }
+  ],
+  "candidates_enabled": false,
+  "handler": {
+    "source_path": "lib/routes/gov/cn/news/index.ts",
+    "source_url": "https://raw.githubusercontent.com/DIYgod/RSSHub/acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6/lib/routes/gov/cn/news/index.ts",
+    "bytes": 8099,
+    "sha256": "ede8f479c43800c50261c1f23ac69275ef906aab77477301ff8a822d9e8f6c45",
+    "route_behavior": "The bm and yw branches call getLatestNews and use www.gov.cn. Each maps the first 20 records from YAOWENLIEBIAO.json and then dynamically fetches article URLs from each record.",
+    "source_lines": {
+      "uid_dispatch": "34-43",
+      "bm_yw_source_paths": "123-140",
+      "article_detail": "149-160"
+    }
+  },
+  "robots_observation": {
+    "source_report": "docs/spec82-rsshub-robots-review-20261228.json",
+    "source_report_sha256": "0ded26d8671a55eee57bec289aac6ccb05aa47ee33bc5ad0c2d8d7f38cc4d2e7",
+    "publisher_host": "www.gov.cn",
+    "status": 200,
+    "sha256": "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375",
+    "review_user_agent_rules": "User-agent: *",
+    "candidate_path_findings": {
+      "/lianbo/": "no matching Disallow in saved root robots rules",
+      "/yaowen/liebiao/": "no matching Disallow in saved root robots rules"
+    },
+    "scope": "Saved root robots response only; route endpoints and dynamic detail URLs were not requested."
+  },
+  "terms_observation": {
+    "source_report": "docs/spec82-rsshub-terms-review-20261228.json",
+    "source_report_sha256": "82cc49ff970b7943daecdc3668533c6b90c737f759328303d78f3f60c1d5044d",
+    "publisher_host": "www.gov.cn",
+    "url": "https://www.gov.cn/home/2014-02/23/content_5046258.htm",
+    "status": 200,
+    "sha256": "35a655fb198ed41eb643c2c25ec6fbdd45943e637bba662dbcffea0b176733d4",
+    "assessment": "The statement restricts commercial verbatim republication and says internet sites must obtain authorization before reposting content or services supplied by other units. It does not establish permission for these routes."
+  },
+  "decision": "keep_disabled",
+  "not_performed": [
+    "No YAOWENLIEBIAO.json request was made.",
+    "No dynamic article URL or detail page was requested.",
+    "No RSSHub route or feed was requested.",
+    "No aggregation or redistribution permission was inferred from robots."
+  ]
+}

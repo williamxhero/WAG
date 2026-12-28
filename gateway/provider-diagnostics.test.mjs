@@ -39,6 +39,25 @@ test('Tencent response failures expose only the last allowlisted stage and never
   }
 });
 
+test('missing Pages reports only documented fields and compares the sent query without exposing it', async () => {
+  for (const [echo, expected] of [['private sentinel', true], ['different', false], [null, undefined]]) {
+    const instance = adapter(async ({ body }) => {
+      assert.equal(body.Query, 'private sentinel');
+      return response({ Response: { PrivateSentinel: 'private', Version: 'lite', Query: echo,
+        Msg: 'private sentinel', RequestId: 'private sentinel' } });
+    });
+    await assert.rejects(instance.search({ query: 'private sentinel' }), error => {
+      assert.equal(error.kind, 'invalid_response');
+      assert.equal(error.diagnostic.query_echo_matches, expected);
+      assert.deepEqual(error.diagnostic.response_keys, ['Version', 'Query', 'Msg', 'RequestId']);
+      assert.ok(Object.isFrozen(error.diagnostic.response_keys));
+      assert.doesNotMatch(JSON.stringify(error), /private|sentinel/i);
+      return true;
+    });
+    assert.equal(instance.posteriorVersion, null);
+  }
+});
+
 test('only fully normalized Tencent responses publish completion and posterior version', async () => {
   const instance = adapter(async () => response({ Response: { Version: 'lite', Pages: [validPage] } }));
   const results = await instance.search({ query: 'private query sentinel' });

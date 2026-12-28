@@ -42,6 +42,11 @@ test('Tencent diagnostic projector accepts only typed allowlisted fields and rej
     { ...valid, record_type: 'private sentinel' },
     { ...valid, nested: { key: 'private sentinel' } },
     { ...pagesShape, response_keys: ['bad key'] },
+    { ...pagesShape, response_keys: ['PrivateSentinel'] },
+    { ...pagesShape, response_keys: ['Version', 'Version'] },
+    { ...pagesShape, response_keys: Array(1) },
+    { ...pagesShape, query_echo_matches: true },
+    { ...pagesShape, response_keys: ['Query'], query_echo_matches: 'true' },
     { ...pagesShape, response_keys: Array(33).fill('Version') },
     { ...pagesShape, response_keys: ['Version'], stage: 'page_json' },
   ]) assert.equal(projectProviderDiagnostic(diagnostic), null);

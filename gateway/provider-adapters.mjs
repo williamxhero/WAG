@@ -1,4 +1,4 @@
-import { isTencentResponseVersion, normalizeProviderResult, projectProviderDiagnostic, providerCacheKey, providerCacheTtlMs } from './provider-contract.mjs';
+import { isTencentResponseVersion, normalizeProviderResult, projectProviderDiagnostic, providerCacheKey, providerCacheTtlMs, tencentResponseKeys } from './provider-contract.mjs';
 
 function failure(kind, diagnostic = null) {
   const safeDiagnostic = projectProviderDiagnostic(diagnostic);
@@ -24,13 +24,6 @@ function valueType(value) {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   return typeof value === 'object' ? 'object' : typeof value;
-}
-
-// Keep only bounded structural field names in diagnostics. Response values and
-// nested content are never exposed.
-function safeResponseKeys(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-  return Object.keys(value).filter(key => /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key)).slice(0, 32);
 }
 
 function inputQuery(input = {}) {
@@ -159,7 +152,8 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
       if (tencentDiagnostic) stage = 'pages_array';
       let items = name === 'baidu' ? data.references : name === 'aliyun' ? data.pageItems : data.Response?.Pages;
       if (!Array.isArray(items)) fail('invalid_response', tencentDiagnostic ? {
-        stage: 'pages_array', pages_type: valueType(items), response_keys: safeResponseKeys(data.Response), auth_success: null,
+        stage: 'pages_array', pages_type: valueType(items), response_keys: tencentResponseKeys(data.Response), auth_success: null,
+        ...(typeof data.Response.Query === 'string' ? { query_echo_matches: data.Response.Query === query } : {}),
       } : null);
       const pageCount = items.length;
       let parsedPageCount = 0;

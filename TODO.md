@@ -6,6 +6,8 @@ Last fully verified revision was `d79db82adcf6c1eb840abaeff6265ebdd0cbfaba` on `
 
 ## Completed
 
+- [x] Published the date source audit and 25/25 benchmark regression result to [#142](https://github.com/williamxhero/WAG/issues/142#issuecomment-8160963385), [#82](https://github.com/williamxhero/WAG/issues/82#issuecomment-8160964177) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8160964989). Verified the draft PR head at `29163583fe3d7d8b3893f90947d13d421c172cc5`.
+
 - [x] #142/#82 Audited [five historical reports](docs/spec142-date-source-audit-20261229.md) on the target without sending searches. The 116 results covered two distinct queries and 44 hosts. No host occurred across both queries. Four offline audit tests passed.
 
 - [x] #141 Completed the [static entry review for all 91 candidates](docs/spec82-rsshub-handler-entry-review-20261229.md). Checked nine additional robots origins. The pinned networkless Docker image reproduced an invalid NetEase category and an NBD redirect. The probe now reports those outcomes and eight robots holds without dispatch in policy-bound runs. Evidence tests passed 27/27. Probe tests passed 34 with 13 platform skips.

@@ -120,7 +120,7 @@ test('fixed Tencent observation retains only its projected response-shape diagno
   assert.equal(row.resultcount, 0);
   assert.equal(row.reserved_cents, 3);
   assert.deepEqual(row.diagnostic, { stage: 'pages_array', auth_success: null, kind: 'invalid_response',
-    pages_type: 'undefined', response_keys: ['Version', 'Query', 'RequestId'] });
+    pages_type: 'undefined', response_keys: ['Version', 'Query', 'RequestId'], query_echo_matches: false });
   assert.doesNotMatch(JSON.stringify(row), /private|dummy|general/);
   assert.equal(summarizeProviderObservations([row])[0].attempted, 1);
 });

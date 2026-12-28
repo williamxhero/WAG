@@ -1,5 +1,6 @@
 """Exercise the maintenance coordinator without touching the canonical host ledger."""
 import fcntl
+import hashlib
 import json
 import subprocess
 import os
@@ -389,6 +390,185 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
         self.assertEqual(raised.exception.stage, "recovery_call")
         self.assertTrue(session.closed)
         self.assertEqual([call[0] for call in calls], ["begin", "recover"])
+
+
+class SourceRevisionTests(unittest.TestCase):
+    class Refusal:
+        def __init__(self, reason):
+            self.reason = reason
+
+    class Session:
+        def __init__(self, *, failure=None):
+            self.failure = failure
+            self.closed = False
+            self.proof = object()
+
+        def seal(self):
+            if self.failure:
+                raise self.failure
+            return self.proof
+
+        def close(self):
+            self.closed = True
+
+    class NativeFailure(Exception):
+        def __init__(self, reason):
+            super().__init__(reason)
+            self.reason = reason
+
+    def package(self, session, result):
+        calls = []
+
+        def begin(root, **kwargs):
+            calls.append(("begin", root, kwargs))
+            return session
+
+        def commit(root, **kwargs):
+            calls.append(("commit", root, kwargs))
+            return result
+
+        return SimpleNamespace(
+            Refusal=self.Refusal,
+            ledger=SimpleNamespace(begin_source_revision=begin, commit_source_revision=commit),
+        ), calls
+
+    def run_revision(self, package, check=Mock(), **changes):
+        values = dict(
+            manifest={"registry_digest": "b" * 64}, root=Path("/fixture"),
+            authorization="window-22", prior={"registry_digest": "a" * 64},
+            target={"registry_digest": "b" * 64}, prior_digest="c" * 64,
+            replacement_digest="d" * 64, check_stopped=check,
+        )
+        values.update(changes)
+        return maintenance["source_revision"](package, **values)
+
+    def result(self, **changes):
+        return SimpleNamespace(**({"amendment_id": 23, "old_registry_digest": "a" * 64,
+                                   "new_registry_digest": "b" * 64,
+                                   "engines": ("bing", "yandex")} | changes))
+
+    def test_success_commits_exact_pins_and_rechecks_stopped_senders(self):
+        session = self.Session()
+        package, calls = self.package(session, self.result())
+        check = Mock()
+
+        result = self.run_revision(package, check)
+
+        self.assertEqual(result.amendment_id, 23)
+        self.assertEqual(check.call_count, 3)
+        self.assertTrue(session.closed)
+        self.assertEqual([item[0] for item in calls], ["begin", "commit"])
+        self.assertEqual(calls[0][2]["prior_digest"], "c" * 64)
+        self.assertEqual(calls[1][2]["replacement_digest"], "d" * 64)
+        self.assertIs(calls[1][2]["proof"], session.proof)
+
+    def test_refusal_and_seal_failure_do_not_commit_and_close(self):
+        for session, reason in (
+            (self.Refusal("evidence_unknown"), "evidence_unknown"),
+            (self.Session(failure=self.NativeFailure("lock_busy")), "lock_busy"),
+        ):
+            with self.subTest(reason=reason):
+                package, calls = self.package(session, self.result())
+                with self.assertRaisesRegex(Failure, reason):
+                    self.run_revision(package)
+                self.assertEqual([item[0] for item in calls], ["begin"])
+                if hasattr(session, "closed"):
+                    self.assertTrue(session.closed)
+
+    def test_postcommit_sender_change_preserves_audit_reference(self):
+        session = self.Session()
+        package, _ = self.package(session, self.result())
+        check = Mock(side_effect=[None, None, Failure("senders_not_stopped")])
+
+        with self.assertRaises(Failure) as raised:
+            self.run_revision(package, check)
+
+        self.assertEqual(raised.exception.stage, "sender_postcheck")
+        self.assertEqual(raised.exception.recovery_reference, 23)
+        self.assertTrue(session.closed)
+
+    def test_invalid_receipt_is_not_reported_as_success(self):
+        session = self.Session()
+        package, calls = self.package(session, self.result(amendment_id=True))
+
+        with self.assertRaisesRegex(Failure, "maintenance_refused") as raised:
+            self.run_revision(package)
+
+        self.assertEqual(raised.exception.stage, "revision_receipt")
+        self.assertEqual([item[0] for item in calls], ["begin", "commit"])
+        self.assertTrue(session.closed)
+
+    def test_cli_binds_both_manifest_files_and_reports_audited_revision(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        prior = Path(folder.name) / "prior.json"
+        target = Path(folder.name) / "target.json"
+        prior_doc = {"registry_digest": "a" * 64}
+        target_doc = {"registry_digest": "b" * 64}
+        encode = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+        prior_bytes = encode(prior_doc)
+        target_bytes = encode(target_doc)
+        prior.write_bytes(prior_bytes)
+        target.write_bytes(target_bytes)
+        session = self.Session()
+        package, calls = self.package(session, self.result())
+        adapter = SimpleNamespace(
+            AdapterError=type("AdapterError", (Exception,), {}), PRODUCTION_ROOT=Path("/fixture"),
+            load_package=Mock(return_value=(package, target_doc, Path("/fixture"), "production")),
+        )
+        contract = SimpleNamespace(
+            canonical_json=lambda value: json.dumps(value, sort_keys=True, separators=(",", ":")),
+            validate_manifest=lambda value, root, mode: value,
+        )
+        argv = ["maintenance", "--action", "source-revision", "--manifest", str(target),
+                "--manifest-digest", hashlib.sha256(target_bytes).hexdigest(),
+                "--prior-manifest", str(prior), "--prior-manifest-digest",
+                hashlib.sha256(prior_bytes).hexdigest(), "--authorization", "window-24",
+                "--senders-stopped"]
+        with patch.dict(maintenance["main"].__globals__, adapter_module=lambda: adapter,
+                        verify_stopped=Mock()), \
+                patch.dict("sys.modules", {"wag_protection.contract": contract}), \
+                patch("sys.argv", argv), patch("os.getuid", return_value=0), \
+                patch("os.geteuid", return_value=0), patch("os.umask"), \
+                patch("builtins.print") as output:
+            self.assertEqual(maintenance["main"](), 0)
+        receipt = json.loads(output.call_args.args[0])
+        self.assertEqual(receipt["status"], "source_revision_committed")
+        self.assertEqual(receipt["amendment_id"], 23)
+        self.assertEqual([item[0] for item in calls], ["begin", "commit"])
+
+    def test_cli_rejects_changed_prior_manifest_before_any_ledger_call(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        prior = Path(folder.name) / "prior.json"
+        target = Path(folder.name) / "target.json"
+        prior.write_text("{}", encoding="utf-8")
+        target.write_text("{}", encoding="utf-8")
+        package, calls = self.package(self.Session(), self.result())
+        adapter = SimpleNamespace(
+            AdapterError=type("AdapterError", (Exception,), {}), PRODUCTION_ROOT=Path("/fixture"),
+            load_package=Mock(return_value=(package, {"registry_digest": "b" * 64},
+                                            Path("/fixture"), "production")),
+        )
+        contract = SimpleNamespace(
+            canonical_json=lambda value: json.dumps(value, sort_keys=True, separators=(",", ":")),
+            validate_manifest=lambda value, root, mode: value,
+        )
+        argv = ["maintenance", "--action", "source-revision", "--manifest", str(target),
+                "--manifest-digest", "1" * 64, "--prior-manifest", str(prior),
+                "--prior-manifest-digest", "0" * 64, "--authorization", "window-25",
+                "--senders-stopped"]
+        with patch.dict(maintenance["main"].__globals__, adapter_module=lambda: adapter,
+                        verify_stopped=Mock()), \
+                patch.dict("sys.modules", {"wag_protection.contract": contract}), \
+                patch("sys.argv", argv), patch("os.getuid", return_value=0), \
+                patch("os.geteuid", return_value=0), patch("os.umask"), \
+                patch("builtins.print") as output:
+            self.assertEqual(maintenance["main"](), 2)
+        self.assertEqual(json.loads(output.call_args.args[0])["stage"], "prior_manifest")
+        self.assertEqual(calls, [])
+
+
 
 
 @unittest.skipUnless(os.geteuid() == 0, "needs real Linux root for ownership and permission transitions")

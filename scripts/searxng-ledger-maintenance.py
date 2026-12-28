@@ -4,6 +4,7 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -230,6 +231,82 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
     return recover_session(package, session, root, authorization, "terminated_sender", check_stopped)
 
 
+def source_revision(package, manifest, root, authorization, prior, target,
+                    prior_digest, replacement_digest, check_stopped):
+    """Commit one reviewed registry source revision while every sender is held."""
+    ledger = getattr(package, "ledger", None)
+    begin = getattr(ledger, "begin_source_revision", None)
+    commit = getattr(ledger, "commit_source_revision", None)
+    if not callable(begin) or not callable(commit) or not hasattr(package, "Refusal"):
+        raise MaintenanceError("maintenance_refused", stage="package_capability")
+    try:
+        check_stopped()
+    except MaintenanceError as error:
+        raise MaintenanceError(str(error), stage="sender_precheck") from None
+    try:
+        session = begin(root, manifest=manifest, authorization=authorization, prior=prior,
+                        target=target, prior_digest=prior_digest,
+                        replacement_digest=replacement_digest)
+    except Exception as error:
+        reason = getattr(error, "reason", None)
+        raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused",
+                               stage="session_begin") from None
+    if isinstance(session, package.Refusal):
+        raise MaintenanceError(session.reason, stage="session_begin")
+    if not callable(getattr(session, "seal", None)) or not callable(getattr(session, "close", None)):
+        close = getattr(session, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+        raise MaintenanceError("maintenance_refused", stage="session_capability")
+    amendment_id = None
+    try:
+        try:
+            proof = session.seal()
+        except Exception as error:
+            reason = getattr(error, "reason", None)
+            raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused",
+                                   stage="proof_seal") from None
+        try:
+            check_stopped()
+        except (MaintenanceError, subprocess.TimeoutExpired, OSError, ValueError):
+            raise MaintenanceError("senders_not_stopped", stage="sender_precommit") from None
+        try:
+            result = commit(root, authorization=authorization, proof=proof,
+                            prior_digest=prior_digest, replacement_digest=replacement_digest)
+        except Exception as error:
+            reason = getattr(error, "reason", None)
+            raise MaintenanceError(reason if isinstance(reason, str) else "maintenance_refused",
+                                   stage="revision_commit") from None
+        if isinstance(result, package.Refusal):
+            raise MaintenanceError(result.reason, stage="revision_commit")
+        amendment_id = getattr(result, "amendment_id", None)
+        old_digest = getattr(result, "old_registry_digest", None)
+        new_digest = getattr(result, "new_registry_digest", None)
+        engines = getattr(result, "engines", None)
+        if (type(amendment_id) is not int or not 0 < amendment_id < 10**18
+                or old_digest != prior.get("registry_digest")
+                or new_digest != target.get("registry_digest")
+                or not isinstance(engines, tuple) or not engines
+                or any(type(engine) is not str for engine in engines)):
+            raise MaintenanceError("maintenance_refused", stage="revision_receipt",
+                                   recovery_reference=amendment_id)
+        try:
+            check_stopped()
+        except (MaintenanceError, subprocess.TimeoutExpired, OSError, ValueError):
+            raise MaintenanceError("senders_not_stopped", stage="sender_postcheck",
+                                   recovery_reference=amendment_id) from None
+        return result
+    finally:
+        try:
+            session.close()
+        except Exception:
+            raise MaintenanceError("maintenance_refused", stage="session_close",
+                                   recovery_reference=amendment_id) from None
+
+
 def recover_session(package, session, root, authorization, decision, check_stopped):
     if isinstance(session, package.Refusal):
         raise MaintenanceError(session.reason, stage="session_begin")
@@ -290,11 +367,13 @@ def recover_session(package, session, root, authorization, decision, check_stopp
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--action", choices=("migrate", "clock-reanchor", "terminated-sender"), default="migrate",
+    parser.add_argument("--action", choices=("migrate", "clock-reanchor", "terminated-sender", "source-revision"), default="migrate",
                         help="migrate the legacy ledger or perform an audited recovery")
     parser.add_argument("--manifest", required=True, help="approved canonical external A manifest")
     parser.add_argument("--manifest-digest", required=True, help="SHA-256 of the approved manifest file")
     parser.add_argument("--authorization", required=True, help="nonsecret maintenance window reference")
+    parser.add_argument("--prior-manifest", help="retained prior production manifest for source-revision")
+    parser.add_argument("--prior-manifest-digest", help="SHA-256 of the exact prior manifest bytes")
     parser.add_argument("--senders-stopped", action="store_true", required=True,
                         help="attest that standalone and automatic senders have stopped")
     args = parser.parse_args()
@@ -308,6 +387,10 @@ def main():
                 or not args.authorization.strip() or len(args.authorization.encode()) > 256
                 or not args.authorization.isprintable()):
             raise MaintenanceError("maintenance_input_invalid")
+        if args.action == "source-revision" and (
+                not args.prior_manifest or not args.prior_manifest_digest
+                or not re.fullmatch(r"[0-9a-f]{64}", args.prior_manifest_digest)):
+            raise MaintenanceError("maintenance_input_invalid", stage="manifest_pair")
         package, manifest, root, mode = adapter.load_package(SimpleNamespace(
             manifest=args.manifest, root=str(adapter.PRODUCTION_ROOT), synthetic=False),
             manifest_digest=args.manifest_digest)
@@ -324,6 +407,23 @@ def main():
             result = terminated_sender(package, manifest, root, args.authorization, verify_stopped)
             print(json.dumps({"status": "terminated_sender", "recovery_id": result.recovery_id,
                               "terminated_count": result.terminated_count, "senders": "hold"}))
+            return 0
+        if args.action == "source-revision":
+            prior_path = Path(args.prior_manifest).resolve(strict=True)
+            prior_bytes = prior_path.read_bytes()
+            if (len(prior_bytes) > 131072
+                    or hashlib.sha256(prior_bytes).hexdigest() != args.prior_manifest_digest):
+                raise MaintenanceError("provenance_error", stage="prior_manifest")
+            prior = json.loads(prior_bytes)
+            from wag_protection.contract import canonical_json
+            if canonical_json(prior).encode("utf-8") != prior_bytes:
+                raise MaintenanceError("provenance_error", stage="prior_manifest")
+            result = source_revision(package, manifest, root, args.authorization, prior, manifest,
+                                     args.prior_manifest_digest, args.manifest_digest, verify_stopped)
+            print(json.dumps({"status": "source_revision_committed", "amendment_id": result.amendment_id,
+                              "old_registry_digest": result.old_registry_digest,
+                              "new_registry_digest": result.new_registry_digest,
+                              "engines": result.engines, "senders": "hold"}))
             return 0
         migrate(package, manifest, root, args.authorization, verify_stopped)
     except (MaintenanceError, adapter.AdapterError) as error:

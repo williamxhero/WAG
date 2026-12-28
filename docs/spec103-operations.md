@@ -188,6 +188,22 @@ can ignore the proof header. Preserve both release headers end to end. A proof
 without an attempt ID is rejected. If both headers are stripped, the gateway cannot
 distinguish the request from an ordinary search.
 
+## Apply an independently reviewed engine source revision
+
+Use this only when A's native source-revision API accepts the exact prior and replacement manifest pair. Both production manifests must be canonical, independently reviewed, retained under the external artifact store, and bound to the installed dependency and interpreter identities. The candidate WAG and fork CI must pin the replacement wheel and engine review. A registry mismatch is not a reason to edit SQLite directly or retry a search.
+
+Stop every unit returned by the maintenance inventory, including gateway, SearXNG, probes, evaluators, health checks and timers. Confirm all senders are stopped before invoking the source-revision action with root, the installed Python and the replacement artifact manifest. Keep all senders held on any refusal or uncertain result. The action binds the exact prior and replacement manifest digests, seals A's stopped-sender proof and commits through A's `begin_source_revision` and `commit_source_revision` APIs. It preserves ledger identity and attempts, records the registry change in the native audit table, and does not switch settings, restart services, create a recovery ID or issue a public request.
+
+```sh
+"$APPROVED_PYTHON" -I -S -B "$WAG_ROOT/scripts/searxng-ledger-maintenance.py" \
+    --action source-revision \
+    --manifest "$REPLACEMENT_MANIFEST" --manifest-digest "$REPLACEMENT_MANIFEST_SHA256" \
+    --prior-manifest "$PRIOR_MANIFEST" --prior-manifest-digest "$PRIOR_MANIFEST_SHA256" \
+    --authorization "$MAINTENANCE_REF" --senders-stopped
+```
+
+The command verifies both manifest file digests and canonical bytes, the pinned registry transition and source installations, then rechecks the complete sender inventory at the transaction boundary. A successful receipt identifies the audit row and old/new registry digests. Afterward, independently run read-only `check-admission` with the replacement artifact. Continue to coordinated release activation only if admission is available and release preflight accepts the same replacement binding. Otherwise keep the senders stopped and reconcile the existing audit row before any further action.
+
 ## Rotate an approved native artifact
 
 Use this path only for a healthy, committed protected release with an independently validated replacement. Keep both external artifacts and manifests available. Confirm the actual systemd unit reads the intended INI, stop independent probes and evaluators, and check that the registry and resolved configuration digests match across versions. A change to either digest requires a separate review.

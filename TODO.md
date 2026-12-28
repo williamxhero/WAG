@@ -2,12 +2,12 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. Verified baseline [923d8597e](https://github.com/williamxhero/WAG/actions/runs/52399843174) passed WAG CI and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52399843149). Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. Verified baseline [0765e3026](https://github.com/williamxhero/WAG/actions/runs/52403439004) passed WAG CI and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52403438996). Production gates remain open.
 
 ## Completed
 
-- [x] #107 Implemented installed-wheel checks for the Quark 900-second challenge, persistent pause floor, multi-address dispatch, CONNECT timeout charging and shared category rate limit. Receipt validation rejects six corrupted fields. Linux results pending.
-- [ ] #107 Both previous wheels stalled on silent TLS handshake cleanup in run 52404561993. Reproduced locally with Python 3.12. Verify the fork fix separately from CONNECT timeout accounting.
+- [x] #107 Implemented installed-wheel checks for the Quark 900-second challenge, persistent pause floor, multi-address dispatch, CONNECT timeout charging and shared category rate limit. Receipt validation rejects six corrupted fields. Local isolated Linux tests passed. Both CI profiles pending.
+- [x] #107 Both previous wheels stalled on silent TLS handshake cleanup in run 52404561993. Reproduced locally with Python 3.12. Fixed in SearXNG b1ab61229. All 46 local transport tests passed. The installed candidate completed both stalled TLS and CONNECT within the deadline tolerance. Each retained one unfinished charge and denied admission. The previous native baseline remains pinned and only exercises the CONNECT timeout.
 
 - [x] #107 [Native and claim receipts](https://github.com/williamxhero/WAG/issues/107#issuecomment-8167095589) at 0765e3026 verified against both pinned wheel hashes and fork commits. During parse after supervisor exit both returned lock_busy. After worker exit both retained one unfinished row and refused native admission with unfinished_attempt. [PR update](https://github.com/williamxhero/WAG/pull/385#issuecomment-8167096450) includes [#138 offline replay](https://github.com/williamxhero/WAG/issues/138#issuecomment-8166927454).
 
@@ -107,7 +107,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 ## Open issues
 
 - [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103) — Production shared-protection needs authenticated live MCP/parser, native positive/refused dispatches and durable CAPTCHA pause/resume across gateway and probe. The target recorded one admitted Yandex result set and a Bing cooldown. Cross-process persistence remains unverified in production.
-- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — The earlier gate passed at 31d43b0a3. B7 crash and shared-limit cases verified. Check multi-address, timeout accounting, cross-category limits and Quark floor separately. Production evidence remains distinct, with no fresh matching public receipt.
+- [ ] [#107 Zero-search core readiness and typed protection refusal](https://github.com/williamxhero/WAG/issues/107) — The earlier gate passed at 31d43b0a3. B7 crash and shared-limit cases verified. Installed candidate verified locally for multi-address, timeout accounting, cross-category limits and Quark floor. Check both CI receipts and B4 refusal coverage. Production evidence remains distinct, with no fresh matching public receipt.
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108) — Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132) — Combine the verified 30-query historical replay with 120 protected live queries and human review for the gateway baseline. The archive lacks 12 targets. The candidate needs 20 more queries with two publishers to reach 60%. Two quarantined batches stay excluded.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138) — P1 release-bound provider verification, relevance/date metrics, complete hourly observations and authentic monthly settlement under the ¥10 cap remain. The refused Baidu canary made no dispatch.
@@ -121,7 +121,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 ## Pull requests
 
 - [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Tencent diagnostics and full deterministic checks passed at `b64a4cc215a319eefada80866a23c292b82f5fb6`. The subsequent read-only target observation found public evidence unknown. Outstanding production, quality, source-permission and owner gates remain, so keep draft.
-- [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at verified head `024923981a6bc561fa84aed7d0653eea14e3e4e7`, with its exact-head CI green. Production quality is not inferred from CI.
+- [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at `b1ab61229129d1866da98459d2b7bbef3448081c`. [Offline protection passed](https://github.com/williamxhero/searxng-ex/actions/runs/52405878738), Python matrix pending. Production quality is not inferred from CI.
 
 ## Guardrails
 

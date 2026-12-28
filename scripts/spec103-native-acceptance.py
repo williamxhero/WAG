@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import select
 import selectors
 import signal
 import socket
@@ -322,7 +323,7 @@ def accounting_gate(fork, wheel, scratch):
         raise RuntimeError("Quark pause did not survive store reopen and route change")
 
     # The first address is reserved locally but not listening. The second accepts
-    # TCP and never answers CONNECT. Audit real socket calls independently of the ledger.
+    # TCP but must never receive a fallback. Audit real socket calls independently of the ledger.
     connects = []
     sys.addaudithook(lambda event, args: connects.append(args[1]) if event == "socket.connect" else None)
     with socket.socket() as refused, socket.socket() as silent:
@@ -333,27 +334,19 @@ def accounting_gate(fork, wheel, scratch):
         addresses = [bad, good]
 
         def resolve(host, port, *args, **kwargs):
-            expected_host = ("127.0.0.1", 7895) if addresses[0] == good else ("www.bing.com", 443)
-            if (host, port) != expected_host:
+            if (host, port) != ("www.bing.com", 443):
                 raise RuntimeError("unexpected fixture host")
             return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", addr) for addr in addresses]
 
         with patch.object(socket, "getaddrinfo", resolve), probe.OneSendTransport(
                 {"all://": "http://127.0.0.1:7895"}).runtime() as transport:
             for index, category in enumerate(("general", "news") * 3 + ("general",)):
-                addresses = [good, bad] if index == 1 else [bad, good]
                 params = bing.build(category)
-                arm = "proxy" if index == 1 else "direct"
-                result = probe.attempt_arm(open_fixture(), bing, transport, params, arm, time.monotonic() + 12)
-                expected = "engine_rate" if index == 6 else "timeout" if index == 1 else "error"
+                result = probe.attempt_arm(open_fixture(), bing, transport, params, "direct", time.monotonic() + 3)
+                expected = "engine_rate" if index == 6 else "error"
                 if params["category"] != category or result["status"] != expected:
                     raise RuntimeError(f"unexpected {category} admission {index}: {result['status']}")
-        silent.settimeout(2)
-        with silent.accept()[0] as peer:
-            peer.settimeout(2)
-            if not peer.makefile("rb").readline(4096).startswith(b"CONNECT www.bing.com:443 "):
-                raise RuntimeError("expected one CONNECT before timeout")
-        if connects != [bad, good, bad, bad, bad, bad]:
+        if connects != [bad] * 6:
             raise RuntimeError("unexpected address fallback or retry")
 
     with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
@@ -363,11 +356,68 @@ def accounting_gate(fork, wheel, scratch):
                           "WHERE engine='bing' ORDER BY attempt_id").fetchall()
     if len(pause) != 1 or pause[0][0] != 1 or pause[0][1] < 1800:
         raise RuntimeError("Quark challenge did not receive the required suspension floor")
-    if rows != [("error", 1, 0), ("timeout", 1, 1)] + [("error", 1, 0)] * 4:
-        raise RuntimeError("failed connects or timeout not charged exactly once")
+    if rows != [("error", 1, 0)] * 6:
+        raise RuntimeError("failed connects not charged exactly once")
     print(json.dumps({"quark_floor_seconds": int(pause[0][1]), "reopened": repeat["status"],
-                      "connections": len(connects), "charged": len(rows), "timeout_rows": rows.count(("timeout", 1, 1)),
+                      "connections": len(connects), "charged": len(rows),
                       "cross_category": result["status"]}))
+
+
+def timeout_gate(fork, wheel, scratch, arm):
+    """Let a silent peer exhaust the actual protected deadline without retrying."""
+    from unittest.mock import patch
+    with redirect_stdout(io.StringIO()):
+        manifest = json.loads(create_fixture(fork, wheel, scratch).read_bytes())
+    import wag_protection as package
+
+    probe = probe_module()
+    root = Path(manifest["root"])
+    store = package.open_store(str(root), manifest=manifest, mode="synthetic")
+    with probe.native_settings(manifest):
+        runtime = probe.load_engine(package, manifest, {
+            "name": "bing", "engine": "bing", "disabled": False, "categories": ["general"],
+        })
+    request = runtime.build("general")
+    proxy = arm == "proxy"
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+
+        def resolve(host, port, *args, **kwargs):
+            if (host, port) != (("127.0.0.1", 7895) if proxy else ("www.bing.com", 443)):
+                raise RuntimeError("unexpected timeout host")
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", silent.getsockname())]
+
+        with patch.object(socket, "getaddrinfo", resolve), probe.OneSendTransport(
+                {"all://": "http://127.0.0.1:7895"}).runtime() as transport:
+            end = time.monotonic() + 2
+            result = probe.attempt_arm(store, runtime, transport, request, arm, end)
+            if not end <= time.monotonic() <= end + 3:
+                raise RuntimeError("timeout did not terminate near the protected deadline")
+        silent.settimeout(2)
+        with silent.accept()[0] as peer:
+            peer.settimeout(2)
+            prefix = b"CONNECT www.bing.com:443 " if proxy else b"\x16\x03"
+            if peer.recv(len(prefix), socket.MSG_WAITALL) != prefix:
+                raise RuntimeError("missing CONNECT or TLS handshake")
+        if select.select([silent], [], [], 0)[0]:
+            raise RuntimeError("unexpected retry after timeout")
+
+    # Deadline cancellation can race the transport timeout. A confirmed timeout
+    # keeps its charge. Uncertain completion must also block later admission.
+    status = result["status"]
+    if status == "unfinished_attempt":
+        denied = store.check_admission()
+        if not isinstance(denied, package.Refusal) or denied.reason != status:
+            raise RuntimeError("unfinished timeout did not block admission")
+    elif status != "timeout":
+        raise RuntimeError(f"unexpected timeout outcome: {status}")
+    with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        rows = db.execute("SELECT outcome,connection_attempted,http_attempted,phase FROM attempts").fetchall()
+    if rows != [("timeout" if status == "timeout" else None, 1, int(proxy),
+                 "proxy_connect" if proxy else "engine_http")]:
+        raise RuntimeError("timeout reservation or wire counts differ")
+    print(json.dumps({"status": status, "charged": len(rows), "connections": 1, "headers": int(proxy)}))
 
 
 def crash_supervisor(fork, wheel, scratch):
@@ -571,6 +621,10 @@ def run_gate(fork, wheel, evidence, profile="native"):
         with tempfile.TemporaryDirectory(prefix="wag-probe-accounting-") as accounting_root:
             accounting = json.loads(run(sys.executable, "-I", "-B", __file__, "--accounting", fork, wheel,
                                         accounting_root, stdout=subprocess.PIPE).stdout)
+        for arm in (("proxy", "direct") if profile == "claim" else ("proxy",)):
+            with tempfile.TemporaryDirectory(prefix="wag-probe-timeout-") as timeout_root:
+                accounting[arm] = json.loads(run(sys.executable, "-I", "-B", __file__, "--timeout", fork,
+                                                 wheel, timeout_root, arm, stdout=subprocess.PIPE, timeout=18).stdout)
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=www.bing.com",
             "-addext", "subjectAltName=DNS:www.bing.com,DNS:example.com", "-keyout", scratch / "key.pem", "-out", scratch / "cert.pem",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -611,6 +665,8 @@ def run_gate(fork, wheel, evidence, profile="native"):
 
 def main():
     require_loopback()
+    if len(sys.argv) == 6 and sys.argv[1] == "--timeout" and sys.argv[5] in ("proxy", "direct"):
+        return timeout_gate(*map(Path, sys.argv[2:5]), sys.argv[5])
     if len(sys.argv) == 5 and sys.argv[1] == "--accounting":
         return accounting_gate(*map(Path, sys.argv[2:]))
     if len(sys.argv) == 5 and sys.argv[1] == "--crash":

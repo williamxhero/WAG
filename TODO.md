@@ -35,7 +35,7 @@ Latest provider budget snapshot: 2026-12-28 read-only target ledger query report
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft and open. The Bing-cooldown change `6f564f2cc` and docs-only successor `66e8c8627` passed the full [WAG reliability gate](https://github.com/williamxhero/WAG/actions/runs/52295662725) and [RSSHub offline deployment check](https://github.com/williamxhero/WAG/actions/runs/52295662708). Keep draft until the remaining issue acceptance gates are satisfied.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft and open. Current head `3b802e15f4c660e4cd3cb481d1ac5472d970710a` passed the full [WAG reliability gate](https://github.com/williamxhero/WAG/actions/runs/52298727447), including the test job and both SPEC103 native jobs. Earlier Bing-cooldown change `6f564f2cc` is included. Keep draft until the remaining issue acceptance gates are satisfied.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft and open with clean merge state and green exact-head CI. Production quality evidence is not inferred from CI.
 
 ## Operating notes

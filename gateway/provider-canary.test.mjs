@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { mkdtemp, rm, mkdir, copyFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, copyFile, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
@@ -14,6 +14,35 @@ import test from 'node:test';
 
 const script = fileURLToPath(new URL('../scripts/provider-canary.mjs', import.meta.url));
 const dummyEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+
+test('replay the three recorded provider batches and reconcile the E4 batch against ledger deltas', async () => {
+  const read = async file => JSON.parse(await readFile(new URL('../docs/' + file, import.meta.url), 'utf8'));
+  const report = await read('spec138-provider-e4-hourly-20261229.json');
+  const sources = ['spec138-provider-live-observations-20261228.json', 'spec138-provider-live-followup-20261229.json',
+    'spec138-provider-e4-live-20261229.json'];
+  assert.deepEqual(report.sources, sources.map(name => 'docs/' + name));
+  const [first, second, latest] = await Promise.all(sources.map(read));
+  assert.equal(report.excluded_legacy_rows, 3);
+  for (const row of first.observations.slice(0, 3)) {
+    assert.equal(row.schema, undefined);
+    assert.equal(row.started_at, undefined);
+  }
+  const rows = [...first.observations.slice(3), ...second.observations, ...latest.observations];
+  assert.deepEqual(summarizeProviderObservations(rows), report.hourly);
+  assert.deepEqual(latest.observations.map(row => [row.provider, row.query_id]), [
+    ['baidu', 'q008'], ['baidu', 'q026'], ['aliyun', 'q008'], ['aliyun', 'q026'],
+  ]);
+  const expected = structuredClone(latest.before);
+  for (const row of latest.observations) {
+    assert.equal(row.attempted_at.slice(0, 10), expected.day);
+    assert.equal(row.status, 'success');
+    assert.equal(row.e4counts.claimed + row.e4counts.unknown, row.resultcount);
+    expected.daily[row.provider]++;
+    expected.monthly[row.provider][0]++;
+    expected.monthly[row.provider][1] += row.reserved_cents;
+  }
+  assert.deepEqual(latest.after, expected);
+});
 
 test('fixed provider observation goes through the ledger and makes one HTTP attempt with no retry', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'wag-observe-'));

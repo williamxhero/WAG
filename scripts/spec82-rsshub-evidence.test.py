@@ -403,6 +403,41 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertIn("leads only", summary)
         self.assertIn("all 91 routes remain disabled", summary)
 
+    def test_cctv_categories_bind_news_helper_and_detail_hosts(self):
+        path = ROOT / "docs/spec82-rsshub-cctv-handler-review-20261229.json"
+        review = json.loads(path.read_text(encoding="utf-8"))
+        inventory = {r["route"]: r for r in self.handler_hosts["routes"] if r["route"].startswith("/cctv/")}
+        self.assertEqual(review["commit"], self.handler_hosts["rsshub_commit"])
+        self.assertCountEqual([r["route"] for r in review["routes"]], list(inventory))
+        self.assertEqual(review["helper_sha256"], "17ae4de8155b3cdf421d2c7e8544c1988d020a8758c949607434c12fab486933")
+        self.assertEqual(set(review["detail_paths"]), {"ART", "PHO", "VIDE"})
+        origins = {p.split("/")[0] for p in review["detail_paths"].values()}
+        for row in review["routes"]:
+            self.assertIs(row["enabled"], False)
+            self.assertEqual(row["handler_sha256"], inventory[row["route"]]["handler_sha256"])
+            origins.add(row["entry"].split("/")[2])
+        self.assertEqual(origins, {"api.cntv.cn", "vdn.apps.cntv.cn", "news.cctv.com", "tv.cctv.com"})
+        self.assertEqual({h: r["status"] for h, r in review["robots"].items()}, dict.fromkeys(origins, 404))
+
+    def test_remaining_gov_handlers_bind_actual_origins_without_admission(self):
+        path = ROOT / "docs/spec82-rsshub-gov-handler-review-20261229.json"
+        review = json.loads(path.read_text(encoding="utf-8"))
+        inventory = {r["route"]: r for r in self.handler_hosts["routes"]}
+        self.assertEqual(review["commit"], self.handler_hosts["rsshub_commit"])
+        hosts = json.loads(ROBOTS_PATH.read_text(encoding="utf-8"))["hosts"]
+        statuses = {h["publisher_namespace_host"]: h["status"] for h in hosts}
+        statuses["gss.mof.gov.cn"] = 302
+        self.assertEqual(len({r["route"] for r in review["routes"]}), 9)
+        for row in review["routes"]:
+            original = inventory[row["route"]]
+            self.assertEqual(row["handler_source"], original["handler_source"])
+            self.assertEqual(row["handler_sha256"], original["handler_sha256"])
+            host = row["entry"].split("/")[2]
+            if row["route"] == "/gov/mof/gss":
+                self.assertEqual(host, "gss.mof.gov.cn")
+            self.assertEqual(row["robots_status"], statuses[host])
+            self.assertIs(row["enabled"], False)
+
     def test_infoq_review_binds_helper_and_leaves_dynamic_content_unapproved(self):
         path = ROOT / "docs/spec82-rsshub-infoq-handler-policy-followup-20261228.json"
         review = json.loads(path.read_text(encoding="utf-8"))

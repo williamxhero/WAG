@@ -2,9 +2,15 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-Last fully verified revision was `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `codex/continue-all-specs`. Exact-head RSSHub offline deployment and all three WAG reliability jobs passed. The checks are offline engineering evidence and do not satisfy production, live-quality, source-permission or settlement gates.
+Last fully verified revision was `5d508e3ac8558174fd344f86150eb00abae55371` on `codex/continue-all-specs`. Exact-head RSSHub offline deployment and all three WAG reliability jobs passed. The checks are offline engineering evidence and do not satisfy production, live-quality, source-permission or settlement gates.
 
 ## Completed
+
+- [x] #141 Traced [four CCTV handlers](docs/spec82-rsshub-cctv-handler-review-20261229.json) to two additional CNTV detail hosts. Both robots requests returned 404. All four routes remain disabled. RSSHub evidence tests passed 26/26.
+- [x] #138 Offline replay now checks all three recorded batches and the latest daily and monthly ledger deltas. Provider canary and quality tests passed 27/27.
+
+- [x] #138 At 18 UTC on 2026-12-28, four protected Baidu and Aliyun requests returned 40 results. Of these, 38 had an E4 date claim and two had no date. No page verification was performed. The ledger increased from 40 to 42 cents reserved against a 1,000-cent cap. Across all batches there were 15 sends, including three earlier Tencent failures. [Receipts](docs/spec138-provider-e4-live-20261229.json) and [hourly counts](docs/spec138-provider-e4-hourly-20261229.json) preserve missing historical data.
+- [x] #141 Reviewed [nine further government routes](docs/spec82-rsshub-gov-handler-review-20261229.json) at the pinned commit. All remain disabled. The evidence suite passed 25/25.
 
 - [x] #138 Fixed observations now retain aggregate E4 claimed and unknown date counts on nonempty HTTP success. Hourly reports distinguish missing legacy counts and reject inconsistent totals. Provider canary and news quality tests passed 26/26. No new live calls or verified dates.
 - [x] #141 Corrected InfoQ request accounting and added a source-binding regression. RSSHub evidence tests passed 24/24.
@@ -23,19 +29,19 @@ Last fully verified revision was `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `
 - [x] #132 offline benchmark verifier passed 35/35; regenerated plan is 24,207 bytes and matches the pinned SHA-256 745d0edf2659980caca68dd92a045d35574dc56cf7440c29485d3f2e1b28c9ed. This does not replace live or historical replay coverage.
 - [x] #142 offline date benchmark suite passed 25/25 on 2026-12-29. This verifies local scoring and evidence-boundary behavior only. The labeled-page corpus and strict-day thresholds remain open.
 - [x] #60/#74/#138 focused health, quality and server tests passed 44 tests with 2 existing skips. No offline implementation gap was found; production supply and provider settlement gates remain open.
-- [x] #138 bounded live provider observations now record 11 sends in total across Baidu, Aliyun and Tencent. Eight Baidu/Aliyun calls returned 10 results each. All three Tencent calls returned invalid responses because Response.Pages was absent. One Baidu preflight did not send. Read-only ledger total is ¥0.40 reserved of ¥10.00. Five new one-shot observations and an hourly aggregate are in docs/spec138-provider-live-followup-20261229.md/json and docs/spec138-provider-supply-summary-20261229.json. Result relevance, date quality and settlement remain unproven.
+- [x] #138 earlier bounded live provider observations recorded 11 sends in total across Baidu, Aliyun and Tencent. Eight Baidu/Aliyun calls returned 10 results each. All three Tencent calls returned invalid responses because Response.Pages was absent. One Baidu preflight did not send. Read-only ledger total is ¥0.40 reserved of ¥10.00. Five new one-shot observations and an hourly aggregate are in docs/spec138-provider-live-followup-20261229.md/json and docs/spec138-provider-supply-summary-20261229.json. Result relevance, date quality and settlement remain unproven.
 - [x] Posted the bounded P1 provider evidence to parent #82, child #138, and PR #385. All remain open for quality, supply-duration and settlement evidence.
 - [x] #141 pinned RSSHub source and exact-route robots evidence. 63 publisher hosts and 91 routes inventoried. 17 terms/policy pages reviewed. The 13-route handler follow-up plus NBS, NPC, CSRC, MIIT and China Tax handler/policy reviews are recorded. All seven exact-handler supplements keep their candidate routes disabled because evidence does not establish aggregation permission. All candidate routes remain disabled.
 - [x] #141 offline subscription probe suite ran 44 tests with 31 passes and 13 designed skips after adding Git for Windows OpenSSL discovery and a regression test. This earlier result is superseded by the 46-test expanded suite above. This is local tooling acceptance only and does not authorize or sample any feed.
 - [x] WAG PR #385 exact head `e202754be7dc5ebdc16fa65a7f46d8aae1b0866` passed reliability run [52315801083](https://github.com/williamxhero/WAG/actions/runs/52315801083), including SPEC103 installed-native acceptance.
-- [x] Exact head `1d49a565d98508b94b1da22ea7427bb8c1d97906` passed `SPEC103 installed native acceptance` and `SPEC103 read-only claim candidate` in [run 52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093). Offline CI only, with no new production recovery or release check.
+- [x] Exact head `5d508e3ac8558174fd344f86150eb00abae55371` passed `SPEC103 installed native acceptance` and `SPEC103 read-only claim candidate` in [run 52356673130](https://github.com/williamxhero/WAG/actions/runs/52356673130). Offline CI only, with no new production recovery or release check.
 - [x] The same run passed `Deterministic gateway, evaluator, UI, health and shared-proxy acceptance`, plus `Provider contract, P1 quality and monthly cost release gate`. These are offline engineering checks and do not establish target readiness, live search quality or month-end settlement.
-- [x] WAG reliability run [52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093) completed successfully at exact head `1d49a565d98508b94b1da22ea7427bb8c1d97906`. The full deterministic test, installed-native acceptance and read-only claim candidate jobs all passed.
+- [x] WAG reliability run [52356673130](https://github.com/williamxhero/WAG/actions/runs/52356673130) completed successfully at exact head `5d508e3ac8558174fd344f86150eb00abae55371`. The full deterministic test, installed-native acceptance and read-only claim candidate jobs all passed.
 - [x] Target read-only release status verified: `runtime-nn8hxiti`, release `9ce9277567dd47ad9d9d3d8f24c48d21`, committed, admission available, public readiness degraded. No new release check was sent.
 - [x] Backfilled exact-head reliability run 52315801083 to WAG issues #103, #107, #108, and PR #385; all three jobs passed. The comments state the production gates that remain.
-- [x] Posted the exact-head SPEC103 job results from run 52352005093 to issues #103, #107, #108 and PR #385. Comments explicitly retain the distinction between offline CI and production acceptance.
-- [x] Posted the exact-head provider contract/P1 offline gate result from run 52352005093 to issues #82, #138 and PR #385. The comments state that live provider quality and monthly settlement remain open.
-- [x] Posted the exact-head deterministic gateway/health/shared-proxy acceptance result from run 52352005093 to issues #60, #74 and PR #385. Comments preserve the production-readiness boundary.
+- [x] Posted the exact-head SPEC103 job results from run 52356673130 to issues #103, #107, #108 and PR #385. Comments explicitly retain the distinction between offline CI and production acceptance.
+- [x] Posted the exact-head provider contract/P1 offline gate result from run 52356673130 to issues #82, #138 and PR #385. The comments state that live provider quality and monthly settlement remain open.
+- [x] Posted the exact-head deterministic gateway/health/shared-proxy acceptance result from run 52356673130 to issues #60, #74 and PR #385. Comments preserve the production-readiness boundary.
 - [x] Posted final exact-head WAG reliability and RSSHub offline deployment receipts to the relevant open issues #60, #74, #82, #103, #107, #108, #132, #138, #141, #142, #159 and PR #385. Each comment states the still-open production or quality gates.
 
 ## Open issues
@@ -45,7 +51,7 @@ Last fully verified revision was `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `
 - [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108). CI and disposable migration pass. Existing protected release record must remain intact. Do not issue a replacement release ID.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132). Full 150-query golden-set and threshold evidence remain. Two previous capture batches remain stopped and quarantined. Do not retry or score them as ordinary captures.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138). Relevance and date quality remain unmeasured, Tencent response diagnosis remains open, time-series hours are incomplete, and monthly settlement awaits authentic statements.
-- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). Continue review of the remaining publisher hosts and route-level handlers. Exact-handler evidence includes 24 unique routes, including the InfoQ follow-up. Each candidate needs source-specific rights and route-level policy before any sample. Current routes stay disabled.
+- [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141). Continue review of the remaining publisher hosts and route-level handlers. Exact-handler evidence includes 37 unique routes, including all 21 /gov/ candidates. Each candidate needs source-specific rights and route-level policy before any sample. Current routes stay disabled.
 - [ ] [#142 P2 date evaluation and deliverables](https://github.com/williamxhero/WAG/issues/142). Labeled-page corpus and verified strict-day threshold evidence remain.
 - [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60). Stable degraded readiness is recorded. Current protected multi-engine supply and measured publication-date coverage remain.
 - [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74). Required live paired supply, latency, breaker and recovery evidence remain.
@@ -54,7 +60,7 @@ Last fully verified revision was `1d49a565d98508b94b1da22ea7427bb8c1d97906` on `
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Last fully verified revision was `1d49a565d98508b94b1da22ea7427bb8c1d97906`. RSSHub offline run [52352004981](https://github.com/williamxhero/WAG/actions/runs/52352004981) and WAG reliability run [52352005093](https://github.com/williamxhero/WAG/actions/runs/52352005093) passed. This does not close outstanding production, quality, source-permission or owner gates, so keep draft.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. Last fully verified revision was `5d508e3ac8558174fd344f86150eb00abae55371`. RSSHub offline run [52356674168](https://github.com/williamxhero/WAG/actions/runs/52356674168) and WAG reliability run [52356673130](https://github.com/williamxhero/WAG/actions/runs/52356673130) passed. This does not close outstanding production, quality, source-permission or owner gates, so keep draft.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at verified head `024923981a6bc561fa84aed7d0653eea14e3e4e7`, with its exact-head CI green. Production quality is not inferred from CI.
 
 ## Guardrails

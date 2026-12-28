@@ -127,6 +127,15 @@ def apply_engine_review(manifest, pin, review, files):
         entry["source_digest"] = sources[entry["module"]]
 
 
+def source_inventory(baseline_files, wheel, root):
+    """Retain required paths and pin new protection modules from the reviewed wheel."""
+    paths = {key for key in baseline_files if key.startswith(("searx/", "wag_protection/"))}
+    with zipfile.ZipFile(wheel) as archive:
+        paths.update(key for key in archive.namelist()
+                     if key.startswith("wag_protection/") and key.endswith(".py"))
+    return {key: digest((root / key).read_bytes()) for key in sorted(paths)}
+
+
 def build(args):
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         raise RuntimeError("use isolated Python with -I -S -B")
@@ -172,9 +181,7 @@ def build(args):
     from wag_protection import contract
     for wheel in wheels:
         install_scripts(contract, wheel, root, files, python)
-    for relative in manifest["files"]:
-        if relative.startswith(("searx/", "wag_protection/")):
-            files[relative] = digest((root / relative).read_bytes())
+    files.update(source_inventory(manifest["files"], root / "review_wheels" / name, root))
     if args.engine_review is not None:
         if args.dependency_lock is None:
             raise ValueError("engine upgrade requires locked dependencies")

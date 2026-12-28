@@ -43,6 +43,9 @@ class BundleTest(unittest.TestCase):
         destination = Path("/opt/wag-searxng/artifacts") / manifest["artifact_digest"] / root.relative_to(bundle)
         self.assertEqual(target, dict(manifest, module_root=str(destination)))
         files = manifest["files"]
+        for source in (root / "wag_protection").rglob("*.py"):
+            self.assertEqual(files[source.relative_to(root).as_posix()],
+                             hashlib.sha256(source.read_bytes()).hexdigest())
         records = set(root.glob("*.dist-info/RECORD"))
         self.assertEqual(len(records), len(manifest["wheels"]))
         for record in records:

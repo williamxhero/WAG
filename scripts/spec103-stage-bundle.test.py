@@ -27,6 +27,20 @@ class LockedDependencies(unittest.TestCase):
     def check(self):
         return resolve(self.lock, self.directory, self.pin)
 
+    def test_new_protection_sources_and_required_baseline(self):
+        new = "wag_protection/source_revision.py"
+        old = "searx/engines/demo.py"
+        with zipfile.ZipFile(self.wheel, "a") as archive:
+            archive.writestr(new, b"revision")
+            archive.writestr(old, b"engine")
+            archive.extractall(self.root)
+        (self.root / "wag_protection/unrelated.py").write_bytes(b"extra")
+        inventory = stage["source_inventory"]
+        self.assertEqual(inventory([old], self.wheel, self.root),
+                         {new: digest(b"revision"), old: digest(b"engine")})
+        with self.assertRaises(FileNotFoundError):
+            inventory(["wag_protection/missing.py"], self.wheel, self.root)
+
     def test_complete(self):
         self.assertEqual(self.check(), ({"demo-pkg": "1.0"}, {self.wheel.name: self.sha}))
 

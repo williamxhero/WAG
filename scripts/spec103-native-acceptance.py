@@ -158,7 +158,7 @@ def serve(scratch):
 
         def do_GET(self):
             from urllib.parse import parse_qs, urlsplit
-            if parse_qs(urlsplit(self.path).query).get("q") != ["人工智能"]:
+            if parse_qs(urlsplit(self.path).query).get("q") != ["娴滃搫浼愰弲楦垮厴"]:
                 self.send_error(400)
                 return
             event("GET")
@@ -266,7 +266,7 @@ def run_probe(manifest_path, origin_port, proxy_port, *, second_pair=False):
     saved = json.dumps(report, sort_keys=True, allow_nan=False)
     if (report.get("corpus_sha256") != probe.BASELINE_CORPUS_SHA256
             or [sample.get("query_id") for sample in samples] != ["q002", "q002"]
-            or "人工智能" in json.dumps(report, ensure_ascii=False)):
+            or "娴滃搫浼愰弲楦垮厴" in json.dumps(report, ensure_ascii=False)):
         raise RuntimeError("protected corpus identity or report projection differs")
     score = runpy.run_path(str(HERE / "spec82-p0-baseline-score.py"))["score"]
     baseline = score(saved.encode("utf-8"))
@@ -285,6 +285,82 @@ def run_probe(manifest_path, origin_port, proxy_port, *, second_pair=False):
                       "shared_limit": shared,
                       "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1,
                       "route_probe_report": saved, "route_probe_baseline": baseline}))
+
+
+def crash_supervisor(fork, wheel, scratch):
+    """Keep the synthetic dispatch alive in parse while its supervisor exits."""
+    with redirect_stdout(io.StringIO()):
+        path = create_fixture(fork, wheel, scratch)
+    import wag_protection as package
+
+    manifest = json.loads(path.read_bytes())
+    reader, writer = os.pipe()
+    if os.fork():
+        os.close(writer)
+        os._exit(0 if os.read(reader, 1) == b"P" else 1)
+    os.close(reader)
+
+    def parse(response, request):
+        os.write(1, f"{os.getpid()}\n".encode())
+        os.write(writer, b"P")
+        os.close(writer)
+        # The independent observer closes stdin after verifying lock ownership.
+        with selectors.DefaultSelector() as ready:
+            ready.register(0, selectors.EVENT_READ)
+            if ready.select(timeout=15) and not os.read(0, 1):
+                os.write(1, b"crash")
+                os._exit(17)
+        os._exit(18)
+
+    store = package.open_store(manifest["root"], manifest=manifest, mode="synthetic")
+    runtime = SimpleNamespace(entry={"name": "bing"}, package=package, parse=parse)
+    transport = SimpleNamespace(send=lambda *args: object())
+    probe_module().attempt_arm(store, runtime, transport, {}, "direct", time.monotonic() + 20)
+    os._exit(19)
+
+
+def verify_worker_crash(fork, wheel, scratch):
+    from wag_protection import Refusal, open_store
+
+    scratch.mkdir()
+    command = [sys.executable, "-I", "-B", __file__, "--crash", fork, wheel, scratch]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as supervisor:
+        try:
+            if supervisor.wait(timeout=30):
+                raise RuntimeError("probe did not reach parse")
+            manifest = json.loads((scratch / "manifest.json").read_bytes())
+            root = manifest["root"]
+            worker_pid = int(supervisor.stdout.readline())
+            locked = open_store(root, manifest=manifest, mode="synthetic")
+            if not isinstance(locked, Refusal) or locked.reason != "lock_busy":
+                raise RuntimeError("probe lost lock after supervisor exit")
+            with os.fdopen(os.pidfd_open(worker_pid), "rb", buffering=0) as worker, selectors.DefaultSelector() as exited:
+                exited.register(worker, selectors.EVENT_READ)
+                supervisor.stdin.close()
+                if not exited.select(timeout=5):
+                    raise RuntimeError("probe worker did not exit")
+        finally:
+            supervisor.stdin.close()
+            if supervisor.poll() is None:
+                supervisor.kill()
+        if supervisor.stdout.read() != b"crash":
+            raise RuntimeError("probe did not exit in parse")
+
+    callbacks = []
+
+    def unexpected(*args):
+        callbacks.append(True)
+
+    store = open_store(root, manifest=manifest, mode="synthetic")
+    result = store if isinstance(store, Refusal) else store.run_engine(
+        "bing", caller="native_search", deadline_mono=time.monotonic() + 3,
+        build=unexpected, send=unexpected, parse=unexpected)
+    with sqlite3.connect((Path(root) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        rows = db.execute("SELECT caller, outcome, connection_attempted, http_attempted FROM attempts").fetchall()
+    if (not isinstance(result, Refusal) or result.reason != "unfinished_attempt" or callbacks
+            or rows != [("probe", None, 0, 0)]):
+        raise RuntimeError("unfinished probe dispatch did not block native admission")
+    return {"during_parse": locked.reason, "after_exit": result.reason, "unfinished_rows": len(rows)}
 
 
 def verify_shared_limit(manifest_path, manifest, origin_port, proxy_port):
@@ -407,6 +483,7 @@ def run_gate(fork, wheel, evidence, profile="native"):
         scratch = Path(folder).resolve()
         with redirect_stdout(io.StringIO()):
             manifest = create_fixture(fork, wheel, scratch)
+        crash = verify_worker_crash(fork, wheel, scratch / "crash")
         child = [sys.executable, "-I", "-S", "-B", __file__]
         run(*child, "--parser-gate", manifest)
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=www.bing.com",
@@ -437,7 +514,7 @@ def run_gate(fork, wheel, evidence, profile="native"):
                     **checks["runtime_identity"](), "httpx": importlib.metadata.version("httpx"),
                     "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
                     "proxy_observer": observer, "release_mcp": mcp,
-                    "release_lifecycle": restart, **wire}
+                    "release_lifecycle": restart, "worker_crash": crash, **wire}
         with evidence.open("x", encoding="utf-8") as stream:
             json.dump(document, stream, indent=2, sort_keys=True)
             stream.write("\n")
@@ -446,6 +523,8 @@ def run_gate(fork, wheel, evidence, profile="native"):
 
 def main():
     require_loopback()
+    if len(sys.argv) == 5 and sys.argv[1] == "--crash":
+        return crash_supervisor(*map(Path, sys.argv[2:]))
     if len(sys.argv) == 3 and sys.argv[1] == "--serve":
         return serve(Path(sys.argv[2]))
     if len(sys.argv) == 3 and sys.argv[1] == "--parser-gate":

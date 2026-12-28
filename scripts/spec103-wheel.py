@@ -34,6 +34,8 @@ def verify_outcomes(native, migration, pin, wheel_files):
                    connection_attempts=2, http_headers=3, ledger_rows=3, release_egress="passed",
                    release_egress_connects=1, release_egress_heads=1)
     require_fields(native.get("proxy_observer"), tests=2, skips=0)
+    require_fields(native.get("worker_crash"), during_parse="lock_busy", after_exit="unfinished_attempt",
+                   unfinished_rows=1)
     require_fields(native.get("shared_limit"), probe_pairs=2, ledger_rows=6,
                    native_refusal="engine_rate", native_callbacks=0)
     require_fields(native.get("release_mcp"), status="passed", backend_searches=1, sealed_results=2,

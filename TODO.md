@@ -2,11 +2,13 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. Latest code verification is `31d43b0a355322fb41c0e80b9717d21decdc4cb1`. [Full WAG CI run 52396680735](https://github.com/williamxhero/WAG/actions/runs/52396680735) and RSSHub offline run 52396680750 all passed. Current PR head differs only in this TODO update. Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current branch. Verified baseline [923d8597e](https://github.com/williamxhero/WAG/actions/runs/52399843174) passed WAG CI and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52399843149). Production gates remain open.
 
 ## Completed
 
-- [x] #60 Preserved search-layer failure diagnostics across the real MCP tool boundary. A focused fixture forced an empty first pass and a filtered fallback with an unresponsive engine. The caller received the filtered count/reason, dropped time-range warning and engine timeout classification. Passed all 19 runnable tests in `gateway/server-search.test.mjs`, with two Windows-only release cases skipped.
+- [x] #138 Reproduced both published hourly summaries with LF-normalized source hashes. Run `node scripts/spec138-replay.mjs` offline for all four reports. The 13 buckets include 12 dispatches and two unsent refusals. Three legacy IDs without schema/start time are listed separately. No new calls or billing evidence.
+
+- [x] #60 Preserved search-layer failure diagnostics across the real MCP tool boundary. A focused fixture forced an empty first pass and a filtered fallback with an unresponsive engine. The caller received the filtered count/reason, dropped time-range warning and engine timeout classification. Passed all 19 runnable tests in `gateway/server-search.test.mjs`, with two release cases skipped on Windows.
 
 - [x] #107 [Both installed profiles](https://github.com/williamxhero/WAG/actions/runs/52395040030) at 6b809f1d1 rejected three duplicate MCP calls across two live gateways during one admitted synthetic release. Only one backend search occurred. Both profiles also passed native initialization and network helper counts.
 

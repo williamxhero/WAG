@@ -7,6 +7,19 @@ ROOT="${WAG_ROOT:-/data/web-access-gateway}"
 mode="${1:-}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+case "$mode" in
+  --help|-h)
+    printf 'Usage: %s [--core-only]\n' "${0##*/}"
+    printf 'Run the local WAG healthcheck. --core-only skips public-connectivity readiness.\n'
+    exit 0
+    ;;
+  ''|--core-only) ;;
+  *)
+    printf '{"layer":"healthcheck","ok":false,"error":{"kind":"invalid_argument"}}\n' >&2
+    exit 2
+    ;;
+esac
+
 # Bound the entire command, including service-manager and diagnostic failures.
 if [[ "${WAG_HEALTHCHECK_BOUNDED:-}" != 1 ]]; then
   seconds="${WAG_HEALTHCHECK_TIMEOUT_SECONDS:-45}"

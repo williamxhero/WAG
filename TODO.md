@@ -2,7 +2,7 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-Last fully verified revision was `a79a767bf1a4ed8f5032dc3d4cc769769d978956` on `codex/continue-all-specs`. Exact-head RSSHub offline deployment and all three WAG reliability jobs passed. The checks are offline engineering evidence and do not satisfy production, live-quality, source-permission or settlement gates.
+Latest local revision `6f4b7b9898efe38f0458dff7af6e39fe4f5ad2b3` was pushed to `codex/continue-all-specs`. Its offline Linux unit run passed 9 tests with one optional skip. CI is pending. Previous exact-head CI at `a79a767bf1a4ed8f5032dc3d4cc769769d978956` passed. All CI is offline engineering evidence.
 
 ## Completed
 

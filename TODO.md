@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #132 Final local and isolated Linux verification passed. WAG CI `52537726096` and RSSHub CI `52537725903` passed at `a3196b258`.
+
 - [x] #132 The three original 150-query profiles each gained two first-position matches. Windows and Linux passed all 30 search tests, with 12 Linux fusion checks. Additional regressions cover Chinese day and range qualifiers.
 
 - [x] #132 Reproduced a reporting-period ranking error, then verified a synthetic SQLite-to-fusion case and ambiguity checks. The December 16 supplement changed only two news results at rank one, from 129 to 131 of 150. All 30 historical strict results and all top-ten URL sets were unchanged.

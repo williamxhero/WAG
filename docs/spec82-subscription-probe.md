@@ -528,6 +528,12 @@ For a local index hit, both evidence records must identify the same original URL
 
 Review `coverage.by_host` alongside the accuracy figure. It separates all pages, pages with an annotated publication date and correct extractions. Hostnames combine the www prefix and bare host. The report counts distinct HTML digests, hosts with dated samples and dated pages from mp.weixin.qq.com. Check repeated snapshots and compare the hosts against the intended 50 common domains before using the roughly 200-page set for acceptance. Host counts alone cannot establish popularity or publisher independence. Keep reports private because they include source hostnames.
 
+With `--target-hosts`, compare the overall accuracy with `coverage.target_sample.date_accuracy`.
+The latter uses only pages with reference dates on the frozen hosts. It includes missed extractions in
+the denominator. A subdomain counts only if listed, after normalizing www and trailing dots.
+`excluded_pages` counts all pages outside the list. With no reference dates in the sample, accuracy
+is null and the 95% check is false. Check `missing_dated_target_hosts` separately even when accuracy reaches 95%.
+
 Check `coverage.wechat_dated_articles` and `coverage.wechat_dates_correct` for labelled HTTPS articles at
 `mp.weixin.qq.com/s/<id>` and their correct date extractions. Missed dates stay in the article denominator.
 The broader `wechat_dated_pages` host count also includes profiles and www aliases.

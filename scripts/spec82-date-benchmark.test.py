@@ -159,6 +159,26 @@ class DateBenchmarkTests(unittest.TestCase):
         self.assertEqual(coverage["unique_dated_snapshots"], 1)
         self.assertEqual(coverage["duplicate_snapshots"][0]["sample_ids"], ["0", "1", "2", "3"])
 
+    def test_frozen_host_accuracy_excludes_other_hosts_and_undated_pages(self):
+        coverage = runpy.run_path(str(SCRIPT))["host_coverage"]
+        path = self.directory / "hosts.json"
+        path.write_text(json.dumps(["www.publisher.example"] + [f"other{i}.example" for i in range(49)]))
+        stats = {"publisher.example": dict(pages=21, dated=20, correct=19),
+                 "other0.example": dict(pages=1, dated=0, correct=0),
+                 "sub.publisher.example": dict(pages=100, dated=100, correct=100),
+                 "mp.weixin.qq.com": dict(pages=2, dated=2, correct=0)}
+        result = coverage(path, stats)
+        self.assertEqual(result["dated_target_hosts"], 1)
+        self.assertEqual(result["target_sample"], dict(pages=22, excluded_pages=102, date_denominator=20,
+                                                       dates_correct=19, date_accuracy=.95,
+                                                       date_accuracy_at_least_95_percent=True))
+        stats["publisher.example"]["correct"] = 18
+        self.assertFalse(coverage(path, stats)["target_sample"]["date_accuracy_at_least_95_percent"])
+        del stats["publisher.example"]
+        empty = coverage(path, stats)["target_sample"]
+        self.assertIsNone(empty["date_accuracy"])
+        self.assertFalse(empty["date_accuracy_at_least_95_percent"])
+
     def test_wechat_header_through_offline_snapshot_scoring(self):
         html = ('<div id="js_article"><div id="img-content"><h1 id="activity-name">政策发布</h1>'
                 '<div id="meta_content"><em id="publish_time">2026-10-13</em></div>'
@@ -215,6 +235,7 @@ class DateBenchmarkTests(unittest.TestCase):
         report = json.loads(subprocess.check_output(command + [str(path), "--target-hosts", str(hosts)], timeout=15))
         self.assertTrue(report["date_accuracy_at_least_95_percent"])
         self.assertEqual(report["coverage"]["dated_target_hosts"], 1)
+        self.assertEqual(report["coverage"]["target_sample"]["date_accuracy"], 1)
         self.assertEqual(len(report["coverage"]["missing_dated_target_hosts"]), 49)
         self.assertEqual(report["coverage"]["pages_short_of_200"], 199)
         hosts.write_text(json.dumps(names[:-1] + ["publisher.example"]))

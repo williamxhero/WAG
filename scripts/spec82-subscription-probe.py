@@ -157,8 +157,22 @@ ROBOTS_HOLDS = frozenset({
     "/weibo/search/hot", "/zhihu/hot", "/zhihu/daily", "/eeo/kuaixun",
     "/bilibili/hot-search", "/bilibili/popular/all", "/xueqiu/hots", "/huxiu/article",
 })
+# These five decisions explicitly withhold *sampling* until written
+# permission is reviewed. A redistribution restriction alone is different.
+# See docs/spec82-rsshub-terms-review-20261228.json.
+TERMS_HOLDS = frozenset({
+    "/sspai/index", "/stcn/article/list/yw", "/stcn/article/list/kx",
+    "/stcn/article/rank/yw", "/chinanews",
+})
 HANDLER_NOTES = {
     **{route: ["robots_review_hold"] for route in ROBOTS_HOLDS},
+    **{route: ["publisher_terms_hold"] for route in TERMS_HOLDS},
+    **{route: ["written_use_permission_unconfirmed", "conditional_list_apis", "article_helper"]
+       for route in ("/jiemian/lists/800", "/jiemian/lists/801", "/jiemian/lists/65")},
+    "/guancha/headline": ["reuse_permission_unconfirmed", "full_article_helper"],
+    "/geekpark": ["homepage_review_http_403", "separate_list_and_article_api"],
+    "/qbitai/category/资讯": ["article_reads_before_feed", "all_feed_items", "article_concurrency_3"],
+    "/ithome/ranking/24h": ["article_reads_before_feed", "all_ranked_items", "article_concurrency_3"],
     INVALID_RANK: ["unsupported_rank_category"],
     DAILY_REDIRECT: ["redirect_to_nbd_332", "policy_bound_feed_redirect_forbidden", "unsafe_feed_redirect"],
     POLICY_ROUTE: ["article_reads_before_feed", "limit_alone_does_not_bound_reads"],
@@ -172,6 +186,51 @@ HANDLER_NOTES = {
     "/gov/moe/newest_file": ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
                              "no_handler_concurrency_cap"],
 }
+
+
+def static_refusal(row, *, direct=False, policy_bound=False):
+    """Return the first known dispatch refusal. Absence never grants permission."""
+    if row["note"] == "走代理":
+        return "proxy_required"
+    if direct:
+        return None  # Publisher XML uses absolute URLs, not RSSHub handler keys.
+    route = row["route"]
+    if route in ROBOTS_HOLDS:
+        return "robots_review_hold"
+    if route in TERMS_HOLDS:
+        return "publisher_terms_hold"
+    if route == INVALID_RANK:
+        return "unsupported_rank_category"
+    if route == DAILY_REDIRECT:
+        return "policy_bound_feed_redirect_forbidden" if policy_bound else "unsafe_feed_redirect"
+    return None
+
+
+def reviewed_registry(rows):
+    registry = json.loads(REGISTRY.read_bytes(), object_pairs_hook=unique_fields)
+    if set(registry["routes"]) != {row["route"] for row in rows}:
+        raise ValueError("unmatched RSSHub registry")
+    return registry
+
+
+def preflight(catalog):
+    """Inventory static constraints without evaluating a policy or opening a run."""
+    content = catalog.read_bytes()
+    rows = parse_catalog(content)
+    registry = reviewed_registry(rows)
+    counts = Counter()
+    sources = []
+    for row in rows:
+        route = row["route"]
+        refusal = static_refusal(row)
+        counts[refusal or "review_required"] += 1
+        sources.append({"route": route, "source_line": row["source_line"],
+                        "pattern": registry["routes"][route]["pattern"], "note": row["note"],
+                        "handler_notes": HANDLER_NOTES.get(route, []), "refusal": refusal})
+    return {"schema": "wag.spec82.subscription-preflight.v1", "image": registry["image"],
+            "catalog_sha256": digest(content), "registry_sha256": digest(canonical(registry)),
+            "route_count": len(rows), "sample_slots": 3 * len(rows),
+            "counts": dict(counts), "sources": sources}
 
 
 def coverage_options(routes, retain, origin=None):
@@ -501,7 +560,8 @@ SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "r
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
                "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted",
                "subscription_disabled", "proxy_required", "unsupported_rank_category",
-               "policy_bound_feed_redirect_forbidden", "robots_review_hold", "publisher_policy_changed",
+               "policy_bound_feed_redirect_forbidden", "robots_review_hold", "publisher_terms_hold",
+               "publisher_policy_changed",
                "invalid_bridge_message", "bridge_changed", "bridge_unavailable", "article_not_in_memory"}
 
 
@@ -603,15 +663,7 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
             source_url = bounded[row["route"]]
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
-        refusal = None
-        if row["note"] == "走代理":
-            refusal = "proxy_required"
-        elif not direct and row["route"] in ROBOTS_HOLDS:
-            refusal = "robots_review_hold"
-        elif not direct and row["route"] == INVALID_RANK:
-            refusal = "unsupported_rank_category"
-        elif not direct and row["route"] == DAILY_REDIRECT:
-            refusal = "policy_bound_feed_redirect_forbidden" if publisher is not None else "unsafe_feed_redirect"
+        refusal = static_refusal(row, direct=direct, policy_bound=publisher is not None)
         if refusal:
             # Keep the full denominator and never resume page reads for an old feed.
             if feed is None:
@@ -1034,9 +1086,7 @@ def selection_report(rows, origin, checksum, routes, approval, retain):
     selected = [{"route": row["route"], "source_id": entry["source_id"], "host": entry["host"],
                  "tier": entry["tier"], "catalog_tier": row["tier"], "publisher": entry["publisher"]}
                 for row in rows if (entry := routes.get(row["route"]))]
-    registry = json.loads(REGISTRY.read_bytes(), object_pairs_hook=unique_fields)
-    if set(registry["routes"]) != {row["route"] for row in rows}:
-        raise ValueError("unmatched RSSHub registry")
+    registry = reviewed_registry(rows)
     reference = {"image": registry["image"], "routes": {
         route: {**registry["routes"][route], "handler_notes": HANDLER_NOTES.get(route, [])}
         for route in routes}}
@@ -1128,14 +1178,14 @@ def first_pass(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Isolated SPEC82 coverage only; no retries, no accuracy claim.")
-    parser.add_argument("operation", choices=["run", "aggregate", "preview", "first-pass"])
+    parser.add_argument("operation", choices=["run", "aggregate", "preview", "first-pass", "preflight"])
     for mode in ("coverage", "snapshot"):
         parser.add_argument("--" + mode + "-batch", action="append", default=[], nargs=4,
                             metavar=("JOURNAL", "POLICY", "NOW", "SELECTION_SHA256"))
     parser.add_argument("--artifact")
-    parser.add_argument("--origin", required=True)
+    parser.add_argument("--origin", help="Required for every operation except offline preflight.")
     parser.add_argument("--now", help="Fixed ISO clock; reuse exactly on resume.")
-    parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
+    parser.add_argument("--window", choices=["rolling_24h", "calendar_today"])
     parser.add_argument("--operator-approved", action="store_true", help="Explicit isolated-origin ownership and robots/terms approval.")
     parser.add_argument("--catalog", type=Path, default=ROOT / "docs/subscription-validation-20261013.json")
     parser.add_argument("--selection-sha256", help="Require this exact reviewed preview before opening the journal.")
@@ -1145,6 +1195,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         policy_path = args.snapshot_policy or args.coverage_policy
+        if args.operation == "preflight":
+            if (args.origin is not None or policy_path or args.window is not None
+                    or args.now is not None or args.artifact is not None
+                    or args.selection_sha256 is not None or args.operator_approved
+                    or args.coverage_batch or args.snapshot_batch):
+                raise ValueError("preflight accepts only the catalog")
+            sys.stdout.buffer.write(canonical(preflight(args.catalog)) + b"\n")
+            return 0
+        if not args.origin:
+            parser.error("--origin is required")
+        args.window = args.window or "rolling_24h"
         if args.operation == "first-pass" or args.coverage_batch or args.snapshot_batch:
             if (args.operation != "first-pass" or not (args.coverage_batch or args.snapshot_batch)
                     or policy_path or args.artifact or args.operator_approved or args.now or args.selection_sha256):

@@ -87,6 +87,32 @@ provides no evidence of upstream availability, admission or publication-date acc
 
 ## Invocation and durable resume
 
+### Check the complete catalog offline
+
+```sh
+python3 -B scripts/spec82-subscription-probe.py preflight
+```
+
+This reads the catalog and pinned registry only. The optional `--catalog`
+argument selects a local copy. A route mismatch fails the check. Output
+includes the registry pattern, catalog line, handler warnings and the
+first known reason a direct RSSHub request would be refused. Each of the
+91 routes keeps three sample slots. The command takes no origin, policy,
+clock, journal or approval flag and produces no selection digest.
+
+A null `refusal` counts as `review_required`. Check the publisher, path,
+rate, operating terms, earlier attempts and dependencies before preparing
+a selection. A historical run does not show up in this offline report.
+Keep its journal and check the existing health state separately.
+
+The same decision function runs before dispatch and before resuming
+article reads. A policy cannot override `robots_review_hold` or
+`publisher_terms_hold`. The latter covers [five candidates](spec82-rsshub-terms-review-20261228.md)
+whose source review explicitly withheld sampling without written permission.
+Reassess the relevant decision when publisher terms, authorization or the
+pinned handler changes. [The December 29 review](spec141-publisher-review-20261229.md)
+separates these decisions from copyright restrictions on redistribution.
+
 ### Review a subset before contacting RSSHub
 
 Run the following from the repository root with a private [source policy](#private-snapshot-handoff-to-the-index). The preview reads local files only. It creates no journal, sends no requests and grants no approval.

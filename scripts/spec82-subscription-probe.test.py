@@ -588,6 +588,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_matched_but_unusable_handlers_are_blocked_before_policy_bound_requests(self):
         causes = {**{route: "robots_review_hold" for route in probe.ROBOTS_HOLDS},
+                  **{route: "publisher_terms_hold" for route in probe.TERMS_HOLDS},
                   "/163/news/rank/whole/click/day": "unsupported_rank_category",
                   "/nbd/daily": "policy_bound_feed_redirect_forbidden"}
         rows = [row for row in probe.load_catalog(CATALOG) if row["route"] in causes]
@@ -606,6 +607,73 @@ class ProbeTests(unittest.TestCase):
                     self.assertEqual(entry["cause"], causes[route])
                     self.assertIn(entry["cause"], probe.HANDLER_NOTES[route])
             self.assertEqual(requests, [])
+
+    def test_preflight_is_offline_and_agrees_with_the_91_route_inventory(self):
+        with (patch.object(probe, "Journal") as journal, patch.object(probe, "SafeHTTP") as client,
+              patch.object(probe, "evidence_bridge") as bridge, patch.object(probe.sys, "stdout") as stdout,
+              patch.object(probe.sys, "stderr")):
+            self.assertEqual(probe.main(["preflight"]), 0)
+            raw = stdout.buffer.write.call_args.args[0]
+            for forbidden in (["--origin", "http://127.0.0.1:18081"], ["--operator-approved"],
+                              ["--selection-sha256", "1" * 64], ["--artifact", "evidence.jsonl"],
+                              ["--window", "rolling_24h"], ["--now", CLOCK],
+                              ["--coverage-policy", "policy.json"], ["--snapshot-policy", "policy.json"],
+                              ["--coverage-batch", "e", "p", CLOCK, "a" * 64]):
+                with self.subTest(option=forbidden[0]):
+                    self.assertEqual(probe.main(["preflight", *forbidden]), 1)
+            with self.assertRaises(SystemExit):
+                probe.main(["run", "--operator-approved"])
+            stdout.buffer.write.assert_called_once()
+            journal.assert_not_called()
+            client.assert_not_called()
+            bridge.assert_not_called()
+        self.assertEqual(raw, probe.canonical(probe.preflight(CATALOG)) + b"\n")
+        report = json.loads(raw)
+        self.assertEqual(report["counts"], {"proxy_required": 3, "publisher_terms_hold": 5,
+                         "robots_review_hold": 8, "unsafe_feed_redirect": 1,
+                         "unsupported_rank_category": 1, "review_required": 73})
+        self.assertEqual((report["route_count"], report["sample_slots"]), (91, 273))
+        self.assertEqual(report["catalog_sha256"], probe.digest(CATALOG.read_bytes()))
+        rows = probe.load_catalog(CATALOG)
+        self.assertEqual([r["route"] for r in report["sources"]], [r["route"] for r in rows])
+        registry = json.loads(probe.REGISTRY.read_bytes())
+        self.assertEqual(report["registry_sha256"], probe.digest(probe.canonical(registry)))
+        self.assertEqual(report["image"], registry["image"])
+        for row, record in zip(rows, report["sources"], strict=True):
+            self.assertEqual(record["refusal"], probe.static_refusal(row))
+            self.assertEqual(record["pattern"], registry["routes"][row["route"]]["pattern"])
+            self.assertNotIn("enabled", record)
+        self.assertNotIn("selection_sha256", report)
+        registry["routes"].pop(rows[0]["route"])
+        bad = self.directory / "registry.json"
+        bad.write_bytes(probe.canonical(registry))
+        with patch.object(probe, "REGISTRY", bad), self.assertRaisesRegex(ValueError, "unmatched"):
+            probe.preflight(CATALOG)
+
+    def test_publisher_sampling_decisions_block_even_an_interrupted_feed_before_article_reads(self):
+        findings = json.loads((ROOT / "docs/spec82-rsshub-terms-review-20261228.json").read_bytes())
+        denied = {route for page in findings["pages"]
+                  if page["assessment"].endswith("_no_route_sampling_without_written_permission")
+                  for route in page["candidate_routes"]}
+        self.assertEqual(denied, probe.TERMS_HOLDS)
+        rows = [row for row in probe.load_catalog(CATALOG) if row["route"] in denied]
+        self.assertEqual(len(rows), 5)
+        journal = self.journal(catalog=rows)
+        origin = "http://127.0.0.1:18081"
+        journal.append({"type": "feed", "source": rows[0], "source_url": origin + rows[0]["route"],
+                        "status": "ok", "cause": None, "item_count": 1, "format": "rss",
+                        "items": [{"page_url": "https://example.org/1", "feed_dates": []}]})
+        with patch.object(probe, "SafeHTTP") as client:
+            client.origin = origin
+            for _ in range(2):
+                report = probe.run_probe(rows, journal, client)
+                self.assertEqual(report["raw_event_counts"]["feed"], 5)
+                self.assertEqual(report["raw_event_counts"]["attempt"], 0)
+                self.assertEqual(report["observed_source_samples"], 0)
+                self.assertEqual(report["sample_denominator"], 15)
+                self.assertEqual(report["sources"][0]["feed_status"], "ok")
+                self.assertEqual([r["cause"] for r in report["sources"][1:]], ["publisher_terms_hold"] * 4)
+            client.fetch.assert_not_called()
 
     def test_full_catalog_never_follows_another_rsshub_handler_on_resume(self):
         rows = probe.load_catalog(CATALOG)
@@ -1197,6 +1265,7 @@ class ProbeTests(unittest.TestCase):
         rows = probe.load_catalog(CATALOG)
         expected = ['proxy_required' if row['note'] == '走代理' else
                     'robots_review_hold' if row['route'] in probe.ROBOTS_HOLDS else
+                    'publisher_terms_hold' if row['route'] in probe.TERMS_HOLDS else
                     'unsafe_feed_redirect' if row['route'] == '/nbd/daily' else
                     'unsupported_rank_category' if row['route'] == '/163/news/rank/whole/click/day'
                     else 'host_stopped' for row in rows[1:]]

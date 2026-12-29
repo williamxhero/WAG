@@ -81,6 +81,44 @@ class RSSHubEvidenceTests(unittest.TestCase):
         self.assertEqual(len({row["source_line"] for row in self.source_map["routes"]}), 91)
         self.assertTrue(all(row["namespace_source"] and row["route_handler_source"] for row in self.source_map["routes"]))
 
+    def test_publisher_review_tracks_exact_hosts_without_promoting_a_route(self):
+        review = json.loads((ROOT / "docs/spec141-publisher-review-20261229.json").read_bytes())
+        self.assertEqual(review["source_map_sha256"], canonical_digest(MAP_PATH))
+        self.assertEqual(review["rsshub_commit"], self.source_map["rsshub_commit"])
+        self.assertEqual((review["feed_requests"], review["article_requests"], review["routes_admitted"]),
+                         (0, 0, []))
+        observations = {r["publisher_host"]: r for r in self.handler_robots["hosts"]}
+        observations.update(json.loads((ROOT / "docs/spec82-rsshub-additional-robots-20261229.json").read_bytes()))
+        homes = {urlsplit(row["url"]).hostname: row for row in review["homepages"]}
+        self.assertEqual(len(homes), len(review["homepages"]))
+        self.assertEqual(len(homes), 7)
+        self.assertEqual({h for h, rec in homes.items() if rec["status"] != 200}, {"www.geekpark.net"})
+        self.assertEqual(homes["www.geekpark.net"]["status"], 403)
+        routes = [key for home in homes.values() for key in home["routes"]]
+        self.assertEqual(len(routes), 10)
+        self.assertEqual(len(set(routes)), 10)
+        self.assertTrue(set(routes) <= {row["route"] for row in self.source_map["routes"]})
+        entries = json.loads((ROOT / "docs/spec82-rsshub-handler-entry-review-20261229.json").read_bytes())
+        for host, home in homes.items():
+            self.assertEqual(urlsplit(home["url"]).path, "/")
+            matching = observations[host].get("routes")
+            if matching is None:
+                matching = [r["route"] for r in entries["routes"] if r["entry"]
+                            and urlsplit(r["entry"]).hostname == host]
+            self.assertEqual(set(home["routes"]), set(matching))
+        self.assertEqual({row["url"] for row in review["policy_or_about_pages"]}, {
+            "https://www.jiemian.com/about/copyright.html", "https://www.guancha.cn/about/Copyright.shtml",
+            "https://www.pingwest.com/about"})
+        for row in review["homepages"] + review["policy_or_about_pages"]:
+            url = urlsplit(row["url"])
+            self.assertEqual((url.scheme, url.query, url.fragment, url.username), ("https", "", "", None))
+            self.assertIn(url.hostname, homes)
+            self.assertEqual(observations[url.hostname]["status"], 200)
+            self.assertEqual(row["robots_sha256"], observations[url.hostname]["robots_sha256"])
+            self.assertRegex(row["sha256"], r"^[0-9a-f]{64}$")
+            self.assertTrue(0 < row["bytes"] <= 1048576)
+            self.assertTrue(row["observed_at"].startswith(review["reviewed_on_utc"] + "T"))
+
     def test_candidate_yaml_matches_map_and_remains_disabled(self):
         text = (ROOT / "sources/feeds.yaml").read_text(encoding="utf-8")
         blocks = re.split(r"(?m)^- name: ", text)[1:]

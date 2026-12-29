@@ -1150,13 +1150,19 @@ def bind_selection(binding, path, policy_path, retain, selection, direct):
     return routes, sources
 
 
-def first_pass(args):
-    """Recompute disjoint selections, keeping the complete catalog denominator."""
-    content = args.catalog.read_bytes()
-    catalog, checksum = parse_catalog(content), digest(content)
-    report = aggregate([], catalog)
-    by_route = {row["source"]["route"]: row for row in report["sources"]}
-    selected, pages, receipts = {}, set(), []
+def first_pass_part(journal, binding, routes, selection, retain):
+    pages = set()
+    for event in journal.events:
+        if event["type"] == "feed" and event["source"] not in binding["catalog"]:
+            raise ValueError("unselected feed")
+        if event["type"] == "page" and event["status"] == "ok":
+            pages.add(event["final_url"])
+    receipt = {"journal_head": journal.previous, "selection_sha256": selection,
+               "retain_html": retain, "now": binding["now"], "routes": sorted(routes)}
+    return routes, receipt, aggregate(journal.events, binding["catalog"]), pages
+
+
+def first_pass_parts(args, checksum):
     for retain, batches in ((False, args.coverage_batch), (True, args.snapshot_batch)):
         for artifact, policy, now, selection in batches:
             path = Path(artifact).absolute()
@@ -1166,25 +1172,35 @@ def first_pass(args):
             if binding["catalog_sha256"] != checksum:
                 raise ValueError("catalog changed")
             routes, _ = bind_selection(binding, path, policy, retain, selection, True)
-            if selected.keys() & routes.keys():
-                raise ValueError("repeated first-pass route")
-            selected.update(routes)
-            validate_source_identities(selected)
             with Journal(path, binding, readonly=True) as journal:
-                for event in journal.events:
-                    if event["type"] == "feed" and event["source"] not in binding["catalog"]:
-                        raise ValueError("unselected feed")
-                    if event["type"] == "page" and event["status"] == "ok":
-                        pages.add(event["final_url"])
-                subset = aggregate(journal.events, binding["catalog"])
-                receipts.append({"journal_head": journal.previous, "selection_sha256": selection,
-                                 "retain_html": retain, "now": binding["now"], "routes": sorted(routes)})
-            for row in subset["sources"]:
-                by_route[row["source"]["route"]].update(row)
-            for key, count in subset["raw_event_counts"].items():
-                report["raw_event_counts"][key] += count
-            for key in ("observed_source_samples", "verified_pages"):
-                report[key] += subset[key]
+                part = first_pass_part(journal, binding, routes, selection, retain)
+            yield part
+
+
+def first_pass(args):
+    """Recompute disjoint selections, keeping the complete catalog denominator."""
+    content = args.catalog.read_bytes()
+    catalog, checksum = parse_catalog(content), digest(content)
+    return summarize_first_pass(catalog, checksum, first_pass_parts(args, checksum))
+
+
+def summarize_first_pass(catalog, checksum, parts):
+    report = aggregate([], catalog)
+    by_route = {row["source"]["route"]: row for row in report["sources"]}
+    selected, pages, receipts = {}, set(), []
+    for routes, receipt, subset, urls in parts:
+        if selected.keys() & routes.keys():
+            raise ValueError("repeated first-pass route")
+        selected.update(routes)
+        validate_source_identities(selected)
+        pages.update(urls)
+        receipts.append(receipt)
+        for row in subset["sources"]:
+            by_route[row["source"]["route"]].update(row)
+        for key, count in subset["raw_event_counts"].items():
+            report["raw_event_counts"][key] += count
+        for key in ("observed_source_samples", "verified_pages"):
+            report[key] += subset[key]
     hits = {level: sum(row["page_date_hits"][level] for row in report["sources"]) for level in ("E1", "E2")}
     causes = Counter()
     for row in report["sources"]:

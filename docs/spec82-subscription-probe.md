@@ -471,6 +471,44 @@ a sample record. `duplicate_final_url` counts repeated destinations within
 one source. Together these counts and `observed_source_samples` must cover
 all 273 slots. A missing record cannot establish whether a request was sent.
 
+### Reconcile isolated coverage from several code revisions
+
+The [read-only verifier](../scripts/spec82-subscription-reconcile.py)
+combines independently sealed, single-route government and CAC coverage
+journals across revisions. Preserve each original first-pass report and
+Git source tar with its revision comment. Supply the SHA-256 values
+recorded at collection time in a separate trusted receipt. Computing
+fresh digests from an unreviewed spool would lose that independent check.
+Use the original private POSIX directories, policy files, journals and
+locks. A public Git source tar may reside outside the private spool.
+The verifier reads regular Git tar members in memory. It never imports,
+executes or extracts code from an archive.
+
+```sh
+python3 -B scripts/spec82-subscription-reconcile.py --window rolling_24h \
+  --archive "$TAR_A" "$TAR_A_SHA" "$PRIVATE/a-first-pass.json" "$A_FIRST_SHA" \
+  --archive "$TAR_B" "$TAR_B_SHA" "$PRIVATE/b-first-pass.json" "$B_FIRST_SHA" \
+  --batch "$PRIVATE/a.jsonl" "$A_SHA" "$PRIVATE/a-policy.json" \
+  --batch "$PRIVATE/b.jsonl" "$B_SHA" "$PRIVATE/b-policy.json" \
+  > "$PRIVATE/reconciled.json"
+```
+
+Pass one archive tuple for each first-pass report and one batch tuple
+per referenced journal. A first-pass report can refer to multiple
+disjoint batches made with the same revision. The current catalog,
+registry, window interpretation, policy and transport limits must still
+match. Only the code digests are reconstructed from the original source
+tar. Every selection digest, event chain and original first-pass report
+must reproduce. A busy lock, changed receipt, unmatched journal or
+repeated route ends reconciliation without a report. No publisher,
+Docker daemon, health database or HTML snapshot is accessed. The
+collection and resume commands still require the original checkout.
+
+The combined report has schema `wag.spec82.subscription-reconciled.v1`.
+It records the contributing commits and receipt digests in `provenance`.
+Use the same sample accounting as for a single first pass. The result
+covers only the supplied receipts and gives no accuracy or access grant.
+
 ## Bounds and stop policy
 
 - Serial, concurrency 1. One logical feed attempt per route; no retry or alternate-address retry.

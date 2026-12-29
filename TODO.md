@@ -2,9 +2,11 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track HEAD `31b6e7805`. Current checks are in progress. Prior verified head `31a12b3b9` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52419309994) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52419310036). Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current revision. The last code change at `31a12b3b9` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52419309994) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52419310036). Production gates remain open.
 
 ## Completed
+
+- [x] #107 B5 Added authenticated MCP checks for an unknown ID and a naturally expired, unused synthetic ingress. Both require a typed refusal with zero new searches, connections and charges. The receipt verifier rejects missing evidence and five incorrect fields. Local wheel tests passed 10 with one Linux-only skip. Installed verification is tracked by [PR checks](https://github.com/williamxhero/WAG/pull/385/checks).
 
 - [x] #132 [Reviewed both publisher-count regressions](https://github.com/williamxhero/WAG/issues/132#issuecomment-8169704331) across 328 archived pages. Each project and qualifier combination matched one page. Rust subtyping coverage remains unconfirmed. [Method and input hashes](docs/spec132-archive-20261229.md#review-of-the-two-publisher-count-losses).
 

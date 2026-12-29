@@ -52,6 +52,9 @@ def verify_outcomes(native, migration, pin, wheel_files):
     if (not isinstance(refusals, list) or len(refusals) != 3 or "release_consumed" not in refusals
             or any(reason not in ("release_consumed", "lock_busy") for reason in refusals)):
         raise RuntimeError("missing cross-worker duplicate ingress refusals")
+    require_fields(native["release_mcp"].get("unused_ingress_fixture"),
+                   unknown_id="release_consumed", expired_id="release_consumed",
+                   backend_searches=0, connection_attempts=0, ingress_used=0)
     require_fields(native["release_mcp"].get("claim_deadline_fixture"), unauthenticated_http=401,
                    status="unknown", reason="deadline_exceeded", ledger_state="claimed", ingress_used=0,
                    backend_searches=0, same_id_repeat_transactions=0)

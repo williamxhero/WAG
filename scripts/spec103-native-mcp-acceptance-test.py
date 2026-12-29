@@ -244,7 +244,7 @@ def peer_environment(env):
     return dict(env, GATEWAY_PORT=str(port), GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp")
 
 
-def duplicate_mcp_checks(node, root, environment, peer):
+def refused_mcp_calls(node, root, environment, release_id, peer=None):
     code = """
 import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -252,8 +252,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createHash } from 'node:crypto';
 const { releaseId, query, peerEndpoint } = JSON.parse(readFileSync(0, 'utf8'));
 const endpoint = new URL(process.env.GATEWAY_EVAL_URL);
-const endpoints = [endpoint, endpoint, new URL(peerEndpoint)];
-if (new Set(endpoints.map(url => url.origin)).size !== 2) throw new Error('expected two gateway origins');
+const endpoints = peerEndpoint ? [endpoint, endpoint, new URL(peerEndpoint)] : [endpoint];
+if (peerEndpoint && new Set(endpoints.map(url => url.origin)).size !== 2) throw new Error('expected two gateway origins');
 const clients = endpoints.map((_, index) =>
   new Client({ name: `native-duplicate-${index}`, version: '1.0.0' }));
 const signal = AbortSignal.timeout(4000);
@@ -272,17 +272,52 @@ try {
     }
     return body.blocked_reason;
   });
-  if (!reasons.includes('release_consumed')) throw new Error('duplicate ingress was not observed');
+  if (!reasons.includes('release_consumed')) throw new Error('release refusal was not observed');
   process.stdout.write(JSON.stringify(reasons.sort()));
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
 }
 """
     result = subprocess.run([node, "--input-type=module", "--eval", code], cwd=root / "runtime/gateway",
-                            input=json.dumps({"releaseId": RELEASE_ID, "query": QUERY,
-                                              "peerEndpoint": peer["GATEWAY_EVAL_URL"]}), env=environment,
+                            input=json.dumps({"releaseId": release_id, "query": QUERY,
+                                              "peerEndpoint": peer and peer["GATEWAY_EVAL_URL"]}), env=environment,
                             stdout=subprocess.PIPE, text=True, check=True, timeout=5)
     return json.loads(result.stdout)
+
+
+def unused_ingress_checks(node, root, env, manifest, ledger, observations, wire):
+    """Exercise authenticated ingress before any claimant and after a real deadline."""
+    from wag_protection import open_store
+
+    unknown, expired = "5" * 32, "6" * 32
+    store = open_store(manifest["root"], manifest=manifest, mode="synthetic")
+    deadline = time.monotonic() + 1
+    receipt = store.claim_release(expired, manifest["artifact_digest"], manifest["config_digest"], deadline)
+
+    def stop_before_ingress():
+        raise RuntimeError("synthetic interruption before gateway dispatch")
+
+    if getattr(store.run_release_check(receipt, stop_before_ingress), "reason", None) != "evidence_unknown":
+        raise RuntimeError("expected an interrupted synthetic operation")
+    time.sleep(max(0, deadline - time.monotonic()))
+
+    def snapshot():
+        with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
+            rows = db.execute("SELECT release_id,state,ingress_used,deadline_mono FROM release_checks "
+                              "WHERE release_id IN (?,?)", (unknown, expired)).fetchall()
+            if rows != [(expired, "unknown", 0, deadline)] or time.monotonic() < deadline:
+                raise RuntimeError("expected only an expired, unused release")
+            return (observations.read_bytes(), wire.accepts, wire.headers,
+                    db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0])
+
+    before = snapshot()
+    result = {}
+    for label, release_id in (("unknown_id", unknown), ("expired_id", expired)):
+        reason, = refused_mcp_calls(node, root, env, release_id)
+        if reason != "release_consumed" or snapshot() != before:
+            raise RuntimeError(f"{label} reached the backend or changed admission state")
+        result[label] = reason
+    return {**result, "backend_searches": 0, "connection_attempts": 0, "ingress_used": 0}
 
 
 def wait_for_claim_boundary(child, ready):
@@ -950,7 +985,7 @@ dns.lookup = (host, options) => {
             with start_gateway(peer_env) as peer:
                 winner, first, duplicates, claim_refusal = simultaneous_check(
                     commands, env, observations, resume_search,
-                    lambda: duplicate_mcp_checks(node, root, env, peer_env))
+                    lambda: refused_mcp_calls(node, root, env, RELEASE_ID, peer_env))
                 if peer.poll() is not None or gateway.poll() is not None or peer.pid == gateway.pid:
                     raise RuntimeError("duplicate ingress checks require two live gateway workers")
             tx, command = transactions[winner], commands[winner]
@@ -974,6 +1009,7 @@ dns.lookup = (host, options) => {
                     or fixture.tls_server.headers != 2 or rows != [("bing", "ok", 1), ("quark", "ok", 1)]):
                 raise RuntimeError("native MCP release search, wire, ledger, or reentry disagreed")
             ledger = Path(store) / "ledger.sqlite"
+            unused = unused_ingress_checks(node, root, env, manifest, ledger, observations, fixture.tls_server)
             report_expired = report_timeout_check(
                 command, env, tx, observations, ledger,
                 lambda pending: replay(node, tx.parents[1], pending, store, manifest_path, env,
@@ -1003,6 +1039,7 @@ dns.lookup = (host, options) => {
                                     "loser_reason": claim_refusal, "same_id_refusals": len(commands)},
             "duplicate_mcp_refusals": duplicates, "duplicate_mcp_transactions": 0,
             "duplicate_mcp_workers": 2,
+            "unused_ingress_fixture": unused,
             "readiness": readiness,
             "deadline_fixture": expired,
             "claim_deadline_fixture": claim_expired,

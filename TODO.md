@@ -6,6 +6,10 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #142 Fixed the [ade28e22e CI failure](https://github.com/williamxhero/WAG/actions/runs/52425640451/job/162172319296) in the subscription inventory caller. Coverage-only inputs omit the accuracy summary. All 4 candidate and 27 date tests passed locally.
+- [x] #60 [Target readiness observations](docs/spec60-readiness-20261229.json) over 60 seconds showed 13 HTTP 503 responses with healthy core and public status unchecked, across five distinct checks. Two additional uncached observations found configuration reads of 1693–1739 ms and cumulative snapshot times of 2581–2628 ms. No new search was requested.
+- [x] #108 [Published C3, C4 and C6 evidence](https://github.com/williamxhero/WAG/issues/108#issuecomment-8170654611). Full tests passed for [rollback](https://github.com/williamxhero/WAG/actions/runs/52424632994) and [receipt verification](https://github.com/williamxhero/WAG/actions/runs/52425264238).
+
 - [x] #142 Added frozen-host date accuracy and excluded-page counts alongside overall and WeChat statistics. All 27 offline date tests passed, including the exact 95% threshold, a below-threshold case, absent labels and off-list publishers. [Scoring notes](docs/spec82-subscription-probe.md). Real independent labels and strict-day coverage remain outstanding.
 
 - [x] #108 AC-C3/C4 The installed receipt verifier now checks the two-process claim race, interrupted claims, preflight refusal and four timeout stages, including retained charges and zero repeats. All 11 Linux verifier tests passed. Rechecked both downloaded wheel profiles from [05c625c65](https://github.com/williamxhero/WAG/actions/runs/52422635912) and [19dd640e9](https://github.com/williamxhero/WAG/actions/runs/52424632994) with the stricter verifier.

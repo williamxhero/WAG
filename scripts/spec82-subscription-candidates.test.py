@@ -94,6 +94,7 @@ console.log(JSON.stringify([audit(search), audit({ ...search, release_id: 'relea
         targets.write_bytes(report)
         coverage = runpy.run_path(str(HERE / "spec82-date-benchmark.py"))["host_coverage"]
         result = coverage(targets, {"sub0.com": {"dated": 1}})
+        self.assertNotIn("target_sample", result)
         self.assertEqual(result["dated_target_hosts"], 1)
         self.assertEqual(result["target_host_audit"]["audit_sha256"], data["audit_sha256"])
         data["hosts"].reverse()

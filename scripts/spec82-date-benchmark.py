@@ -171,18 +171,21 @@ def read_target_hosts(path):
 def host_coverage(path, hosts):
     targets, provenance = read_target_hosts(path)
     missing = sorted(name for name in targets if not hosts.get(name, {}).get("dated"))
+    coverage = {**provenance, "dated_target_hosts": 50 - len(missing), "missing_dated_target_hosts": missing}
+    # Subscription inventory callers have coverage counts only, without scored pages.
+    if any(not {"pages", "dated", "correct"} <= stats.keys() for stats in hosts.values()):
+        return coverage
     selected = [stats for host, stats in hosts.items() if host in targets]
     pages = sum(stats["pages"] for stats in selected)
     dated = sum(stats["dated"] for stats in selected)
     correct = sum(stats["correct"] for stats in selected)
-    return {**provenance,
+    return {**coverage,
             "target_sample": {
                 "pages": pages, "excluded_pages": sum(stats["pages"] for stats in hosts.values()) - pages,
                 "date_denominator": dated, "dates_correct": correct,
                 "date_accuracy": correct / dated if dated else None,
                 "date_accuracy_at_least_95_percent": dated > 0 and 20 * correct >= 19 * dated,
-            },
-            "dated_target_hosts": 50 - len(missing), "missing_dated_target_hosts": missing}
+            }}
 
 
 def reviewed_samples(manifest, batch):

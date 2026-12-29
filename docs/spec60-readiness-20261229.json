@@ -1,0 +1,237 @@
+{
+  "start_utc": "2026-12-29T01:36:00.622268+00:00",
+  "release_id": "9ce9277567dd47ad9d9d3d8f24c48d21",
+  "journal_sha256": "a89db969dfbff2bc3ff4390b2c096dde9efd5b3848a31de05c766d7a02e31616",
+  "same_journal_pid_restart_count": true,
+  "readiness_sha256": "71424a87b168f6ece85eca94ec1befc5ed4f4ad3f64b10d0c3b8aee20abaaab4",
+  "scope": "Authenticated target GET /readyz only. No search or release operation requested.",
+  "http": 503,
+  "status": "degraded",
+  "core_ok": true,
+  "public_connectivity_ok": false,
+  "dependencies": [
+    {
+      "name": "searxng_config",
+      "status": null,
+      "ok": true
+    },
+    {
+      "name": "crawl4ai",
+      "status": null,
+      "ok": true
+    },
+    {
+      "name": "playwright",
+      "status": null,
+      "ok": true
+    },
+    {
+      "name": "searxng_search",
+      "status": "not_checked",
+      "ok": false
+    },
+    {
+      "name": "egress_proxy",
+      "status": "not_checked",
+      "ok": false
+    }
+  ],
+  "samples": [
+    {
+      "offset_ms": 0,
+      "elapsed_ms": 2591,
+      "checked_at": "2026-12-29T01:36:03.212Z"
+    },
+    {
+      "offset_ms": 5000,
+      "elapsed_ms": 2,
+      "checked_at": "2026-12-29T01:36:03.212Z"
+    },
+    {
+      "offset_ms": 10000,
+      "elapsed_ms": 1,
+      "checked_at": "2026-12-29T01:36:03.212Z"
+    },
+    {
+      "offset_ms": 15000,
+      "elapsed_ms": 2675,
+      "checked_at": "2026-12-29T01:36:18.297Z"
+    },
+    {
+      "offset_ms": 20001,
+      "elapsed_ms": 2,
+      "checked_at": "2026-12-29T01:36:18.297Z"
+    },
+    {
+      "offset_ms": 25001,
+      "elapsed_ms": 2,
+      "checked_at": "2026-12-29T01:36:18.297Z"
+    },
+    {
+      "offset_ms": 30001,
+      "elapsed_ms": 2578,
+      "checked_at": "2026-12-29T01:36:33.201Z"
+    },
+    {
+      "offset_ms": 35001,
+      "elapsed_ms": 2,
+      "checked_at": "2026-12-29T01:36:33.201Z"
+    },
+    {
+      "offset_ms": 40001,
+      "elapsed_ms": 2,
+      "checked_at": "2026-12-29T01:36:33.201Z"
+    },
+    {
+      "offset_ms": 45001,
+      "elapsed_ms": 2591,
+      "checked_at": "2026-12-29T01:36:48.213Z"
+    },
+    {
+      "offset_ms": 50001,
+      "elapsed_ms": 2,
+      "checked_at": "2026-12-29T01:36:48.213Z"
+    },
+    {
+      "offset_ms": 55001,
+      "elapsed_ms": 2,
+      "checked_at": "2026-12-29T01:36:48.213Z"
+    },
+    {
+      "offset_ms": 60001,
+      "elapsed_ms": 2598,
+      "checked_at": "2026-12-29T01:37:03.219Z"
+    }
+  ],
+  "timing_followup": {
+    "start_utc": "2026-12-29T01:38:27.387508+00:00",
+    "samples": [
+      {
+        "offset_ms": 0,
+        "elapsed_ms": 2631,
+        "checked_at": "2026-12-29T01:38:30.017Z",
+        "dependencies": [
+          {
+            "name": "searxng_config",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 1739
+          },
+          {
+            "name": "crawl4ai",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 2
+          },
+          {
+            "name": "playwright",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 2
+          },
+          {
+            "name": "searxng_search",
+            "status": "not_checked",
+            "ok": false,
+            "lookup_reason": "evidence_unknown",
+            "duration_ms": 2628
+          },
+          {
+            "name": "egress_proxy",
+            "status": "not_checked",
+            "ok": false,
+            "lookup_reason": "evidence_unknown",
+            "duration_ms": 2628
+          }
+        ]
+      },
+      {
+        "offset_ms": 12001,
+        "elapsed_ms": 2,
+        "checked_at": "2026-12-29T01:38:30.017Z",
+        "dependencies": [
+          {
+            "name": "searxng_config",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 1739
+          },
+          {
+            "name": "crawl4ai",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 2
+          },
+          {
+            "name": "playwright",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 2
+          },
+          {
+            "name": "searxng_search",
+            "status": "not_checked",
+            "ok": false,
+            "lookup_reason": "evidence_unknown",
+            "duration_ms": 2628
+          },
+          {
+            "name": "egress_proxy",
+            "status": "not_checked",
+            "ok": false,
+            "lookup_reason": "evidence_unknown",
+            "duration_ms": 2628
+          }
+        ]
+      },
+      {
+        "offset_ms": 24001,
+        "elapsed_ms": 2582,
+        "checked_at": "2026-12-29T01:38:53.970Z",
+        "dependencies": [
+          {
+            "name": "searxng_config",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 1693
+          },
+          {
+            "name": "crawl4ai",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 3
+          },
+          {
+            "name": "playwright",
+            "status": null,
+            "ok": true,
+            "lookup_reason": null,
+            "duration_ms": 2
+          },
+          {
+            "name": "searxng_search",
+            "status": "not_checked",
+            "ok": false,
+            "lookup_reason": "evidence_unknown",
+            "duration_ms": 2581
+          },
+          {
+            "name": "egress_proxy",
+            "status": "not_checked",
+            "ok": false,
+            "lookup_reason": "evidence_unknown",
+            "duration_ms": 2581
+          }
+        ]
+      }
+    ]
+  }
+}

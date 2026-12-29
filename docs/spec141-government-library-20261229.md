@@ -59,3 +59,57 @@ fixture verifies separate WAG article reads, a maximum of seven requests
 including loopback, a refusal on the second detail, overlap at position
 three, incompatible and malformed encodings, and resumption without new
 connections. These observations do not establish live page coverage.
+
+## Target observation
+
+After [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52485524035)
+and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52485523998)
+passed at [ab1f94fd7](https://github.com/williamxhero/WAG/commit/ab1f94fd710f20419a72b9cea5926369da0c7222),
+the target made one selection at 09:09:04 UTC. All five offline fixtures
+had passed there on Docker 29.1.3, Linux amd64, using the pinned image.
+The three earlier article URL digests matched the policy journal and
+the shared health database. The two news journals had no article
+requests. No old journal contained a stop or unfinished request.
+
+The two review hashes matched. All six publisher GETs and the local feed
+request returned HTTP 200. All 20 feed items contained a publication date.
+The first three links led to three distinct new pages. None supplied an
+extracted publication field. Each received E4 from `feed.item.pubDate`.
+E1 and E2 coverage were both 0/3, with no verified rolling-day match.
+Keep the route disabled. No content was saved for relabeling. The private
+container and daemon exited. The production release, ledger and service
+status summaries were byte-identical across the check.
+
+Read-only aggregation reproduced the report. For the full catalog, we
+checked the hashes of all three first-pass reports and the chains of all
+four journals. The catalog, route, clock, policy and selection digests
+matched the corresponding private inputs. Each selected row matched its
+individual report. Only one copy of each unchecked row contributes to
+the denominator. The [original policy](spec141-government-coverage-20261229.md#first-live-observation)
+and [news](spec141-government-news-20261229.md#live-selections) outcomes
+remain unchanged.
+
+| First pass across the frozen catalog | Routes | Article slots |
+| --- | ---: | ---: |
+| Successful feeds with three distinct pages each | 2 | 6 |
+| Feed rejected by local admission | 2 | 6 |
+| Unchecked, including 18 static refusals | 87 | 261 |
+| Total | 91 | 273 |
+
+There were 23 requests and 23 responses across the four runs. The six
+distinct pages contributed zero E1 hits, one E2 hit and zero verified
+rolling-day results. The other 69 unchecked routes still need individual
+review. No scheduled feed was enabled.
+
+| Private input or receipt | SHA-256 |
+| --- | --- |
+| Source archive | `18fcf03373a4936aaaffc8271dc15bbb15a46c33ce31490475d9642bbdedd0f8` |
+| 24-file checksum manifest | `1595e24897ffee612c453af9e22c9253446c7b4c9c3b4ae814551f54028cd393` |
+| Target fixture log | `bafa70cdbd679a016125e6cf671a08a4c69b1facf38c2f7adbe32cb1281cb87f` |
+| Policy | `b30f75a99f13c5716ce25f3b7670d3661c3d7ca6a08d53fb2c1e805c3075e20f` |
+| Preview | `0c80ad5451effd3da8b31758f75fc97c294a4667acc9df83f8b75108b3ee7d0e` |
+| Selection | `1c03c172e157f2dc516a2febcd31273a978ba0ebceb7b208b3c47c71388fd9ed` |
+| Journal, 29 records | `68911dbedcee1d7201dfb87bf31c655f2b44a3a5ac7231b119e30ae312183393` |
+| Final journal chain head | `28bba940c4ead239c95a2a7d692b8bffc8ccad5388d6a0e06486b3c91f7491e6` |
+| Run and aggregate reports | `3e9483dcc13583b0efe18163bad2a945205661ead75d14c6b357fe6fbe443a5f` |
+| Library first-pass report | `b3689dbf1306055c7e5fcc3a9ed3a2017b65839d20c16d358fd8e923b2598e53` |

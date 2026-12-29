@@ -317,6 +317,21 @@ def migrated_loopback(executable, manifest_path, ledger):
             "reader_confirmed_dispatch": True, "refusals": refusals}
 
 
+def expiry_clock_observation(ledger):
+    """Report clock deltas from this disposable store without publishing its identity."""
+    from wag_protection.ledger import _clock, _clock_matches
+
+    with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+        previous = json.loads(db.execute("SELECT checkpoint FROM state").fetchone()[0])
+        clock_errors = db.execute("SELECT count(*) FROM poison WHERE reason='clock_error'").fetchone()[0]
+    now = _clock()
+    wall = now["wall"] - previous["wall"]
+    mono = now["mono"] - previous["mono"]
+    return {"same_boot": previous["boot"] == now["boot"], "wall_seconds": round(wall, 6),
+            "monotonic_seconds": round(mono, 6), "difference_seconds": round(wall - mono, 6),
+            "clock_matches": _clock_matches(previous, now), "clock_error_rows": clock_errors}
+
+
 def cross_uid_pause(executable, manifest_path, ledger, *, wait_for_expiry=False):
     """New native challenge, then fresh probe and native processes against the same store."""
     observations = []
@@ -384,7 +399,17 @@ def cross_uid_pause(executable, manifest_path, ledger, *, wait_for_expiry=False)
                 print(json.dumps({"waiting_for_actual_expiry": evidence}), file=sys.stderr, flush=True)
                 while (remaining := pauses[0][1] - time.monotonic()) > 0:
                     time.sleep(remaining)
-                resumed = launch("pause-expired", "ok", 1)["status"]
+                # This read is diagnostic only. Admission always belongs to the installed worker.
+                print(json.dumps({"before_expiry_worker": expiry_clock_observation(ledger)}),
+                      file=sys.stderr, flush=True)
+                try:
+                    resumed = launch("pause-expired", "ok", 1)["status"]
+                except (RuntimeError, subprocess.SubprocessError):
+                    print(json.dumps({"failed_expiry_worker": expiry_clock_observation(ledger),
+                                      "additional_http_requests": len(observations) - 1,
+                                      "attempts_and_pause_unchanged": state() == (rows, pauses)}),
+                          file=sys.stderr, flush=True)
+                    raise
                 after, remaining_pauses = state()
                 if (len(observations) != 2 or observations[1] != ("/pause", rows + [pending])
                         or len(after) != 2 or after[0] != rows[0] or after[1][:4] != (*pending[:3], resumed)

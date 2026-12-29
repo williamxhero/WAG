@@ -6,7 +6,10 @@ import json
 import os
 from pathlib import Path
 import runpy
+import sqlite3
+import sys
 import tempfile
+from types import ModuleType
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -17,6 +20,40 @@ verify = checks["verify_wheel"]
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_expiry_diagnostic_observes_the_installed_clock_decision_without_changing_the_store(self):
+        fixture = runpy.run_path(str(Path(__file__).with_name("spec103-native-ledger-acceptance-test.py")))
+        previous = {"wall": 1100.0, "mono": 100.0, "boot": "private-boot-value"}
+        sample = {"wall": 4702.75, "mono": 3700.25, "boot": previous["boot"]}
+        ledger = ModuleType("wag_protection.ledger")
+        ledger._clock = lambda: sample
+        decisions = []
+
+        def matches(before, after):
+            self.assertEqual((before, after), (previous, sample))
+            decisions.append(True)
+            return False
+
+        ledger._clock_matches = matches
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {"wag_protection.ledger": ledger}):
+            path = Path(directory) / "fixture.sqlite"
+            db = sqlite3.connect(path)
+            try:
+                db.execute("CREATE TABLE state(checkpoint TEXT)")
+                db.execute("INSERT INTO state VALUES (?)", (json.dumps(previous),))
+                db.execute("CREATE TABLE poison(reason TEXT)")
+                db.executemany("INSERT INTO poison VALUES (?)", [("clock_error",), ("other",)])
+                db.commit()
+            finally:
+                db.close()
+            before = path.read_bytes()
+            result = fixture["expiry_clock_observation"](path)
+            self.assertEqual(result, dict(same_boot=True, wall_seconds=3602.75, monotonic_seconds=3600.25,
+                                          difference_seconds=2.5, clock_matches=False, clock_error_rows=1))
+            self.assertEqual(decisions, [True])
+            self.assertNotIn(previous["boot"], json.dumps(result))
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_candidate_checks_require_matching_claim_receipt(self):
         with self.assertRaises(ValueError):
             checks["ci_pin"]("../native")

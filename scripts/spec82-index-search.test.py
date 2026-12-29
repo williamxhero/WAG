@@ -893,6 +893,72 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(index.field_fallback(original, NOW), [])
             self.assertEqual([x["document_id"] for x in index.field_fallback(original, NOW, variants=forms[1:])], ["full"])
 
+    def test_script_title_preference_requires_independent_uncontested_evidence(self):
+        refine = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["refine_field_recall"]
+        original, converted = "观测规则", "觀測規則"
+        args = SimpleNamespace(field_fallback=True, strict=False, source=None, query=original)
+
+        def document(name, title, body, score):
+            return {"document_id": name, "canonical_url": f"https://{name}.example/",
+                    "title": title, "body": body, "raw_score": score}
+
+        plain = document("plain", "普通资料", "观测资料和规则", -6)
+        hit = document("hit", "觀測台", "相关規則", -7)
+        other = document("other", "规则公告", "观测工作", -6)
+        # The same shortlist can be compared across writing systems, but
+        # aliases and partial phrases may not earn a preferred URL.
+        def check(best, rival=plain, *, query=original, variant=converted, extra=(), shortlist=None):
+            args.query = query
+            fields = [best, rival]
+            index = SimpleNamespace(field_fallback=lambda q, now, source, variants=(): fields if variants else [rival])
+            rows = [rival, best] if shortlist is None else shortlist
+            result, mode, preferred = refine(index, args, [query, variant, *extra], rows,
+                                             "han_fallback", NOW, conversions=[variant])
+            self.assertIs(result, rows)
+            self.assertEqual(mode, "han_fallback")
+            return preferred
+
+        self.assertEqual(check(hit), hit["canonical_url"])
+        self.assertEqual(check(other, query=converted, variant=original), other["canonical_url"])
+        self.assertIsNone(check(hit, rival=other))
+        self.assertIsNone(check(hit, extra=["觀測方法"]))
+        self.assertIsNone(check(hit, query="观测规则 v2", variant="觀測規則 v2"))
+        self.assertIsNone(check(hit, shortlist=[plain]))
+        self.assertIsNone(check({**hit, "body": "规则"}))
+        self.assertIsNone(check({**hit, "body": "測規"}))
+        self.assertIsNone(check({**hit, "body": "觀測"}))
+        self.assertIsNone(check({**hit, "title": "资料", "body": "觀測規則"}))
+        args.strict = True
+        self.assertIsNone(check(hit))
+
+    def test_script_preference_preserves_han_recall_and_reaches_fusion(self):
+        search = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))
+        query, converted = "风暴预警如何观测", "風暴預警如何觀測"
+        args = SimpleNamespace(query=query, strict=False, gateway=False, release_lookup=False,
+                               field_fallback=True, han_fallback=True, ascii_fallback=False, source=None,
+                               corpus_rank=True, window="rolling_24h", limit=10)
+        with tempfile.TemporaryDirectory() as folder, closing(OfflineIndex(
+                Path(folder) / "index.sqlite", "pretokenized")) as index:
+            registry = {name: {"publisher": name, "tier": "T1"} for name in ("local", "station")}
+            index.ingest([
+                {"document_id": name, "canonical_url": f"https://{name}.example/", "source_id": name,
+                 "title": title, "body": body, "source_tier": "T1", "html": ""}
+                for name, title, body in [("local", "综合通告", "风暴季节注意安全，如何准备预警。"),
+                                          ("station", "風暴中心", "氣象觀測資料，發布預警。")]
+            ], NOW)
+            queries = [query, converted]
+            rows, mode = search["recall"](index, args, queries, NOW, conversions=[converted])
+            self.assertEqual([row["document_id"] for row in rows], ["local", "station"])
+            fields = index.field_fallback(query, NOW, variants=[converted])
+            self.assertFalse(search["dominant_field_match"](fields))
+            refined, mode, preferred = search["refine_field_recall"](
+                index, args, queries, rows, mode, NOW, conversions=[converted])
+            self.assertEqual(preferred, "https://station.example/")
+            self.assertIs(refined, rows)
+            report = search["evaluate_candidates"](index, args, registry, NOW, refined, mode, preferred)
+            self.assertEqual([row["url"] for row in report["results"]],
+                             ["https://station.example/", "https://local.example/"])
+
     def test_a_shared_field_winner_keeps_its_clear_original_lead(self):
         refine = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["refine_field_recall"]
         args = SimpleNamespace(field_fallback=True, strict=False, query="original", source=None)

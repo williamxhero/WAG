@@ -10,7 +10,7 @@ import sqlite3
 import subprocess
 import sys
 
-from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, interleave, timestamp, validate_publishers
+from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, han_bigrams, interleave, timestamp, validate_publishers
 from spec82_query_expansion import MAX_TERM_LENGTH, expand_query_forms, load_expansion
 
 
@@ -94,7 +94,32 @@ def dominant_field_match(rows):
     return len(rows) >= 2 and rows[0]["raw_score"] < 2 * rows[1]["raw_score"]
 
 
-def refine_field_recall(index, args, queries, candidates, mode, now):
+def script_title_preference(queries, conversions, candidates, fields):
+    # Interleaving puts the original spelling first. Break that tie only
+    # when joint field ranking and a unique title/body match agree.
+    if (not conversions or queries != [queries[0], *conversions]
+            or any(not re.fullmatch(r"[㐀-鿿\s]+", query) for query in queries)):
+        return None
+    winner = fields[0]
+    if not any(row["document_id"] == winner["document_id"] for row in candidates):
+        return None
+    forms = [han_bigrams(query) for query in queries]
+
+    def supported(row):
+        for pairs in forms:
+            title = [pos for term, pos in pairs.items() if term in row["title"]]
+            body = [pos for term, pos in pairs.items() if term in row["body"]]
+            if title and body and (max(body) - min(title) >= 2 or max(title) - min(body) >= 2):
+                return True
+        return False
+
+    if supported(winner) and not any(supported(row) for row in [*candidates, *fields]
+                                     if row["document_id"] != winner["document_id"]):
+        return winner["canonical_url"]
+    return None
+
+
+def refine_field_recall(index, args, queries, candidates, mode, now, *, conversions=()):
     if not args.field_fallback or mode == "phrase" or mode.startswith("github_release") or (args.strict and candidates):
         return candidates, mode, None
     fields = index.field_fallback(args.query, now, args.source, variants=queries[1:])
@@ -111,6 +136,8 @@ def refine_field_recall(index, args, queries, candidates, mode, now):
     if preferred:
         merged = {row["document_id"]: row for row in [*fields, *candidates]}
         return list(merged.values()), "field_fallback", preferred
+    if mode == "han_fallback" and not args.strict:
+        return candidates, mode, script_title_preference(queries, conversions, candidates, fields)
     return candidates, mode, None
 
 
@@ -264,7 +291,7 @@ def main():
             else:
                 candidates, recall_mode = recall(index, args, queries, timestamp(now), projects, conversions)
                 candidates, recall_mode, preferred = refine_field_recall(
-                    index, args, queries, candidates, recall_mode, timestamp(now))
+                    index, args, queries, candidates, recall_mode, timestamp(now), conversions=conversions)
                 portal = None
                 if args.portal_ranking and not recall_mode.startswith("github_release"):
                     portal = index.official_portal(args.query, timestamp(now), registry, args.source)

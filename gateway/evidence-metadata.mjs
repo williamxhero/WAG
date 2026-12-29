@@ -488,6 +488,7 @@ const PUBLICATION_BYLINES = {
     path: /^\/article\/\d+\.html$/,
     selector: 'div.article-info > p.info-s > span:has(+ span.hit)',
     pattern: EXACT_LOCAL_DATE,
+    corroborate: jiemianPublication,
   },
   'https://www.cac.gov.cn': {
     path: /^\/\d{4}-\d{2}\/\d{2}\/c_\d+\.htm$/,
@@ -590,9 +591,32 @@ function corroboratedPublicationDay(document, selector) {
   return { ...normalizePagePublicationDate(publication.on), source: 'html.chinese.publication_label', raw: publication.on };
 }
 
+// The two article layouts expose the same headline and byline. Only the
+// publisher's Unix field establishes an instant. The wall clock checks it.
+function jiemianPublication(document, selector) {
+  const epochs = document.querySelectorAll('[data-article-publish-time]');
+  const bylines = document.querySelectorAll(selector);
+  if (epochs.length !== 1 || bylines.length !== 1) return null;
+  const epoch = epochs[0];
+  if (!epoch.matches('div.article-info > p:not(.info-s) > span:has(+ span.hit)') || epoch.childNodes.length) return null;
+  const headline = span => {
+    const header = span.closest('div.article-info').previousElementSibling;
+    if (!header?.matches('div.article-header')) return '';
+    const titles = header.querySelectorAll(':scope > h1');
+    return titles.length === 1 ? text(titles[0].textContent) : '';
+  };
+  const title = headline(bylines[0]);
+  const seconds = epoch.getAttribute('data-article-publish-time');
+  if (!title || title !== headline(epoch) || !/^[1-9]\d{9}$/.test(seconds)) return null;
+  const ms = Number(seconds) * 1000;
+  const local = new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replaceAll('-', '/').replace('T', ' ');
+  return { local, raw: new Date(ms).toISOString(), original: seconds };
+}
+
 function chinesePublicationCandidates(document, byline) {
   const siteSelector = byline?.selector;
   const selected = byline?.select?.(document, siteSelector);
+  const proof = byline?.corroborate?.(document, siteSelector);
   const blocks = siteSelector ? PUBLICATION_BLOCKS + ', ' + siteSelector : PUBLICATION_BLOCKS;
   const candidates = [];
   if (byline?.publicationDaySelector) {
@@ -622,6 +646,11 @@ function chinesePublicationCandidates(document, byline) {
       for (const match of content.matchAll(pattern)) {
         const value = siteByline && byline.normalize ? byline.normalize(match[1]) : match[1];
         const raw = value.replace(/(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/, (_, year, month, day) => `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`).replace(/\s+(Z|[+-]\d{2}:?\d{2})$/i, '$1');
+        if (siteByline && proof && raw === proof.local) {
+          candidates.push({ ...normalizePagePublicationDate(proof.raw), source: `html.chinese.${rule}`,
+            raw: proof.raw, original: proof.original });
+          continue;
+        }
         const normalized = normalizePagePublicationDate(raw);
         if (normalized) candidates.push({ ...normalized, source: `html.chinese.${rule}`, raw });
       }

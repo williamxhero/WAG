@@ -10,6 +10,42 @@ const URL = 'https://synthetic.example/article';
 const CLOCK = '2026-10-13T04:00:00.000Z';
 const extract = html => extractPageEvidence(html, URL, {}, CLOCK, { chinesePublicationDates: true });
 
+test('Jiemian Unix seconds require matching article headings and the visible local minute', () => {
+  const url = 'https://www.jiemian.com/article/123.html';
+  const instant = '2026-10-12T16:01:34.000Z';
+  const seconds = String(Date.parse(instant) / 1000);
+  const header = '<div class="article-header"><h1>文章标题</h1></div><div class="article-info">';
+  const end = '<span class="hit"></span></p></div>';
+  const epoch = header + `<p><span data-article-publish-time="${seconds}"></span>` + end;
+  const visible = header + '<p class="info-s"><span>2026/10/13 00:01</span>' + end;
+  const html = epoch + visible;
+  const today = resolveNewsWindow({ now: CLOCK, window: 'calendar_today' });
+  const read = (body, target = url) => extractPageEvidence(body, target, {}, CLOCK, { chinesePublicationDates: true });
+  const proof = evaluateSpec82Evidence(read(html), today);
+  assert.equal(proof.status, 'verified');
+  assert.equal(proof.evidence_level, 'E2');
+  assert.equal(proof.published_at, instant);
+  // Instants store the UTC day, but calendar_today is evaluated in Shanghai.
+  assert.equal(proof.published_on, '2026-10-12');
+  assert.equal(proof.diagnostics[0].original, seconds);
+  for (const field of ['', epoch + epoch, epoch.replace(seconds, seconds + '000'), epoch.replace(seconds, 'invalid'),
+    epoch.replace('文章标题', '其他文章'), epoch.replace(seconds, String(Number(seconds) + 60)),
+    `<aside>${epoch}</aside>`, `<div hidden>${epoch}</div>`, `<div class="recommended">${epoch}</div>`]) {
+    const result = evaluateSpec82Evidence(read(field + visible), today);
+    assert.equal(result.precision, 'unknown-timezone');
+    assert.equal(result.published_at, null);
+  }
+  assert.equal(read(html + visible).published_at, null);
+  for (const target of [URL, url.replace('123', 'abc'), url.replace('https:', 'http:')]) {
+    assert.equal(read(html, target).published_at, null);
+  }
+  assert.equal(extractPageEvidence(html, url, {}, CLOCK).published_at, null);
+  const meta = '<meta property="article:published_time" content="2026-10-13T02:00:00Z">';
+  assert.equal(evaluateSpec82Evidence(read(meta + html), today).reason, 'conflicting_evidence');
+  const future = html.replace(seconds, String(Number(seconds) + 43200)).replace('00:01', '12:01');
+  assert.equal(evaluateSpec82Evidence(read(future), today).status, 'unknown');
+});
+
 test('policy first publication clocks check the page without borrowing a feed timezone', () => {
   const url = 'https://www.gov.cn/zhengce/content/202610/content_123.htm';
   const read = (html, target = url) => extractPageEvidence(html, target, {}, CLOCK, { chinesePublicationDates: true });

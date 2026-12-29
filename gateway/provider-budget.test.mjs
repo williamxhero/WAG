@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, unlinkSync, readFileSync, existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createPersistentBudgetLedger, createBudgetedProviderSearch } from './provider-budget.mjs';
+import { createPersistentBudgetLedger, createBudgetedProviderSearch, readCurrentProviderReservations } from './provider-budget.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
 import { createBudgetLedger } from './provider-contract.mjs';
 import { createProviderRouting } from './provider-routing.mjs';
@@ -26,6 +26,56 @@ function database(t) {
     return ledger;
   } };
 }
+
+test('read-only open-month snapshot reports every retained UTC day without initializing or advancing the clock', t => {
+  const f = database(t);
+  let time = NOW;
+  const now = () => time;
+  const read = () => readCurrentProviderReservations({ databasePath: f.databasePath, now });
+  assert.throws(read, /budget_storage_error/);
+  assert.equal(existsSync(f.databasePath), false);
+  const ledger = f.open({ initialize: true, now });
+  ledger.reserve('tencent');
+  ledger.reserve('baidu');
+  ledger.reserve('baidu');
+  time += 86400000;
+  ledger.reserve('aliyun', 2);
+  const before = readFileSync(f.databasePath);
+  const expected = { schema: 'wag.provider-reservations.v1', observed_at: '2026-10-14T04:00:00.000Z',
+    month: '2026-10', daily: [
+      { day: '2026-10-13', provider: 'baidu', calls: 2 },
+      { day: '2026-10-13', provider: 'tencent', calls: 1 },
+      { day: '2026-10-14', provider: 'aliyun', calls: 1 },
+    ], providers: { baidu: { reservations: 2, reserved_cents: 0 },
+      aliyun: { reservations: 1, reserved_cents: 2 }, tencent: { reservations: 1, reserved_cents: 3 } },
+    reserved_cents: 5 };
+  assert.deepEqual(read(), expected);
+  time = Date.parse('2026-11-01T00:00:00Z');
+  const november = read();
+  assert.equal(november.month, '2026-11');
+  assert.deepEqual(november.daily, []);
+  assert.equal(november.reserved_cents, 0);
+  for (const provider of Object.values(november.providers)) {
+    assert.deepEqual(provider, { reservations: 0, reserved_cents: 0 });
+  }
+  time = NOW;
+  assert.throws(read, /budget_clock_regression/);
+  time += 86400000;
+  assert.deepEqual(read(), expected);
+  assert.deepEqual(readFileSync(f.databasePath), before);
+});
+
+test('reservation snapshot rejects inconsistent live counters even when the global sum looks plausible', t => {
+  const f = database(t);
+  const writer = f.open({ initialize: true });
+  writer.reserve('tencent');
+  writer.close();
+  const db = new DatabaseSync(f.databasePath);
+  try { db.exec("UPDATE daily_usage SET calls=2 WHERE provider='tencent'"); }
+  finally { db.close(); }
+  assert.throws(() => readCurrentProviderReservations({ databasePath: f.databasePath, now: () => NOW }),
+    /budget_storage_error/);
+});
 
 test('an HTTP 200 throttle with results consumes its reservation without poisoning the cache', async t => {
   const budget = database(t).open({ initialize: true });

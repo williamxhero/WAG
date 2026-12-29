@@ -15,11 +15,21 @@ export function privateDirectory(directory) {
       ((info.mode & 0o077) !== 0 || info.uid !== process.getuid()))) throw new Error('unsafe provider directory');
 }
 
-export function readClosedProviderMonth(month, { databasePath = PROVIDER_BUDGET_PATH, now = Date.now } = {}) {
+function withReadOnlyLedger(read, { databasePath = PROVIDER_BUDGET_PATH, now = Date.now } = {}) {
   privateDirectory(path.dirname(databasePath));
   const ledger = createPersistentBudgetLedger({ databasePath, now,
     openDatabase: filename => new DatabaseSync(filename, { readOnly: true }) });
-  try { return ledger.closedMonth(month); } finally { ledger.close(); }
+  try { return read(ledger); } finally { ledger.close(); }
+}
+
+export function readClosedProviderMonth(month, options) {
+  return withReadOnlyLedger(ledger => ledger.closedMonth(month), options);
+}
+
+// The live month has only reservation counters. No statement, refund or allowance
+// can be derived from this view, even when the previous month had no activity.
+export function readCurrentProviderReservations(options) {
+  return withReadOnlyLedger(ledger => ledger.currentReservations(), options);
 }
 
 // The previous ledger format permitted 100 Baidu calls per day. Preserve
@@ -97,7 +107,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
       throw budgetError();
     }
   }
-  function usage({ day, month }, { closedMonth = false } = {}) {
+  function usage({ day, month }, { closedMonth = false, dailyRows } = {}) {
     const providers = {};
     let globalMonthlyCents = 0;
     // quick_check cannot detect a missing counter row. Reconcile retained daily totals before
@@ -111,6 +121,7 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
           || !/^\d{4}-\d\d-\d\d$/.test(row.day) || new Date(row.day).toISOString().slice(0, 10) !== row.day
           || row.day > day) throw budgetError();
       dailyTotals.set(row.provider, integer((dailyTotals.get(row.provider) ?? 0) + calls));
+      dailyRows?.push({ day: row.day, provider: row.provider, calls });
       if (dailyStats) {
         const stats = dailyStats.get(row.provider) ?? { peak: 0, over: 0 };
         stats.peak = Math.max(stats.peak, calls);
@@ -176,6 +187,20 @@ export function createPersistentBudgetLedger({ databasePath, initialize = false,
     },
     snapshot() {
       return transact('BEGIN', usage).result;
+    },
+    currentReservations() {
+      // Read daily and monthly counters from the same validated SQLite snapshot.
+      return transact('BEGIN', period => {
+        const daily = [];
+        const totals = usage(period, { dailyRows: daily });
+        daily.sort((a, b) => a.day.localeCompare(b.day) || a.provider.localeCompare(b.provider));
+        const providers = Object.fromEntries(Object.keys(COST_CENTS).map(name => {
+          const row = totals.providers[name];
+          return [name, { reservations: row?.monthlyCalls ?? 0, reserved_cents: row?.monthlyCents ?? 0 }];
+        }));
+        return { schema: 'wag.provider-reservations.v1', observed_at: new Date(period.timestamp).toISOString(),
+          month: period.month, daily, providers, reserved_cents: totals.globalMonthlyCents };
+      }).result;
     },
     closedMonth(month) {
       if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new TypeError('invalid month');

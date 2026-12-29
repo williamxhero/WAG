@@ -160,6 +160,49 @@ def check_cac(*, outside=False, ambiguous=False):
                       "fixture_reads_including_policy": len(calls), "articles": len(entries)}))
 
 
+def check_qbitai(*, outside=False):
+    import spec82_rsshub_qbitai as qb
+    links = [qb.BASE + f"/2026/12/{number}.html" for number in range(10)]
+    if outside:
+        links[-1] = "https://other.example/2026/12/9.html"
+    rss = ('<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>'
+           f'<title>资讯</title><atom:link rel="self" href="{qb.FEED.lower()}" type="application/rss+xml"/>' +
+           "".join(f'<item><title>Item {i}</title><link>{url}</link>'
+                   '<pubDate>Wed, 02 Dec 2026 03:00:00 GMT</pubDate></item>'
+                   for i, url in enumerate(links)) + '</channel></rss>').encode()
+    calls = []
+
+    class Fixture:
+        def fetch(self, url, kind, attempt_id, *, publisher):
+            calls.append(url)
+            if url in qb.REVIEWS:
+                return {"final_url": url, "sha256": qb.REVIEWS[url]}
+            if url == qb.FEED:
+                return {"final_url": url, "content_type": "application/rss+xml; charset=UTF-8", "body": rss}
+            if url not in links or outside:
+                raise AssertionError("unexpected QbitAI fixture read")
+            return {"final_url": url, "content_type": "text/html", "body": b'<div class="article">OK</div>'}
+
+    reader = qb.Publisher(Fixture(), {})
+    prefix = [*qb.REVIEWS, qb.FEED]
+    try:
+        status, body = gov.isolated_feed(gov.sha(gov.BRIDGE.read_bytes()), reader.review, reader.request,
+                                         route=qb.ROUTE)
+    except ValueError as error:
+        if not outside or str(error) != "publisher_not_admitted" or calls != prefix:
+            raise
+        print(json.dumps({"synthetic": True, "route": qb.ROUTE, "refusal": str(error), "article_reads": 0}))
+        return
+    entries = ET.fromstring(body).findall("./channel/item")
+    if (outside or status != 200 or calls != prefix + links
+            or [url for url, response in reader.articles.items() if response] != links[:3]
+            or [entry.findtext("link") for entry in entries] != links
+            or not all(entry.findtext("pubDate") for entry in entries)):
+        raise AssertionError("unexpected isolated QbitAI result")
+    print(json.dumps({"synthetic": True, "route": qb.ROUTE, "status": status,
+                      "fixture_reads_including_policy": len(calls), "articles": len(entries)}))
+
+
 if __name__ == "__main__":
     check(False)
     check(True)
@@ -169,3 +212,5 @@ if __name__ == "__main__":
     check_cac()
     check_cac(outside=True)
     check_cac(ambiguous=True)
+    check_qbitai()
+    check_qbitai(outside=True)

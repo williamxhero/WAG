@@ -141,8 +141,9 @@ POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
 POLICY_ROUTE = "/gov/zhengce/zuixin"
 LIBRARY_ROUTE = "/gov/zhengce/zhengceku/bmwj"
 CAC_ROUTE = "/gov/cac/wxzw/wxfb"
+QBITAI_ROUTE = "/qbitai/category/资讯"
 NEWS_ROUTES = frozenset({"/gov/cn/news/bm", "/gov/cn/news/yw"})
-ISOLATED_ROUTES = NEWS_ROUTES | {LIBRARY_ROUTE, CAC_ROUTE}
+ISOLATED_ROUTES = NEWS_ROUTES | {LIBRARY_ROUTE, CAC_ROUTE, QBITAI_ROUTE}
 DIGEST_ROUTE = "/ifanr/digest"
 # The pinned government handler needs sorted=false before article reads.
 # The digest handler instead forwards limit to its API and slices locally.
@@ -193,7 +194,7 @@ HANDLER_NOTES = {
        for route in ("/jiemian/lists/800", "/jiemian/lists/801", "/jiemian/lists/65")},
     "/guancha/headline": ["reuse_permission_unconfirmed", "full_article_helper"],
     "/geekpark": ["homepage_review_http_403", "separate_list_and_article_api"],
-    "/qbitai/category/资讯": ["article_reads_before_feed", "all_feed_items", "article_concurrency_3"],
+    QBITAI_ROUTE: ["article_reads_before_feed", "all_feed_items", "article_concurrency_3"],
     "/ithome/ranking/24h": ["article_reads_before_feed", "all_ranked_items", "article_concurrency_3"],
     INVALID_RANK: ["unsupported_rank_category"],
     DAILY_REDIRECT: ["redirect_to_nbd_332", "policy_bound_feed_redirect_forbidden", "unsafe_feed_redirect"],
@@ -273,8 +274,12 @@ def coverage_options(routes, retain, origin=None):
         # Only the isolated operator checkout ships this reader and its bridge.
         import spec82_rsshub_government as government
         image = json.loads(REGISTRY.read_bytes(), object_pairs_hook=unique_fields)["image"]
-        result["rsshub_transport"] = government.options(routes, retain, origin, image)
         route = next(iter(routes))
+        if route == QBITAI_ROUTE:
+            import spec82_rsshub_qbitai as qbitai
+            result["rsshub_transport"] = qbitai.options(routes, retain, origin, image)
+        else:
+            result["rsshub_transport"] = government.options(routes, retain, origin, image)
         if route in ISOLATED_ROUTES:
             result["rsshub_queries"] = {route: COVERAGE_QUERIES[route]}
     return result
@@ -295,7 +300,11 @@ def bounded_feed_urls(binding):
         route = next(iter(queries))
         if len(queries) != 1 or not isinstance(transport, dict) or binding.get("origin") != government.ORIGIN:
             raise ValueError("invalid RSSHub query binding")
-        if route == CAC_ROUTE:
+        if route == QBITAI_ROUTE:
+            import spec82_rsshub_qbitai as qbitai
+            expected = dict(mode=qbitai.MODE, index=qbitai.FEED, review_sha256=qbitai.REVIEWS,
+                            max_article_reads=qbitai.LIMIT, max_redirects=0)
+        elif route == CAC_ROUTE:
             expected = dict(mode=government.CAC_MODE, index=government.CAC_INDEX, homepage=government.CAC_HOME,
                             review_sha256=government.CAC_REVIEWS)
         elif route == LIBRARY_ROUTE:
@@ -305,7 +314,7 @@ def bounded_feed_urls(binding):
             expected = dict(mode=government.NEWS_MODE, index=government.NEWS_INDEX[route])
         if any(transport.get(k) != v for k, v in expected.items()):
             raise ValueError("invalid RSSHub query binding")
-    return {route: binding["origin"] + route + "?" + query for route, query in queries.items()}
+    return {route: binding["origin"] + quote(route, safe="/") + "?" + query for route, query in queries.items()}
 
 
 def valid_feed_query(value, parsed, binding):
@@ -522,7 +531,7 @@ class SafeHTTP:
                 connection.response_class = BoundedResponse
                 target = parsed.path or "/"
                 if kind == "feed" and parsed.query:
-                    target += "?" + COVERAGE_QUERIES[parsed.path]
+                    target += "?" + COVERAGE_QUERIES[unquote(parsed.path)]
                 connection.request("GET", target, headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
                     "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html", "Connection": "close"})
                 response = connection.getresponse()
@@ -606,7 +615,7 @@ def safe_cause(error):
     return str(error) if type(error) is ValueError and str(error) in SAFE_CAUSES else "probe_error"
 
 
-class GovernmentHTTP:
+class IsolatedHTTP:
     """An isolated feed and its authorized pages share a single audit trail."""
     def __init__(self, http, publisher, binding, route):
         import spec82_rsshub_government as government
@@ -615,7 +624,11 @@ class GovernmentHTTP:
         self.journal = http.journal
         self.route = route
         self.feed = bounded_feed_urls(binding).get(route)
-        self.publisher = government.Publisher(http, publisher, route)
+        if route == QBITAI_ROUTE:
+            import spec82_rsshub_qbitai as qbitai
+            self.publisher = qbitai.Publisher(http, publisher)
+        else:
+            self.publisher = government.Publisher(http, publisher, route)
         self.bridge = binding["rsshub_transport"]["bridge_sha256"]
         if (not self.feed or self.origin != government.ORIGIN or binding["origin"] != self.origin
                 or binding.get("catalog_kind") or "snapshot_policy_sha256" in binding
@@ -688,7 +701,7 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
         if catalog != binding["catalog"] or [row["route"] for row in catalog] != list(routes) or select_pages:
             raise ValueError("invalid RSSHub transport binding")
         route = next(iter(routes))
-        http = GovernmentHTTP(http, routes[route], binding, route)
+        http = IsolatedHTTP(http, routes[route], binding, route)
     discovery_urls = set(binding.get("discovery_url_hashes", ()))
     for row in catalog:
         publisher = routes[row["route"]] if routes is not None else None
@@ -970,6 +983,9 @@ def validate_event(event, events):
                     government.validate_library_feed(event, events)
                 elif route == CAC_ROUTE:
                     government.validate_cac_feed(event, events)
+                elif route == QBITAI_ROUTE:
+                    import spec82_rsshub_qbitai as qbitai
+                    qbitai.validate_feed(event, events)
                 else:
                     government.validate_news_feed(event, events)
         else:

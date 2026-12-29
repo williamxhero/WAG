@@ -13,11 +13,13 @@ const route = process.argv[1];
 const news = ['/gov/cn/news/bm', '/gov/cn/news/yw'].includes(route);
 const library = route === '/gov/zhengce/zhengceku/bmwj';
 const cac = route === '/gov/cac/wxzw/wxfb';
-if (process.argv.length !== 2 || (!news && !library && !cac && route !== '/gov/zhengce/zuixin')) process.exit(1);
-const handler = cac ? 'gov-cac-CUZY1jxm.mjs' : news ? 'gov-news-BtO-rGaA.mjs' : 'gov-zhengce-DHk8oRuq.mjs';
-const query = news || library || cac ? 'sorted=false' : 'sorted=false&limit=3';
+const qbitai = route === '/qbitai/category/资讯';
+if (process.argv.length !== 2 || (!news && !library && !cac && !qbitai && route !== '/gov/zhengce/zuixin')) process.exit(1);
+const handler = qbitai ? 'qbitai-category-VWx9RXL6.mjs' : cac ? 'gov-cac-CUZY1jxm.mjs'
+  : news ? 'gov-news-BtO-rGaA.mjs' : 'gov-zhengce-DHk8oRuq.mjs';
+const query = news || library || cac || qbitai ? 'sorted=false' : 'sorted=false&limit=3';
 // Allow for serial reads and the parent's six-reads-per-minute ceiling.
-const timeout = cac ? 660000 : news ? 420000 : 150000;
+const timeout = cac ? 660000 : news || qbitai ? 420000 : 150000;
 const deadline = setTimeout(() => process.exit(1), timeout + 30000);
 process.stdin.once('end', () => process.exit(1));
 async function send(message) {
@@ -40,6 +42,7 @@ globalThis.readPublisher = (get, kind) => {
     const data = Buffer.from(await receive(), 'base64');
     if (data.length > limit) throw new Error('response too large');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    if (qbitai) return text;
     if (cac && get === 'https://www.cac.gov.cn/index.htm') {
       const { load } = await import('cheerio');
       const $ = load(text);
@@ -75,6 +78,14 @@ globalThis.readPublisher = (get, kind) => {
   });
   return tail;
 };
+if (qbitai) {
+  globalThis.reviewNativeFeed = async (feed) => {
+    const links = feed.items.map(item => item.link);
+    await send({ get: links, kind: 'rss_links' });
+    if (await receive() !== Buffer.from('approved').toString('base64')) throw new Error('RSS item order refused');
+    return feed;
+  };
+}
 const modules = new Map([['./got-BQQP4KR4.mjs', 'html'], ['./ofetch-BqCpylTu.mjs', 'json']]);
 registerHooks({
   resolve(specifier, context, next) {
@@ -84,7 +95,19 @@ registerHooks({
         't.raw = url => globalThis.readPublisher(url, "library");';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) };
     }
-    if (!library && context.parentURL === 'file:///app/dist/' + handler && modules.has(specifier)
+    if (qbitai && context.parentURL === 'file:///app/dist/' + handler) {
+      // Keep the pinned RSS parser, replacing only its network entry point.
+      let source;
+      if (specifier === './rss-parser-Cc_mp5Qh.mjs') {
+        source = 'import { t as parser } from "file:///app/dist/rss-parser-Cc_mp5Qh.mjs";' +
+          'export const t = {parseURL: async url => globalThis.reviewNativeFeed(' +
+          'await parser.parseString(await globalThis.readPublisher(url, "rss")))};';
+      } else if (specifier === './ofetch-BqCpylTu.mjs') {
+        source = 'export const t = url => globalThis.readPublisher(url, "article")';
+      }
+      if (source) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) };
+    }
+    if (!library && !qbitai && context.parentURL === 'file:///app/dist/' + handler && modules.has(specifier)
         && (!cac || specifier === './got-BQQP4KR4.mjs')) {
       const source = 'export const t = url => globalThis.readPublisher(url, "' + modules.get(specifier) + '")';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) };

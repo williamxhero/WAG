@@ -365,6 +365,26 @@ Report all feed items and publication fields. Reuse only the first three
 page responses for independent extraction. Reopen an existing journal with
 its original checkout and inputs. Lost article bytes remain missing.
 
+### Isolated QbitAI category check
+
+The [source decision](spec141-qbitai-20261229.md) covers one private
+diagnostic of `/qbitai/category/资讯`. Use the same frozen catalog, private
+spool, pinned image and loopback origin as the other isolated checks.
+Use `qbitai-news` as `source_id`, `qbitai-com` as publisher, `T3` as tier,
+`www.qbitai.com` as host and `isolated_qbitai_v1` as `rsshub_transport`.
+The policy requires `robots_terms_approved` after review. Do not select
+another route, request snapshots, enable scheduling or add a limit.
+
+Check the preview digest against the exact adapter, bridge, shared
+reader, native category RSS address and rules digest. The maximum is
+one rules read, one native RSS request, 20 serial article reads and one
+container-local feed request. Both parsers must agree on every link
+in order before any article read. The RSS self link must match the
+advertised category. Only unique HTTPS links on the reviewed host
+matching `/YYYY/MM/<digits>.html` are eligible. No lower-ranked link can
+replace a failure. The first three responses supply the page checks.
+Keep the original receipts and use their exact digests for reconciliation.
+
 ### Run and resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies
@@ -478,7 +498,7 @@ all 273 slots. A missing record cannot establish whether a request was sent.
 ### Reconcile isolated coverage from several code revisions
 
 The [read-only verifier](../scripts/spec82-subscription-reconcile.py)
-combines independently sealed, single-route government and CAC coverage
+combines independently sealed, single-route government, CAC and QbitAI coverage
 journals across revisions. Preserve each original first-pass report and
 Git source tar with its revision comment. Supply the SHA-256 values
 recorded at collection time in a separate trusted receipt. Computing

@@ -40,6 +40,8 @@ CAC_BASE = "https://www.cac.gov.cn"
 CAC_HOME = CAC_BASE + "/index.htm"
 CAC_INDEX = CAC_BASE + "/wxzw/wxfb/A093702index_1.htm"
 CAC_LIMIT = 30
+QBITAI_ROUTE = "/qbitai/category/资讯"
+QBITAI_LIMIT = 20
 CAC_ARTICLE = re.compile(r"(?:(?:https?:)?//www\.cac\.gov\.cn/|/|\.\./\.\./)"
                          r"(20[0-9]{2})-([0-9]{2})/([0-9]{2})/c_[0-9]{1,20}\.htm")
 CAC_REVIEWS = {
@@ -382,7 +384,7 @@ class Publisher:
 
 
 def docker_command(config, expected, route=ROUTE):
-    if route not in {ROUTE, LIBRARY_ROUTE, CAC_ROUTE} and route not in NEWS_INDEX:
+    if route not in {ROUTE, LIBRARY_ROUTE, CAC_ROUTE, QBITAI_ROUTE} and route not in NEWS_INDEX:
         raise ValueError("unsupported RSSHub transport")
     source = BRIDGE.read_bytes()
     if sha(source) != expected:
@@ -413,6 +415,8 @@ def exchange(reader, writer, start, request, *, route=ROUTE):
     max_reads = 1 if route == LIBRARY_ROUTE else 1 + NEWS_LIMIT if route in NEWS_INDEX else 6
     if route == CAC_ROUTE:
         max_reads = 4 + CAC_LIMIT  # Two index reads and their local link reviews.
+    if route == QBITAI_ROUTE:
+        max_reads = 2 + QBITAI_LIMIT  # One native feed, local order check, then every detail.
     for turn in range(max_reads + 1):
         message = receive(MAX_LINE)
         if set(message) == {"feed", "status"}:
@@ -440,7 +444,8 @@ def isolated_feed(expected, start, request, *, route=ROUTE):
         command = docker_command(config, expected, route)
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as child:
-            timer = threading.Timer(695 if route == CAC_ROUTE else 455 if route in NEWS_INDEX else 185, child.kill)
+            timeout = 695 if route == CAC_ROUTE else 455 if route in NEWS_INDEX or route == QBITAI_ROUTE else 185
+            timer = threading.Timer(timeout, child.kill)
             timer.daemon = True
             timer.start()
             try:

@@ -22,6 +22,7 @@ spec = importlib.util.spec_from_file_location("subscription_probe", ROOT / "scri
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 import spec82_rsshub_government as gov
+import spec82_rsshub_qbitai as qb
 CATALOG = ROOT / "docs/subscription-validation-20261013.json"
 CLOCK = "2026-10-13T04:00:00.000Z"
 
@@ -1456,6 +1457,160 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(released.bounded_feed_urls({}), {})
             self.assertEqual(released.coverage_options({gov.ROUTE: {"rsshub_article_limit": 3}}, False),
                              {"rsshub_queries": {gov.ROUTE: "sorted=false&limit=3"}})
+
+    def qbitai_policy(self):
+        return {qb.ROUTE: dict(source_id="qbitai-news", publisher="qbitai-com", tier="T3",
+                host=qb.HOST, robots_terms_approved=True, rsshub_transport=qb.MODE)}
+
+    def test_qbitai_native_rss_requires_an_approved_selection_and_canonical_utf8_path(self):
+        policy = self.directory / "qbitai.json"
+        sources = self.qbitai_policy()
+        policy.write_bytes(probe.canonical(dict(version=1, routes=sources)))
+        report = probe.preview(CATALOG, gov.ORIGIN, policy, False)
+        self.assertEqual((report["sample_slots"], report["upstream_requests"]), (3, 22))
+        self.assertEqual(report["probe_limits"], {**probe.POLICY, "max_redirects": 0, "max_requests": 23})
+        transport = report["rsshub_transport"]
+        self.assertEqual(transport["adapter_sha256"], probe.digest(Path(qb.__file__).read_bytes()))
+        binding = dict(coverage_policy_sha256=report["policy_sha256"], origin=gov.ORIGIN,
+                       rsshub_transport=transport, rsshub_queries=report["rsshub_queries"])
+        local = gov.ORIGIN + "/qbitai/category/%E8%B5%84%E8%AE%AF?sorted=false"
+        self.assertEqual(probe.bounded_feed_urls(binding), {qb.ROUTE: local})
+        self.assertTrue(probe.valid_feed_query(local, probe.urlsplit(local), binding))
+        for value in (local.lower(), local.replace("false", "true"), local + "&limit=3", probe.unquote(local)):
+            self.assertFalse(probe.valid_feed_query(value, probe.urlsplit(value), binding))
+        for bad in (dict(index=gov.INDEX), dict(mode=gov.MODE), dict(review_sha256={}), dict(max_redirects=1)):
+            with self.assertRaises(ValueError):
+                probe.bounded_feed_urls({**binding, "rsshub_transport": {**transport, **bad}})
+        for change in (dict(host="qbitai.com"), dict(tier="T1"), dict(robots_terms_approved=False),
+                       dict(rsshub_article_limit=3), dict(rsshub_transport=gov.MODE)):
+            with self.assertRaises(ValueError):
+                probe.coverage_options({qb.ROUTE: {**sources[qb.ROUTE], **change}}, False, gov.ORIGIN)
+        with self.assertRaises(ValueError):
+            probe.coverage_options({**sources, **self.cac_policy()}, False, gov.ORIGIN)
+        with self.assertRaises(ValueError):
+            probe.preview(CATALOG, gov.ORIGIN, policy, True)
+
+    def qbitai_feed(self, urls):
+        return ('<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>' +
+                f'<atom:link rel="self" href="{qb.FEED.lower()}"/>' +
+                "".join(f'<item><link>{url}</link><pubDate>Tue, 13 Oct 2026 03:30:00 GMT</pubDate></item>'
+                        for url in urls) + '</channel></rss>').encode()
+
+    def test_qbitai_inspects_all_native_items_before_any_article_and_compares_both_parsers(self):
+        from unittest.mock import Mock
+        urls = [qb.BASE + f"/2026/10/{i}.html" for i in range(21)]
+        def links(blob, kind="application/rss+xml"):
+            return qb.native_links(dict(body=blob, content_type=kind))
+        self.assertEqual(links(self.qbitai_feed(urls[:20])), urls[:20])
+        for tail in (urls[0], "", urls[-1].replace("/10/", "/13/"), urls[-1] + "?query",
+                     urls[-1].replace("https:", "http:"), urls[-1].replace(qb.HOST, "example.org"),
+                     urls[-1].replace("20.html", "20.pdf"), urls[-1] + "</link><link>" + urls[-2]):
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                links(self.qbitai_feed(urls[:10] + [tail]))
+        rss = self.qbitai_feed(urls[:4])
+        for data in (b"<!DOCTYPE rss>" + rss, self.qbitai_feed(urls), self.qbitai_feed([]), b"\xff",
+                     rss.replace(b'rel="self"', b'rel="other"'), rss.replace(b"/category/", b"/tag/")):
+            with self.assertRaises(ValueError):
+                links(data)
+        with self.assertRaises(ValueError):
+            links(rss, "text/html")
+        client = Mock()
+        client.fetch.side_effect = lambda url, *a, **k: dict(final_url=url, body=rss,
+            content_type="application/xml" if url == qb.FEED else "text/html", sha256=qb.REVIEWS.get(url))
+        reader = qb.Publisher(client, self.qbitai_policy()[qb.ROUTE])
+        def refuse(url, kind):
+            before = client.fetch.call_count
+            with self.assertRaisesRegex(ValueError, "publisher_not_admitted"):
+                reader.request(url, kind)
+            self.assertEqual(before, client.fetch.call_count)
+        refuse(qb.FEED, "rss")
+        reader.review()
+        refuse(qb.BASE + "/feed", "rss")
+        self.assertEqual(reader.request(qb.FEED, "rss"), rss)
+        refuse(urls[0], "article")
+        refuse(urls[:4][::-1], "rss_links")
+        refuse(urls[:3], "rss_links")
+        self.assertEqual(reader.request(urls[:4], "rss_links"), b"approved")
+        refuse(urls[:4], "rss_links")
+        refuse(urls[1], "article")
+        for url in urls[:4]:
+            reader.request(url, "article")
+        refuse(urls[4], "article")
+        with self.assertRaises(ValueError):
+            reader.accept_feed(probe.parse_feed(self.qbitai_feed(urls[:3])))
+        reader.accept_feed(probe.parse_feed(rss))
+        reader.page(urls[0])
+        for url in (urls[0], urls[3]):
+            with self.assertRaises(ValueError):
+                reader.page(url)
+
+    def test_qbitai_tls_limits_order_page_reuse_and_resume(self):
+        server, client = self.tls_fixture_contexts(qb.HOST)
+        routes = self.qbitai_policy()
+        rows = [r for r in probe.load_catalog(CATALOG) if r["route"] == qb.ROUTE]
+        reviews = {url: probe.digest(b"rules") for url in qb.REVIEWS}
+        links = [qb.BASE + f"/2026/10/{number}.html" for number in range(6)]
+        rss = self.qbitai_feed(links)
+        window = probe.evidence_bridge({"operation": "window", "now": CLOCK, "window": "rolling_24h"})
+        def respond(handler):
+            url = qb.BASE + handler.path
+            if url in reviews:
+                reply(handler, b"changed" if label == "changed" else b"rules")
+            elif url == qb.FEED:
+                reply(handler, rss, headers={"Content-Type": "application/rss+xml; charset=UTF-8"})
+            elif label == "throttle" and url == links[1]:
+                reply(handler, b"PRIVATE-BODY", status=429)
+            else:
+                reply(handler, b'<meta property="article:published_time" content="2026-10-13T03:30Z">PRIVATE-BODY',
+                      headers={"Content-Type": "text/html"})
+
+        def serve(expected, start, request, *, route):
+            self.assertEqual(route, qb.ROUTE)
+            start()
+            self.assertEqual(request(qb.FEED, "rss"), rss)
+            request(links, "rss_links")
+            for url in links:
+                request(url, "article")
+            return 200, rss
+
+        with patch.dict(qb.REVIEWS, reviews), patch.object(gov, "isolated_feed", side_effect=serve) as runner, \
+                fixture(respond, server) as (port, received):
+            binding = dict(catalog=rows, now=CLOCK, window=window, origin=gov.ORIGIN,
+                           coverage_policy_sha256="a" * 64, selection_sha256="b" * 64,
+                           **probe.coverage_options(routes, False, gov.ORIGIN))
+            for label, cause, count in (("ok", None, 8), ("changed", "publisher_policy_changed", 1),
+                                       ("throttle", "http_429", 4)):
+                received.clear()
+                now = [1000]
+                def transport(log):
+                    return probe.SafeHTTP(log, gov.ORIGIN, resolve=lambda *_: ["8.8.8.8"], context=client,
+                        connect=lambda *args: socket.create_connection(("127.0.0.1", port), args[-1]),
+                        sleep=lambda delay: now.append(now[-1] + delay), clock=lambda: now[-1])
+                journal = self.journal("qb-" + label, **binding)
+                result = probe.run_probe(rows, journal, transport(journal), coverage_routes=routes)
+                self.assertEqual([qb.BASE + r["path"] for r in received], [*reviews, qb.FEED, *links][:count])
+                self.assertEqual(result["sources"][0]["cause"], cause)
+                self.assertEqual(result["observed_unique_pages"], 0 if cause else 3)
+                if cause is None:
+                    self.assertGreaterEqual(now[-1], 1060)
+                    self.assertEqual([e["page_url"] for e in journal.events if e["type"] == "sample"], links[:3])
+                    feed = next(e for e in journal.events if e["type"] == "feed")
+                    before = journal.events[:journal.events.index(feed)]
+                    for update in (dict(items=feed["items"][::-1]), dict(item_count=7), dict(rejected_urls=1)):
+                        with self.assertRaisesRegex(ValueError, "journal_state"):
+                            probe.validate_event({**feed, **update}, before)
+                    for url in (next(iter(reviews)), qb.FEED, links[-1]):
+                        req = next(e for e in before if e["type"] == "request" and e["url"] == url)
+                        with self.assertRaisesRegex(ValueError, "journal_state"):
+                            probe.validate_event(feed, [e for e in before if e.get("request_id") != req["id"]])
+                journal.close()
+                saved = journal.path.read_bytes()
+                self.assertNotIn(b"PRIVATE-", saved)
+                with probe.Journal(journal.path, journal.events[0]["binding"]) as reopened:
+                    self.assertEqual(probe.run_probe(rows, reopened, transport(reopened), coverage_routes=routes), result)
+                self.assertEqual(saved, journal.path.read_bytes())
+                self.assertEqual(len(received), count)
+            self.assertEqual(runner.call_count, 3)
 
     def cac_policy(self):
         return {gov.CAC_ROUTE: dict(source_id="cac-releases", publisher="cac-test", tier="T1",

@@ -80,6 +80,8 @@ def historical_part(args, reference, files, journal, journal_sha, policy, checks
     transport = preview["rsshub_transport"]
     for field, name in BRIDGES.items():
         transport[field] = files[name]
+    if "adapter_sha256" in transport:
+        transport["adapter_sha256"] = files["scripts/spec82_rsshub_qbitai.py"]
     selection = probe.digest(probe.canonical(preview))
     if selection != reference["selection_sha256"]:
         raise ValueError("selection changed")

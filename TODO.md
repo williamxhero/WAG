@@ -2,7 +2,7 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current revision. The verified baseline at `6cd1141ba` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52512433330) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52512433289). Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current revision. The verified baseline at `edf9b99b6` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52541142071) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52541141983). Production gates remain open.
 
 ## Completed
 
@@ -10,7 +10,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 - [x] #132 Final local and isolated Linux verification passed. WAG CI `52537726096` and RSSHub CI `52537725903` passed at `a3196b258`.
 
-- [x] #132 The three original 150-query profiles each gained two first-position matches. Windows and Linux passed all 30 search tests, with 12 Linux fusion checks. Additional regressions cover Chinese day and range qualifiers.
+- [x] #132 The three original 150-query profiles each gained two first-position matches. Windows and Linux passed all 30 search tests, with 12 Linux fusion checks. Additional regressions cover Chinese day and range qualifiers. Exact-head CI passed at `edf9b99b6`.
 
 - [x] #132 Reproduced a reporting-period ranking error, then verified a synthetic SQLite-to-fusion case and ambiguity checks. The December 16 supplement changed only two news results at rank one, from 129 to 131 of 150. All 30 historical strict results and all top-ten URL sets were unchanged.
 

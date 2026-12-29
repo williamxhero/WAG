@@ -108,10 +108,27 @@ def verify_outcomes(native, migration, pin, wheel_files):
                        config_handlers=1, engine_initializations=0, network_helpers=0,
                        proxy_connections=0, core_only_exit=0, full_exit=int(expired),
                        http_status=503 if expired else 200, search_status=status, egress_status=status)
+    verify_migration(migration, wheel_files)
+
+
+def verify_migration(migration, wheel_files, *, waited_for_expiry=False):
+    additional = int(waited_for_expiry)
     require_fields(migration, scope="offline-synthetic", schema_version=2, verified_wheel_files=wheel_files,
                    legacy_rows=3, pause_preserved=True, identity_preserved=True, denied_ledger_unchanged=True,
-                   mismatched_anchor_refused=True, authorized_reservations=2, http_attempts=1,
+                   mismatched_anchor_refused=True, authorized_reservations=3 + additional, http_attempts=2 + additional,
                    denied_status="provenance_error", wrong_group_status="storage_error")
+    pause = migration.get("cross_uid_pause")
+    require_fields(pause, engine="yandex", first="captcha", control_results=1, pause_seconds=3600,
+                   native_uid=999, probe_uid=1000, reopened_probe="cooldown", reopened_native="cooldown",
+                   charges=1, http_attempts=1, refused_connections=0, refused_ledger_unchanged=True)
+    if waited_for_expiry:
+        resumed = pause.get("after_expiry")
+        require_fields(resumed, outcome="ok", http_attempts=1, pause_cleared=True)
+        elapsed = resumed.get("elapsed_seconds")
+        if type(elapsed) not in (float, int) or not 3600 <= elapsed < float("inf"):
+            raise RuntimeError("native pause expiry lacks the full suspension interval")
+    elif "after_expiry" in pause:
+        raise RuntimeError("unexpected expiry observation in the short migration receipt")
     loopback = migration.get("loopback")
     require_fields(loopback, connections=1, http_attempts=1, outcome="ok", pre_response_charge=True,
                    reader_confirmed_dispatch=True)

@@ -106,9 +106,12 @@ class ReceiptTests(unittest.TestCase):
         replacements = [dict(boundary=i, entry=name, migration="identity_error",
                              writer=dict(connections=0, status="identity_error" if i == 1 else "storage_error"))
                         for i in (1, 2) for name in ("identity", "anchor", "lock", "ledger.sqlite")]
+        pause = dict(engine="yandex", first="captcha", control_results=1, pause_seconds=3600, native_uid=999,
+                     probe_uid=1000, reopened_probe="cooldown", reopened_native="cooldown", charges=1,
+                     http_attempts=1, refused_connections=0, refused_ledger_unchanged=True)
         migration = dict(scope="offline-synthetic", schema_version=2, verified_wheel_files=10, legacy_rows=3,
                          pause_preserved=True, identity_preserved=True, denied_ledger_unchanged=True,
-                         mismatched_anchor_refused=True, authorized_reservations=2, http_attempts=1,
+                         mismatched_anchor_refused=True, authorized_reservations=3, http_attempts=2, cross_uid_pause=pause,
                          denied_status="provenance_error", wrong_group_status="storage_error",
                          same_byte_replacements=replacements,
                          loopback=dict(connections=1, http_attempts=1, outcome="ok", pre_response_charge=True,
@@ -121,6 +124,20 @@ class ReceiptTests(unittest.TestCase):
         mcp = native["release_mcp"]
         mcp["contended_claim_fixture"] = dict(mcp["storage_claim_fixture"], reason="lock_busy")
         verify_pair()
+        for field in tuple(pause):
+            with self.subTest(missing=field), patch.dict(pause), self.assertRaises(RuntimeError):
+                del pause[field]
+                verify_pair()
+        resumed = dict(outcome="ok", http_attempts=1, pause_cleared=True, elapsed_seconds=3600.321)
+        long_run = dict(migration, authorized_reservations=4, http_attempts=3, cross_uid_pause=dict(pause, after_expiry=resumed))
+        checks["verify_migration"](long_run, 10, waited_for_expiry=True)
+        with self.assertRaises(RuntimeError):
+            checks["verify_migration"](long_run, 10)
+        for name, value in (("outcome", "empty"), ("http_attempts", 2), ("pause_cleared", 1),
+                            ("elapsed_seconds", 3599.999), ("elapsed_seconds", float("inf")),
+                            ("elapsed_seconds", float("nan")), ("elapsed_seconds", True)):
+            with self.subTest(expiry=name, value=value), patch.dict(resumed, {name: value}), self.assertRaises(RuntimeError):
+                checks["verify_migration"](long_run, 10, waited_for_expiry=True)
         for stage in ("claim_deadline_fixture", "deadline_fixture", "report_deadline_fixture", "body_deadline_fixture"):
             for field, invalid in (("elapsed_ms", True), ("elapsed_ms", 0), ("elapsed_ms", 11501),
                                    ("same_id_repeat_transactions", 1), ("status", "passed")):
@@ -195,6 +212,13 @@ class ReceiptTests(unittest.TestCase):
                 (native["release_lifecycle"]["second_worker"], "proxy_connections", 1),
                 (expired, "http_status", 200), (ready, "backend_searches", 1),
                 (migration, "pause_preserved", 1), (migration, "verified_wheel_files", 9),
+                (migration, "authorized_reservations", 2), (migration, "http_attempts", 1),
+                (migration, "cross_uid_pause", None), (pause, "engine", "quark"), (pause, "first", "empty"),
+                (pause, "control_results", 0), (pause, "pause_seconds", 3599), (pause, "pause_seconds", 3601),
+                (pause, "native_uid", 1000), (pause, "probe_uid", 999), (pause, "reopened_native", "ok"),
+                (pause, "reopened_probe", "lock_busy"), (pause, "charges", True), (pause, "charges", 2),
+                (pause, "http_attempts", 0), (pause, "refused_connections", 1), (pause, "refused_connections", False),
+                (pause, "refused_ledger_unchanged", 1), (pause, "after_expiry", resumed),
                 (migration["loopback"]["refusals"]["wrong_member"], "connections", 1),
                 (migration, "same_byte_replacements", replacements[:-1]),
                 (migration, "same_byte_replacements", replacements[:-1] + [replacements[0]])):

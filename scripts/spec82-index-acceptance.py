@@ -7,14 +7,16 @@ from datetime import date, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import sqlite3
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from spec82_index import clock, timestamp
-from spec82_query_expansion import load_expansion
+from spec82_index import OfflineIndex, clock, timestamp
+from spec82_query_expansion import expand_query_forms, load_expansion
 
 
 SEARCH = Path(__file__).with_name("spec82-index-search.py")
@@ -134,6 +136,17 @@ def run_query(query, database, publishers, now, expansion_options):
     return results, "completed"
 
 
+def representative_count(results, labels):
+    publishers = set()
+    seen_groups = set()
+    for item in results:
+        group = labels.get(item["url"], item["url"])
+        if group not in seen_groups:
+            publishers.add(item["representative_publisher"])
+            seen_groups.add(group)
+    return len(publishers)
+
+
 def score_query(query, results, status):
     expected = {item["url"]: item for item in query["expected"]}
     displayed = results[:10]
@@ -148,13 +161,6 @@ def score_query(query, results, status):
     checks = query.get("reprints", [])
     labels = labelled_reprint_groups(checks)
     labelled_display_counts = Counter(labels[item["url"]] for item in displayed if item["url"] in labels)
-    publishers = set()
-    seen_groups = set()
-    for item in displayed:
-        group = labels.get(item["url"], item["url"])
-        if group not in seen_groups:
-            publishers.add(item["representative_publisher"])
-            seen_groups.add(group)
     reprints = []
     for check in checks:
         left, right = membership[check["left"]], membership[check["right"]]
@@ -168,7 +174,7 @@ def score_query(query, results, status):
         "reciprocal_rank_at_10": 1 / ranks[0] if ranks else 0,
         "first_relevant": ranks[:1] == [1],
         "returned_top10": [item["url"] for item in displayed],
-        "top10_distinct_representative_publishers": len(publishers),
+        "top10_distinct_representative_publishers": representative_count(displayed, labels),
         "top10_labelled_reprint_max": max(labelled_display_counts.values(), default=None),
         "strict_verified": strict and any(result["status"] == "verified" for result in results),
         "strict_nonverified": sum(result["status"] != "verified" for result in results) if strict else 0,
@@ -219,8 +225,49 @@ def file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def audit_supply(search, index, registry, query, now, expansion, convert_chinese, options):
+    """Compare the available publishers before and after fusion, without changing the scored query."""
+    args = SimpleNamespace(query=query["query"], strict=query["category"] == "strict_day",
+                           source=query.get("source"), gateway=False, limit=20,
+                           window=query.get("window", "rolling_24h"), **options)
+    forms, projects, conversions = expand_query_forms(args.query, expansion, convert_chinese=convert_chinese)
+    stages = list(search["recall_stages"](index, args, forms, now, projects, conversions))
+    candidates = {}
+
+    def include(rows):
+        for row in rows:
+            candidates.setdefault(row["document_id"], row)
+
+    # Strict stages already include field recall. Exact release lookup is terminal,
+    # including a missing release. Never add generic keyword hits for another version.
+    rows, mode = stages[0] if stages else ([], "empty")
+    if not args.strict and not mode.startswith("github_release"):
+        initial, _, _ = search["refine_field_recall"](index, args, forms, list(rows), mode, now,
+                                                      conversions=conversions)
+        include(initial)
+        if args.portal_ranking:
+            portal = index.official_portal(args.query, now, registry, args.source)
+            if portal:
+                include([portal])
+        if args.field_fallback:
+            stages.append((index.field_fallback(args.query, now, args.source, variants=forms[1:]), "field_fallback"))
+    for rows, _ in stages:
+        include(rows)
+    matched = list(candidates.values())
+    results = search["evaluate_candidates"](index, args, registry, now, matched, "union")["results"]
+    if args.strict and any(row["status"] != "verified" for row in results):
+        raise ValueError("unverified strict result in supply audit")
+    labels = labelled_reprint_groups(query.get("reprints", []))
+    return {"id": query["id"], "category": query["category"],
+            "candidates": len(matched), "candidate_publishers": len({
+                registry[row["source_id"]]["publisher"] for row in matched}),
+            "returned": len(results), "top10_publishers": representative_count(results[:10], labels),
+            "top20_publishers": representative_count(results, labels)}
+
+
 def evaluate(plan, database, publishers, now, expansion_config=None, convert_chinese=False, han_fallback=False,
-             ascii_fallback=False, corpus_rank=False, release_lookup=False, portal_ranking=False, field_fallback=False):
+             ascii_fallback=False, corpus_rank=False, release_lookup=False, portal_ranking=False, field_fallback=False,
+             audit_publishers=False):
     plan_bytes = plan.read_bytes()
     queries = json.loads(plan_bytes)["queries"]
     validate_plan(queries)
@@ -233,19 +280,11 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
         registry_snapshot = Path(directory) / "publishers.json"
         registry_snapshot.write_bytes(registry_bytes)
         expansion_options = ["--convert-chinese"] if convert_chinese else []
-        if han_fallback:
-            expansion_options.append("--han-fallback")
-        if ascii_fallback:
-            expansion_options.append("--ascii-fallback")
-        if corpus_rank:
-            expansion_options.append("--corpus-rank")
-        if release_lookup:
-            expansion_options.append("--release-lookup")
-        if portal_ranking:
-            expansion_options.append("--portal-ranking")
-        if field_fallback:
-            expansion_options.append("--field-fallback")
+        options = dict(han_fallback=han_fallback, ascii_fallback=ascii_fallback, corpus_rank=corpus_rank,
+                       release_lookup=release_lookup, portal_ranking=portal_ranking, field_fallback=field_fallback)
+        expansion_options.extend("--" + name.replace("_", "-") for name, enabled in options.items() if enabled)
         expansion_digest = None
+        config_snapshot = None
         if expansion_config is not None:
             config_snapshot = Path(directory) / "expansion.json"
             with expansion_config.open("rb") as stream:
@@ -261,9 +300,16 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
             """)}
         digest = file_digest(snapshot)
         outcomes = []
+        audits = []
+        if audit_publishers:
+            search = runpy.run_path(str(SEARCH))
         for query in queries:
             evaluated_at = timestamp(clock(query["reference_clock"])) if "reference_clock" in query else now
             outcome = score_query(query, *run_query(query, snapshot, registry_snapshot, evaluated_at, expansion_options))
+            if audit_publishers and outcome["status"] == "completed" and outcome["top10_distinct_representative_publishers"] < 2:
+                with closing(OfflineIndex(snapshot, "pretokenized", read_only=True)) as index:
+                    audits.append(audit_supply(search, index, registry, query, evaluated_at, config_snapshot,
+                                               convert_chinese, options))
             available = {item["url"] for item in query["expected"]} & indexed.keys()
             retained = {url for url in available if indexed[url][0] >= evaluated_at
                         and ("source" not in query or indexed[url][1] == query["source"])}
@@ -280,7 +326,8 @@ def evaluate(plan, database, publishers, now, expansion_config=None, convert_chi
             "expansion_config_sha256": expansion_digest, "convert_chinese": convert_chinese,
             "han_fallback": han_fallback, "ascii_fallback": ascii_fallback, "corpus_rank": corpus_rank,
             "release_lookup": release_lookup, "portal_ranking": portal_ranking, "field_fallback": field_fallback,
-            "summary": summarize(outcomes), "outcomes": outcomes}
+            "summary": summarize(outcomes), "outcomes": outcomes,
+            **({"publisher_audit": audits} if audit_publishers else {})}
 
 
 def main():
@@ -297,12 +344,16 @@ def main():
     parser.add_argument("--release-lookup", action="store_true")
     parser.add_argument("--portal-ranking", action="store_true")
     parser.add_argument("--field-fallback", action="store_true")
+    parser.add_argument("--audit-publishers", action="store_true",
+                        help="For completed queries below two publishers, count the union of enabled recall stages separately.")
     args = parser.parse_args()
     try:
         report = evaluate(args.plan, args.database, args.publishers, timestamp(clock(args.now)),
                           args.expansion_config, args.convert_chinese, args.han_fallback, args.ascii_fallback,
-                          args.corpus_rank, args.release_lookup, args.portal_ranking, args.field_fallback)
-    except (AttributeError, KeyError, OSError, TypeError, ValueError, sqlite3.Error) as error:
+                          args.corpus_rank, args.release_lookup, args.portal_ranking, args.field_fallback,
+                          args.audit_publishers)
+    except (AttributeError, ImportError, KeyError, OSError, TypeError, ValueError, sqlite3.Error,
+            subprocess.SubprocessError) as error:
         parser.exit(1, f"Local index assessment failed ({type(error).__name__}).\n")
     print(json.dumps(report, indent=2))
 

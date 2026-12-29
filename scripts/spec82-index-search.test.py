@@ -23,6 +23,43 @@ CIRCULATED = "市交通部门公布城际铁路项目的首轮站点安排，建
 
 
 class LocalSearchTests(unittest.TestCase):
+    def test_supply_audit_preserves_scoring_and_strict_source_and_release_constraints(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            db, registry, plan = root / "index.sqlite", root / "publishers.json", root / "plan.json"
+            registry.write_text(json.dumps({key: {"publisher": key, "tier": "T1"} for key in ("current", "old")}))
+            phrase = "satellite cloud mapping"
+            with closing(OfflineIndex(db, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": key, "canonical_url": f"https://{key}.example/", "title": title,
+                     "body": "Cloud data", "source_id": key, "source_tier": "T1",
+                     "html": f'<meta name="pubdate" content="2026-10-{day}T03:00Z">', "retrieved_at": NOW}
+                    for key, title, day in [("current", phrase, "13"), ("old", "Satellite imagery", "10")]
+                ], NOW)
+            row = {"language": "en", "category": "general", "query": phrase, "expected": []}
+            plan.write_text(json.dumps({"queries": [
+                {**row, "id": "all"},
+                {**row, "id": "strict", "category": "strict_day"},
+                {**row, "id": "filtered", "source": "current"},
+                {**row, "id": "missing", "query": "GitHub acme/satellite release v1.2.3"},
+                {**row, "id": "enough", "query": "Cloud data"},
+            ]}))
+            command = [sys.executable, "-B", SCRIPTS / "spec82-index-acceptance.py", "--plan", plan,
+                       "--database", db, "--publishers", registry, "--now", NOW, "--ascii-fallback",
+                       "--release-lookup", "--field-fallback", "--portal-ranking"]
+            control = json.loads(subprocess.check_output(command, timeout=40))
+            report = json.loads(subprocess.check_output([*command, "--audit-publishers"], timeout=40))
+            audit = {item["id"]: item for item in report.pop("publisher_audit")}
+            self.assertEqual(report, control)
+            self.assertEqual(set(audit), {"all", "strict", "filtered", "missing"})
+            self.assertEqual(audit["all"]["candidate_publishers"], 2)
+            self.assertEqual(audit["all"]["top10_publishers"], 2)
+            self.assertEqual(audit["strict"]["candidate_publishers"], 2)
+            self.assertEqual(audit["strict"]["top20_publishers"], 1)
+            self.assertEqual(audit["filtered"]["candidate_publishers"], 1)
+            self.assertEqual(audit["missing"]["candidates"], 0)
+            self.assertNotIn("example", json.dumps(audit))
+
     def test_later_candidate_is_a_witness_before_earning_rank_credit(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()

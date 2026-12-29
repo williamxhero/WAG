@@ -2,7 +2,7 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the latest revision. At baseline `4b19b5c95`, WAG run [52418154438](https://github.com/williamxhero/WAG/actions/runs/52418154438) and RSSHub offline run [52418154734](https://github.com/williamxhero/WAG/actions/runs/52418154734) both passed. Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track HEAD `a31e8024c`. WAG run [52420861908](https://github.com/williamxhero/WAG/actions/runs/52420861908) and RSSHub offline run [52420861887](https://github.com/williamxhero/WAG/actions/runs/52420861887) are in progress. Baseline `4b19b5c95` passed both suites. Production gates remain open.
 
 ## Completed
 

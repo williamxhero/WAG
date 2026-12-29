@@ -42,11 +42,12 @@ Intervals are candidate minutes. Fast alerts use 10, news, official sources and 
   not a robots parser. Do not pass it without that review. Rejected query/fragment/userinfo URLs
   (including signed URLs) cannot be enabled by a flag.
 
-Important boundary: the probe's socket/rate/request caps apply to **probe → RSSHub and
+For the standard networked service the probe's socket/rate/request caps apply to **probe → RSSHub and
 probe → publisher**, including redirects. RSSHub's upstream fan-out/cache/browser traffic is
 not observable or bounded by this client. The operator must separately isolate/control that
-service's upstream traffic and check its route-level terms before a live run. There is no Docker
-start/download command in the probe.
+service's upstream traffic and check its route-level terms before a live run.
+The [isolated government transport](#one-isolated-government-policy-check)
+can start one networkless container and never pulls an image.
 
 ### Docker deployment
 
@@ -168,6 +169,57 @@ Both handlers start with an HTTP index in the pinned image.
 | --- | --- |
 | `/gov/zhengce/wenjian` | Requests 20 rows by default. With `limit=3`, it asks the index for three rows but reads every article returned. Three and eight returned rows produced four and nine requests respectively. |
 | `/gov/zhengce/zhengceku/bmwj` | Reads the index once for UTF-8 and twice for GBK. With `limit=3` the handler still returns all eight fixture links without fetching article bodies. |
+
+### One isolated government policy check
+
+The opt-in transport `isolated_gov_v1` runs one cold HTTP request in the
+[pinned RSSHub app](../runtime/rsshub/government-bridge.mjs). Use the
+checkout on a dedicated Linux Docker host with the pinned image already
+present. This mode uses an empty Docker client configuration, no published
+ports or mounts, a read-only filesystem, UID 65534, no capabilities and
+`--network none`. It requires no networked Compose service. Its loopback
+address is inside the disposable container.
+
+After a source and purpose review, use a private coverage policy with
+exactly one route, `/gov/zhengce/zuixin`. Its entry has seven fields.
+Use the registered `source_id` and `publisher`, `tier` of `T1`, `host` of
+`www.gov.cn`, `rsshub_article_limit` of 3 and `rsshub_transport` of
+`isolated_gov_v1`. Set `robots_terms_approved` to true only for an
+approved use. Set the origin to `http://127.0.0.1:18081`. Run `preview`
+first and preserve its digest for `run`, `aggregate` and `first-pass`.
+The digest covers the pinned image, both bridge programs, the publisher
+policy digests, the query and the budgets. The probe refuses snapshots,
+scheduling, additional routes and missing or changed selections.
+
+The [reader](../scripts/spec82_rsshub_government.py) replaces two HTTP
+imports only within the pinned policy handler. The application still
+routes the request, interprets the index and articles, applies limits and
+serializes RSS. The container has no publisher network route. Requests
+cross a bounded, serial pipe to the existing direct HTTPS client, which
+checks the exact host, public address, TLS and publisher path. Only these
+requests can leave the host, with no HTTP redirects or retries.
+
+| Stage | Maximum reads | Allowed resource |
+| --- | ---: | --- |
+| Review | 2 | Byte-for-byte checks of `/robots.txt` and the reviewed site statement |
+| Discovery | 3 | `/zhengce/zuixin/`, one optional child directory, one optional JSON file in the selected directory |
+| Articles | 3 | Three distinct numbered HTML policy documents under `/zhengce/[content/]YYYYMM/` |
+
+Eight is an upper bound on publisher reads, including the review. One
+loopback request brings the journal cap to nine. Each body is limited to
+1 MiB. The six-per-minute publisher budget includes review requests.
+A changed review, unapproved destination, challenge, HTTP error or
+broken pipe stops the run. No failed request is retried. The page evaluator
+uses the same article bytes in memory. Feed links must match the ordered
+article reads. The journal binds each successful page and feed to its URL,
+response hash and retrieval time. An interruption can leave a missing
+sample. Resume records the missing bytes and sends no replacement request.
+
+The [Docker fixture](../runtime/rsshub/government-smoke.py) supplies
+synthetic bytes only. Its two cases check HTTP 200, the first three links
+and their feed dates with six and eight fixture reads respectively.
+Keep real coverage receipts separate from fixture results and from
+publication rights or scheduled access decisions.
 
 ### Additional government routes
 

@@ -56,6 +56,10 @@ def read_policy(path, catalog, *, origin=None, catalog_sha256=None):
         raise ValueError("invalid snapshot source policy")
     if any(entry.get("robots_terms_approved") is not True for entry in routes.values()):
         raise ValueError("publisher not approved")
+    if ("rsshub_transport" in data or "rsshub_article_limit" in data
+            or (any("rsshub_transport" in entry for entry in routes.values())
+                and data.keys() - {"version", "routes", "origin", "catalog_sha256"})):
+        raise ValueError("invalid RSSHub source policy")
     try:
         sources = validate_source_identities(routes)
     except (KeyError, TypeError, ValueError):

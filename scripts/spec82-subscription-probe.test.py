@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("subscription_probe", ROOT / "scripts/spec82-subscription-probe.py")
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
+import spec82_rsshub_government as gov
 CATALOG = ROOT / "docs/subscription-validation-20261013.json"
 CLOCK = "2026-10-13T04:00:00.000Z"
 
@@ -989,12 +990,12 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.Journal(path, binding)
 
-    def tls_fixture_contexts(self):
+    def tls_fixture_contexts(self, hostname="synthetic.example"):
         key, cert = self.directory / 'synthetic-key.pem', self.directory / 'synthetic-cert.pem'
         openssl = openssl_executable()
         self.assertIsNotNone(openssl, 'local TLS acceptance requires openssl, never silently skipped')
         subprocess.run([openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(key), '-out', str(cert),
-                        '-days', '1', '-subj', '/CN=synthetic.example', '-addext', 'subjectAltName=DNS:synthetic.example'],
+                        '-days', '1', '-subj', '/CN=' + hostname, '-addext', 'subjectAltName=DNS:' + hostname],
                        check=True, capture_output=True, timeout=30)
         server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_context.load_cert_chain(cert, key)
@@ -1295,6 +1296,212 @@ class ProbeTests(unittest.TestCase):
                        'https://127.0.0.1:18081', 'http://127.0.0.1:18081/', 'http://user:SECRET@127.0.0.1:18081']:
             with self.subTest(origin=origin), self.assertRaises(ValueError):
                 probe.isolated_origin(origin)
+
+    def government_policy(self):
+        return {gov.ROUTE: dict(source_id="gov-test", publisher="gov-test", tier="T1", host="www.gov.cn",
+                                robots_terms_approved=True, rsshub_article_limit=3, rsshub_transport=gov.MODE)}
+
+    def test_isolated_government_selection_pins_image_code_origin_and_approval(self):
+        policy = self.directory / "gov.json"
+        routes = self.government_policy()
+        policy.write_bytes(probe.canonical(dict(version=1, routes=routes)))
+        report = probe.preview(CATALOG, gov.ORIGIN, policy, False)
+        self.assertEqual(report["upstream_requests"], 8)
+        self.assertEqual(report["probe_limits"], {**probe.POLICY, "max_requests": 9, "max_redirects": 0})
+        self.assertEqual(report["rsshub_transport"]["image"], gov.IMAGE)
+        self.assertEqual(report["rsshub_transport"]["bridge_sha256"], probe.digest(gov.BRIDGE.read_bytes()))
+        with self.assertRaises(ValueError):
+            probe.preview(CATALOG, gov.ORIGIN, policy, True)
+        with self.assertRaises(ValueError):
+            probe.preview(CATALOG, "http://127.0.0.1:18082", policy, False)
+        for extra in ({"host": "gov.cn"}, {"tier": "T2"}, {"rsshub_transport": "unknown"},
+                      {"proxy": False}, {"robots_terms_approved": False}, {"rsshub_article_limit": None}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                probe.coverage_options({gov.ROUTE: {**routes[gov.ROUTE], **extra}}, False, gov.ORIGIN)
+        misplaced = self.directory / "misplaced.json"
+        for extra in ({"rsshub_transport": gov.MODE}, {"scheduled_snapshots_approved": True}):
+            misplaced.write_bytes(probe.canonical(dict(version=1, routes=routes, **extra)))
+            with self.assertRaisesRegex(ValueError, "invalid RSSHub source policy"):
+                probe.preview(CATALOG, gov.ORIGIN, misplaced, False)
+        with self.assertRaises(ValueError):
+            probe.coverage_options({**routes, "/other": {}}, False, gov.ORIGIN)
+        with self.assertRaises(ValueError):
+            gov.options(routes, False, gov.ORIGIN, "another image")
+        with self.assertRaisesRegex(ValueError, "bridge_changed"), patch("subprocess.Popen") as process:
+            gov.isolated_feed("0" * 64, None, None)
+        process.assert_not_called()
+        if os.name == "posix":
+            path = self.directory / "gov.jsonl"
+            def binding():
+                return dict(origin=gov.ORIGIN, catalog=probe.load_catalog(CATALOG),
+                            catalog_sha256=report["catalog_sha256"])
+            for selection in (None, "", "0" * 64):
+                with self.assertRaises(ValueError):
+                    probe.bind_selection(binding(), path, policy, False, selection, True)
+            actual = binding()
+            probe.bind_selection(actual, path, policy, False, report["selection_sha256"], True)
+            self.assertEqual(actual["policy"], report["probe_limits"])
+            self.assertEqual(actual["rsshub_transport"], report["rsshub_transport"])
+            self.assertFalse(path.exists())
+
+    def test_isolated_government_pipe_refuses_truncated_repeated_and_oversized_messages(self):
+        from io import BytesIO
+        start = b'{"ready":true}\n'
+        request = probe.canonical({"get": gov.INDEX, "kind": "html"}) + b"\n"
+        bad = [b"", b'{"ready":1}\n', b'{"ready":true,"ready":true}\n',
+               start + b'{"get":"url"}\n', start + b'{"status":200,"feed":"!!"}\n',
+               start + b'{"status":true,"feed":""}\n', start + b'{"status":200,"feed":""}',
+               start + request * 7, start + b"x" * (gov.MAX_LINE + 1) + b"\n"]
+        for message in bad:
+            calls = []
+            with self.assertRaises(ValueError):
+                gov.exchange(BytesIO(message), BytesIO(), lambda: None,
+                             lambda *args: calls.append(args) or b"synthetic")
+            self.assertLessEqual(len(calls), 6)
+        with self.assertRaisesRegex(ValueError, "byte_cap"):
+            gov.exchange(BytesIO(start + request), BytesIO(), lambda: None,
+                         lambda *_: b"x" * (gov.MAX_BYTES + 1))
+
+    def test_government_reader_checks_phases_scope_and_duplicate_before_network(self):
+        from unittest.mock import Mock
+        http = Mock()
+        http.fetch.side_effect = lambda url, *args, **kwargs: {
+            "body": b"fixture", "final_url": url, "sha256": gov.REVIEWS.get(url)}
+        reader = gov.Publisher(http, {})
+        article = gov.BASE + "/zhengce/content/202612/content_123.htm"
+        def denied(url, kind="html"):
+            before = http.fetch.call_count
+            with self.subTest(url=url, kind=kind), self.assertRaisesRegex(ValueError, "publisher_not_admitted"):
+                reader.request(url, kind)
+            self.assertEqual(http.fetch.call_count, before)
+        denied(gov.INDEX)
+        reader.review()
+        denied(article)
+        denied(gov.INDEX, "json")
+        reader.request(gov.INDEX, "html")
+        denied(gov.INDEX)
+        for url in (article + "?x", article + "#x", article + "\n", article.replace("https:", "http:"),
+                    article.replace("www.", "sub.www."), article.replace("www.", "user@www."),
+                    article.replace(".cn/", ".cn:443/"), article.replace("/content/", "/%63ontent/"),
+                    gov.INDEX + "../archive/", gov.BASE + "/other/content_1.htm"):
+            denied(url)
+        reader.request(gov.INDEX + "archive/", "html")
+        denied(gov.INDEX + "second/")
+        denied(gov.INDEX + "other.json", "json")
+        reader.request(gov.INDEX + "archive/list.json", "json")
+        denied(gov.INDEX + "archive/second.json", "json")
+        for n in range(3):
+            url = article.replace("123", str(n))
+            reader.request(url, "html")
+            denied(url)
+        denied(article)
+        self.assertEqual(http.fetch.call_count, 8)
+
+    def test_government_coverage_tls_audit_rate_and_resume_never_reread_articles(self):
+        server, client = self.tls_fixture_contexts("www.gov.cn")
+        routes = self.government_policy()
+        rows = probe.load_catalog(CATALOG)[:1]
+        reviews = {url: probe.digest(b"review") for url in gov.REVIEWS}
+        links = [gov.BASE + "/zhengce/202612/content_%d.htm" % n for n in range(3)]
+        html = b'<meta name="firstpublishedtime" content="2026-10-13-09:00:00"><p>PRIVATE-BODY</p>'
+        window = probe.evidence_bridge({"operation": "window", "now": CLOCK, "window": "rolling_24h"})
+
+        def respond(handler):
+            reply(handler, b"review" if gov.BASE + handler.path in reviews else html)
+
+        def serve(expected, start, request):
+            start()
+            for url, kind in [(gov.INDEX, "html"), (gov.INDEX + "archive/", "html"),
+                              (gov.INDEX + "archive/news.json", "json")]:
+                request(url, kind)
+            for url in links:
+                self.assertEqual(request(url, "html"), html)
+            return 200, ("<rss><channel>" + "".join("<item><link>" + u + "</link></item>" for u in links)
+                         + "</channel></rss>").encode()
+
+        with patch.dict(gov.REVIEWS, reviews), patch.object(gov, "isolated_feed", side_effect=serve) as runner, \
+                fixture(respond, server) as (port, received):
+            binding = dict(catalog=rows, now=CLOCK, window=window, origin=gov.ORIGIN,
+                           coverage_policy_sha256="a" * 64, selection_sha256="b" * 64,
+                           **probe.coverage_options(routes, False, gov.ORIGIN))
+            journal = self.journal("gov", **binding)
+            now, waits = [1000], []
+            def sleep(seconds):
+                waits.append(seconds)
+                now[0] += seconds
+
+            def transport(log):
+                return probe.SafeHTTP(log, gov.ORIGIN, resolve=lambda *_: ["8.8.8.8"], context=client,
+                    connect=lambda address, remote_port, timeout: socket.create_connection(("127.0.0.1", port), timeout),
+                    sleep=sleep, clock=lambda: now[0])
+
+            result = probe.run_probe(rows, journal, transport(journal), coverage_routes=routes)
+            self.assertEqual(result["observed_unique_pages"], 3, result)
+            self.assertEqual(len(received), 8)
+            self.assertEqual(len(waits), 1)
+            self.assertGreaterEqual(waits[0], 60)
+            self.assertTrue(all(r["host"] == "www.gov.cn" and not r["authorization"] and not r["cookie"]
+                                for r in received))
+            for kind in ("attempt", "request", "response"):
+                self.assertEqual(result["raw_event_counts"][kind], 9)
+            self.assertNotIn("PRIVATE-BODY", journal.path.read_text(encoding="utf-8"))
+            events = journal.events
+            for index, event in enumerate(events):
+                if event["type"] in {"feed", "page"}:
+                    for key in ("sha256", "retrieved_at", "final_url"):
+                        with self.assertRaisesRegex(ValueError, "journal_state"):
+                            probe.validate_event({**event, key: "unbound"}, events[:index])
+            journal.close()
+            with probe.Journal(journal.path, events[0]["binding"]) as reopened:
+                self.assertEqual(probe.run_probe(rows, reopened, transport(reopened), coverage_routes=routes), result)
+            for phase in ("request", "feed"):
+                interrupted = self.journal("gov-" + phase, **binding)
+                for event in events[1:]:
+                    interrupted.append(event)
+                    if event["type"] == phase:
+                        break
+                report = probe.run_probe(rows, interrupted, transport(interrupted), coverage_routes=routes)
+                self.assertEqual(report["observed_unique_pages"], 0)
+                key = "feed_interrupted_attempt" if phase == "request" else "page_article_not_in_memory"
+                self.assertEqual(report["sources"][0]["short_sample_causes"], {key: 3})
+            self.assertEqual(runner.call_count, 1)
+            self.assertEqual(len(received), 8)
+
+    def test_government_changed_review_redirect_and_host_stops_prevent_further_reads(self):
+        server, client = self.tls_fixture_contexts("www.gov.cn")
+        routes = self.government_policy()
+        rows = probe.load_catalog(CATALOG)[:1]
+        reviews = {url: probe.digest(b"review") for url in gov.REVIEWS}
+        cases = [(200, b"changed", "publisher_policy_changed"), (302, b"", "redirect_cap"),
+                 (429, b"", "http_429"), (403, b"", "http_403"), (200, b"captcha", "captcha")]
+
+        def serve(expected, start, request):
+            start()
+            request(gov.INDEX, "html")
+            self.fail("unexpected request")
+
+        def respond(handler):
+            if handler.path == "/robots.txt" and cause != "publisher_policy_changed":
+                reply(handler, b"review")
+            else:
+                reply(handler, body, status, {"Location": gov.INDEX})
+
+        with patch.dict(gov.REVIEWS, reviews), patch.object(gov, "isolated_feed", side_effect=serve), \
+                fixture(respond, server) as (port, received):
+            for status, body, cause in cases:
+                with self.subTest(cause=cause):
+                    received.clear()
+                    journal = self.journal(cause, catalog=rows, origin=gov.ORIGIN,
+                        coverage_policy_sha256="a" * 64, selection_sha256="b" * 64,
+                        **probe.coverage_options(routes, False, gov.ORIGIN))
+                    http = probe.SafeHTTP(journal, gov.ORIGIN, resolve=lambda *_: ["8.8.8.8"], context=client,
+                        connect=lambda address, remote_port, timeout: socket.create_connection(("127.0.0.1", port), timeout))
+                    for _ in range(2):
+                        result = probe.run_probe(rows, journal, http, coverage_routes=routes)
+                        self.assertEqual(result["sources"][0]["cause"], cause)
+                        self.assertEqual(len(received), 1 if cause == "publisher_policy_changed" else 2)
+                        self.assertEqual(result["observed_unique_pages"], 0)
+                    self.assertFalse(any(e.get("kind") == "feed" and e["type"] == "request" for e in journal.events))
 
     def test_article_limit_is_bound_to_reviewed_coverage_and_recorded_on_the_wire(self):
         route = "/gov/zhengce/zuixin"

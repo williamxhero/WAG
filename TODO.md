@@ -2,9 +2,13 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current revision. The verified baseline at `4f0598d6a` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52438889432) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52438887940). Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current revision. The verified baseline at `82d335ccd` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52441079543) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52441079456). Production gates remain open.
 
 ## Completed
+
+- [x] #141 [Single-route isolation and access review](docs/spec141-government-coverage-20261229.md) completed. The networkless pinned app returned HTTP 200 for HTML and JSON fixtures, with three articles from each. Linux passed 55/55 probe tests. Windows passed 42 and skipped 13 POSIX cases. All 27 RSSHub evidence tests passed. The private check requires an exact selection digest and rechecks site rules before discovery.
+
+- [x] #103 #141 At `82d335ccd`, the WAG test suite, both installed SPEC103 profiles and the pinned RSSHub offline workflow passed. The protected production release is unchanged.
 
 - [x] #141 Both workflows passed at `4f0598d6a`. Published the offline handler and route-specific coverage results on [#141](https://github.com/williamxhero/WAG/issues/141#issuecomment-8172907178) and reported the isolated native startup on [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8172907921).
 
@@ -178,11 +182,11 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 - [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60) — MCP now surfaces filtered results, fallback time-range status and engine failure classes. Verify two independent engines on ≥80% of ≥20 protected queries, p95 ≤4s, and publication-date coverage improvement.
 - [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74) — Three provider dispatches are summarized [here](docs/spec138-provider-single-call-20261229.md). Typed Tencent transport failure propagation passed full exact-head CI ([receipt](https://github.com/williamxhero/WAG/issues/74#issuecomment-8169206507)). These are not paired supply, breaker or recovery tests. Provider-specific live paired supply, latency, breaker and recovery evidence remain. Cooldowns do not count as quality passes.
 - [ ] [#82 Chinese-first search supply enhancement](https://github.com/williamxhero/WAG/issues/82) — Three q026 provider dispatches are [recorded here](docs/spec138-provider-single-call-20261229.json), including a Tencent failure after an earlier sampling stop. Parent SPEC thresholds remain: gateway success ≥99%, two independent sources ≥60% of queries, recall@10 ≥70%, first-result relevance ≥80%, strict-day ≥80% verified coverage, date-label accuracy ≥95%, and public-account query hits ≥60%.
-- [ ] [#159 End-to-end delivery and mainline integration](https://github.com/williamxhero/WAG/issues/159) — Exact-head full deterministic and installed SPEC103 CI pass at `4f0598d6a`. [B closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431). Three provider canaries add partial connectivity evidence. [Reconciliation update](https://github.com/williamxhero/WAG/issues/159#issuecomment-8169207856). Production lifecycle, provider quality, source permission, owner decisions, mainline merge and release gates remain before closure.
+- [ ] [#159 End-to-end delivery and mainline integration](https://github.com/williamxhero/WAG/issues/159) — Exact-head full deterministic and installed SPEC103 CI pass at `82d335ccd`. [B closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431). Three provider canaries add partial connectivity evidence. [Reconciliation update](https://github.com/williamxhero/WAG/issues/159#issuecomment-8169207856). Production lifecycle, provider quality, source permission, owner decisions, mainline merge and release gates remain before closure.
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. At `4f0598d6a`, full deterministic WAG, both installed SPEC103 profiles and RSSHub offline all passed. [B closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431). Three provider canaries are recorded. Production, quality, source-permission and owner gates remain.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. At `82d335ccd`, full deterministic WAG, both installed SPEC103 profiles and RSSHub offline all passed. [B closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431). Three provider canaries are recorded. Production, quality, source-permission and owner gates remain.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at `dac58e082`. [All seven fork checks](https://github.com/williamxhero/searxng-ex/actions/runs/52430824352) and WAG candidate installation passed. Production quality remains open.
 
 ## Guardrails

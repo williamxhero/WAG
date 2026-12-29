@@ -172,7 +172,7 @@ HANDLER_NOTES = {
 }
 
 
-def coverage_options(routes, retain):
+def coverage_options(routes, retain, origin=None):
     options = {}
     for route, source in routes.items():
         if "rsshub_article_limit" not in source:
@@ -181,7 +181,12 @@ def coverage_options(routes, retain):
         if retain or route not in COVERAGE_QUERIES or type(limit) is not int or limit != 3:
             raise ValueError("unsupported RSSHub article limit")
         options[route] = COVERAGE_QUERIES[route]
-    return {"rsshub_queries": options} if options else {}
+    result = {"rsshub_queries": options} if options else {}
+    if any("rsshub_transport" in source for source in routes.values()):
+        import spec82_rsshub_government as government
+        image = json.loads(REGISTRY.read_bytes(), object_pairs_hook=unique_fields)["image"]
+        result["rsshub_transport"] = government.options(routes, retain, origin, image)
+    return result
 
 
 def bounded_feed_urls(binding):
@@ -305,7 +310,8 @@ class SafeHTTP:
         self.policy = dict(POLICY if policy is None else policy)
         if self.policy.keys() != POLICY.keys() or self.policy['version'] != 1 or any(
                 type(self.policy[key]) not in ({int, float} if key == 'timeout' else {int})
-                or not 0 < self.policy[key] <= upper for key, upper in POLICY.items()):
+                or (self.policy[key] == 0 and key != 'max_redirects')
+                or not 0 <= self.policy[key] <= upper for key, upper in POLICY.items()):
             raise ValueError("invalid_policy")
         self.resolve, self.connect = resolve, connect
         self.context = context or ssl.create_default_context()
@@ -480,11 +486,67 @@ SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "r
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
                "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted",
                "subscription_disabled", "proxy_required", "unsupported_rank_category",
-               "policy_bound_feed_redirect_forbidden", "robots_review_hold"}
+               "policy_bound_feed_redirect_forbidden", "robots_review_hold", "publisher_policy_changed",
+               "invalid_bridge_message", "bridge_changed", "bridge_unavailable", "article_not_in_memory"}
 
 
 def safe_cause(error):
     return str(error) if type(error) is ValueError and str(error) in SAFE_CAUSES else "probe_error"
+
+
+class GovernmentHTTP:
+    """An isolated feed and its already-read pages share a single audit trail."""
+    def __init__(self, http, publisher, binding):
+        import spec82_rsshub_government as government
+        self.origin = http.origin
+        self.http = http
+        self.journal = http.journal
+        self.publisher = government.Publisher(http, publisher)
+        self.bridge = binding["rsshub_transport"]["bridge_sha256"]
+        if (self.origin != government.ORIGIN or binding["origin"] != self.origin
+                or binding.get("catalog_kind") or "snapshot_policy_sha256" in binding
+                or any(not re.fullmatch("[0-9a-f]{64}", binding.get(key, ""))
+                       for key in ("coverage_policy_sha256", "selection_sha256"))):
+            raise ValueError("invalid RSSHub transport binding")
+        http.policy = {**http.policy, "max_redirects": 0, "max_requests": min(http.policy["max_requests"], 9)}
+
+    def fetch(self, value, kind, attempt_id, *, publisher):
+        import spec82_rsshub_government as government
+        if kind == "page":
+            if value not in self.publisher.articles:
+                raise ValueError("article_not_in_memory")
+            return self.publisher.articles.pop(value)
+        if kind != "feed" or value != government.FEED or len(self.journal.events) != 1:
+            raise ValueError("interrupted_attempt")
+        self.journal.append({"type": "attempt", "id": attempt_id, "kind": "feed", "url": value})
+        request_id = attempt_id + ":0"
+        started = False
+
+        def start():
+            nonlocal started
+            self.publisher.review()
+            self.http.reserve("127.0.0.1")
+            self.journal.append({"type": "request", "id": request_id, "attempt_id": attempt_id,
+                                 "kind": "feed", "url": value, "host": "127.0.0.1",
+                                 "address": "127.0.0.1", "at": self.http.clock()})
+            started = True
+
+        try:
+            status, body = government.isolated_feed(self.bridge, start, self.publisher.request)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            cause = safe_cause(error) if isinstance(error, ValueError) else "bridge_unavailable"
+            if started:
+                self.journal.append({"type": "response", "request_id": request_id, "cause": cause})
+            raise ValueError(cause) from None
+        cause = None if status == 200 else f"http_{status}" if status in {403, 429} else "http_error"
+        if status == 200 and re.search(br"<!doctype\s+html|<html\b", body[:8192], re.I):
+            cause = "html_not_feed"
+        metadata = {"sha256": digest(body), "retrieved_at": iso_now()}
+        self.journal.append({"type": "response", "request_id": request_id, "status": status,
+                             **metadata, "cause": cause})
+        if cause:
+            raise ValueError(cause)
+        return {"body": body, "final_url": value, **metadata}
 
 
 def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_routes=None, health=None,
@@ -503,10 +565,16 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
             pages.setdefault(page["final_url"], page)
     samples = {(event["route"], event["page_url"]) for event in journal.events if event["type"] == "sample"}
     binding = journal.events[0]["binding"]
-    options = coverage_options(routes or {}, snapshots is not None)
+    options = coverage_options(routes or {}, snapshots is not None, binding.get("origin"))
     if binding.get("rsshub_queries") != options.get("rsshub_queries"):
         raise ValueError("invalid RSSHub query binding")
     bounded = bounded_feed_urls(binding)
+    if binding.get("rsshub_transport") != options.get("rsshub_transport"):
+        raise ValueError("invalid RSSHub transport binding")
+    if "rsshub_transport" in options:
+        if catalog != binding["catalog"] or [row["route"] for row in catalog] != [POLICY_ROUTE] or select_pages:
+            raise ValueError("invalid RSSHub transport binding")
+        http = GovernmentHTTP(http, routes[POLICY_ROUTE], binding)
     discovery_urls = set(binding.get("discovery_url_hashes", ()))
     for row in catalog:
         publisher = routes[row["route"]] if routes is not None else None
@@ -543,6 +611,9 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
                     raise ValueError("interrupted_attempt")
                 response = http.fetch(source_url, "publisher_feed" if direct else "feed", feed_id, publisher=publisher)
                 parsed = parse_feed(response["body"], sitemap=direct and row["group"] == "sitemap")
+                if "rsshub_transport" in options and (parsed["format"] != "rss" or
+                        [item["page_url"] for item in parsed["items"]] != list(http.publisher.articles)):
+                    raise ValueError("invalid_feed")
                 items, rejected, links = [], 0, set()
                 for item in parsed["items"]:
                     try:
@@ -776,6 +847,25 @@ def validate_event(event, events):
             raise ValueError("journal_schema")
     if kind in {"feed", "page"} and event["status"] not in {"ok", "blocked", "failed"}:
         raise ValueError("journal_schema")
+    if kind in {"feed", "page"} and event["status"] == "ok" and "rsshub_transport" in events[0]["binding"]:
+        # A cached page must be traceable to a successful upstream read. A
+        # rehashed but unrelated page or synthetic feed cannot prove coverage.
+        if kind == "feed":
+            attempt = "feed:" + digest(POLICY_ROUTE.encode())
+            url = bounded_feed_urls(events[0]["binding"])[POLICY_ROUTE]
+            if event["source_url"] != url or event["source"] not in events[0]["binding"]["catalog"]:
+                raise ValueError("journal_state")
+        else:
+            url = event["page_url"]
+            attempt = "upstream:" + digest(url.encode())
+        if event.get("final_url") != url or not any(
+                old["type"] == "request" and old["url"] == url and old["id"] == attempt + ":0"
+                and old["attempt_id"] == attempt for old in events) or not any(
+                old["type"] == "response" and old["request_id"] == attempt + ":0"
+                and old["cause"] is None and old.get("status") == 200
+                and old.get("sha256") == event.get("sha256") and old.get("retrieved_at") == event.get("retrieved_at")
+                for old in events):
+            raise ValueError("journal_state")
     if kind == "sample":
         feed = next((old for old in events if old["type"] == "feed" and old["source"]["route"] == event["route"]), None)
         prior = [old for old in events if old["type"] == "sample" and old["route"] == event["route"]]
@@ -930,7 +1020,9 @@ def selection_report(rows, origin, checksum, routes, approval, retain):
               "offline_registry": reference,
               "policy_sha256": approval, "retain_html": retain, "routes": selected,
               "feed_count": len(selected), "sample_slots": 3 * len(selected),
-              "probe_limits": POLICY, "upstream_requests": None, **coverage_options(routes, retain)}
+              "probe_limits": POLICY, "upstream_requests": None, **coverage_options(routes, retain, origin)}
+    if "rsshub_transport" in report:
+        report.update(probe_limits={**POLICY, "max_redirects": 0, "max_requests": 9}, upstream_requests=8)
     return {**report, "selection_sha256": digest(canonical(report))}
 
 
@@ -940,7 +1032,9 @@ def bind_selection(binding, path, policy_path, retain, selection, direct):
     private_directory(path.parent)
     routes, sources, approval = read_policy(policy_path, binding["catalog"], origin=binding["origin"],
                                              catalog_sha256=binding["catalog_sha256"])
-    binding.update(coverage_options(routes, retain))
+    binding.update(coverage_options(routes, retain, binding["origin"]))
+    if "rsshub_transport" in binding and not selection:
+        raise ValueError("selection required for isolated RSSHub")
     if direct:
         check_direct_selection(binding["catalog"], routes)
     if selection is not None:
@@ -948,6 +1042,10 @@ def bind_selection(binding, path, policy_path, retain, selection, direct):
                                   routes, approval, retain)
         if report["selection_sha256"] != selection:
             raise ValueError("selection changed")
+        if "rsshub_transport" in binding:
+            if binding["rsshub_transport"] != report["rsshub_transport"]:
+                raise ValueError("selection changed")
+            binding.update(selection_sha256=selection, policy=report["probe_limits"])
     binding["snapshot_policy_sha256" if retain else "coverage_policy_sha256"] = approval
     binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
     return routes, sources

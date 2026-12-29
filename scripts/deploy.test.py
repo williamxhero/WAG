@@ -939,6 +939,17 @@ fi""")
             claim["release_claim"] = dict(release_id=attempt, state="unknown", ingress_used=True,
                                           evidence_state="absent", boot_matches=True, age_s=None)
             self.env["TEST_CLAIM"] = json.dumps(claim)
+            holds = sorted(self.units.rglob("90-wag-protection-rollback.conf"))
+            self.assertTrue(holds)
+            files = [tx / "state.json", tx / "searxng/state.json", env, ini, self.settings, *holds]
+            before = {path: path.read_bytes() for path in files}
+            effects_before = self.effects.read_bytes()
+            repeated = invoke("restore", tx)
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            self.assertEqual(json.loads(repeated.stdout)["rollback_readiness"], "held")
+            self.assertEqual(self.effects.read_bytes(), effects_before)
+            for path, original in before.items():
+                self.assertEqual(path.read_bytes(), original, path.name)
             audit = invoke(*command, "--inspect-only")
             self.assertEqual(audit.returncode, 0, audit.stderr)
             self.assertEqual(json.loads(audit.stdout)["rotation"], "verified")
@@ -989,6 +1000,35 @@ fi""")
         self.assertIn("service start searxng.service", effects)
         self.assertIn("service start web-access-gateway.service", effects)
         self.assertIn("rollback core --core-only", effects)
+
+    def test_repeated_compatible_restore_preserves_successor_and_evidence(self):
+        manifest = self.protected_overlay_fixture()
+        previous = self.activate_protected(manifest)
+        retired = self.activate_protected(manifest)
+        restored = self.command("restore", retired)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual(json.loads(restored.stdout)["rollback_readiness"], "compatible")
+        current = self.root / ".release-current"
+        pending = self.root / ".release-pending"
+        self.assertEqual(current.read_text().strip(), str(previous))
+        self.assertFalse(pending.exists())
+        for successor in (False, True):
+            with self.subTest(successor=successor):
+                files = [current, self.settings, previous / "state.json", retired / "state.json",
+                         retired / "searxng/state.json", self.root / "secrets/gateway.env"]
+                if successor:
+                    next_tx = self.prepare_protected(manifest)
+                    self.assertEqual(pending.read_text().strip(), str(next_tx))
+                    files.extend([pending, next_tx / "state.json", next_tx / "searxng/state.json"])
+                before = {path: path.read_bytes() for path in files}
+                self.effects.write_text("")
+                repeated = self.command("restore", retired)
+                self.assertEqual(repeated.returncode, 0, repeated.stderr)
+                self.assertEqual(json.loads(repeated.stdout)["status"], "restored")
+                self.assertEqual(self.effects.read_text(), "")
+                self.assertEqual(pending.exists(), successor)
+                for path, original in before.items():
+                    self.assertEqual(path.read_bytes(), original, path.name)
 
     def test_native_rollback_proof_requires_exact_available_descriptor(self):
         import hashlib

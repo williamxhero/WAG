@@ -92,3 +92,56 @@ python3 -B scripts/spec82-date-benchmark.py \
 
 Compare score fields rather than expecting identical capture hashes from
 fresh processes. The receipt pins the archived inputs and observed outputs.
+
+## Single-layout bulletin diagnostic
+
+Eight more snapshots from the December 5 candidate archive had distinct
+URLs and HTML digests outside both the 232-page corpus and the 78-article
+study. The original and zoned-review calibration manifests have the same
+200 URL and digest pairs in the same order. Each additional HTML file
+matched the digest in its capture manifest. No publisher was contacted.
+
+The two label files were frozen before scoring. Each evaluation clock was
+the original capture time. Six Foreign Ministry organization directory
+entries supplied a matching page URL and a January 13 civil date. One
+Xinhua story supplied December 3 and a visible time without a zone. These
+seven pages remain outside the calendar day and unknown in the rolling
+window. Directory entries cannot establish coverage of news articles.
+
+The eighth page was a Jiemian bulletin. Its sole publication field
+contained Unix seconds `1796450961`, or `2026-12-05T06:09:21.000Z`,
+earlier than capture at 09:21:08 UTC. The opt-in rule requires the HTTPS
+article URL, a single visible heading matching the bulletin page title,
+one contiguous header, byline and article body, and two action controls
+whose IDs match the URL. The empty date span must precede the hit counter.
+The existing two-layout story rule still checks the displayed local minute.
+Future dates and contradictory page evidence cannot verify an article.
+
+| Per window | Dates and precision | Status | Nonempty published_at | Unexpected verified |
+| --- | ---: | ---: | ---: | ---: |
+| a0f5c4a0d | 7/8 | 7/8 | 0/8 | 0 |
+| With the bulletin rule | 8/8 | 8/8 | 1/8 | 0 |
+
+Only the bulletin changed, from missing and unknown to a verified E2
+instant in each window. Replaying all 232 earlier pages in both windows
+and both label sets for the 78 articles reproduced all six original
+report objects, including the three original unexpected verified results.
+This targeted diagnostic adds no independent
+holdout credit. The original corpus, the 78-article study and the query
+benchmark keep their own denominators. There are no WeChat pages here.
+
+To reproduce, run the page benchmark above with each extra label file
+and the same 50-host array. Compare the original and updated private
+reports by sample ID, including status, publication and accuracy fields.
+
+| Private input or report | SHA-256 |
+| --- | --- |
+| Candidate manifest, round 2 | `f6b768e853639298eada7058a069e8f09561acea42fd77100500cba29739a34c` |
+| Candidate manifest, round 4 | `afe7a69e304601597d7f33fb127ccada4f23ad1abeb2bc77558e01a674c84f3e` |
+| Candidate manifest, round 7 | `ea3b59e58c86c7b3f0bb4a6548dc0ab71a00d340dbda94593b21a715c49abc21` |
+| Calendar labels | `92602a33669657cf56b97234ac97a7db2d2843f3c44d86f668b8b31dd7f9be1f` |
+| Rolling labels | `7c9f9d23c3be7a08a75f20e2c326ac5f0c289ac8f9dc4b670b9a5d1629790dbe` |
+| Calendar before | `b697a21b10014b5f356d63bc9086fc2f579f7303221c0d46c399395371c0b339` |
+| Rolling before | `df3d97e09d07d10012ddaf49c3f4af7785891abe973a778997d418110b185719` |
+| Calendar after | `ebb47d85d4b85ea7d4c874e1fe2b8e590233c32f7fcd6fb85a8bfab8084d242e` |
+| Rolling after | `1dcc379575f657e570b37e00343d391a0c61da4f06babb32d823b7eab7f8e6b6` |

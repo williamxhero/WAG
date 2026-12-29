@@ -46,6 +46,54 @@ test('Jiemian Unix seconds require matching article headings and the visible loc
   assert.equal(evaluateSpec82Evidence(read(future), today).status, 'unknown');
 });
 
+test('a single Jiemian bulletin binds its Unix field to both article controls, heading and body', () => {
+  const url = 'https://www.jiemian.com/article/123.html';
+  const instant = '2026-10-12T16:01:34.000Z';
+  const seconds = String(Date.parse(instant) / 1000);
+  const field = `<span class="date" data-article-publish-time="${seconds}"></span>`;
+  const title = '<title>测试快讯|界面新闻 · 快讯</title>';
+  const markup = '<div class="article-view"><div class="article-header"><h1>测试快讯</h1></div>' +
+    '<div class="article-info"><p class="info-s">' + field + '<span class="hit"></span></p></div>' +
+    '<div class="article-main"><div class="article-content"><p>测试正文</p></div></div>' +
+    '<div class="navbar-container"><div class="article-opt"><div class="opt-praise" data-id="123"></div>' +
+    '<div class="opt-collect" data-id="123"></div></div></div></div>';
+  const html = title + markup;
+  const read = (body, target = url) => extractPageEvidence(body, target, {}, CLOCK, { chinesePublicationDates: true });
+  const window = resolveNewsWindow({ now: CLOCK, window: 'rolling_24h' });
+  const proof = evaluateSpec82Evidence(read(html), window);
+  assert.equal(proof.status, 'verified');
+  assert.equal(proof.evidence_level, 'E2');
+  assert.equal(proof.published_at, instant);
+  assert.equal(proof.diagnostics[0].original, seconds);
+  assert.equal(extractPageEvidence(html, url, {}, CLOCK).published_at, null);
+  for (const part of ['article-header', 'article-info', 'article-main', 'article-content', 'navbar-container', 'article-opt']) {
+    const duplicate = `<div class="${part}"></div>`;
+    assert.equal(read(html.replace('<div class="article-header">', duplicate + '<div class="article-header">')).published_at, null);
+  }
+  for (const body of [html + field, html + markup, html + '<h1>其他</h1>', html + title,
+    title + '<aside>' + markup + '</aside>', title + '<div class="related">' + markup + '</div>',
+    title.replace('测试快讯', '\uFFFC') + markup.replace('测试快讯', '<i hidden>测试快讯</i>'),
+    html.replace('测试正文', '<span hidden>测试正文</span>'), html.replace('class="hit"', 'class="other"'),
+    html.replace('<div class="article-main">', '<section></section><div class="article-main">'),
+    html.replace('<div class="article-main">', '<div class="article-main"></div><div>'),
+    html.replace('article-info', 'recommended'), html.replace('article-view', 'article-list'),
+    html.replace('article-content', 'comment'), html.replace('测试正文', ''),
+    html.replace('opt-praise', 'other'), html.replace('opt-collect', 'other'),
+    html.replace('data-id="123"', 'data-id="456"'), html.replace('opt-collect" data-id="123', 'opt-collect" data-id="456'),
+    html.replace('界面新闻 · 快讯', '界面新闻'), html.replace('<h1>测试快讯', '<h1>其他标题'),
+    html.replace(seconds, seconds + '000'), html.replace(seconds, 'invalid'), html.replace('info-s', 'other'),
+    html.replace(field, field.replace('</span>', '2026/10/12 12:00</span>')),
+    html.replace(field, field.replace('<span', '<span hidden'))]) {
+    assert.equal(read(body).published_at, null);
+  }
+  for (const target of [URL, url.replace('123', '456'), url.replace('www.', ''), url.replace('https:', 'http:'),
+    url.replace('123', 'abc'), url + '?article=123', url + '#other']) assert.equal(read(html, target).published_at, null);
+  const conflict = '<meta property="article:published_time" content="2026-10-13T02:00:00Z">';
+  assert.equal(evaluateSpec82Evidence(read(conflict + html), window).reason, 'conflicting_evidence');
+  const future = html.replace(seconds, String(Number(seconds) + 43200));
+  assert.equal(evaluateSpec82Evidence(read(future), window).status, 'unknown');
+});
+
 test('policy first publication clocks check the page without borrowing a feed timezone', () => {
   const url = 'https://www.gov.cn/zhengce/content/202610/content_123.htm';
   const read = (html, target = url) => extractPageEvidence(html, target, {}, CLOCK, { chinesePublicationDates: true });

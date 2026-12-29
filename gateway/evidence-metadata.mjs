@@ -561,6 +561,10 @@ const PUBLICATION_BYLINES = {
   },
 };
 
+function hasVisibleText(element) {
+  return /[^\s\uFFFC]/.test(element.textContent);
+}
+
 function visibleWechatByline(document, selector) {
   const timestamps = document.querySelectorAll('#publish_time');
   if (timestamps.length !== 1 || !timestamps[0].matches(selector)) return null;
@@ -568,7 +572,6 @@ function visibleWechatByline(document, selector) {
   const article = node.parentElement.parentElement;
   const bodies = article.querySelectorAll(':scope > #js_content');
   const headings = article.querySelectorAll(':scope > h1#activity-name');
-  const hasVisibleText = element => /[^\s\uFFFC]/.test(element.textContent);
   if (bodies.length !== 1 || headings.length !== 1 || !hasVisibleText(headings[0])
       || !(node.compareDocumentPosition(bodies[0]) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING)
       || !hasVisibleText(bodies[0]) || node.childElementCount) return null;
@@ -592,13 +595,42 @@ function corroboratedPublicationDay(document, selector) {
   return { ...normalizePagePublicationDate(publication.on), source: 'html.chinese.publication_label', raw: publication.on };
 }
 
-// The two article layouts expose the same headline and byline. Only the
-// publisher's Unix field establishes an instant. The wall clock checks it.
+// A short bulletin has one header and no second wall clock. Bind its
+// publication field to the article ID in both controls and the page title.
+function jiemianBulletin(document, epoch) {
+  const article = /^https:\/\/www\.jiemian\.com\/article\/([1-9]\d*)\.html$/.exec(document.URL);
+  const views = document.querySelectorAll('div.article-view');
+  if (!article || views.length !== 1 || !epoch.matches('span.date') || epoch.childNodes.length) return false;
+  const view = views[0];
+  for (const part of ['.article-header', '.article-info', '.article-main', '.article-content',
+    '.navbar-container', '.article-opt']) {
+    if (view.querySelectorAll(part).length !== 1) return false;
+  }
+  const heading = view.querySelector(':scope > div.article-header > h1');
+  const body = view.querySelector(':scope > div.article-header + div.article-info + div.article-main > div.article-content');
+  if (!heading || !body || !hasVisibleText(heading) || !hasVisibleText(body)
+      || document.querySelectorAll('h1').length !== 1 || document.querySelectorAll('title').length !== 1
+      || text(document.title) !== text(heading.textContent) + '|界面新闻 · 快讯'
+      || view.querySelector(':scope > div.article-info > p.info-s > span.date') !== epoch) return false;
+  const controls = view.querySelectorAll(':scope > div.navbar-container div.article-opt > div[data-id]');
+  return controls.length === 2 && controls[0].matches('.opt-praise') && controls[1].matches('.opt-collect')
+    && controls[0].parentElement === controls[1].parentElement
+    && [...controls].every(control => control.getAttribute('data-id') === article[1]);
+}
+
+// Full articles have two layouts. Match the headline and local minute
+// before using the publisher's Unix field from the other layout.
 function jiemianPublication(document, selector) {
   const epochs = document.querySelectorAll('[data-article-publish-time]');
   const bylines = document.querySelectorAll(selector);
   if (epochs.length !== 1 || bylines.length !== 1) return null;
   const epoch = epochs[0];
+  const seconds = epoch.getAttribute('data-article-publish-time');
+  if (!/^[1-9]\d{9}$/.test(seconds)) return null;
+  const ms = Number(seconds) * 1000;
+  if (epoch === bylines[0] && jiemianBulletin(document, epoch)) {
+    return { standalone: true, raw: new Date(ms).toISOString(), original: seconds };
+  }
   if (!epoch.matches('div.article-info > p:not(.info-s) > span:has(+ span.hit)') || epoch.childNodes.length) return null;
   const headline = span => {
     const header = span.closest('div.article-info').previousElementSibling;
@@ -607,9 +639,7 @@ function jiemianPublication(document, selector) {
     return titles.length === 1 ? text(titles[0].textContent) : '';
   };
   const title = headline(bylines[0]);
-  const seconds = epoch.getAttribute('data-article-publish-time');
-  if (!title || title !== headline(epoch) || !/^[1-9]\d{9}$/.test(seconds)) return null;
-  const ms = Number(seconds) * 1000;
+  if (!title || title !== headline(epoch)) return null;
   const local = new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replaceAll('-', '/').replace('T', ' ');
   return { local, raw: new Date(ms).toISOString(), original: seconds };
 }
@@ -620,6 +650,10 @@ function chinesePublicationCandidates(document, byline) {
   const proof = byline?.corroborate?.(document, siteSelector);
   const blocks = siteSelector ? PUBLICATION_BLOCKS + ', ' + siteSelector : PUBLICATION_BLOCKS;
   const candidates = [];
+  if (proof?.standalone) {
+    candidates.push({ ...normalizePagePublicationDate(proof.raw), source: 'html.chinese.publication_label',
+      raw: proof.raw, original: proof.original });
+  }
   if (byline?.publicationDaySelector) {
     const day = corroboratedPublicationDay(document, byline.publicationDaySelector);
     if (day) candidates.push(day);

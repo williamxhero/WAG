@@ -75,6 +75,44 @@ test('policy first publication clocks check the page without borrowing a feed ti
   assert.equal(extractPageEvidence(meta, url, {}, CLOCK).published_on, null);
 });
 
+test('government news head metadata retains civil time on numbered article pages', () => {
+  const today = resolveNewsWindow({ now: CLOCK, window: 'calendar_today' });
+  const rolling = resolveNewsWindow({ now: CLOCK, window: 'rolling_24h' });
+  const read = (url, html) => extractPageEvidence(html, url, {}, CLOCK, { chinesePublicationDates: true });
+  const meta = '<meta name="firstpublishedtime" content="2026-10-13-09:00:00">';
+  const auxiliary = [{ source: 'feed.pubDate', precision: 'instant', value: '2026-10-13T01:00:00Z' }];
+  for (const path of ['yaowen/liebiao', 'lianbo/bumen', 'lianbo/difang']) {
+    const url = 'https://www.gov.cn/' + path + '/202610/content_123.htm';
+    for (const html of [meta, meta.replace('-09:', ' 09:')]) {
+      for (const window of [today, rolling]) {
+        const proof = evaluateSpec82Evidence(read(url, html), window, { auxiliary });
+        assert.equal(proof.evidence_level, 'E1');
+        assert.equal(proof.status, 'unknown');
+        assert.equal(proof.precision, 'unknown-timezone');
+        assert.equal(proof.published_at, null);
+        assert.equal(proof.published_on, '2026-10-13');
+      }
+    }
+    for (const html of ['<body>' + meta, meta.replace('firstpublishedtime', 'lastmodifiedtime'),
+      meta.replace('-09:', '-24:'), meta.replace('10-13', '09-31')]) assert.equal(read(url, html).published_on, null);
+    for (const wrong of [url.replace('https:', 'http:'), url.replace('www.', 'sub.'), url.replace('gov.cn', 'gov.cn.example'),
+      url.replace(path, 'other'), url.replace('202610', '202600'), url.replace('content_123', 'index')]) {
+      assert.equal(read(wrong, meta).published_on, null);
+    }
+    assert.equal(extractPageEvidence(meta, url, {}, CLOCK).published_on, null);
+  }
+  const url = 'https://www.gov.cn/yaowen/liebiao/202610/content_123.htm';
+  const byline = '<div class="article oneColumn"><div class="pages-date">2026-10-13 09:00 <span>来源：测试</span></div></div>';
+  const proof = evaluateSpec82Evidence(read(url, meta + byline), rolling);
+  assert.equal(proof.conflict_count, 0);
+  assert.equal(proof.status, 'unknown');
+  assert.deepEqual(proof.diagnostics.filter(item => item.kind === 'published_at').map(item => item.evidence_level), ['E2', 'E1']);
+  assert.equal(proof.diagnostics[1].original, '2026-10-13-09:00:00');
+  for (const changed of [meta.replace('09:', '08:'), meta.replace('00:00', '00:35'), meta.replace('10-13', '10-12')]) {
+    assert.equal(evaluateSpec82Evidence(read(url, changed + byline), today).reason, 'conflicting_evidence');
+  }
+});
+
 test('WeChat publication byline is scoped to the article header and retains its actual precision', () => {
   const url = 'https://mp.weixin.qq.com/s/Abc_def-12345678901234';
   const html = stamp => `<div id="js_article"><div id="img-content">

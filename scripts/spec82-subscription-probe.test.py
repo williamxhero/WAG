@@ -1344,6 +1344,130 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(actual["rsshub_transport"], report["rsshub_transport"])
             self.assertFalse(path.exists())
 
+    def test_normal_probe_import_does_not_require_operator_transport_in_the_release(self):
+        with patch.dict(sys.modules, {"spec82_rsshub_government": None}):
+            released = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(released)
+            self.assertEqual(released.coverage_options({"/ordinary": {}}, False), {})
+            self.assertEqual(released.bounded_feed_urls({}), {})
+            self.assertEqual(released.coverage_options({gov.ROUTE: {"rsshub_article_limit": 3}}, False),
+                             {"rsshub_queries": {gov.ROUTE: "sorted=false&limit=3"}})
+
+    def news_policy(self, route):
+        return {route: dict(source_id="gov-" + route.rsplit("/", 1)[1], publisher="gov-test", tier="T1",
+                            host="www.gov.cn", robots_terms_approved=True, rsshub_transport=gov.NEWS_MODE)}
+
+    def test_news_selection_pins_one_handler_and_rejects_false_limits(self):
+        self.assertEqual(probe.NEWS_ROUTES, gov.NEWS_INDEX.keys())
+        policy = self.directory / "news.json"
+        signatures = set()
+        for route, index in gov.NEWS_INDEX.items():
+            routes = self.news_policy(route)
+            policy.write_bytes(probe.canonical(dict(version=1, routes=routes)))
+            report = probe.preview(CATALOG, gov.ORIGIN, policy, False)
+            proof = report["rsshub_transport"]
+            self.assertEqual((report["upstream_requests"], report["sample_slots"]), (23, 3))
+            self.assertEqual(report["probe_limits"], {**probe.POLICY, "max_redirects": 0, "max_requests": 24})
+            self.assertEqual(report["rsshub_queries"], {route: "sorted=false"})
+            self.assertEqual((proof["index"], proof["mode"]), (index, gov.NEWS_MODE))
+            self.assertEqual([proof["max_" + key + "_reads"] for key in ("review", "discovery", "article")],
+                             [2, 1, 20])
+            self.assertEqual(proof["reader_sha256"], probe.digest(Path(gov.__file__).read_bytes()))
+            signatures.add(report["selection_sha256"])
+            bound = dict(origin=gov.ORIGIN, coverage_policy_sha256=report["policy_sha256"],
+                         rsshub_queries=report["rsshub_queries"], rsshub_transport=proof)
+            self.assertEqual(probe.bounded_feed_urls(bound), {route: gov.ORIGIN + route + "?sorted=false"})
+            other = next(r for r in gov.NEWS_INDEX if r != route)
+            for change in (dict(rsshub_transport=None), dict(rsshub_transport=[]),
+                           dict(rsshub_transport={**proof, "mode": gov.MODE}),
+                           dict(rsshub_transport={**proof, "index": gov.NEWS_INDEX[other]}),
+                           dict(rsshub_queries={other: "sorted=false"}),
+                           dict(rsshub_queries={route: "sorted=false", probe.DIGEST_ROUTE: "limit=3"}),
+                           dict(rsshub_queries={route: "sorted=false&limit=3"}),
+                           dict(origin="http://127.0.0.1:18082"), dict(snapshot_policy_sha256="c" * 64)):
+                with self.subTest(route=route, change=change), self.assertRaisesRegex(ValueError, "query binding"):
+                    probe.bounded_feed_urls({**bound, **change})
+            for extra in ({"rsshub_article_limit": 3}, {"proxy": False}, {"enabled": True}, {"interval": 30},
+                          {"tier": "T2"}, {"host": "gov.cn"}, {"robots_terms_approved": False},
+                          {"rsshub_transport": gov.MODE}, {"scheduled_snapshots_approved": True}):
+                with self.subTest(route=route, extra=extra), self.assertRaises(ValueError):
+                    probe.coverage_options({route: {**routes[route], **extra}}, False, gov.ORIGIN)
+            with self.assertRaises(ValueError):
+                probe.preview(CATALOG, gov.ORIGIN, policy, True)
+            with self.assertRaises(ValueError):
+                probe.coverage_options({**routes, **self.news_policy(other)}, False, gov.ORIGIN)
+            with self.assertRaises(ValueError):
+                probe.coverage_options({**routes, **self.government_policy()}, False, gov.ORIGIN)
+            with self.assertRaises(ValueError):
+                gov.options(routes, False, gov.ORIGIN, "another image")
+            for invalid in ([], [None], ["a" * 63], "a" * 64, ["a" * 64] * 2, ["b" * 64, "a" * 64],
+                            ["%064x" % i for i in range(21)]):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "previous article"):
+                    probe.coverage_options({route: {**routes[route], "prior_article_sha256": invalid}}, False, gov.ORIGIN)
+            prior = ["a" * 64]
+            routes[route]["prior_article_sha256"] = prior
+            policy.write_bytes(probe.canonical(dict(version=1, routes=routes)))
+            next_report = probe.preview(CATALOG, gov.ORIGIN, policy, False)
+            self.assertNotEqual(report["selection_sha256"], next_report["selection_sha256"])
+            self.assertEqual(next_report["rsshub_transport"]["prior_article_sha256"], prior)
+        self.assertEqual(len(signatures), 2)
+        with self.assertRaises(ValueError):
+            gov.docker_command("unused", gov.sha(gov.BRIDGE.read_bytes()), "/gov/cn/news/gd")
+
+    def test_news_validates_every_selected_link_before_any_detail_and_preserves_order(self):
+        from unittest.mock import Mock
+        route = "/gov/cn/news/bm"
+        index = gov.NEWS_INDEX[route]
+        links = [gov.BASE + "/lianbo/bumen/202612/content_%d.htm" % i for i in range(21)]
+        paths = [link.removeprefix(gov.BASE) for link in links]
+        data = probe.canonical([{"URL": path} for path in paths[:20]] + [{"URL": "https://outside.example/"}])
+        self.assertEqual(gov.news_urls(data, index), links[:20])
+        for value in (links[0], paths[0], "bumen/202612/content_0.htm", "./bumen/202612/content_0.htm",
+                      "../lianbo/bumen/202612/content_0.htm"):
+            self.assertEqual(gov.news_urls(probe.canonical([{"URL": value}]), index), links[:1])
+        for body in (b"", b"null", b"[]", b"{}", b"[NaN]", b'[{"URL":"a","URL":"b"}]', b"\xff"):
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, "invalid_feed"):
+                gov.news_urls(body, index)
+        for bad in (None, "", paths[0], links[0], "https://outside.example" + paths[19], "//www.gov.cn" + paths[19],
+                    "https://www.gov.cn:443" + paths[19], "http://www.gov.cn" + paths[19], paths[19] + "?x",
+                    paths[19] + "#x", paths[19] + "\n", paths[19].replace("/bumen/", "/%62umen/"),
+                    paths[19].replace("/bumen/", "/other/"), paths[19].replace("202612", "2026")):
+            body = probe.canonical([{"URL": u} for u in paths[:19] + [bad]])
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "publisher_not_admitted"):
+                gov.news_urls(body, index)
+        http = Mock()
+        http.fetch.side_effect = lambda url, *args, **kwargs: {
+            "body": data if url == index else b"fixture", "final_url": url, "sha256": gov.REVIEWS.get(url)}
+        reader = gov.Publisher(http, {}, route)
+
+        def denied(url, kind):
+            before = http.fetch.call_count
+            with self.subTest(url=url, kind=kind), self.assertRaisesRegex(ValueError, "publisher_not_admitted"):
+                reader.request(url, kind)
+            self.assertEqual(http.fetch.call_count, before)
+
+        denied(index, "json")
+        reader.review()
+        denied(links[0], "html")
+        denied(gov.NEWS_INDEX["/gov/cn/news/yw"], "json")
+        denied(index, "html")
+        self.assertEqual(reader.request(index, "json"), data)
+        denied(index, "json")
+        denied(links[1], "html")
+        denied(links[0], "json")
+        for url in links[:20]:
+            self.assertEqual(reader.request(url, "html"), b"fixture")
+            denied(url, "html")
+        denied(links[20], "html")
+        self.assertEqual(http.fetch.call_count, 23)
+        self.assertEqual([link for link, body in reader.articles.items() if body], links[:3])
+        second = gov.Publisher(http, {"prior_article_sha256": [gov.sha(links[19].encode())]}, route)
+        second.review()
+        with self.assertRaisesRegex(ValueError, "page_already_requested"):
+            second.request(index, "json")
+        self.assertEqual(http.fetch.call_count, 26)
+        self.assertEqual(second.articles, {})
+
     def test_isolated_government_pipe_refuses_truncated_repeated_and_oversized_messages(self):
         from io import BytesIO
         start = b'{"ready":true}\n'
@@ -1409,7 +1533,8 @@ class ProbeTests(unittest.TestCase):
         def respond(handler):
             reply(handler, b"review" if gov.BASE + handler.path in reviews else html)
 
-        def serve(expected, start, request):
+        def serve(expected, start, request, *, route):
+            self.assertEqual(route, gov.ROUTE)
             start()
             for url, kind in [(gov.INDEX, "html"), (gov.INDEX + "archive/", "html"),
                               (gov.INDEX + "archive/news.json", "json")]:
@@ -1467,6 +1592,96 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(runner.call_count, 1)
             self.assertEqual(len(received), 8)
 
+    def test_news_tls_counts_all_reads_keeps_three_samples_and_does_not_replay(self):
+        server, client = self.tls_fixture_contexts("www.gov.cn")
+        selected = "/gov/cn/news/yw"
+        routes = self.news_policy(selected)
+        rows = [r for r in probe.load_catalog(CATALOG) if r["route"] == selected]
+        reviews = {url: probe.digest(b"review") for url in gov.REVIEWS}
+        index = gov.NEWS_INDEX[selected]
+        links = [gov.BASE + "/yaowen/liebiao/202612/content_%d.htm" % n for n in range(20)]
+        data = probe.canonical([{"URL": url, "TITLE": "PRIVATE-TITLE"} for url in links])
+        html = b'<meta name="firstpublishedtime" content="2026-10-13-09:00:00"><p>PRIVATE-BODY</p>'
+        window = probe.evidence_bridge({"operation": "window", "now": CLOCK, "window": "rolling_24h"})
+
+        def respond(handler):
+            url = gov.BASE + handler.path
+            reply(handler, b"review" if url in reviews else data if url == index else html)
+
+        def serve(expected, start, request, *, route):
+            self.assertEqual(route, selected)
+            self.assertEqual(expected, gov.sha(gov.BRIDGE.read_bytes()))
+            start()
+            self.assertEqual(request(index, "json"), data)
+            for url in links:
+                self.assertEqual(request(url, "html"), html)
+            return 200, ("<rss><channel>" + "".join("<item><title>PRIVATE-TITLE</title><link>" + u +
+                         "</link><pubDate>Tue, 13 Oct 2026 01:00:00 GMT</pubDate></item>" for u in feed_links)
+                         + "</channel></rss>").encode()
+
+        with patch.dict(gov.REVIEWS, reviews), patch.object(gov, "isolated_feed", side_effect=serve) as runner, \
+                fixture(respond, server) as (port, received):
+            binding = dict(catalog=rows, now=CLOCK, window=window, origin=gov.ORIGIN,
+                           coverage_policy_sha256="a" * 64, selection_sha256="b" * 64,
+                           **probe.coverage_options(routes, False, gov.ORIGIN))
+            now, waits = [1000], []
+
+            def sleep(seconds):
+                waits.append(seconds)
+                now[0] += seconds
+
+            def transport(log):
+                return probe.SafeHTTP(log, gov.ORIGIN, resolve=lambda *_: ["8.8.8.8"], context=client,
+                    connect=lambda address, remote_port, timeout: socket.create_connection(("127.0.0.1", port), timeout),
+                    sleep=sleep, clock=lambda: now[0])
+
+            for label, feed_links in (("ok", links), ("reordered", links[::-1]), ("truncated", links[:3])):
+                received.clear()
+                waits.clear()
+                journal = self.journal("news-" + label, **binding)
+                actual = transport(journal)
+                result = probe.run_probe(rows, journal, actual, coverage_routes=routes)
+                source = result["sources"][0]
+                self.assertEqual(actual.policy["max_requests"], 24)
+                self.assertEqual(actual.policy["max_redirects"], 0)
+                self.assertEqual([gov.BASE + request["path"] for request in received], [*reviews, index, *links])
+                self.assertTrue(all(r["host"] == "www.gov.cn" and not r["authorization"] and not r["cookie"]
+                                    for r in received))
+                self.assertEqual(len(waits), 3)
+                self.assertTrue(all(wait >= 60 for wait in waits))
+                for kind in ("attempt", "request", "response"):
+                    self.assertEqual(result["raw_event_counts"][kind], 24)
+                if label == "ok":
+                    self.assertEqual((source["item_count"], source["pubdate_items"]), (20, 20))
+                    self.assertEqual([e["page_url"] for e in journal.events if e["type"] == "sample"], links[:3])
+                    self.assertEqual(result["observed_unique_pages"], 3)
+                    feed = next(e for e in journal.events if e["type"] == "feed")
+                    before_feed = journal.events[:journal.events.index(feed)]
+                    for changed in (dict(item_count=3, pubdate_items=3), dict(items=feed["items"][::-1]),
+                                    dict(rejected_urls=1)):
+                        with self.assertRaisesRegex(ValueError, "journal_state"):
+                            probe.validate_event({**feed, **changed}, before_feed)
+                    for url in (next(iter(reviews)), index, links[-1]):
+                        req = next(e for e in before_feed if e["type"] == "request" and e["url"] == url)
+                        altered = [e for e in before_feed if e.get("request_id") != req["id"]]
+                        with self.assertRaisesRegex(ValueError, "journal_state"):
+                            probe.validate_event(feed, altered)
+                    for page in (e for e in journal.events if e["type"] == "page"):
+                        self.assertEqual(page["evidence"]["evidence_level"], "E1")
+                        self.assertEqual(page["classification"], "unknown")
+                        self.assertIsNone(page["evidence"]["published_at"])
+                else:
+                    self.assertEqual(source["cause"], "invalid_feed")
+                    self.assertEqual(result["observed_unique_pages"], 0)
+                journal.close()
+                before = journal.path.read_bytes()
+                self.assertNotIn(b"PRIVATE-", before)
+                with probe.Journal(journal.path, journal.events[0]["binding"]) as reopened:
+                    self.assertEqual(probe.run_probe(rows, reopened, transport(reopened), coverage_routes=routes), result)
+                self.assertEqual(journal.path.read_bytes(), before)
+                self.assertEqual(len(received), 23)
+            self.assertEqual(runner.call_count, 3)
+
     def test_government_changed_review_redirect_and_host_stops_prevent_further_reads(self):
         server, client = self.tls_fixture_contexts("www.gov.cn")
         routes = self.government_policy()
@@ -1475,7 +1690,8 @@ class ProbeTests(unittest.TestCase):
         cases = [(200, b"changed", "publisher_policy_changed"), (302, b"", "redirect_cap"),
                  (429, b"", "http_429"), (403, b"", "http_403"), (200, b"captcha", "captcha")]
 
-        def serve(expected, start, request):
+        def serve(expected, start, request, *, route):
+            self.assertEqual(route, gov.ROUTE)
             start()
             request(gov.INDEX, "html")
             self.fail("unexpected request")

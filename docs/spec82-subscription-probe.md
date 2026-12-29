@@ -239,6 +239,45 @@ These are handler calls with stubbed transports. Network retries, concurrent
 subscriptions on a shared host and separate WAG page checks require their own
 rate review. Keep a route disabled when upstream rate limits cannot be met.
 
+### Isolated government news checks
+
+Use the pinned Docker host and coverage-only workflow from
+[the policy check](#one-isolated-government-policy-check). Review
+[the purpose and publisher paths](spec141-government-news-20261229.md)
+for each check. Select exactly one of `/gov/cn/news/bm` and
+`/gov/cn/news/yw`. Use `rsshub_transport` of `isolated_gov_news_v1`,
+omit `rsshub_article_limit`, and give each route a distinct `source_id`.
+Both routes belong to the same publisher and tier. The policy approval,
+origin, host and selection digest checks are unchanged. No scheduled
+poll or snapshot export may use this transport.
+
+The pinned news handler always chooses up to 20 entries. The query
+`sorted=false` preserves its order. The preview reserves 23 serial
+publisher reads, two for rules and terms, one JSON index and up to 20
+articles. The single loopback request brings the cap to 24. The reader
+checks the entire selected URL prefix before the first article request.
+It rejects repeated or off-scope URLs, checks the order of requests and
+checks the full feed against the actual reads. Only the first three
+article bodies remain in memory for date evaluation. A successful journal
+replay verifies the review hashes, index, article responses, counts and
+three selected links. The Docker fixture exercises both branches with
+24 synthetic entries each.
+
+Run approved routes serially. Inspect host stops and wait for the previous
+rolling minute to clear. For the second selection, include
+`prior_article_sha256` in its private source entry if the other route read
+articles. Use the sorted unique list of SHA-256 hex digests of the exact
+UTF-8 article URLs previously requested, excluding the review and index
+URLs. The preview binds this list. Even an overlap at position 20 stops
+the new selection before any article fetch. Keep the failed selection in
+the denominator. Never omit conflicting entries or reopen a stopped run.
+
+A `firstpublishedtime` tag on an admitted article is a page declaration
+without a time zone. The RSSHub conversion and JSON fallback cannot
+supply a missing page offset. Check the extraction and verified counts
+separately. Keep run artifacts private and reproduce them with their
+original revision.
+
 ### Run and resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies

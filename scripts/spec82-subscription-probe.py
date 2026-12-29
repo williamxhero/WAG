@@ -139,10 +139,12 @@ POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
 
 
 POLICY_ROUTE = "/gov/zhengce/zuixin"
+NEWS_ROUTES = frozenset({"/gov/cn/news/bm", "/gov/cn/news/yw"})
 DIGEST_ROUTE = "/ifanr/digest"
 # The pinned government handler needs sorted=false before article reads.
 # The digest handler instead forwards limit to its API and slices locally.
-COVERAGE_QUERIES = {POLICY_ROUTE: "sorted=false&limit=3", DIGEST_ROUTE: "limit=3"}
+COVERAGE_QUERIES = {POLICY_ROUTE: "sorted=false&limit=3", DIGEST_ROUTE: "limit=3",
+                    **{route: "sorted=false" for route in NEWS_ROUTES}}
 REGISTRY = Path(__file__).with_name("spec82-rsshub-registry.json")
 # The pinned router matches both paths, but it never runs the handler during
 # registry discovery. Recheck these against rank.ts and daily.ts on image changes.
@@ -163,8 +165,8 @@ HANDLER_NOTES = {
     DIGEST_ROUTE: ["api_then_digest_index", "full_descriptions", "attribution_and_terms_review"],
     "/gov/zhengce/wenjian": ["http_index", "article_reads_before_feed", "upstream_may_ignore_limit"],
     "/gov/zhengce/zhengceku/bmwj": ["http_index", "non_utf8_index_refetch"],
-    **{"/gov/cn/news/" + uid: ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
-                              "first_20_entries", "article_concurrency_3"] for uid in ("yw", "bm")},
+    **{route: ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
+               "first_20_entries", "article_concurrency_3"] for route in NEWS_ROUTES},
     "/gov/npc/c12435": ["http_index", "article_reads_before_feed", "limit_alone_does_not_bound_reads",
                         "pdf_enclosure_only", "article_concurrency_3"],
     "/gov/moe/newest_file": ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
@@ -178,14 +180,18 @@ def coverage_options(routes, retain, origin=None):
         if "rsshub_article_limit" not in source:
             continue
         limit = source["rsshub_article_limit"]
-        if retain or route not in COVERAGE_QUERIES or type(limit) is not int or limit != 3:
+        if retain or route not in {POLICY_ROUTE, DIGEST_ROUTE} or type(limit) is not int or limit != 3:
             raise ValueError("unsupported RSSHub article limit")
         options[route] = COVERAGE_QUERIES[route]
     result = {"rsshub_queries": options} if options else {}
     if any("rsshub_transport" in source for source in routes.values()):
+        # Only the isolated operator checkout ships this reader and its bridge.
         import spec82_rsshub_government as government
         image = json.loads(REGISTRY.read_bytes(), object_pairs_hook=unique_fields)["image"]
         result["rsshub_transport"] = government.options(routes, retain, origin, image)
+        route = next(iter(routes))
+        if route in NEWS_ROUTES:
+            result["rsshub_queries"] = {route: COVERAGE_QUERIES[route]}
     return result
 
 
@@ -198,11 +204,20 @@ def bounded_feed_urls(binding):
             or any(route not in COVERAGE_QUERIES or query != COVERAGE_QUERIES[route]
                    for route, query in queries.items())):
         raise ValueError("invalid RSSHub query binding")
+    if queries.keys() & NEWS_ROUTES:
+        import spec82_rsshub_government as government
+        transport = binding.get("rsshub_transport")
+        if (len(queries) != 1 or not isinstance(transport, dict) or binding.get("origin") != government.ORIGIN
+                or transport.get("mode") != government.NEWS_MODE
+                or transport.get("index") != government.NEWS_INDEX[next(iter(queries))]):
+            raise ValueError("invalid RSSHub query binding")
     return {route: binding["origin"] + route + "?" + query for route, query in queries.items()}
 
 
 def valid_feed_query(value, parsed, binding):
     bounded = bounded_feed_urls(binding)
+    if "rsshub_transport" in binding:
+        return value in bounded.values()
     if parsed.path in bounded:
         return value == bounded[parsed.path]
     return not parsed.query
@@ -496,27 +511,30 @@ def safe_cause(error):
 
 class GovernmentHTTP:
     """An isolated feed and its already-read pages share a single audit trail."""
-    def __init__(self, http, publisher, binding):
+    def __init__(self, http, publisher, binding, route):
         import spec82_rsshub_government as government
         self.origin = http.origin
         self.http = http
         self.journal = http.journal
-        self.publisher = government.Publisher(http, publisher)
+        self.route = route
+        self.feed = bounded_feed_urls(binding).get(route)
+        self.publisher = government.Publisher(http, publisher, route)
         self.bridge = binding["rsshub_transport"]["bridge_sha256"]
-        if (self.origin != government.ORIGIN or binding["origin"] != self.origin
+        if (not self.feed or self.origin != government.ORIGIN or binding["origin"] != self.origin
                 or binding.get("catalog_kind") or "snapshot_policy_sha256" in binding
                 or any(not re.fullmatch("[0-9a-f]{64}", binding.get(key, ""))
                        for key in ("coverage_policy_sha256", "selection_sha256"))):
             raise ValueError("invalid RSSHub transport binding")
-        http.policy = {**http.policy, "max_redirects": 0, "max_requests": min(http.policy["max_requests"], 9)}
+        maximum = binding["rsshub_transport"]["max_requests_including_loopback"]
+        http.policy = {**http.policy, "max_redirects": 0, "max_requests": min(http.policy["max_requests"], maximum)}
 
     def fetch(self, value, kind, attempt_id, *, publisher):
         import spec82_rsshub_government as government
         if kind == "page":
-            if value not in self.publisher.articles:
+            if not self.publisher.articles.get(value):
                 raise ValueError("article_not_in_memory")
             return self.publisher.articles.pop(value)
-        if kind != "feed" or value != government.FEED or len(self.journal.events) != 1:
+        if kind != "feed" or value != self.feed or len(self.journal.events) != 1:
             raise ValueError("interrupted_attempt")
         self.journal.append({"type": "attempt", "id": attempt_id, "kind": "feed", "url": value})
         request_id = attempt_id + ":0"
@@ -532,7 +550,7 @@ class GovernmentHTTP:
             started = True
 
         try:
-            status, body = government.isolated_feed(self.bridge, start, self.publisher.request)
+            status, body = government.isolated_feed(self.bridge, start, self.publisher.request, route=self.route)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             cause = safe_cause(error) if isinstance(error, ValueError) else "bridge_unavailable"
             if started:
@@ -572,9 +590,10 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
     if binding.get("rsshub_transport") != options.get("rsshub_transport"):
         raise ValueError("invalid RSSHub transport binding")
     if "rsshub_transport" in options:
-        if catalog != binding["catalog"] or [row["route"] for row in catalog] != [POLICY_ROUTE] or select_pages:
+        if catalog != binding["catalog"] or [row["route"] for row in catalog] != list(routes) or select_pages:
             raise ValueError("invalid RSSHub transport binding")
-        http = GovernmentHTTP(http, routes[POLICY_ROUTE], binding)
+        route = next(iter(routes))
+        http = GovernmentHTTP(http, routes[route], binding, route)
     discovery_urls = set(binding.get("discovery_url_hashes", ()))
     for row in catalog:
         publisher = routes[row["route"]] if routes is not None else None
@@ -612,6 +631,7 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
                 response = http.fetch(source_url, "publisher_feed" if direct else "feed", feed_id, publisher=publisher)
                 parsed = parse_feed(response["body"], sitemap=direct and row["group"] == "sitemap")
                 if "rsshub_transport" in options and (parsed["format"] != "rss" or
+                        (http.publisher.news_index and http.publisher.news_links != list(http.publisher.articles)) or
                         [item["page_url"] for item in parsed["items"]] != list(http.publisher.articles)):
                     raise ValueError("invalid_feed")
                 items, rejected, links = [], 0, set()
@@ -851,10 +871,14 @@ def validate_event(event, events):
         # A cached page must be traceable to a successful upstream read. A
         # rehashed but unrelated page or synthetic feed cannot prove coverage.
         if kind == "feed":
-            attempt = "feed:" + digest(POLICY_ROUTE.encode())
-            url = bounded_feed_urls(events[0]["binding"])[POLICY_ROUTE]
-            if event["source_url"] != url or event["source"] not in events[0]["binding"]["catalog"]:
+            route = event["source"]["route"]
+            attempt = "feed:" + digest(route.encode())
+            url = bounded_feed_urls(events[0]["binding"]).get(route)
+            if not url or event["source_url"] != url or event["source"] not in events[0]["binding"]["catalog"]:
                 raise ValueError("journal_state")
+            if route in NEWS_ROUTES:
+                import spec82_rsshub_government as government
+                government.validate_news_feed(event, events)
         else:
             url = event["page_url"]
             attempt = "upstream:" + digest(url.encode())
@@ -1022,7 +1046,9 @@ def selection_report(rows, origin, checksum, routes, approval, retain):
               "feed_count": len(selected), "sample_slots": 3 * len(selected),
               "probe_limits": POLICY, "upstream_requests": None, **coverage_options(routes, retain, origin)}
     if "rsshub_transport" in report:
-        report.update(probe_limits={**POLICY, "max_redirects": 0, "max_requests": 9}, upstream_requests=8)
+        maximum = report["rsshub_transport"]["max_requests_including_loopback"]
+        report.update(probe_limits={**POLICY, "max_redirects": 0, "max_requests": maximum},
+                      upstream_requests=maximum - 1)
     return {**report, "selection_sha256": digest(canonical(report))}
 
 

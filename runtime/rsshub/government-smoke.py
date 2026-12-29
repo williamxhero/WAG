@@ -48,6 +48,41 @@ def check(use_json):
                       "fixture_reads_including_policy": len(calls), "articles": len(entries)}))
 
 
+def check_news(route, directory):
+    links = [gov.BASE + directory + "202612/content_%d.htm" % i for i in range(24)]
+    listing = gov.NEWS_INDEX[route]
+    calls = []
+
+    class Fixture:
+        def fetch(self, url, kind, attempt_id, *, publisher):
+            calls.append(url)
+            if url in gov.REVIEWS:
+                return {"final_url": url, "sha256": gov.REVIEWS[url]}
+            if url == listing:
+                data = json.dumps([{"TITLE": "Item %d" % i, "URL": link.removeprefix(gov.BASE),
+                                    "DOCRELPUBTIME": "2026-12-01 08:00:00"}
+                                   for i, link in enumerate(links)]).encode()
+            elif url in links:
+                data = (b'<meta name="firstpublishedtime" content="2026-12-01-09:00:00">'
+                        b'<div id="UCAP-CONTENT">Fixture %d</div>' % links.index(url))
+            else:
+                raise AssertionError("unexpected fixture URL")
+            return {"final_url": url, "body": data, "sha256": gov.sha(data)}
+
+    reader = gov.Publisher(Fixture(), {}, route)
+    status, body = gov.isolated_feed(gov.sha(gov.BRIDGE.read_bytes()), reader.review, reader.request, route=route)
+    entries = ET.fromstring(body).findall("./channel/item")
+    if (status != 200 or calls != [*gov.REVIEWS, listing, *links[:20]]
+            or [key for key, item in reader.articles.items() if item] != links[:3]
+            or [entry.findtext("link") for entry in entries] != links[:20]
+            or not all(entry.findtext("pubDate") for entry in entries)):
+        raise AssertionError("unexpected isolated government news result")
+    print(json.dumps({"synthetic": True, "route": route, "status": status,
+                      "fixture_reads_including_policy": len(calls), "articles": len(entries)}))
+
+
 if __name__ == "__main__":
     check(False)
     check(True)
+    check_news("/gov/cn/news/bm", "/lianbo/bumen/")
+    check_news("/gov/cn/news/yw", "/yaowen/liebiao/")

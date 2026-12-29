@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] Published and verified the #132 ranking receipt [comment](https://github.com/williamxhero/WAG/issues/132#issuecomment-8188699074).
+
 - [x] #132 Final local and isolated Linux verification passed. WAG CI `52537726096` and RSSHub CI `52537725903` passed at `a3196b258`.
 
 - [x] #132 The three original 150-query profiles each gained two first-position matches. Windows and Linux passed all 30 search tests, with 12 Linux fusion checks. Additional regressions cover Chinese day and range qualifiers.

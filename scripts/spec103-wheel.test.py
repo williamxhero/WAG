@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -20,6 +21,37 @@ verify = checks["verify_wheel"]
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_quark_floor_matches_the_stored_deadline_without_subtractive_roundoff(self):
+        gate = runpy.run_path(str(Path(__file__).with_name("spec103-native-acceptance.py")))["quark_floor_seconds"]
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE pauses(engine TEXT, strikes INTEGER, until REAL)")
+        db.execute("CREATE TABLE attempts(engine TEXT, outcome TEXT, finished_mono REAL)")
+        with self.assertRaisesRegex(RuntimeError, "one Quark"):
+            gate(db)
+        db.execute("INSERT INTO attempts VALUES ('quark', 'captcha', NULL)")
+        db.execute("INSERT INTO pauses VALUES ('quark', 1, NULL)")
+        for finished in (7000.123456789, 3600.1, 1000.0):
+            until = finished + 1800
+            db.execute("UPDATE attempts SET finished_mono=?", (finished,))
+            db.execute("UPDATE pauses SET until=?", (until,))
+            if finished == 7000.123456789:
+                duration, = db.execute("SELECT until - finished_mono FROM pauses JOIN attempts USING(engine)").fetchone()
+                self.assertLess(duration, 1800)
+            self.assertEqual(gate(db), 1800)
+            for wrong in (math.nextafter(until, -math.inf), math.nextafter(until, math.inf),
+                          finished + 900, math.inf, None):
+                db.execute("UPDATE pauses SET until=?", (wrong,))
+                with self.assertRaisesRegex(RuntimeError, "deadline"):
+                    gate(db)
+        db.execute("UPDATE pauses SET strikes=2,until=2800")
+        with self.assertRaisesRegex(RuntimeError, "first strike"):
+            gate(db)
+        db.execute("UPDATE pauses SET strikes=1")
+        db.execute("INSERT INTO attempts SELECT * FROM attempts")
+        with self.assertRaisesRegex(RuntimeError, "one Quark"):
+            gate(db)
+
     def stage_pin(self, stage, profile):
         pin = checks["ci_pin"](profile)
         wheel = stage / "wheels/fixture.whl"

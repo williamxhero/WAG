@@ -9,6 +9,7 @@ import importlib.metadata
 import importlib.util
 import io
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -288,6 +289,21 @@ def run_probe(manifest_path, origin_port, proxy_port, *, second_pair=False):
                       "route_probe_report": saved, "route_probe_baseline": baseline}))
 
 
+def quark_floor_seconds(db):
+    """Compare the stored deadline with the exact expression used by the installed ledger."""
+    pause = db.execute("SELECT strikes, finished_mono, until FROM pauses JOIN attempts USING(engine) "
+                       "WHERE engine='quark' AND outcome='captcha'").fetchall()
+    if len(pause) != 1 or pause[0][0] != 1:
+        raise RuntimeError("expected one Quark challenge and first strike")
+    _, finished, until = pause[0]
+    # Subtracting two rounded values can lose a bit and falsely shorten a correct pause.
+    floor = 1800
+    if (not all(type(value) in (int, float) and math.isfinite(value) for value in (finished, until))
+            or until <= finished or until != finished + floor):
+        raise RuntimeError("Quark challenge deadline differs from the first-strike suspension floor")
+    return floor
+
+
 def accounting_gate(fork, wheel, scratch):
     """Exercise parser suspension and transport failure accounting on disposable state."""
     with redirect_stdout(io.StringIO()):
@@ -350,15 +366,12 @@ def accounting_gate(fork, wheel, scratch):
             raise RuntimeError("unexpected address fallback or retry")
 
     with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
-        pause = db.execute("SELECT strikes, until - finished_mono FROM pauses JOIN attempts USING(engine) "
-                           "WHERE engine='quark' AND outcome='captcha'").fetchall()
+        floor = quark_floor_seconds(db)
         rows = db.execute("SELECT outcome,connection_attempted,http_attempted FROM attempts "
                           "WHERE engine='bing' ORDER BY attempt_id").fetchall()
-    if len(pause) != 1 or pause[0][0] != 1 or pause[0][1] < 1800:
-        raise RuntimeError("Quark challenge did not receive the required suspension floor")
     if rows != [("error", 1, 0)] * 6:
         raise RuntimeError("failed connects not charged exactly once")
-    print(json.dumps({"quark_floor_seconds": int(pause[0][1]), "reopened": repeat["status"],
+    print(json.dumps({"quark_floor_seconds": floor, "reopened": repeat["status"],
                       "connections": len(connects), "charged": len(rows),
                       "cross_category": result["status"]}))
 

@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #103 #108 Verified [the candidate CI ZIP and four receipts](docs/spec103-staging-20261229.md#ci-receipt-and-first-strike-arithmetic) at `39c8c2e54`. The other installation failed first-strike accounting. Reproduced subtraction rounding in SQLite and checked the exact stored deadline instead. Both adjacent floats still fail. Linux passed all 13 tests and installed accounting, Windows passed 12 with one platform skip.
+
 - [x] #108 The [second installed run](docs/spec103-staging-20261229.md#installed-coordinator-rollback) restored two distinct runtime and overlay snapshots. Both before and after restore the same ID was refused, with one search total. Core passed and public readiness stayed degraded.
 
 - [x] #141 A 250 ms delay on the synthetic 429 reproduced the earlier fixture failure. On the same Linux loopback setup the updated test passed without changing real request deadlines.

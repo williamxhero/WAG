@@ -109,7 +109,7 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
             const kind = safeKinds.has(error?.kind) ? error.kind : 'transport_error';
             const diagnostic = tencentDiagnostic ? { stage: 'transport', kind, auth_success: null } : null;
             lastDiagnostic = projectProviderDiagnostic(diagnostic);
-            throw failure('transport_error', lastDiagnostic);
+            throw failure(kind, lastDiagnostic);
           });
         response = await Promise.race([pending, deadline]);
       } finally { clearTimeout(timer); }

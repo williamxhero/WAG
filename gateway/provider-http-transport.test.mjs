@@ -293,6 +293,24 @@ test('documented-max rejects unknown or malformed result versions and retains ev
     assert.equal(mock.calls[0].res.destroyed, true);
     assert.equal(getEventListeners(signal, 'abort').length, 0);
   }
+  for (const [body, stage, expectedKind] of [
+    [JSON.stringify({ Response: { Version: 'lite', Query: 'synthetic', RequestId: 'req' } }), 'pages_array', 'invalid_response'],
+    [JSON.stringify({ Response: { Query: 'synthetic', Pages: [] } }), 'transport', 'provider_version_mismatch'],
+    [JSON.stringify({ Response: { Error: { Code: 'RequestLimitExceeded', Message: 'private throttle details' } } }), 'response_envelope', 'rate_limited'],
+  ]) {
+    const mock = mockRequest({ chunks: [body] });
+    const transport = createProviderHttpTransport({ ...options('tencent'), request: mock.request,
+      tariff: { confirmed: true, version: 'documented-max', costCents: 3 } });
+    const costPolicy = Object.freeze({ transport, version: 'documented-max', costCents: 3 });
+    const adapter = createProviderAdapter({ name: 'tencent', enabled: true, transport, site: 'mp.weixin.qq.com', tencentCostPolicy: costPolicy });
+    await assert.rejects(adapter.search({ query: 'synthetic' }), error => {
+      assert.equal(error.kind, expectedKind);
+      assert.equal(error.diagnostic.stage, stage);
+      assert.doesNotMatch(JSON.stringify(error.diagnostic), /private throttle details|private sentinel/);
+      return true;
+    });
+    assert.equal(mock.calls.length, 1);
+  }
   for (const body of ['not-json-private', '{', JSON.stringify({ Response: { Error: {} } }), JSON.stringify({ Response: { Error: { Code: null } } })]) {
     const mock = mockRequest({ chunks: [body] });
     await assert.rejects(createProviderHttpTransport({ ...options('tencent'), request: mock.request,

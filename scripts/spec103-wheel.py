@@ -22,8 +22,33 @@ def runtime_identity():
 
 def require_fields(receipt, **expected):
     for key, value in expected.items():
-        if not isinstance(receipt, dict) or type(receipt.get(key)) is not type(value) or receipt[key] != value:
+        if not isinstance(receipt, dict) or key not in receipt or type(receipt[key]) is not type(value) or receipt[key] != value:
             raise RuntimeError(f"unexpected native fixture evidence: {key}")
+
+
+def verify_deadlines(mcp):
+    # Mirror the installed fixture's scheduling tolerance and per-stage send counts.
+    for stage, searches in (("claim_deadline_fixture", 0), ("deadline_fixture", 1),
+                            ("report_deadline_fixture", 1)):
+        row = mcp.get(stage)
+        require_fields(row, status="unknown", reason="deadline_exceeded", backend_searches=searches,
+                       same_id_repeat_transactions=0)
+        elapsed = row.get("elapsed_ms")
+        if type(elapsed) is not int or not 9000 <= elapsed <= 11500:
+            raise RuntimeError(f"invalid elapsed time for {stage}")
+    require_fields(mcp["claim_deadline_fixture"], unauthenticated_http=401, ledger_state="claimed", ingress_used=0)
+    require_fields(mcp["report_deadline_fixture"], ledger_state="unknown", ingress_used=1,
+                   replay_reason="release_evidence_unavailable", retained_ledger_attempts=4)
+    body = mcp.get("body_deadline_fixture")
+    require_fields(body, status="unknown", ledger_state="unknown", ingress_used=1, ledger_outcome=None,
+                   upstream_headers=1, charged_attempts=1, same_id_refusals=2, same_id_repeat_transactions=0,
+                   stopped_repeat_reason="unfinished_attempt", retained_ledger_attempts=5)
+    elapsed = body.get("elapsed_ms")
+    if type(elapsed) is not int or not 0 < elapsed <= 10500:
+        raise RuntimeError("invalid upstream body elapsed time")
+    for key in ("reason", "active_repeat_reason"):
+        if body.get(key) not in ("lock_busy", "unfinished_attempt"):
+            raise RuntimeError(f"invalid pending upstream body refusal: {key}")
 
 
 def verify_outcomes(native, migration, pin, wheel_files):
@@ -55,13 +80,18 @@ def verify_outcomes(native, migration, pin, wheel_files):
     require_fields(native["release_mcp"].get("unused_ingress_fixture"),
                    unknown_id="release_consumed", expired_id="release_consumed",
                    backend_searches=0, connection_attempts=0, ingress_used=0)
-    require_fields(native["release_mcp"].get("claim_deadline_fixture"), unauthenticated_http=401,
-                   status="unknown", reason="deadline_exceeded", ledger_state="claimed", ingress_used=0,
-                   backend_searches=0, same_id_repeat_transactions=0)
-    require_fields(native["release_mcp"].get("storage_claim_fixture"),
-                   status="unknown", reason="storage_error", backend_searches=0,
-                   repeat_reason="release_consumed", same_id_repeat_transactions=0,
-                   ledger_state="claimed", ingress_used=0)
+    verify_deadlines(native["release_mcp"])
+    race = native["release_mcp"].get("fresh_claim_fixture")
+    require_fields(race, processes=2, completed_claims=1, winner_transactions=1,
+                   loser_transactions=0, same_id_refusals=2)
+    if race.get("loser_reason") not in ("lock_busy", "release_consumed"):
+        raise RuntimeError("unexpected concurrent claim refusal")
+    for key, reason in (("storage_claim_fixture", "storage_error"), ("contended_claim_fixture", "lock_busy")):
+        require_fields(native["release_mcp"].get(key), status="unknown", reason=reason, backend_searches=0,
+                       repeat_reason="release_consumed", same_id_repeat_transactions=0,
+                       ledger_state="claimed", ingress_used=0, retained_ledger_attempts=4)
+    require_fields(native["release_mcp"].get("preflight_refusal_fixture"), status="unknown",
+                   backend_searches=0, ingress_used=0, ledger_state="unknown", same_id_repeat_transactions=0)
     lifecycle = native.get("release_lifecycle")
     require_fields(lifecycle, backend_searches=1, connection_attempts=2, ledger_rows=2,
                    egress_connects=1, egress_heads=1, replay_transactions=0, repeat_reason="release_consumed",

@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #108 AC-C3/C4 The installed receipt verifier now checks the two-process claim race, interrupted claims, preflight refusal and four timeout stages, including retained charges and zero repeats. All 11 Linux verifier tests passed. Rechecked both downloaded wheel profiles from [05c625c65](https://github.com/williamxhero/WAG/actions/runs/52422635912) and [19dd640e9](https://github.com/williamxhero/WAG/actions/runs/52424632994) with the stricter verifier.
+
 - [x] [#107 closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431) after B1 through B9 verification at `05c625c65`. All 34 suite receipts match the candidate tree. Both installed wheel profiles passed. [#103](https://github.com/williamxhero/WAG/issues/103#issuecomment-8170340597), [#159](https://github.com/williamxhero/WAG/issues/159#issuecomment-8170341201) and [PR #385](https://github.com/williamxhero/WAG/pull/385#issuecomment-8170341893) updated.
 
 - [x] #108 AC-C6 Five Linux CLI rollback tests passed locally on Node 22.24.0. Repeating a compatible restore preserved both the current release and a later pending transaction byte for byte. Repeating a held restore preserved the holds and journals before reconciliation of the simulated unknown claim. Neither repeat added service or health commands. Production rehearsal remains open.

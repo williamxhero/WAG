@@ -65,11 +65,30 @@ class ReceiptTests(unittest.TestCase):
                                        duplicate_mcp_workers=2, duplicate_mcp_refusals=["release_consumed"] * 3,
                                        unused_ingress_fixture=dict(unknown_id="release_consumed", expired_id="release_consumed",
                                                                    backend_searches=0, connection_attempts=0, ingress_used=0),
-                                       claim_deadline_fixture=dict(unauthenticated_http=401, status="unknown",
+                                       deadline_fixture=dict(status="unknown", reason="deadline_exceeded", elapsed_ms=10000,
+                                                             backend_searches=1, same_id_repeat_transactions=0),
+                                       report_deadline_fixture=dict(status="unknown", reason="deadline_exceeded",
+                                                                   elapsed_ms=10000, backend_searches=1,
+                                                                   same_id_repeat_transactions=0, ledger_state="unknown",
+                                                                   ingress_used=1, retained_ledger_attempts=4,
+                                                                   replay_reason="release_evidence_unavailable"),
+                                       body_deadline_fixture=dict(status="unknown", ledger_state="unknown", ingress_used=1,
+                                                                 ledger_outcome=None, upstream_headers=1, charged_attempts=1,
+                                                                 retained_ledger_attempts=5,
+                                                                 elapsed_ms=3700, reason="lock_busy", same_id_refusals=2,
+                                                                 active_repeat_reason="unfinished_attempt",
+                                                                 stopped_repeat_reason="unfinished_attempt",
+                                                                 same_id_repeat_transactions=0),
+                                       claim_deadline_fixture=dict(unauthenticated_http=401, status="unknown", elapsed_ms=10000,
                                                                    reason="deadline_exceeded", ledger_state="claimed",
                                                                    ingress_used=0, backend_searches=0,
                                                                    same_id_repeat_transactions=0),
+                                       fresh_claim_fixture=dict(processes=2, completed_claims=1, winner_transactions=1,
+                                                                loser_transactions=0, same_id_refusals=2, loser_reason="lock_busy"),
+                                       preflight_refusal_fixture=dict(status="unknown", backend_searches=0, ingress_used=0,
+                                                                      ledger_state="unknown", same_id_repeat_transactions=0),
                                        storage_claim_fixture=dict(status="unknown", reason="storage_error",
+                                                                  retained_ledger_attempts=4,
                                                                   backend_searches=0, repeat_reason="release_consumed",
                                                                   same_id_repeat_transactions=0,
                                                                   ledger_state="claimed", ingress_used=0),
@@ -99,8 +118,37 @@ class ReceiptTests(unittest.TestCase):
         def verify_pair():
             checks["verify_outcomes"](native, migration, {"fork_tree": "tree", "wheel_code_repository": "williamxhero/searxng-ex"}, 10)
 
+        mcp = native["release_mcp"]
+        mcp["contended_claim_fixture"] = dict(mcp["storage_claim_fixture"], reason="lock_busy")
         verify_pair()
+        for stage in ("claim_deadline_fixture", "deadline_fixture", "report_deadline_fixture", "body_deadline_fixture"):
+            for field, invalid in (("elapsed_ms", True), ("elapsed_ms", 0), ("elapsed_ms", 11501),
+                                   ("same_id_repeat_transactions", 1), ("status", "passed")):
+                with self.subTest(stage=stage, field=field, value=invalid), patch.dict(mcp[stage], {field: invalid}):
+                    with self.assertRaises(RuntimeError):
+                        verify_pair()
+            with patch.dict(mcp):
+                del mcp[stage]
+                with self.assertRaises(RuntimeError):
+                    verify_pair()
+        body = mcp["body_deadline_fixture"]
+        with patch.dict(body):
+            del body["ledger_outcome"]
+            with self.assertRaises(RuntimeError):
+                verify_pair()
         for target, key, value in (
+                (mcp["fresh_claim_fixture"], "winner_transactions", 0),
+                (mcp["fresh_claim_fixture"], "loser_transactions", 1),
+                (mcp["fresh_claim_fixture"], "loser_reason", "storage_error"),
+                (mcp["contended_claim_fixture"], "ingress_used", 1),
+                (mcp["contended_claim_fixture"], "retained_ledger_attempts", 3),
+                (mcp["preflight_refusal_fixture"], "backend_searches", 1),
+                (body, "ledger_outcome", "ok"), (body, "elapsed_ms", 10501), (body, "charged_attempts", 0),
+                (body, "retained_ledger_attempts", 4),
+                (body, "active_repeat_reason", "ok"), (body, "stopped_repeat_reason", "lock_busy"),
+                (mcp["report_deadline_fixture"], "replay_reason", "passed"),
+                (mcp["deadline_fixture"], "backend_searches", 0),
+                (mcp["claim_deadline_fixture"], "elapsed_ms", 8999),
                 (native, "parser_tests", True), (native, "parser_skips", 1), (native, "positive_arms", 0),
                 (native, "proxy_observer", None), (native["proxy_observer"], "tests", 1),
                 (native["proxy_observer"], "skips", 1),

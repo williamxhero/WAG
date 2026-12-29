@@ -930,6 +930,81 @@ class LocalSearchTests(unittest.TestCase):
             self.assertEqual(index.field_fallback(original, NOW), [])
             self.assertEqual([x["document_id"] for x in index.field_fallback(original, NOW, variants=forms[1:])], ["full"])
 
+    def test_reporting_period_requires_unique_title_and_independent_topic_evidence(self):
+        refine = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["refine_field_recall"]
+        query = "2025年3月沿海港口吞吐量TEU数据"
+        hit = dict(document_id="current", canonical_url="https://port.example/current", raw_score=-7,
+                   title="2025年3月航运报告", body="沿海地区集装箱吞吐量（TEU）创新高")
+        old = dict(hit, document_id="old", canonical_url="https://port.example/old", raw_score=-6,
+                   title="2025年2月沿海港口统计")
+
+        def check(text=query, winner=hit, other=old, *, strict=False, alias=False, missing=False, field_only=None):
+            args = SimpleNamespace(query=text, field_fallback=True, strict=strict, source=None)
+            fields = [winner, other] + ([field_only] if field_only else [])
+            index = SimpleNamespace(field_fallback=lambda *a, **kw: fields)
+            rows = [other] if missing else [other, winner]
+            forms = [text, "港口简报"] if alias else [text]
+            ranked, mode, preferred = refine(index, args, forms, rows, "han_fallback", NOW)
+            self.assertIs(ranked, rows)
+            self.assertEqual(mode, "han_fallback")
+            return preferred
+
+        self.assertEqual(check(), hit["canonical_url"])
+        self.assertEqual(check("03月下旬沿海港口吞吐量 2025", dict(hit, title="2025年3月下旬港口报告")),
+                         hit["canonical_url"])
+        for text in ("3月沿海港口吞吐量", "2025年13月沿海港口吞吐量", "2025年3月15日沿海港口吞吐量",
+                     "2025年3月与4月沿海港口吞吐量", "2025年3月上旬沿海港口吞吐量",
+                     "2025年3月十五日沿海港口吞吐量", "2025年3月上旬至下旬沿海港口吞吐量",
+                     "2025年3月沿海", "2024年3月沿海港口吞吐量", "2025年3月沿海港口吞吐量FEU"):
+            with self.subTest(text=text):
+                self.assertIsNone(check(text))
+        for changed in (dict(title="2025年3月下旬港口报告"), dict(title="2025年3月2日港口报告"),
+                        dict(title="2025年1至3月航运报告"), dict(title="12025年3月航运报告"),
+                        dict(title="2025年3月至4月航运报告"), dict(title="2025年3月十五日港口简报"),
+                        dict(body="沿海 TEU"), dict(body="沿海吞吐量TEUs")):
+            self.assertIsNone(check(winner=dict(hit, **changed)))
+        second = dict(old, title="2025年3月营运月报")
+        self.assertIsNone(check(other=second))
+        self.assertIsNone(check(field_only=second))
+        self.assertIsNone(check(missing=True))
+        self.assertIsNone(check(strict=True))
+        self.assertIsNone(check(alias=True))
+        self.assertIsNone(check(winner=old, other=hit))
+
+    def test_monthly_report_preference_reaches_fusion_without_changing_coverage(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            db, registry = root / "index.sqlite", root / "publishers.json"
+            registry.write_text(json.dumps({"port": {"publisher": "port", "tier": "T1"}}))
+            documents = [
+                ("old", "2025年2月港口数据", "本月沿海港口物流吞吐量报告"),
+                ("new", "2025年3月沿海港口TEU统计", "集装箱吞吐量以TEU计量。"),
+                ("shipping", "上海航运总结", "港口船舶数据统计"),
+                ("road", "公路运输", "跨陆桥通道"),
+                ("annual", "港口年报", "集装箱吞吐量与海洋运输"),
+                ("coast", "沿海港口", "吞吐量"),
+                ("weather", "天气", "云量"),
+                ("flight", "航空", "航班"),
+            ]
+            with closing(OfflineIndex(db, "pretokenized")) as index:
+                index.ingest([
+                    {"document_id": key, "canonical_url": "https://port.example/" + key,
+                     "title": title, "body": body, "source_id": "port", "source_tier": "T1", "html": ""}
+                    for key, title, body in documents
+                ], NOW)
+            command = [sys.executable, "-B", SCRIPTS / "spec82-index-search.py", "--database", db,
+                       "--publishers", registry, "--query", "2025年3月沿海港口吞吐量TEU数据",
+                       "--now", NOW, "--han-fallback", "--corpus-rank"]
+
+            def search(*options):
+                return json.loads(subprocess.check_output([*command, *options], timeout=30))["results"]
+
+            original, ranked = search(), search("--field-fallback")
+            self.assertEqual(original[0]["url"], "https://port.example/old")
+            self.assertEqual(ranked[0]["url"], "https://port.example/new")
+            self.assertEqual(ranked, [original[1], original[0], *original[2:]])
+            self.assertEqual(search("--field-fallback", "--strict"), [])
+
     def test_script_title_preference_requires_independent_uncontested_evidence(self):
         refine = runpy.run_path(str(SCRIPTS / "spec82-index-search.py"))["refine_field_recall"]
         original, converted = "观测规则", "觀測規則"

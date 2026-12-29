@@ -10,7 +10,8 @@ import sqlite3
 import subprocess
 import sys
 
-from spec82_index import GATEWAY, NODE, OfflineIndex, check_source, clock, han_bigrams, interleave, timestamp, validate_publishers
+from spec82_index import (GATEWAY, NODE, OfflineIndex, ascii_words, check_source, clock, han_bigrams,
+                          interleave, timestamp, validate_publishers)
 from spec82_query_expansion import MAX_TERM_LENGTH, expand_query_forms, load_expansion
 
 
@@ -94,6 +95,58 @@ def dominant_field_match(rows):
     return len(rows) >= 2 and rows[0]["raw_score"] < 2 * rows[1]["raw_score"]
 
 
+# An explicit reporting period in a query is a relevance signal only. It
+# supplies no publication date and carries no weight in strict searches.
+REPORTING_PERIOD = re.compile(
+    r"(?<![0-9])((?:19|20)[0-9]{2})年(0?[1-9]|1[0-2])月(?:份|([上中下]旬))?"
+)
+
+
+def single_period(text):
+    period = REPORTING_PERIOD.search(text)
+    if not period or REPORTING_PERIOD.search(text, period.end()):
+        return None
+    # Don't reduce an explicit day or a range to the first month it mentions.
+    if re.match(r"\s*(?:[0-9]|[一二三四五六七八九十廿]{1,3}[日号]|[至到~～—–-])", text[period.end():]):
+        return None
+    return period
+
+
+def period_title_preference(query, candidates, fields):
+    # A detached year can qualify a leading month, e.g. "3月上旬货运统计 2025".
+    detached = re.fullmatch(r"([0-9]{1,2}月[^0-9]+)\s+([0-9]{4})", query.strip())
+    if detached:
+        query = detached[2] + "年" + detached[1]
+    period = single_period(query)
+    if not period:
+        return None
+    topic = query[:period.start()] + " " + query[period.end():]
+    if re.search(r"[0-9]", topic):
+        return None
+    pairs = han_bigrams(topic)
+    if len(pairs) < 2:
+        return None
+    qualifiers = ascii_words(topic)
+    year, month, part = period.groups()
+    winner = fields[0]
+    if not any(row["document_id"] == winner["document_id"] for row in candidates):
+        return None
+
+    def supported(row):
+        title, body = row["title"], row["body"]
+        match = single_period(title)
+        if not match or (match[1], int(match[2]), match[3]) != (year, int(month), part):
+            return False
+        positions = [position for term, position in pairs.items() if term in title or term in body]
+        return (len(positions) >= 2 and max(positions) - min(positions) >= 2
+                and (not qualifiers or qualifiers <= ascii_words(title) | ascii_words(body)))
+
+    if supported(winner) and not any(supported(row) for row in [*candidates, *fields]
+                                     if row["document_id"] != winner["document_id"]):
+        return winner["canonical_url"]
+    return None
+
+
 def script_title_preference(queries, conversions, candidates, fields):
     # Interleaving puts the original spelling first. Break that tie only
     # when joint field ranking and a unique title/body match agree.
@@ -137,6 +190,10 @@ def refine_field_recall(index, args, queries, candidates, mode, now, *, conversi
         merged = {row["document_id"]: row for row in [*fields, *candidates]}
         return list(merged.values()), "field_fallback", preferred
     if mode == "han_fallback" and not args.strict:
+        if queries == [args.query, *conversions]:
+            period_url = period_title_preference(args.query, candidates, fields)
+            if period_url:
+                return candidates, mode, period_url
         return candidates, mode, script_title_preference(queries, conversions, candidates, fields)
     return candidates, mode, None
 

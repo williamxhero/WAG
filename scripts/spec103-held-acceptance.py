@@ -159,7 +159,8 @@ def exercise(folder, fixtures, api, caller):
             require(pauses == [("bing", 1, 2800.0)], "missing protective pause")
         else:
             require(not (rows or attempts or audit or pauses), "unexpected empty-ledger mutation")
-    return dict(caller=caller, outcome=record["outcome"], attempts=len(attempts), audit_rows=len(audit),
+    return dict(caller=caller, outcome=record["outcome"], reason=record.get("reason"),
+                attempts=len(attempts), audit_rows=len(audit),
                 recoveries=len(rows), pauses=len(pauses), holds_retained=True,
                 maintenance_calls=calls.count("searxng-ledger-maintenance.py"))
 
@@ -169,16 +170,19 @@ def main(fork, evidence, wheel, profile="native"):
             "requires isolated Python and a loopback-only namespace")
     verifier = runpy.run_path(str(HERE / "spec103-wheel.py"))
     pin = verifier["ci_pin"](profile)
-    verifier["verify_wheel"](wheel, pin["wheel_sha256"])
+    wheel_files = verifier["verify_wheel"](wheel, pin["wheel_sha256"])
     fork_commit = subprocess.check_output(["git", "-C", fork, "rev-parse", "HEAD"], text=True).strip()
-    require(fork_commit == pin["fork_commit"], "unexpected fixture commit")
-    subprocess.run(["git", "-C", fork, "diff", "--quiet", "HEAD", "--", "tests/unit/test_wag_protection.py"],
-                   check=True)
+    fork_tree = subprocess.check_output(["git", "-C", fork, "rev-parse", "HEAD^{tree}"], text=True).strip()
+    lock = hashlib.sha256((fork / "requirements-protection.lock").read_bytes()).hexdigest()
+    require(fork_commit == pin["fork_commit"] and fork_tree == pin["fork_tree"]
+            and lock == pin["dependency_lock_sha256"], "unexpected fixture revision or lock")
+    subprocess.run(["git", "-C", fork, "diff", "--quiet", "HEAD", "--"], check=True)
     import wag_protection as api
     from wag_protection import ledger
 
     installed = Path(sysconfig.get_path("purelib")).resolve()
-    require(Path(ledger.__file__).resolve().is_relative_to(installed), "requires installed protection wheel")
+    require(Path(ledger.__file__).resolve() == installed / "wag_protection/ledger.py", "requires installed protection wheel")
+    ledger_sha256 = hashlib.sha256(Path(ledger.__file__).read_bytes()).hexdigest()
     sys.path.append(str(fork.resolve() / "tests/unit"))
     import test_wag_protection as fixtures
 
@@ -188,9 +192,10 @@ def main(fork, evidence, wheel, profile="native"):
         with tempfile.TemporaryDirectory() as folder:
             cases.append(exercise(Path(folder).resolve(), fixtures, api, caller))
     report = {"schema": "wag.spec103.held-recovery.v1", "synthetic": True, "cases": cases,
+              **verifier["runtime_identity"](), "fork_tree": fork_tree, "dependency_lock_sha256": lock,
+              "verified_wheel_files": wheel_files, "ledger_sha256": ledger_sha256,
               "fork_commit": fork_commit, "wheel_sha256": pin["wheel_sha256"],
-              "wag_commit": subprocess.check_output(["git", "-C", HERE, "rev-parse", "HEAD"], text=True).strip(),
-              "ledger_sha256": hashlib.sha256(Path(ledger.__file__).read_bytes()).hexdigest()}
+              "wag_commit": subprocess.check_output(["git", "-C", HERE, "rev-parse", "HEAD"], text=True).strip()}
     evidence.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
 

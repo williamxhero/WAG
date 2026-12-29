@@ -6,6 +6,18 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] #108 The [second installed run](docs/spec103-staging-20261229.md#installed-coordinator-rollback) restored two distinct runtime and overlay snapshots. Both before and after restore the same ID was refused, with one search total. Core passed and public readiness stayed degraded.
+
+- [x] #141 A 250 ms delay on the synthetic 429 reproduced the earlier fixture failure. On the same Linux loopback setup the updated test passed without changing real request deadlines.
+
+- [x] #141 Restricted the short synthetic timeout to the slow-response case. Linux passed all 64 probe tests in a loopback-only namespace and Windows passed the focused terminal-response test. No production timeout or backoff changed.
+
+- [x] #108 The installed candidate produced two confirmed stopped-sender cases and the expected empty-ledger refusal. Checked 627 wheel files. Linux passed 12 receipt tests and three focused deployment tests. Windows passed 11 receipt tests and skipped one Linux-only link test.
+
+- [x] #108 The installed claim candidate passed the first full loopback run with two disposable deployments. A mismatched digest was refused. Compatible restore read the actual native config twice and a repeat read it zero times. Evidence and ledger bytes stayed fixed. Service management was simulated.
+
+- [x] Diagnosed [ca28ea8d0 WAG CI](https://github.com/williamxhero/WAG/actions/runs/52492125848) failure. A synthetic 429 test hit the 150 ms deadline. Both installed jobs and [RSSHub offline](https://github.com/williamxhero/WAG/actions/runs/52492125831) passed. Keep the last complete CI baseline until the corrected fixture passes.
+
 - [x] #142 Replayed the original 200 and independent 32 pages in both windows and the 78 articles against both annotations. All six report objects matched their earlier reports, including the original three unexpected verified results.
 
 - [x] #142 #60 [Eight additional archived pages](docs/spec142-corpus-replay-20261229.md#single-layout-bulletin-diagnostic) improved from 7/8 to 8/8 for dates and status in both windows. Only one Jiemian bulletin changed. No unexpected verified results in this set. On each of Windows and Linux, 80 gateway and 27 benchmark tests passed.
@@ -274,7 +286,7 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 ## Open issues
 
 - [ ] [#103 Shared outbound protection and persistent CAPTCHA pause](https://github.com/williamxhero/WAG/issues/103) — The [installed candidate on the deployment host](docs/spec103-staging-20261229.md#deployment-host-expiry) passed cross-UID CAPTCHA persistence and natural expiry on loopback. [WSL refused on a clock anomaly](docs/spec103-staging-20261229.md#wsl-clock-refusal). The earlier real target observation had one admitted Yandex set and a Bing cooldown. Authenticated live MCP/parser behavior and production persistence remain open.
-- [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108) — Positive deployed release lifecycle, migration and compatible rollback rehearsal remain. The one authorized release check is consumed.
+- [ ] [#108 Conservative migration, one-shot release check and compatible rollback](https://github.com/williamxhero/WAG/issues/108) — [Installed rollback](docs/spec103-staging-20261229.md#installed-coordinator-rollback) restored both changed snapshots and preserved the consumed release through two CLI restores. The systemd boundary was simulated. Production migration, compatible restart and positive release gates remain. The one authorized Release Check is consumed.
 - [ ] [#132 P0 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/132) — The [December 16 archive](docs/spec132-archive-20261229.md#where-the-second-publisher-is-lost) scored 135/150 top-ten and 129/150 first-position label matches. Two publishers are present for 70/150. Combining existing stages in a separate diagnostic still leaves at least eleven short of 90. Add independent, relevant sources and combine the 30-query historical replay with 120 protected live queries and human review. Preserve quarantined batches.
 - [ ] [#138 P1 evaluation and deliverables](https://github.com/williamxhero/WAG/issues/138) — [December counter review](docs/spec138-reservations-20261229.md) accounts for 36 reservations and ¥0.46 through 07:12 UTC. One narrative lacks a distinct ledger movement. The five archived reports contain 18 sends, including three without start times. [Latest sample](docs/spec138-provider-single-call-20261229.json) returned 10 results each for Baidu and Aliyun and another Tencent invalid response. [Response.Pages](docs/spec138-tencent-searchpro-response-review-20261229.md) is unresolved. Release-bound supply, quality, complete hourly observations, Tencent success and authentic monthly settlement within ¥10 remain open.
 - [ ] [#141 RSSHub deployment and first subscriptions](https://github.com/williamxhero/WAG/issues/141) — [Target deployment](https://github.com/williamxhero/WAG/issues/141#issuecomment-8169607198), candidate YAML and [four one-time selections](docs/spec141-government-library-20261229.md#target-observation) are recorded. Policy and library feeds supplied six distinct pages. Both news feeds failed admission. The remaining 87 unchecked routes include 18 static refusals and 69 requiring individual review. All 261 unchecked slots remain in the denominator. No scheduled subscription is active.

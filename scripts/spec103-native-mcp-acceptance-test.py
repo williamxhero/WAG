@@ -70,7 +70,7 @@ def monitor_native_calls(observations):
     monitor.set_events(tool, monitor.events.PY_START)
 
 
-def serve_backend(settings_file, upstream_port, observations, resume_search):
+def serve_backend(settings_file, upstream_port, observations, resume_search, port):
     from werkzeug.serving import make_server
 
     os.environ.update(SEARXNG_SETTINGS_PATH=str(settings_file), SEARXNG_DISABLE_ETC_SETTINGS="1")
@@ -116,7 +116,7 @@ def serve_backend(settings_file, upstream_port, observations, resume_search):
                 time.sleep(0.01)
         return webapp.app(environ, start_response)
 
-    with make_server("127.0.0.1", 0, observe) as server:
+    with make_server("127.0.0.1", port, observe) as server:
         print(server.server_port, flush=True)
         server.serve_forever()
 
@@ -154,7 +154,7 @@ def wait_for_gateway(child, log):
     raise RuntimeError(f"native MCP gateway did not listen: {log.read_text(encoding='utf-8')[-2000:]}")
 
 
-def stage_release(root, manifest_path, manifest, node):
+def stage_release(root, manifest_path, manifest, node, release_id):
     modules = root / "runtime/gateway"
     shutil.copytree(SOURCE / "gateway", modules,
                     ignore=shutil.ignore_patterns("node_modules", "*.test.mjs", "fixtures", "test-fixtures"))
@@ -182,7 +182,7 @@ def stage_release(root, manifest_path, manifest, node):
     units.mkdir()
     binding = {key: manifest[key] for key in ("artifact_digest", "registry_digest", "config_digest")}
     binding.update(manifest=str(manifest_path), manifest_sha256=digest(manifest_path))
-    write_json(tx / "state.json", {"schema": 1, "status": "activated", "root": str(root), "release_id": RELEASE_ID,
+    write_json(tx / "state.json", {"schema": 1, "status": "activated", "root": str(root), "release_id": release_id,
               "unit_dir": str(units), "inventory": {name: {"sha256": digest(root / name)} for name in paths},
               "protection": binding})
     (root / ".release-pending").write_text(f"{tx}\n", encoding="utf-8")
@@ -855,7 +855,107 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
             "responsive_engine_count": search.get("responsive_engine_count"), "egress_status": egress["status"]}
 
 
-def release_lifecycle(start_gateway, command, tx, env, observations, wire, manifest_path):
+@contextmanager
+def rollback_pair(manifest):
+    """Use the temporary deployment roots and service stubs, with the installed backend on loopback."""
+    require_loopback()
+    case = runpy.run_path(str(SOURCE / "scripts/deploy.test.py"))["ReleaseTests"]()
+    try:
+        case.setUp()
+        fingerprints = {key: manifest[key] for key in ("artifact_digest", "config_digest", "registry_digest")}
+        pin = case.protected_overlay_fixture(native_fingerprints=fingerprints)
+        # The deployment fixture uses production-format locations in its overlay only.
+        # The backend always uses its original, independently validated synthetic store.
+        case.stub("ss", 'exec /usr/bin/ss "$@"')
+        case.stub("curl", '''[[ " $* " == *" http://yosef-server:8801/config "* ]] || exit 19
+exec /usr/bin/curl --disable --resolve yosef-server:8801:127.0.0.1 "$@"''')
+        case.env["PRIOR_ACTIVE_UNIT"] = "web-access-gateway.service"
+        previous = case.activate_protected(pin)
+        # Distinguish both rollback snapshots without changing the engine configuration.
+        check = Path("scripts/healthcheck.sh")
+        previous_check = (case.root / check).read_bytes()
+        with (case.source / check).open("a") as source:
+            source.write("# second deployment\n")
+        subprocess.run(["git", "-C", case.source, "-c", "user.name=Fixture", "-c",
+                        "user.email=fixture@example.invalid", "commit", "-qm", "Second offline runtime", "--", check],
+                       check=True, timeout=10)
+        with case.settings.open("a") as settings_file:
+            settings_file.write("\n# original operator formatting\n")
+        settings = case.settings.read_bytes()
+        gateway = case.root / "secrets/gateway.env"
+        pins = gateway.read_bytes()
+        current = case.activate_protected(pin)
+        state = json.loads((current / "state.json").read_bytes())
+        if (case.settings.read_bytes() == settings or (case.root / check).read_bytes() == previous_check
+                or state["rollback_target"]["transaction"] != str(previous)
+                or not all(state["protection"][k] == v for k, v in fingerprints.items())):
+            raise RuntimeError("rollback target differs from the installed backend")
+        yield SimpleNamespace(case=case, pin=pin, previous=previous, current=current, settings=settings,
+                              check=case.root / check, previous_check=previous_check,
+                              pins=pins, gateway=gateway, release_id=state["release_id"])
+    finally:
+        case.doCleanups()
+
+
+def restore_installed(pair, observations, store, evidence):
+    """Prove admission twice on a compatible restore, then no reads or side effects on replay."""
+    case = pair.case
+    files = [store / "ledger.sqlite", store / "identity", Path(str(store) + ".identity"), evidence]
+
+    def protected_bytes():
+        return [(file.stat().st_ino, digest(file)) for file in files]
+
+    def counters():
+        return [observations.with_suffix(suffix).read_bytes() for suffix in (".config", ".calls")]
+
+    before = protected_bytes()
+    observed = counters()
+    # A syntactically valid but unrelated pin must fail against this very same listener.
+    wrong = json.loads(pair.pin.read_bytes())
+    wrong["config_digest"] = hashlib.sha256(wrong["config_digest"].encode()).hexdigest()
+    drift = case.base / "other-config.json"
+    write_json(drift, wrong)
+    refused = subprocess.run(["python3", SOURCE / "scripts/searxng-overlay.py", "prove-protection",
+                              "--manifest", drift, "--manifest-digest", digest(drift)],
+                             env=case.env, capture_output=True, timeout=15)
+    if (refused.returncode != 1 or json.loads(refused.stderr)["error"] != "overlay readiness failed"
+            or counters() != [data + b"config\n" for data in observed] or protected_bytes() != before):
+        raise RuntimeError("installed rollback did not reject configuration drift read-only")
+    observed = counters()
+    case.effects.write_text("")
+    result = case.command("restore", pair.current)
+    if result.returncode:
+        raise RuntimeError(f"installed rollback failed: {result.stderr}")
+    outcome = json.loads(result.stdout)
+    current = case.root / ".release-current"
+    pending = case.root / ".release-pending"
+    effects = case.effects.read_text().splitlines()
+    starts = [line for line in effects if line in ("service start searxng.service",
+              "service start web-access-gateway.service", "rollback core --core-only")]
+    if (outcome["status"] != "restored" or outcome["release_id"] != pair.release_id
+            or outcome["rollback_readiness"] != "compatible" or outcome["public_readiness"] != "degraded"
+            or current.read_text().strip() != str(pair.previous) or pending.exists()
+            or starts != ["service start searxng.service", "service start web-access-gateway.service",
+                          "rollback core --core-only"]
+            or case.settings.read_bytes() != pair.settings or pair.gateway.read_bytes() != pair.pins
+            or pair.check.read_bytes() != pair.previous_check
+            or list(case.units.rglob("90-wag-protection-rollback.conf"))
+            or counters() != [data + b"config\n" * 2 for data in observed] or protected_bytes() != before):
+        raise RuntimeError(f"installed compatible restore evidence disagreed: {outcome}")
+    observed = counters()
+    files.extend([case.effects, case.settings, pair.check, pair.gateway, current, pair.current / "state.json",
+                  pair.current / "searxng/state.json", pair.previous / "state.json"])
+    restored = protected_bytes()
+    again = case.command("restore", pair.current)
+    if (again.returncode or json.loads(again.stdout) != outcome or counters() != observed
+            or restored != protected_bytes() or pending.exists() or list(case.units.rglob("90-wag-protection-rollback.conf"))):
+        raise RuntimeError("repeat restore changed deployment, ledger, evidence or native traffic")
+    return {"rollback_readiness": outcome["rollback_readiness"], "public_readiness": outcome["public_readiness"],
+            "drift_refused": True, "config_reads": 2, "repeat_config_reads": 0, "protected_files_unchanged": True,
+            "prior_runtime_restored": True, "service_manager": "fixture"}
+
+
+def release_lifecycle(start_gateway, command, tx, env, observations, wire, manifest_path, pair):
     """One release, overlapping gateway workers and natural expiry on the installed ledger."""
     scratch = observations.parent
     events = scratch.parent / "events.txt"
@@ -866,11 +966,21 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
     store = env["SEARXNG_PROTECTION_STORE"]
     node = root / "runtime/node/bin/node"
     check = [*command, "--check-egress", "--fixture-egress-ca", scratch.parent / "cert.pem"]
+
+    def require_consumed():
+        repeat = subprocess.run(check, env=env, capture_output=True, text=True, timeout=8)
+        refused = json.loads(repeat.stdout)
+        if (repeat.returncode != 1 or refused.get("reason") != "release_consumed"
+                or refused.get("backend_transactions") != 0
+                or json.loads((tx / "state.json").read_bytes())["release_id"] != pair.release_id):
+            raise RuntimeError("expiry or rollback reopened the release")
+        return refused["reason"]
+
     with start_gateway():
         result = subprocess.run(check, env=env, capture_output=True, text=True, timeout=13, check=True)
         finished = time.monotonic()
         first = json.loads(result.stdout)
-        if (first["status"] != "recorded" or first["backend_transactions"] != 1
+        if (first["status"] != "recorded" or first["backend_transactions"] != 1 or first["release_id"] != pair.release_id
                 or first["search_status"] != "passed" or first["egress_status"] != "passed"):
             raise RuntimeError("the combined release did not record both checks")
         fresh = check_native_readiness(root, env, observations, wire, phase="fresh")
@@ -883,30 +993,30 @@ def release_lifecycle(start_gateway, command, tx, env, observations, wire, manif
             second = check_native_readiness(root, peer_env, observations, wire, phase="second_worker")
             if primary.poll() is not None or peer.poll() is not None or primary.pid == peer.pid:
                 raise RuntimeError("both gateway workers must stay alive throughout readiness checks")
-        reused = replay(node, root, tx, store, manifest_path, env)
+        reused = replay(node, root, tx, store, manifest_path, env, release_id=pair.release_id)
         # Exercise the actual lifetime without changing either the clock or the database.
         time.sleep(max(0, finished + 61 - time.monotonic()))
         elapsed_ms = int((time.monotonic() - finished) * 1000)
         expired = check_native_readiness(root, env, observations, wire, phase="expired")
-        stale = replay(node, root, tx, store, manifest_path, env, unavailable=True)
-        repeat = subprocess.run(check, env=env, capture_output=True, text=True, timeout=8)
-        refused = json.loads(repeat.stdout)
-        if (repeat.returncode != 1 or refused.get("reason") != "release_consumed"
-                or refused.get("backend_transactions") != 0):
-            raise RuntimeError("expiry reopened the release")
+        stale = replay(node, root, tx, store, manifest_path, env, release_id=pair.release_id, unavailable=True)
+        repeat_reason = require_consumed()
+    rollback = restore_installed(pair, observations, Path(store), tx / "search-evidence.json")
+    with start_gateway():
+        after_restore = check_native_readiness(root, env, observations, wire, phase="expired")
+        rollback["repeat_reason"] = require_consumed()
     with sqlite3.connect((Path(store) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True) as db:
         claims = db.execute("SELECT release_id,state,ingress_used FROM release_checks").fetchall()
         rows = db.execute("SELECT engine,outcome,connection_attempted,http_attempted FROM attempts ORDER BY engine").fetchall()
     searches = observations.read_text().splitlines()
-    if (claims != [(RELEASE_ID, "complete", 1)] or rows != [("bing", "ok", 1, 1), ("quark", "ok", 1, 1)]
+    if (claims != [(pair.release_id, "complete", 1)] or rows != [("bing", "ok", 1, 1), ("quark", "ok", 1, 1)]
             or searches != ["search"] or wire.accepts != sum(row[2] for row in rows)
             or wire.headers != sum(row[3] for row in rows)
             or events.read_text().splitlines() != before + ["CONNECT", "HEAD"]
             or accepts.read_text().splitlines() != connections + ["accept"]):
         raise RuntimeError("release lifecycle ledger or wire accounting disagreed")
     return {"fresh": fresh, "restarted": restarted, "expired": expired, "expiry_elapsed_ms": elapsed_ms,
-            "second_worker": second, "overlapping_workers": 2,
-            "expired_replay": stale["reason"], "repeat_reason": refused["reason"],
+            "second_worker": second, "overlapping_workers": 2, "rollback": rollback, "after_restore": after_restore,
+            "expired_replay": stale["reason"], "repeat_reason": repeat_reason,
             "backend_searches": len(searches), "upstream_headers": wire.headers, "ledger_rows": len(rows),
             "connection_attempts": sum(row[2] for row in rows), "upstream_connections": wire.accepts,
             "quality_checks": reused["quality_checks"],
@@ -920,7 +1030,6 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lif
     node_version = subprocess.check_output([node, "--version"], text=True, timeout=3).strip()
     root = scratch / "mcp-release"
     roots = [root] if lifecycle else [root, scratch / "competing-mcp-release"]
-    transactions = [stage_release(directory, manifest_path, manifest, node) for directory in roots]
     interpreter = scratch / "synthetic-python"
     interpreter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@" --synthetic\n', encoding="utf-8")
     interpreter.chmod(0o700)
@@ -928,8 +1037,8 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lif
     observations = scratch / "native-backend-events.txt"
     resume_search = scratch / "resume-native-search"
     worker = [sys.executable, "-I", "-B", __file__, "--serve-backend", settings_file,
-              fixture.tls_server.server_port, observations, resume_search]
-    with server_log.open("w", encoding="utf-8") as backend_output, running(
+              fixture.tls_server.server_port, observations, resume_search, 8801 if lifecycle else 0]
+    with ExitStack() as stack, server_log.open("w", encoding="utf-8") as backend_output, running(
         worker, stdout=subprocess.PIPE, stderr=backend_output, text=True,
     ) as backend:
         with selectors.DefaultSelector() as selector:
@@ -940,6 +1049,9 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lif
         if not announced_port.isdecimal():
             raise RuntimeError(f"native MCP backend stopped before listening: {server_log.read_text(encoding='utf-8')[-2000:]}")
         backend_port = int(announced_port)
+        pair = stack.enter_context(rollback_pair(manifest)) if lifecycle else None
+        release_id = pair.release_id if pair else RELEASE_ID
+        transactions = [stage_release(directory, manifest_path, manifest, node, release_id) for directory in roots]
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -979,7 +1091,7 @@ dns.lookup = (host, options) => {
         if lifecycle:
             resume_search.touch()
             return release_lifecycle(start_gateway, commands[0], transactions[0], env, observations,
-                                     fixture.tls_server, manifest_path)
+                                     fixture.tls_server, manifest_path, pair)
         with start_gateway() as gateway:
             peer_env = peer_environment(env)
             with start_gateway(peer_env) as peer:
@@ -1131,7 +1243,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "--lifecycle":
         print(json.dumps(run(*(Path(argument) for argument in sys.argv[2:]), lifecycle=True)))
     elif sys.argv[1] == "--serve-backend":
-        serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
+        serve_backend(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]), int(sys.argv[6]))
     elif sys.argv[1] == "--stall-after-claim":
         sys.exit(stall_after_claim(sys.argv[2], sys.argv[3:]))
     elif sys.argv[1] == "--race-claim":

@@ -20,6 +20,32 @@ verify = checks["verify_wheel"]
 
 
 class ReceiptTests(unittest.TestCase):
+    def stage_pin(self, stage, profile):
+        pin = checks["ci_pin"](profile)
+        wheel = stage / "wheels/fixture.whl"
+        wheel.parent.mkdir()
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("wag_protection/ledger.py", b"fixture ledger")
+            archive.writestr("wag_protection/__init__.py", b"")
+            archive.writestr("fixture.dist-info/RECORD", b"original")
+        pin["wheel_sha256"] = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        self.enterContext(patch.dict(checks["verify_receipts"].__globals__, ci_pin=lambda name: pin))
+        return pin
+
+    def write_held_fixture(self, stage, common, pin):
+        runtime = checks["runtime_identity"]()
+        cases = [dict(caller=caller, outcome="confirmed", reason=None, attempts=2, audit_rows=2, recoveries=1, pauses=1,
+                      holds_retained=True, maintenance_calls=1) for caller in ("native_search", "probe")]
+        cases.append(dict(caller=None, outcome="refused", reason="no_unfinished_attempt",
+                          attempts=0, audit_rows=0, recoveries=0, pauses=0,
+                          holds_retained=True, maintenance_calls=1))
+        held = {**runtime, "wag_commit": common["wag_commit"], "fork_commit": pin["fork_commit"],
+                "wheel_sha256": pin["wheel_sha256"], "dependency_lock_sha256": pin["dependency_lock_sha256"],
+                "fork_tree": pin["fork_tree"], "verified_wheel_files": 2,
+                "ledger_sha256": hashlib.sha256(b"fixture ledger").hexdigest(),
+                "schema": "wag.spec103.held-recovery.v1", "synthetic": True, "cases": cases}
+        (stage / "held-recovery.json").write_text(json.dumps(held))
+
     def test_expiry_diagnostic_observes_the_installed_clock_decision_without_changing_the_store(self):
         fixture = runpy.run_path(str(Path(__file__).with_name("spec103-native-ledger-acceptance-test.py")))
         previous = {"wall": 1100.0, "mono": 100.0, "boot": "private-boot-value"}
@@ -57,12 +83,12 @@ class ReceiptTests(unittest.TestCase):
     def test_candidate_checks_require_matching_claim_receipt(self):
         with self.assertRaises(ValueError):
             checks["ci_pin"]("../native")
-        pin = checks["ci_pin"]("claim")
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
+            pin = self.stage_pin(stage, "claim")
             version = ".".join(checks["runtime_identity"]()["python"].split(".")[:2])
             cross = stage / f"wag-native-cross-uid.test/runtime/lib/python{version}/site-packages"
-            common = {**checks["runtime_identity"](), "wag_commit": "a" * 40, "verified_wheel_files": 614,
+            common = {**checks["runtime_identity"](), "wag_commit": "a" * 40, "verified_wheel_files": 2,
                       **{k: pin[k] for k in ("fork_commit", "wheel_sha256", "dependency_lock_sha256")}}
             (stage / "native-evidence.json").write_text(json.dumps(common))
             (stage / "native-ledger-migration.json").write_text(json.dumps(dict(common, module_root=str(cross))))
@@ -75,6 +101,7 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 checks["verify_receipts"](*args)
             path.write_text(json.dumps(claim))
+            self.write_held_fixture(stage, common, pin)
             checks["verify_receipts"](*args)
             for key in claim:
                 with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, key):
@@ -137,7 +164,12 @@ class ReceiptTests(unittest.TestCase):
                                              quality_checks=["expected-domain", "has-results", "recorded-release-supply",
                                                              "search-provenance"],
                                              fresh=ready, restarted=ready, second_worker=dict(ready),
-                                             overlapping_workers=2, expired=expired))
+                                             overlapping_workers=2, expired=expired, expiry_elapsed_ms=61000,
+                                             after_restore=dict(expired),
+                                             rollback=dict(rollback_readiness="compatible", public_readiness="degraded",
+                                                           drift_refused=True, config_reads=2, repeat_config_reads=0,
+                                                           protected_files_unchanged=True, prior_runtime_restored=True,
+                                                           service_manager="fixture", repeat_reason="release_consumed")))
         reasons = dict(permissive_mode="identity_error", readonly_mount="storage_error", replaced_identity="identity_error",
                        symlink="schema_error", wrong_group="storage_error", wrong_member="provenance_error")
         replacements = [dict(boundary=i, entry=name, migration="identity_error",
@@ -239,6 +271,16 @@ class ReceiptTests(unittest.TestCase):
                 (native["release_mcp"], "duplicate_mcp_refusals", ["release_consumed", "lock_busy", "unknown"]),
                 (native["release_lifecycle"], "quality_checks", ["has-results"]),
                 (native["release_lifecycle"], "overlapping_workers", 1),
+                (native["release_lifecycle"], "expiry_elapsed_ms", 59999),
+                (native["release_lifecycle"], "rollback", None),
+                (native["release_lifecycle"]["rollback"], "config_reads", 1),
+                (native["release_lifecycle"]["rollback"], "repeat_config_reads", False),
+                (native["release_lifecycle"]["rollback"], "protected_files_unchanged", 1),
+                (native["release_lifecycle"]["rollback"], "drift_refused", False),
+                (native["release_lifecycle"]["rollback"], "public_readiness", "passed"),
+                (native["release_lifecycle"]["rollback"], "repeat_reason", "lock_busy"),
+                (native["release_lifecycle"]["after_restore"], "backend_searches", 1),
+                (native["release_lifecycle"]["after_restore"], "http_status", 200),
                 (native["release_lifecycle"], "second_worker", None),
                 (native["release_lifecycle"]["second_worker"], "config_reads", 0),
                 (native["release_lifecycle"]["second_worker"], "config_handlers", 0),
@@ -278,35 +320,70 @@ class ReceiptTests(unittest.TestCase):
             checks["runtime_identity"]()
 
     def test_each_receipt_must_match_runtime_and_pin(self):
-        pin = Path(__file__).resolve().parents[1] / "config/searxng/native-ci-artifact.json"
-        data = json.loads(pin.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
+            data = self.stage_pin(stage, "native")
             migration_base = stage / "tmp"
             version = ".".join(checks["runtime_identity"]()["python"].split(".")[:2])
             migration_root = migration_base / f"wag-native-cross-uid.test/runtime/lib/python{version}/site-packages"
             migration_root.mkdir(parents=True)
-            common = {**checks["runtime_identity"](), "wag_commit": "a" * 40,
+            common = {**checks["runtime_identity"](), "wag_commit": "a" * 40, "verified_wheel_files": 2,
                       "fork_commit": data["fork_commit"], "wheel_sha256": data["wheel_sha256"],
                       "dependency_lock_sha256": data["dependency_lock_sha256"]}
             paths = [stage / name for name in ("native-evidence.json", "native-ledger-migration.json")]
             receipts = [common, {**common, "module_root": str(migration_root)}]
             for path, receipt in zip(paths, receipts):
                 path.write_text(json.dumps(receipt), encoding="utf-8")
-            checks["verify_receipts"](stage, common["wag_commit"], migration_base)
+            self.write_held_fixture(stage, common, data)
+            args = stage, common["wag_commit"], migration_base
+            checks["verify_receipts"](*args)
+            held_path = stage / "held-recovery.json"
+            held = json.loads(held_path.read_text())
+            held_path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                checks["verify_receipts"](*args)
+            for field in held:
+                with self.subTest(held_field=field):
+                    held_path.write_text(json.dumps({**held, field: None}))
+                    with self.assertRaisesRegex(RuntimeError, field):
+                        checks["verify_receipts"](*args)
+            first, second, empty = held["cases"]
+            for bad_cases in ([first, second], [first, second, empty, first], [first, first, empty],
+                              [dict(first, caller="other"), second, empty],
+                              [first, second, {k: v for k, v in empty.items() if k != "caller"}],
+                              [dict(first, recoveries=True), second, empty],
+                              [first, dict(second, holds_retained=1), empty],
+                              [first, dict(second, maintenance_calls=2), empty],
+                              [first, second, dict(empty, reason="lock_busy")],
+                              [first, second, dict(empty, audit_rows=False)]):
+                held_path.write_text(json.dumps({**held, "cases": bad_cases}))
+                with self.assertRaises(RuntimeError):
+                    checks["verify_receipts"](*args)
+            held_path.write_text(json.dumps(held))
+            wheel = stage / "wheels/fixture.whl"
+            original = wheel.read_bytes()
+            wheel.write_bytes(original + b"drift")
+            with self.assertRaisesRegex(RuntimeError, "review artifact"):
+                checks["verify_receipts"](*args)
+            wheel.write_bytes(original)
+            extra = wheel.with_name("second.whl")
+            extra.write_bytes(original)
+            with self.assertRaisesRegex(RuntimeError, "exactly one"):
+                checks["verify_receipts"](*args)
+            extra.unlink()
             for path, receipt in zip(paths, receipts):
                 for key in receipt:
                     with self.subTest(name=path.name, key=key):
                         path.write_text(json.dumps({**receipt, key: "mismatch"}), encoding="utf-8")
                         with self.assertRaisesRegex(RuntimeError, key):
-                            checks["verify_receipts"](stage, common["wag_commit"], migration_base)
+                            checks["verify_receipts"](*args)
                 path.write_text(json.dumps(receipt), encoding="utf-8")
 
             wrong_version = "3.99" if version != "3.99" else "3.98"
             incompatible = migration_base / f"wag-native-cross-uid.test/runtime/lib/python{wrong_version}/site-packages"
             paths[1].write_text(json.dumps({**receipts[1], "module_root": str(incompatible)}), encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "Python .* venv"):
-                checks["verify_receipts"](stage, common["wag_commit"], migration_base)
+                checks["verify_receipts"](*args)
 
     def test_migration_module_root_must_stay_under_cross_uid_root(self):
         with tempfile.TemporaryDirectory() as directory:

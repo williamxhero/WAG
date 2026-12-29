@@ -1022,11 +1022,12 @@ class ProbeTests(unittest.TestCase):
             for path, cause in cases:
                 with self.subTest(path=path):
                     journal = self.journal(path)
-                    # A short overall deadline is needed for the deliberately slow
-                    # response. Keep the duplicate-redirect assertion independent
-                    # from shared-runner scheduling delays before the first response.
-                    timeout = 1.0 if path == 'redirect' else 0.15
-                    http = self.http(journal, port, policy={**probe.POLICY, 'max_bytes': 100, 'timeout': timeout})
+                    # Only the delayed response is testing the deadline. The other
+                    # cases must reach their protocol checks even on a busy runner.
+                    policy = {**probe.POLICY, 'max_bytes': 100}
+                    if path == 'slow':
+                        policy['timeout'] = 0.15
+                    http = self.http(journal, port, policy=policy)
                     with self.assertRaisesRegex(ValueError, cause):
                         http.fetch('http://synthetic.example/' + path, 'page', 'page:' + path)
                     self.assertNotIn('SECRET-BODY', journal.path.read_text(encoding="utf-8"))

@@ -1,5 +1,6 @@
 """Compare the disposable CI installation with the pinned SearXNG wheel before import."""
 
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -100,8 +101,14 @@ def verify_outcomes(native, migration, pin, wheel_files):
             "expected-domain", "has-results", "recorded-release-supply", "search-provenance"]:
         raise RuntimeError("incomplete release replay quality checks")
     require_fields(lifecycle, overlapping_workers=2)
-    for phase in ("fresh", "restarted", "second_worker", "expired"):
-        expired = phase == "expired"
+    elapsed = lifecycle.get("expiry_elapsed_ms")
+    if type(elapsed) is not int or elapsed < 60000:
+        raise RuntimeError("release evidence expiry was not observed")
+    require_fields(lifecycle.get("rollback"), rollback_readiness="compatible", public_readiness="degraded",
+                   drift_refused=True, config_reads=2, repeat_config_reads=0, protected_files_unchanged=True,
+                   prior_runtime_restored=True, service_manager="fixture", repeat_reason="release_consumed")
+    for phase in ("fresh", "restarted", "second_worker", "expired", "after_restore"):
+        expired = phase in ("expired", "after_restore")
         status = "not_checked" if expired else "passed"
         require_fields(lifecycle.get(phase), backend_searches=0, upstream_connections=0, upstream_headers=0,
                        config_reads=1, crawler_ready_reads=1, playwright_reads_including_shell=3,
@@ -172,6 +179,20 @@ def ci_pin(profile):
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
 
 
+@contextmanager
+def pinned_archive(wheel, expected_sha256):
+    """Keep reading the descriptor that supplied the pinned digest."""
+    with wheel.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha256:
+            raise RuntimeError("native wheel differs from the pinned review artifact")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
+            names = archive.namelist()
+            if len(names) != len(set(names)):
+                raise RuntimeError("duplicate wheel member")
+            yield archive, {name for name in names if not name.endswith(".dist-info/RECORD")}
+
+
 def verify_receipts(stage, wag_commit, migration_base, profile="native"):
     pin = ci_pin(profile)
     expected = {**runtime_identity(), "wag_commit": wag_commit,
@@ -212,23 +233,46 @@ def verify_receipts(stage, wag_commit, migration_base, profile="native"):
                        ledger_unchanged_on_inspection=True, absent_refused=True, claimed=True,
                        interrupted_before_ingress=True, interrupted_after_ingress=True,
                        fresh_complete=True, historical_claim_isolated=True)
+    wheel_paths = tuple((stage / "wheels").glob("*.whl"))
+    if len(wheel_paths) != 1:
+        raise RuntimeError("held receipt requires exactly one pinned wheel")
+    with pinned_archive(wheel_paths[0], pin["wheel_sha256"]) as (archive, members):
+        if "wag_protection/ledger.py" not in members:
+            raise RuntimeError("pinned wheel has no protection ledger")
+        ledger_sha256 = hashlib.sha256(archive.read("wag_protection/ledger.py")).hexdigest()
+    for receipt in receipts:
+        require_fields(receipt, verified_wheel_files=len(members))
+    held = json.loads((stage / "held-recovery.json").read_bytes(), object_pairs_hook=unique_fields)
+    require_fields(held, **expected, fork_tree=pin["fork_tree"], verified_wheel_files=len(members),
+                   ledger_sha256=ledger_sha256, schema="wag.spec103.held-recovery.v1", synthetic=True)
+    cases = held.get("cases")
+    if not isinstance(cases, list) or len(cases) != 3:
+        raise RuntimeError("held receipt must contain exactly three caller cases")
+    by_caller = {}
+    for case in cases:
+        if not isinstance(case, dict) or "caller" not in case or case["caller"] not in ("native_search", "probe", None):
+            raise RuntimeError("held receipt has an invalid caller")
+        caller = case["caller"]
+        if caller in by_caller:
+            raise RuntimeError("duplicate held receipt caller")
+        by_caller[caller] = case
+    for caller in ("native_search", "probe"):
+        require_fields(by_caller.get(caller), caller=caller, outcome="confirmed", reason=None, attempts=2, audit_rows=2,
+                       recoveries=1, pauses=1, holds_retained=True, maintenance_calls=1)
+    require_fields(by_caller.get(None), caller=None, outcome="refused", reason="no_unfinished_attempt", attempts=0, audit_rows=0,
+                   recoveries=0, pauses=0, holds_retained=True, maintenance_calls=1)
     return receipts
 
 
 def verify_wheel(wheel, expected_sha256):
     root = Path(sysconfig.get_path("purelib")).resolve(strict=True)
-    with wheel.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha256:
-            raise RuntimeError("native wheel differs from the pinned review artifact")
-        stream.seek(0)
-        with zipfile.ZipFile(stream) as archive:
-            # pip regenerates RECORD with installation-specific launcher paths.
-            # Check every other byte against the original archive, independent of RECORD.
-            members = {name for name in archive.namelist() if not name.endswith(".dist-info/RECORD")}
-            for name in members:
-                installed = root / name
-                if installed.resolve() != installed or not installed.is_file() or installed.read_bytes() != archive.read(name):
-                    raise RuntimeError("installed SearXNG file differs from the pinned wheel")
+    with pinned_archive(wheel, expected_sha256) as (archive, members):
+        # pip regenerates RECORD with installation-specific launcher paths.
+        # Check every other byte against the original archive, independent of RECORD.
+        for name in members:
+            installed = root / name
+            if installed.resolve() != installed or not installed.is_file() or installed.read_bytes() != archive.read(name):
+                raise RuntimeError("installed SearXNG file differs from the pinned wheel")
     for package in ("searx", "wag_protection"):
         spec = importlib.util.find_spec(package)
         if spec is None or spec.origin != str(root / package / "__init__.py"):

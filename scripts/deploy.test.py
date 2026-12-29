@@ -474,25 +474,27 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path(json.loads(result.stdout)["transaction"])
 
-    def protected_overlay_fixture(self):
+    def protected_overlay_fixture(self, *, native_fingerprints=None):
         import hashlib
         import yaml
         self.overlay_fixture()
         manifest = self.base / "rollback-manifest.json"
-        fingerprints = {"artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
+        fingerprints = native_fingerprints if native_fingerprints is not None else {
+            "artifact_digest": "a" * 64, "registry_digest": "b" * 64, "config_digest": "c" * 64}
         manifest.write_text(json.dumps({"schema": "wag.protection-artifact.v2", "contract": "wag.outbound.v2",
-                                        "mode": "production", "module_root": "/opt/wag-searxng/artifacts/" + "a" * 64 + "/runtime",
+                                        "mode": "production", "module_root": "/opt/wag-searxng/artifacts/" + fingerprints["artifact_digest"] + "/runtime",
                                         "python_executable": str(self.bin / "python3"), **fingerprints}))
         settings = yaml.safe_load(self.settings.read_text())
         settings["outgoing"]["wag_protection"] = {
             "enabled": True, "root": "/var/lib/wag-route-probe", "artifact_manifest": str(manifest),
         }
         self.settings.write_text(yaml.safe_dump(settings))
-        config = self.base / "protected-config.json"
-        config.write_text(json.dumps({"categories": ["general"], "engines": [{"name": "bing"}],
-                                      "outbound_protection": {"enabled": True, "version": 2, "admission": "available",
-                                                              "contract": "wag.outbound.v2", "reason": None, **fingerprints}}))
-        self.env["TEST_PROTECTED_CONFIG"] = str(config)
+        if native_fingerprints is None:
+            config = self.base / "protected-config.json"
+            config.write_text(json.dumps({"categories": ["general"], "engines": [{"name": "bing"}],
+                                          "outbound_protection": {"enabled": True, "version": 2, "admission": "available",
+                                                                  "contract": "wag.outbound.v2", "reason": None, **fingerprints}}))
+            self.env["TEST_PROTECTED_CONFIG"] = str(config)
         with (self.root / "secrets/gateway.env").open("a") as env:
             env.write("WAG_PROTECTION_MANIFEST=" + str(manifest) + "\n")
             env.write("WAG_PROTECTION_MANIFEST_SHA256=" + hashlib.sha256(manifest.read_bytes()).hexdigest() + "\n")

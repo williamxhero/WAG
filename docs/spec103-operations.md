@@ -152,9 +152,15 @@ separately authorizing resume. Only then run
 `python3 scripts/release.py resume "$TRANSACTION" --recovery-id "$RECOVERY_ID"`.
 Resume rechecks the installed inventory, overlay and native admission.
 
-CI records synthetic results in `held-recovery.json` in the
-`wag-spec103-native-evidence` artifact. It exercises the coordinator, CLI
-and pinned ledger together on disposable search, probe and empty ledgers.
+CI records synthetic results in `held-recovery.json` in both the
+`wag-spec103-native-evidence` and `wag-spec103-claim-candidate` artifacts.
+The verifier requires each profile's WAG and fork revisions, dependency
+lock, Python identity, installed file count and ledger digest from the
+pinned wheel. It checks the coordinator and CLI together on three
+disposable ledgers. The search and probe cases each link two interrupted
+attempts to one recovery and retain a pause. The empty ledger must refuse
+with `no_unfinished_attempt` and zero recovery rows. Each case must keep
+the sender holds and run maintenance exactly once.
 The host checks and clock are simulated. This evidence cannot authorize
 resume or establish that production senders stopped.
 
@@ -290,6 +296,14 @@ Protected releases record prior compatibility from the retained committed WAG in
 A held rollback can restore the old files while leaving search and health automation unavailable. Leave the `90-wag-protection-rollback.conf` drop-ins installed until the maintenance owner has verified the replacement native artifact and the compatible WAG caller. WAG does not select or install an external SearXNG binary during restore. An already running protected artifact can be verified against the retained prior manifest, or the current protected runtime can be reused when the artifact and registry are unchanged and the prior settings explicitly bind the approved manifest.
 
 The ledger, anchor and artifact store stay outside release snapshots. The rollback keeps consumed claims, history, pauses and unknown attempts. A configuration change invalidates public evidence bound to the replaced configuration. Verify core readiness and artifact fingerprints without issuing a new public search.
+
+The installed CI profiles record `release_lifecycle.rollback` and
+`release_lifecycle.after_restore` in `native-evidence.json`. The offline
+coordinator checks a real loopback native descriptor before and after the
+simulated service restart. It must restore different prior runtime and
+settings bytes, preserve the consumed release and leave public readiness
+degraded. A repeated restore must make no further native reads. These
+checks use disposable state and do not authorize a live restore.
 
 ## Record an explicitly approved egress check
 

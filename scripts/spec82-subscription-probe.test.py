@@ -589,6 +589,7 @@ class ProbeTests(unittest.TestCase):
     def test_matched_but_unusable_handlers_are_blocked_before_policy_bound_requests(self):
         causes = {**{route: "robots_review_hold" for route in probe.ROBOTS_HOLDS},
                   **{route: "publisher_terms_hold" for route in probe.TERMS_HOLDS},
+                  **{route: "host_stopped" for route in probe.STOPPED_ENTRIES},
                   "/163/news/rank/whole/click/day": "unsupported_rank_category",
                   "/nbd/daily": "policy_bound_feed_redirect_forbidden"}
         rows = [row for row in probe.load_catalog(CATALOG) if row["route"] in causes]
@@ -607,6 +608,38 @@ class ProbeTests(unittest.TestCase):
                     self.assertEqual(entry["cause"], causes[route])
                     self.assertIn(entry["cause"], probe.HANDLER_NOTES[route])
             self.assertEqual(requests, [])
+
+    def test_review_stops_follow_exact_hosts_across_journals_and_block_before_dns(self):
+        def read_report(name):
+            return json.loads((ROOT / "docs" / name).read_bytes())
+        followup = read_report("spec141-tech-news-review-20261229.json")
+        stopped = {probe.urlsplit(p["url"]).hostname: "captcha" for p in followup["pages"]
+                   if p["assessment"] == "captcha_stop"}
+        earlier = read_report("spec141-publisher-review-20261229.json")
+        for p in earlier["homepages"]:
+            if p["status"] == 403:
+                stopped[probe.urlsplit(p["url"]).hostname] = "http_403"
+        for report in ("spec82-rsshub-robots-review-20261228.json", "spec82-rsshub-handler-robots-review-20261228.json"):
+            for host in read_report(report)["hosts"]:
+                if host["status"] == 403:
+                    stopped[host.get("publisher_host", host.get("publisher_namespace_host"))] = "http_403"
+        self.assertEqual(stopped, probe.REVIEW_STOPS)
+        self.assertEqual(len(stopped), 4)
+        self.assertEqual(probe.STOPPED_ENTRIES, {"/pingwest/status": "www.pingwest.com",
+                         "/gov/ndrc/xwdt": "www.ndrc.gov.cn", "/gov/nmpa/xxgk/ggtg": "www.nmpa.gov.cn"})
+        self.assertFalse(probe.review_stopped("mainssl.geekpark.net"))
+        self.assertFalse(probe.review_stopped("www.pingwest.com.example.org"))
+        for i, host in enumerate(stopped):
+            journal = self.journal("held" + str(i))
+            with patch.object(probe, "resolve_addresses") as dns:
+                client = probe.SafeHTTP(journal, "http://127.0.0.1:18081", resolve=dns)
+                for variant in (host, host.upper() + "."):
+                    url = "https://" + variant + "/index.xml"
+                    self.assertEqual(probe.static_refusal(dict(route=url, note=""), direct=True), "host_stopped")
+                    with self.assertRaisesRegex(ValueError, "host_stopped"):
+                        client.fetch(url, "page", "page:" + probe.digest(url.encode()))
+                dns.assert_not_called()
+            self.assertFalse(any(e["type"] == "request" for e in journal.events))
 
     def test_preflight_is_offline_and_agrees_with_the_91_route_inventory(self):
         with (patch.object(probe, "Journal") as journal, patch.object(probe, "SafeHTTP") as client,
@@ -629,9 +662,9 @@ class ProbeTests(unittest.TestCase):
             bridge.assert_not_called()
         self.assertEqual(raw, probe.canonical(probe.preflight(CATALOG)) + b"\n")
         report = json.loads(raw)
-        self.assertEqual(report["counts"], {"proxy_required": 3, "publisher_terms_hold": 5,
+        self.assertEqual(report["counts"], {"proxy_required": 3, "publisher_terms_hold": 6, "host_stopped": 3,
                          "robots_review_hold": 8, "unsafe_feed_redirect": 1,
-                         "unsupported_rank_category": 1, "review_required": 73})
+                         "unsupported_rank_category": 1, "review_required": 69})
         self.assertEqual((report["route_count"], report["sample_slots"]), (91, 273))
         self.assertEqual(report["catalog_sha256"], probe.digest(CATALOG.read_bytes()))
         rows = probe.load_catalog(CATALOG)
@@ -652,12 +685,13 @@ class ProbeTests(unittest.TestCase):
 
     def test_publisher_sampling_decisions_block_even_an_interrupted_feed_before_article_reads(self):
         findings = json.loads((ROOT / "docs/spec82-rsshub-terms-review-20261228.json").read_bytes())
-        denied = {route for page in findings["pages"]
+        followup = json.loads((ROOT / "docs/spec141-tech-news-review-20261229.json").read_bytes())
+        denied = {route for page in findings["pages"] + followup["pages"]
                   if page["assessment"].endswith("_no_route_sampling_without_written_permission")
                   for route in page["candidate_routes"]}
         self.assertEqual(denied, probe.TERMS_HOLDS)
         rows = [row for row in probe.load_catalog(CATALOG) if row["route"] in denied]
-        self.assertEqual(len(rows), 5)
+        self.assertEqual(len(rows), 6)
         journal = self.journal(catalog=rows)
         origin = "http://127.0.0.1:18081"
         journal.append({"type": "feed", "source": rows[0], "source_url": origin + rows[0]["route"],
@@ -667,12 +701,12 @@ class ProbeTests(unittest.TestCase):
             client.origin = origin
             for _ in range(2):
                 report = probe.run_probe(rows, journal, client)
-                self.assertEqual(report["raw_event_counts"]["feed"], 5)
+                self.assertEqual(report["raw_event_counts"]["feed"], 6)
                 self.assertEqual(report["raw_event_counts"]["attempt"], 0)
                 self.assertEqual(report["observed_source_samples"], 0)
-                self.assertEqual(report["sample_denominator"], 15)
+                self.assertEqual(report["sample_denominator"], 18)
                 self.assertEqual(report["sources"][0]["feed_status"], "ok")
-                self.assertEqual([r["cause"] for r in report["sources"][1:]], ["publisher_terms_hold"] * 4)
+                self.assertEqual([r["cause"] for r in report["sources"][1:]], ["publisher_terms_hold"] * 5)
             client.fetch.assert_not_called()
 
     def test_full_catalog_never_follows_another_rsshub_handler_on_resume(self):

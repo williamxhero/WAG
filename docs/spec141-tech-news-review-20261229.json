@@ -1,0 +1,123 @@
+{
+  "schema": "wag.spec141.publisher-followup.v1",
+  "review_date": "2026-12-29",
+  "scope": "HTTPS policy, homepage and RSS discovery metadata only",
+  "revision": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "max_bytes": 1048576,
+  "max_redirects": 0,
+  "article_reads": 0,
+  "rss_reads": 0,
+  "api_reads": 0,
+  "enabled_routes": 0,
+  "journals": [
+    {
+      "records": 26,
+      "requests": 8,
+      "sha256": "157260e80f80eb32a8ea39b1c2fb59fdb18c9815239518bab5cd4c8bc497dcaa"
+    },
+    {
+      "records": 7,
+      "requests": 2,
+      "sha256": "21471c11c00c0508c83d86729e79458c23b7c2099e112c4a91a175a99cf9f1f6"
+    }
+  ],
+  "rules": [
+    {
+      "host": "www.news.cn",
+      "sha256": "9d55187a6fdfb14094b0c13257ed7eaf5f58d2de91749d952b5001d78f0a7e47",
+      "status": 200,
+      "bytes": 74,
+      "retrieved_at": "2026-12-29T10:50:15.383Z"
+    },
+    {
+      "host": "www.qbitai.com",
+      "sha256": "81957330d19c27f928a67509d12934cb0672748517780a81325301f47a973237",
+      "status": 200,
+      "bytes": 115,
+      "retrieved_at": "2026-12-29T10:50:16.038Z"
+    },
+    {
+      "host": "www.pingwest.com",
+      "sha256": "44be5468a23d79600f8325e5b2498d8c6a663fa209f952e3771fdd061fb68d95",
+      "status": 200,
+      "bytes": 190,
+      "retrieved_at": "2026-12-29T10:50:16.344Z"
+    },
+    {
+      "host": "www.ithome.com",
+      "sha256": "815a1947ffdc4a022dc9c93c9c72a36886c7d21b3550256b16155160ac7e6162",
+      "status": 200,
+      "bytes": 379,
+      "retrieved_at": "2026-12-29T10:50:16.755Z"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://www.news.cn/",
+      "retrieved_at": "2026-12-29T10:50:15.878Z",
+      "status": 200,
+      "bytes": 165830,
+      "sha256": "4411616915b6be36667319bcc1b2fb6d08d34f4e4215058fca7569d0c40b06b5",
+      "assessment": "copyright_link_found",
+      "candidate_routes": [
+        "/news/xhsxw"
+      ]
+    },
+    {
+      "url": "https://www.qbitai.com/",
+      "retrieved_at": "2026-12-29T10:50:16.180Z",
+      "status": 200,
+      "bytes": 67975,
+      "sha256": "aa329a08a3e56035dce19f751c371169b6f99e73c5674a9d8bd179c747141d31",
+      "assessment": "site_and_comment_rss_advertised",
+      "candidate_routes": [
+        "/qbitai/category/资讯"
+      ]
+    },
+    {
+      "url": "https://www.pingwest.com/",
+      "retrieved_at": "2026-12-29T10:50:16.595Z",
+      "status": 200,
+      "bytes": null,
+      "sha256": "79a6405fd4c4274c68a22cc21e26dd4cb46a9132625f1e4bca741c3e91055c81",
+      "assessment": "captcha_stop",
+      "candidate_routes": [
+        "/pingwest/status"
+      ]
+    },
+    {
+      "url": "https://www.ithome.com/",
+      "retrieved_at": "2026-12-29T10:50:16.853Z",
+      "status": 200,
+      "bytes": 143411,
+      "sha256": "b170f3ea6748d3b01dc4d5cdfc66f61902f61787fbae7160b98e16a629c15e19",
+      "assessment": "site_rss_advertised_no_ranking_approval",
+      "candidate_routes": [
+        "/ithome/ranking/24h"
+      ]
+    },
+    {
+      "url": "https://www.news.cn/company/copyright.htm",
+      "retrieved_at": "2026-12-29T10:51:55.372Z",
+      "status": 200,
+      "bytes": 10545,
+      "sha256": "8324286fee6469926db447fcaf63891b9cb9e3f88bd63da4e2bdfe74bfb9a1b0",
+      "assessment": "rights_restricted_full_content_no_route_sampling_without_written_permission",
+      "candidate_routes": [
+        "/news/xhsxw"
+      ]
+    },
+    {
+      "url": "https://www.qbitai.com/category/%E8%B5%84%E8%AE%AF",
+      "retrieved_at": "2026-12-29T10:51:55.550Z",
+      "status": 200,
+      "bytes": 64274,
+      "sha256": "b37edc12b74166f99cc7f302be483f4011217ee5587366a0b4ec576505c6215a",
+      "assessment": "category_rss_advertised_no_republication",
+      "candidate_routes": [
+        "/qbitai/category/资讯"
+      ],
+      "declared_feed": "https://www.qbitai.com/category/%e8%b5%84%e8%ae%af/feed"
+    }
+  ]
+}

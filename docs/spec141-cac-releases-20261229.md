@@ -68,3 +68,80 @@ An off-host final entry produced zero detail requests. Ambiguous homepage
 links produced zero column or detail requests. The TLS fixture also
 checks policy changes, HTML type and encoding, a rate-limit response,
 and zero additional requests when reopening a finished journal.
+
+## Target observation
+
+The [reviewed revision](https://github.com/williamxhero/WAG/commit/ca21e284ba5f0acdefaf11c44df4b86dc8184d21)
+passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52500298082)
+and [RSSHub deployment CI](https://github.com/williamxhero/WAG/actions/runs/52500297891).
+The target also passed eight disconnected image fixtures before the
+live selection. The four earlier journals, the separate homepage review
+and six earlier article hashes matched the shared private spool. There
+were no outstanding requests or host stops.
+
+The target began the one-shot selection at `2026-12-29T10:39:04.000Z`.
+There were 23 distinct publisher reads over 180.802 seconds, including
+one matching rules check, the homepage, the column and 20 articles.
+The busiest rolling minute had six publisher requests. All 23 and the
+local feed request returned 200. The last response was recorded at
+10:42:06.938 UTC. There were 24 attempts, 24 requests, 24 responses and
+no stops. The networkless container and private daemon were released.
+The production release pointer, state file, search ledger digest and
+six service statuses matched before and after.
+
+RSSHub returned 20 items with 20 publication dates in the reviewed order.
+The shared health database recorded 20 distinct link digests. All
+matched the actual HTTPS reads. WAG sampled only the first three
+responses. Their visible publication minutes and article directory
+dates agreed, but none supplied a zone. The handler constructs the GMT
+feed times using its own UTC+8 assumption. That conversion cannot
+corroborate the page time independently. All three page proofs contain
+an E2 label with `unknown-timezone` precision, no instant and no conflict.
+The frozen extraction metric accepts a day or a zoned instant. It counts
+zero qualifying hits here. All three rolling-day classifications are
+unknown. These results grant no independent label credit. Leave this
+route disabled.
+
+| Private input or receipt | SHA-256 |
+| --- | --- |
+| Source tar | `9f5cee17ec7f36cc862a4ed712ae2c43c19733a17ea3ba374455d6b178d9dd77` |
+| 24-file checksum manifest | `4697f5fa02d858ea6f4cfbc4a5fd5b1535fd31b649e10e513c711076f49c5cda` |
+| Target fixture log | `738258f1780255bb78969d2d16b1250219539ba122d21e7eb727fa201db000d5` |
+| Policy | `b8ef905b80bf22ed87b89adee4f04a20e217b829d9012c46e2951b28eb0b577b` |
+| Preview | `e853bdada46e8ebc376e097ef2d2bf22819c63147a95d8e80bc3998e07b2aead` |
+| Selection | `af6aec19fe96bfea632bfc81ddbda10c8fcbc721102b601fc2674756fe088ada` |
+| Journal, 80 records | `159bdb86d05e54f418c5d0bbcb9113a886de5c322bbf63058ec499d586cfcca2` |
+| Final chain head | `ebc9c927442942b2e7e002af0dc68ad04c06e38c460912f16dc2d9166a1a9b15` |
+| Run and read-only aggregate | `6f52c2e87de47e98f6a27a61c98b3ceb332e2b9fc3e74e64399b3bce9ac7668d` |
+| First-pass report | `f188b1df9ab5151472ba95aec5502a25d17030edf4f1b857dd257b2574318e81` |
+
+## Reconciliation across four revisions
+
+The [read-only verifier](https://github.com/williamxhero/WAG/commit/7441a64cea264111194b4e9cef9b1ded288bf0b3)
+ran twice without networking on the target. It reproduced every original
+first-pass report from the five journals and four source archives.
+The two outputs matched byte for byte. All private spool file hashes
+were identical before and after. The [policy](spec141-government-coverage-20261229.md#first-live-observation),
+[news](spec141-government-news-20261229.md#live-selections) and
+[library](spec141-government-library-20261229.md#target-observation)
+records were counted once each.
+
+| First pass | Routes | Article slots |
+| --- | ---: | ---: |
+| Successful feeds | 3 | 9 |
+| Local admission refusal before article reads | 2 | 6 |
+| Unchecked, including 18 static refusals | 86 | 258 |
+| Frozen catalog | 91 | 273 |
+
+The five diagnostics together made 47 requests and received 47 responses.
+The nine distinct sampled pages had five feed-only claims, one E2 civil
+day and three E2 minutes without time zones. The original date metric
+counts zero E1 and one E2 hit over 273 slots. No page qualified for the
+rolling window. Accuracy remains unmeasured. Of the 86 unchecked routes,
+68 still need individual review in addition to the static refusals.
+
+| Private input or receipt | SHA-256 |
+| --- | --- |
+| Verifier source tar | `b5c78d618b56dea8a989443ad11fd67c9bfd1d6598097b602c177f4efa455bde` |
+| 26-file checksum manifest | `581ff58c926707ee0caa1bf09c6ddcfaadbb948e1f54111e515a77c62bf543d4` |
+| Combined report | `830546956adc6d1a26d1563bcc15e88fa5bbf09b81a16853385a15a7dd4bc072` |

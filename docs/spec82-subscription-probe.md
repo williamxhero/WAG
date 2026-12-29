@@ -106,9 +106,13 @@ a selection. A historical run does not show up in this offline report.
 Keep its journal and check the existing health state separately.
 
 The same decision function runs before dispatch and before resuming
-article reads. A policy cannot override `robots_review_hold` or
-`publisher_terms_hold`. The latter covers [five candidates](spec82-rsshub-terms-review-20261228.md)
-whose source review explicitly withheld sampling without written permission.
+article reads. A policy cannot override `robots_review_hold`,
+`publisher_terms_hold` or a publisher host stop. The terms decisions cover
+[five initial candidates](spec82-rsshub-terms-review-20261228.md) and
+[Xinhua news](spec141-tech-news-review-20261229.md). The same follow-up
+records three stopped entry hosts plus a fourth stopped homepage on a
+different host from the handler API. Direct discovery and article reads
+check the host before DNS, including across separate review journals.
 Reassess the relevant decision when publisher terms, authorization or the
 pinned handler changes. [The December 29 review](spec141-publisher-review-20261229.md)
 separates these decisions from copyright restrictions on redistribution.

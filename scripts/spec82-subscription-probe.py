@@ -160,16 +160,35 @@ ROBOTS_HOLDS = frozenset({
     "/weibo/search/hot", "/zhihu/hot", "/zhihu/daily", "/eeo/kuaixun",
     "/bilibili/hot-search", "/bilibili/popular/all", "/xueqiu/hots", "/huxiu/article",
 })
-# These five decisions explicitly withhold *sampling* until written
-# permission is reviewed. A redistribution restriction alone is different.
-# See docs/spec82-rsshub-terms-review-20261228.json.
+# See the 2026-12-28 terms review and the 2026-12-29 follow-up for Xinhua.
 TERMS_HOLDS = frozenset({
     "/sspai/index", "/stcn/article/list/yw", "/stcn/article/list/kx",
-    "/stcn/article/rank/yw", "/chinanews",
+    "/stcn/article/rank/yw", "/chinanews", "/news/xhsxw",
 })
+# Carry explicit host stops from the review into the first pass, even when
+# the review and the selection have different journals. A stop covers the
+# observed host only. GeekPark's handler starts at a different API host.
+REVIEW_STOPS = {
+    "www.pingwest.com": "captcha",
+    "www.ndrc.gov.cn": "http_403",
+    "www.nmpa.gov.cn": "http_403",
+    "www.geekpark.net": "http_403",
+}
+STOPPED_ENTRIES = {
+    "/pingwest/status": "www.pingwest.com",
+    "/gov/ndrc/xwdt": "www.ndrc.gov.cn",
+    "/gov/nmpa/xxgk/ggtg": "www.nmpa.gov.cn",
+}
+
+
+def review_stopped(host):
+    return (host or "").lower().rstrip(".") in REVIEW_STOPS
+
+
 HANDLER_NOTES = {
     **{route: ["robots_review_hold"] for route in ROBOTS_HOLDS},
     **{route: ["publisher_terms_hold"] for route in TERMS_HOLDS},
+    **{route: ["host_stopped", REVIEW_STOPS[host]] for route, host in STOPPED_ENTRIES.items()},
     **{route: ["written_use_permission_unconfirmed", "conditional_list_apis", "article_helper"]
        for route in ("/jiemian/lists/800", "/jiemian/lists/801", "/jiemian/lists/65")},
     "/guancha/headline": ["reuse_permission_unconfirmed", "full_article_helper"],
@@ -198,8 +217,10 @@ def static_refusal(row, *, direct=False, policy_bound=False):
     if row["note"] == "走代理":
         return "proxy_required"
     if direct:
-        return None  # Publisher XML uses absolute URLs, not RSSHub handler keys.
+        return "host_stopped" if review_stopped(urlsplit(row["route"]).hostname) else None
     route = row["route"]
+    if route in STOPPED_ENTRIES:
+        return "host_stopped"
     if route in ROBOTS_HOLDS:
         return "robots_review_hold"
     if route in TERMS_HOLDS:
@@ -457,7 +478,7 @@ class SafeHTTP:
             host = parsed.hostname
             if kind == "page" and digest(url.encode()) in self.journal.events[0]["binding"].get("discovery_url_hashes", ()):
                 raise ValueError("publisher_not_admitted")
-            if host in self.stopped():
+            if review_stopped(host) or host in self.stopped():
                 raise ValueError("host_stopped")
             if kind != "feed" and url in visited:
                 raise ValueError("page_already_requested")

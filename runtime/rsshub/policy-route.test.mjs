@@ -44,6 +44,37 @@ registerHooks({
 });
 // Registry pattern matches alone do not prove these candidates are dispatchable.
 const { default: registry } = await import('./dist/routes-Cua2hXVv.mjs');
+// The digest handler sends the limit upstream and also slices an oversized
+// response. It carries full descriptions, so no content goes to this log.
+const { route: digest } = await registry.ifanr.routes['/digest'].module();
+assert.equal(digest.path, '/digest');
+const originalJson = globalThis.fixtureJson;
+for (const [limit, expected] of [[undefined, 20], ['3', 3]]) {
+  calls.length = 0;
+  globalThis.fixtureJson = async (url, options) => {
+    calls.push(url);
+    if (url === 'https://sso.ifanr.com/api/v5/wp/buzz') {
+      assert.deepEqual(options.query, { limit: expected, offset: 0 });
+      return { objects: Array.from({ length: 24 }, (_, i) => ({
+        post_id: 101 + i, post_title: 'Fixture', post_content: '<p>Test</p>',
+        created_at: 1796086800, updated_at: 1796090400,
+        buzz_original_url: 'https://unrequested.invalid/' + i,
+      })) };
+    }
+    assert.equal(url, 'https://www.ifanr.com/digest');
+    return '<html lang="zh-CN"><head><title>Fixture</title></head></html>';
+  };
+  const feed = await digest.handler({ req: { query: key => key === 'limit' ? limit : undefined } });
+  assert.deepEqual(calls, ['https://sso.ifanr.com/api/v5/wp/buzz', 'https://www.ifanr.com/digest']);
+  assert.deepEqual(feed.item.map(item => item.link),
+    Array.from({ length: expected }, (_, i) => 'https://www.ifanr.com/digest/' + (101 + i)));
+  assert.equal(feed.item[0].description, '<p>Test</p>');
+  assert.equal(feed.item[0].pubDate.epochMilliseconds, 1796086800000);
+  assert.equal(feed.item[0].updated.epochMilliseconds, 1796090400000);
+  console.log(JSON.stringify({ route: '/ifanr/digest', limit: limit ?? null, items: expected, syntheticRequests: calls.length }));
+}
+globalThis.fixtureJson = originalJson;
+calls.length = 0;
 const { route: rank } = await registry['163'].routes['/news/rank/:category/:type?/:time?'].module();
 await assert.rejects(async () => rank.handler({
   req: { param: key => ({ category: 'whole', type: 'click', time: 'day' })[key] },

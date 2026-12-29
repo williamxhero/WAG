@@ -1341,6 +1341,50 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe.Journal(journal.path, {**binding, "rsshub_queries": {}})
 
+    def test_digest_limit_is_route_specific_and_resumes_without_repeating_the_feed(self):
+        route, other = "/ifanr/digest", "/gov/zhengce/zuixin"
+        source = dict(source_id="digest-test", publisher="publisher-test", tier="T3",
+                      host="synthetic.example", robots_terms_approved=True, rsshub_article_limit=3)
+        policy = self.directory / "digest.json"
+        policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
+        row = next(row for row in probe.load_catalog(CATALOG) if row["route"] == route)
+        with fixture(lambda h: reply(h, status=429)) as (port, requests):
+            origin = f"http://127.0.0.1:{port}"
+            preview = probe.preview(CATALOG, origin, policy, False)
+            self.assertEqual(preview["rsshub_queries"], {route: "limit=3"})
+            self.assertIn("full_descriptions", preview["offline_registry"]["routes"][route]["handler_notes"])
+            with self.assertRaisesRegex(ValueError, "unsupported RSSHub article limit"):
+                probe.preview(CATALOG, origin, policy, True)
+            journal = self.journal(origin=origin, coverage_policy_sha256=preview["policy_sha256"],
+                                   rsshub_queries=preview["rsshub_queries"])
+            http = self.http(journal, port)
+            for suffix in (route, route + "?limit=4", route + "?sorted=false&limit=3",
+                           route + "?limit=3&limit=3", other + "?limit=3", other + "?sorted=false&limit=3"):
+                with self.assertRaisesRegex(ValueError, "unsafe_feed_url"):
+                    http.fetch(origin + suffix, "feed", "feed:invalid")
+            self.assertEqual(requests, [])
+            probe.run_probe([row], journal, http, coverage_routes={route: source})
+            binding = journal.events[0]["binding"]
+            journal.close()
+            with probe.Journal(journal.path, binding) as reopened:
+                probe.run_probe([row], reopened, self.http(reopened, port), coverage_routes={route: source})
+            self.assertEqual([r["path"] for r in requests], [route + "?limit=3"])
+
+    def test_mixed_limits_require_the_exact_query_for_each_route(self):
+        origin = "http://127.0.0.1:18081"
+        gov, digest = "/gov/zhengce/zuixin", "/ifanr/digest"
+        queries = {gov: "sorted=false&limit=3", digest: "limit=3"}
+        binding = dict(origin=origin, coverage_policy_sha256="f" * 64, rsshub_queries=queries)
+        self.assertEqual(probe.bounded_feed_urls(binding),
+                         {path: origin + path + "?" + query for path, query in queries.items()})
+        for invalid in (None, [], {}, {digest: queries[gov]}, {gov: queries[digest]},
+                        {**queries, "/other": "limit=3"}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "invalid RSSHub query binding"):
+                probe.bounded_feed_urls(dict(binding, rsshub_queries=invalid))
+        for invalid in (dict(binding, snapshot_policy_sha256="a" * 64), dict(binding, coverage_policy_sha256=None)):
+            with self.assertRaisesRegex(ValueError, "invalid RSSHub query binding"):
+                probe.bounded_feed_urls(invalid)
+
     @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
     def test_first_pass_counts_shared_page_once_and_credits_each_source_slot(self):
         origin = "http://127.0.0.1:18081"
@@ -1413,15 +1457,23 @@ class ProbeTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
     def test_bounded_coverage_cli_checks_selection_before_request_and_replays(self):
-        policy = self.directory / "limited.json"
-        route = "/gov/zhengce/zuixin"
-        source = dict(source_id="official-test", publisher="publisher-test", tier="T1",
+        for name, route, query in (("policy", "/gov/zhengce/zuixin", "sorted=false&limit=3"),
+                                   ("digest", "/ifanr/digest", "limit=3")):
+            with self.subTest(route=route):
+                self.check_bounded_coverage_cli(name, route, query)
+
+    def check_bounded_coverage_cli(self, name, route, query):
+        policy = self.directory / f"{name}.json"
+        source = dict(source_id=f"{name}-test", publisher="publisher-test", tier="T1",
                       host="synthetic.example", rsshub_article_limit=3, robots_terms_approved=True)
         policy.write_bytes(probe.canonical(dict(version=1, routes={route: source})))
-        path = self.directory / "limited.jsonl"
+        path = self.directory / f"{name}.jsonl"
         command = [sys.executable, str(ROOT / "scripts/spec82-subscription-probe.py")]
         with fixture(lambda h: reply(h, status=429)) as (port, requests):
-            selection = ["--coverage-policy", str(policy), "--origin", f"http://127.0.0.1:{port}"]
+            origin = f"http://127.0.0.1:{port}"
+            with self.assertRaisesRegex(ValueError, "unsupported RSSHub article limit"):
+                self.poll_module().tick(CATALOG, policy, origin, self.directory, self.directory / "index.sqlite")
+            selection = ["--coverage-policy", str(policy), "--origin", origin]
             preview = subprocess.run([*command, "preview", *selection], capture_output=True, check=True, timeout=20)
             args = [*selection, "--artifact", str(path), "--now", CLOCK, "--selection-sha256"]
             run = [*command, "run", "--operator-approved", *args]
@@ -1430,9 +1482,11 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(requests, [])
             sha = json.loads(preview.stdout)["selection_sha256"]
             result = subprocess.run([*run, sha], capture_output=True, check=True, timeout=20)
+            resume = subprocess.run([*run, sha], capture_output=True, check=True, timeout=20)
             replay = subprocess.run([*command, "aggregate", *args, sha], capture_output=True, check=True, timeout=20)
+            self.assertEqual(json.loads(result.stdout), json.loads(resume.stdout))
             self.assertEqual(json.loads(result.stdout), json.loads(replay.stdout))
-            self.assertEqual([r["path"] for r in requests], [route + "?sorted=false&limit=3"])
+            self.assertEqual([r["path"] for r in requests], [route + "?" + query])
 
     @unittest.skipUnless(os.name == "posix", "private policy-bound journal")
     def test_coverage_policy_selects_one_route_without_retaining_html_or_following_another_route(self):

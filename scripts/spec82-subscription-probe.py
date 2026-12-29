@@ -139,7 +139,10 @@ POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
 
 
 POLICY_ROUTE = "/gov/zhengce/zuixin"
-POLICY_QUERY = "sorted=false&limit=3"
+DIGEST_ROUTE = "/ifanr/digest"
+# The pinned government handler needs sorted=false before article reads.
+# The digest handler instead forwards limit to its API and slices locally.
+COVERAGE_QUERIES = {POLICY_ROUTE: "sorted=false&limit=3", DIGEST_ROUTE: "limit=3"}
 REGISTRY = Path(__file__).with_name("spec82-rsshub-registry.json")
 # The pinned router matches both paths, but it never runs the handler during
 # registry discovery. Recheck these against rank.ts and daily.ts on image changes.
@@ -157,6 +160,7 @@ HANDLER_NOTES = {
     INVALID_RANK: ["unsupported_rank_category"],
     DAILY_REDIRECT: ["redirect_to_nbd_332", "policy_bound_feed_redirect_forbidden", "unsafe_feed_redirect"],
     POLICY_ROUTE: ["article_reads_before_feed", "limit_alone_does_not_bound_reads"],
+    DIGEST_ROUTE: ["api_then_digest_index", "full_descriptions", "attribution_and_terms_review"],
     "/gov/zhengce/wenjian": ["http_index", "article_reads_before_feed", "upstream_may_ignore_limit"],
     "/gov/zhengce/zhengceku/bmwj": ["http_index", "non_utf8_index_refetch"],
     **{"/gov/cn/news/" + uid: ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
@@ -174,25 +178,28 @@ def coverage_options(routes, retain):
         if "rsshub_article_limit" not in source:
             continue
         limit = source["rsshub_article_limit"]
-        if retain or route != POLICY_ROUTE or type(limit) is not int or limit != 3:
+        if retain or route not in COVERAGE_QUERIES or type(limit) is not int or limit != 3:
             raise ValueError("unsupported RSSHub article limit")
-        options[route] = POLICY_QUERY
+        options[route] = COVERAGE_QUERIES[route]
     return {"rsshub_queries": options} if options else {}
 
 
-def bounded_feed_url(binding):
+def bounded_feed_urls(binding):
     if "rsshub_queries" not in binding:
-        return None
+        return {}
+    queries = binding["rsshub_queries"]
     if (not binding.get("coverage_policy_sha256") or "snapshot_policy_sha256" in binding
-            or binding["rsshub_queries"] != {POLICY_ROUTE: POLICY_QUERY}):
+            or not isinstance(queries, dict) or not queries
+            or any(route not in COVERAGE_QUERIES or query != COVERAGE_QUERIES[route]
+                   for route, query in queries.items())):
         raise ValueError("invalid RSSHub query binding")
-    return binding["origin"] + POLICY_ROUTE + "?" + POLICY_QUERY
+    return {route: binding["origin"] + route + "?" + query for route, query in queries.items()}
 
 
 def valid_feed_query(value, parsed, binding):
-    bounded = bounded_feed_url(binding)
-    if bounded and parsed.path == POLICY_ROUTE:
-        return value == bounded
+    bounded = bounded_feed_urls(binding)
+    if parsed.path in bounded:
+        return value == bounded[parsed.path]
     return not parsed.query
 
 
@@ -400,7 +407,7 @@ class SafeHTTP:
                 connection.response_class = BoundedResponse
                 target = parsed.path or "/"
                 if kind == "feed" and parsed.query:
-                    target += "?" + POLICY_QUERY
+                    target += "?" + COVERAGE_QUERIES[parsed.path]
                 connection.request("GET", target, headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
                     "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html", "Connection": "close"})
                 response = connection.getresponse()
@@ -499,14 +506,14 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_rou
     options = coverage_options(routes or {}, snapshots is not None)
     if binding.get("rsshub_queries") != options.get("rsshub_queries"):
         raise ValueError("invalid RSSHub query binding")
-    bounded = bounded_feed_url(binding)
+    bounded = bounded_feed_urls(binding)
     discovery_urls = set(binding.get("discovery_url_hashes", ()))
     for row in catalog:
         publisher = routes[row["route"]] if routes is not None else None
         direct = binding.get("catalog_kind") == "publisher_xml"
         source_url = row["route"] if direct else http.origin + quote(row["route"], safe="/")
-        if bounded and row["route"] == POLICY_ROUTE:
-            source_url = bounded
+        if row["route"] in bounded:
+            source_url = bounded[row["route"]]
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
         refusal = None

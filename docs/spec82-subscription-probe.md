@@ -101,8 +101,9 @@ The preview's `offline_registry` shows the reference image, first matching
 pattern, alternative patterns and first-match feature warnings for each
 selected route. Check the actual deployment digest independently. An empty
 warnings list gives no assurance about access restrictions or browser use.
-Only the three policy routes have additional `handler_notes`. These notes
-describe synthetic tests in the pinned image.
+The `handler_notes` describe additional checks for selected handlers in the
+pinned image, including government feeds and the iFanr digest. An empty
+list means that no additional check is recorded.
 
 The selection digest includes this information. Generate a fresh preview
 before a new collection. Preserve existing journals with the version that
@@ -114,15 +115,35 @@ the handler checks before adopting any changes.
 
 To bind a later authorized run to the review, pass the returned `selection_sha256` as `--selection-sha256` alongside the same policy option and origin. The probe checks this value before opening the journal. The digest covers catalog and policy bytes, origin, retention choice, selected sources and probe limits. It does not replace `--operator-approved`. The same check is available on `aggregate`. A policy may pin `catalog_sha256` and `origin` directly. Duplicate JSON fields, conflicting pins or an explicit denial of route terms stop processing.
 
-### Limit article reads for the latest policy feed
+### Limit one-shot coverage for reviewed routes
 
-For one-shot coverage of `/gov/zhengce/zuixin`, the route entry in the private
-coverage policy can specify `"rsshub_article_limit": 3`. The preview binds
-`rsshub_queries` to the fixed value `sorted=false&limit=3` for this route.
-Review the new selection digest before collection. Keep the catalog route
-unchanged. The journal records the actual loopback request including the
-query. Other routes, limits, snapshot policies and scheduled runs reject this
-option. Omitting it preserves the original RSSHub behavior.
+After reviewing each source, set `"rsshub_article_limit": 3` on its individual
+entry in a private coverage policy. The preview binds each selected option
+to a fixed query in `rsshub_queries`.
+
+| Route | Fixed query | Effect in the pinned handler |
+| --- | --- | --- |
+| `/gov/zhengce/zuixin` | `sorted=false&limit=3` | Select three links in source order before loading article bodies. |
+| `/ifanr/digest` | `limit=3` | Request three entries from the API and truncate oversized responses locally. |
+
+Review the new selection digest before collection. Keep catalog routes
+unchanged. The journal records each loopback request including its query.
+All other routes, alternative limits, snapshot policies and scheduled runs
+reject this option. Omitting it preserves the original RSSHub behavior.
+
+#### iFanr digest
+
+The [offline test](../runtime/rsshub/policy-route.test.mjs) returns 24 synthetic
+API entries. The handler emits 20 by default and three with the limit. In
+both cases it reads the buzz API on `sso.ifanr.com` followed by the digest
+index on `www.ifanr.com`. The fixture observes no requests to external original
+article URLs. The handler uses `created_at` for publication and `updated_at`
+for modification. It includes full descriptions. Review API access, site
+terms, attribution, permitted use and the publisher page checks before
+admission. The limit leaves retries and upstream request counts unbounded
+by the probe. These fixtures grant no permission to collect or republish.
+
+#### Latest government policy feed
 
 The pinned handler fetches article bodies before it returns a feed. With
 eight synthetic links and a cold cache, the isolated handler test observes

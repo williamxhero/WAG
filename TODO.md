@@ -6,6 +6,8 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 
 ## Completed
 
+- [x] Published and verified the exact-head #132 CI receipt [comment](https://github.com/williamxhero/WAG/issues/132#issuecomment-8189751122).
+
 - [x] Published and verified the #132 ranking receipt [comment](https://github.com/williamxhero/WAG/issues/132#issuecomment-8188699074).
 
 - [x] #132 Final local and isolated Linux verification passed. WAG CI `52537726096` and RSSHub CI `52537725903` passed at `a3196b258`.

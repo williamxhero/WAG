@@ -177,6 +177,9 @@ def build(args):
         raise ValueError("expected a SearXNG wheel")
     version = name.split("-")[1]
     check_version(version, pin["fork_commit"])
+    # Verify the pinned archive before creating any output. Stage these same
+    # bytes even if the input path changes while dependencies are checked.
+    candidate = checked(args.wheel, pin["wheel_sha256"])
     if (args.dependency_lock is None) != (args.dependency_dir is None):
         raise ValueError("supply both dependency lock and wheel directory")
     if args.dependency_lock is not None:
@@ -195,10 +198,9 @@ def build(args):
         if Path(filename).name != filename or not filename.endswith(".whl"):
             raise ValueError("invalid wheel filename")
         relative = "review_wheels/" + filename
-        source = args.wheel if filename == name else (
-            args.dependency_dir / filename if args.dependency_dir is not None else args.baseline / SITE / relative)
+        source = args.dependency_dir / filename if args.dependency_dir is not None else args.baseline / SITE / relative
         target = root / relative
-        write(target, checked(source, expected))
+        write(target, candidate if filename == name else checked(source, expected))
         files[relative] = expected
         unpack(target, root)
         wheels.append(target)

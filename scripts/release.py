@@ -615,7 +615,10 @@ def verify_cli_pin(candidate):
             for options, expected in (([], "provenance_error"), (["--manifest-digest", "0" * 64], "provenance_error"),
                                       (["--manifest-digest", digest(raw)], "import_error")):
                 output, _ = run([*args, *options], "gateway CLI pin check", env={}, timeout=5, allowed=(1,))
-                if json.loads(output) != {"error": True, "reason": expected}:
+                observed = json.loads(output)
+                if expected == "import_error" and observed == {"error": True, "reason": "provenance_error"}:
+                    raise ReleaseError("gateway CLI rejected the valid pin fixture before import. Check artifact directory access")
+                if observed != {"error": True, "reason": expected}:
                     raise ReleaseError("gateway CLI does not enforce the manifest binding")
 
 

@@ -116,6 +116,23 @@ class BrowserProbeTests(unittest.TestCase):
             print(f"{driver} release probe: {version}")
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+class CLIPinTests(unittest.TestCase):
+    def test_valid_pin_provenance_refusal_is_distinct_and_still_fatal(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        refusal = (json.dumps({"error": True, "reason": "provenance_error"}), "")
+        empty = (json.dumps({"error": True, "reason": "import_error"}), "")
+        for index, command in enumerate(release.CLI_PIN_COMMANDS):
+            with self.subTest(command=command), patch.object(release, "run") as run:
+                run.side_effect = [refusal, refusal, empty] * index + [refusal] * 3
+                with self.assertRaisesRegex(release.ReleaseError, "valid pin fixture before import"):
+                    release.verify_cli_pin(SOURCE.parent.parent)
+                self.assertEqual(run.call_count, 3 * (index + 1))
+                self.assertIn(command, run.call_args.args[0])
+
+
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
     def test_historical_manifest_cannot_be_substituted_for_committed_release_pin(self):

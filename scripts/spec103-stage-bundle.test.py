@@ -1,6 +1,8 @@
 from pathlib import Path
 import runpy
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -8,6 +10,58 @@ import zipfile
 stage = runpy.run_path(str(Path(__file__).with_name("spec103-stage-bundle.py")))
 resolve = stage["locked_dependencies"]
 digest = stage["digest"]
+
+
+class StagingCLI(unittest.TestCase):
+    scripts = Path(__file__).resolve().parent
+    entries = (scripts / "spec103-stage-bundle.py", scripts.parent / "build_target_artifact.py")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def run_cli(self, script, *args):
+        return subprocess.run([sys.executable, "-I", "-S", "-B", str(script), *args],
+                              capture_output=True, text=True, cwd=self.root, timeout=20)
+
+    def test_both_entries_require_explicit_inputs(self):
+        for entry in self.entries:
+            with self.subTest(entry=entry):
+                result = self.run_cli(entry)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("baseline_sha256", result.stderr)
+                self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_reject_changed_wheel_and_existing_destination(self):
+        python = Path(sys.executable).resolve()
+        review = dict(python_executable=str(python), python_digest=digest(python.read_bytes()),
+                      mode="production", wheels={"searxng-old.whl": "old"}, distributions={})
+        data = json.dumps(review).encode()
+        (self.root / "review.json").write_bytes(data)
+        wheel = self.root / "searxng-1+abcdef1-py3-none-any.whl"
+        pin = dict(fork_commit="abcdef1" + "a" * 33, wheel_sha256=digest(b"pinned"))
+        (self.root / "pin.json").write_text(json.dumps(pin), encoding="utf8")
+        for index, entry in enumerate(self.entries):
+            with self.subTest(entry=entry):
+                output = self.root / f"output-{index}"
+                args = (".", digest(data), "pin.json", wheel.name, output.name)
+                wheel.write_bytes(b"changed")
+                result = self.run_cli(entry, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("unexpected digest for " + wheel.name, result.stderr)
+                self.assertFalse(output.exists())
+                output.mkdir()
+                marker = output / "retain"
+                marker.write_bytes(b"previous staging")
+                wheel.write_bytes(b"pinned")
+                result = self.run_cli(entry, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FileExistsError", result.stderr)
+                self.assertEqual(list(output.iterdir()), [marker])
+                self.assertEqual(marker.read_bytes(), b"previous staging")
+                self.assertEqual(wheel.read_bytes(), b"pinned")
+                self.assertEqual((self.root / "review.json").read_bytes(), data)
 
 
 class RouteBundle(unittest.TestCase):

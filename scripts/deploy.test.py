@@ -158,6 +158,9 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         (secrets / "crawl4ai.env").write_text("CRAWL4AI_TOKEN=dummy-preserve-credential\n")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("WAG_", "GATEWAY_", "CRAWL4AI_"))}
         self.env.update(PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
+                        # Hosts running SearXNG have a real uWSGI configuration.
+                        # Only rotation tests install a native fixture and override this path.
+                        WAG_UWSGI_CONFIG=str(self.base / "searxng/fixture-uwsgi.ini"),
                         WAG_RELEASE_NPM=str(self.bin / "npm"), WAG_RELEASE_PYTHON=str(self.bin / "fixture-python"),
                         WAG_RELEASE_HEALTHCHECK=str(self.bin / "health"),
                         TEST_BASE=str(self.base), TEST_EFFECTS=str(self.effects), TEST_NPM=str(npm_helper), TEST_BIN=str(self.bin),

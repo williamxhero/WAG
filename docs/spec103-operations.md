@@ -2,6 +2,36 @@
 
 The protection artifact and its approved, nonsecret manifest live outside WAG release trees. The manifest binds the installed SearXNG wheel, dependencies, interpreter, registry, configuration, canonical ledger and allowed writers. The same artifact serves SearXNG, the WAG adapter and the probe.
 
+## Stage a fork wheel with unchanged engine sources
+
+Use the reviewed production artifact directory as `baseline` and its independently
+verified `review.json` SHA-256 as `baseline_sha256`. Check the active release
+binding first. The archived CI baseline can refer to a different registry.
+Use a new output path in a private staging directory outside the artifact store.
+Supply the fork's pinned `requirements-protection.lock` and a directory containing
+exactly its dependency wheels. Keep the candidate SearXNG wheel separate.
+
+```sh
+/usr/bin/python3.12 -I -S -B scripts/spec103-stage-bundle.py \
+    "$baseline" "$baseline_sha256" config/searxng/claim-ci-artifact.json \
+    "$wheel" "$output" --dependency-lock "$lock" --dependency-dir "$dependencies"
+/usr/bin/python3.12 -I -S -B scripts/spec103-stage-bundle-check.py "$output"
+```
+
+The root `build_target_artifact.py` entry accepts the same arguments. Both
+entries preserve the pinned wheel and require a new destination. A digest
+mismatch stops staging before the destination is created. Inspect any partial
+output from later failures separately. The check exercises the staged native
+validator, parsers, engine imports and launcher inventory without starting a
+sender. Confirm the engine sources, registry, holds and configuration against
+the active baseline. Changed engine sources require a separate review bound
+to that baseline. Never substitute a review for a different registry.
+
+Compare `target-review.json` across independent builds. The local
+`review.json` contains the absolute staging path and will differ. The projected
+manifest still requires verification at its final destination and the regular
+release procedure before activation.
+
 ## Read public readiness without sending a search
 
 When `core_ok` is true and public connectivity is unknown, inspect `lookup_reason` on the search and egress dependencies. A lock refusal such as `lock_busy` concerns the local read. The installed adapter can withhold a missing, incomplete or stale record as `evidence_unknown`. Only a matching snapshot whose age reaches the 60-second limit during evaluation yields `evidence_expired`. Neither value establishes a provider failure. Expired counts and provider reasons are discarded. Readiness polling does not refresh public evidence or authorize another release check.
@@ -187,6 +217,10 @@ list both verified commands. Protected prepare exercises the staged CLI commands
 `snapshot` and `consume-release-ingress` with an empty package directory.
 A missing or incorrect pin must fail before
 package lookup, while the correct pin must reach the expected missing-package error.
+If the CLI rejects the valid fixture before import, check whether the release
+account can traverse the approved artifact directory and whether its interpreter
+matches the expected path. This failure can occur even with a correct pin.
+Leave the release stopped until both commands return the expected results.
 
 Before claiming a release, the checker makes an authenticated, zero-search request
 to the existing gateway health endpoint. It sends a fresh 16-byte nonce as lowercase

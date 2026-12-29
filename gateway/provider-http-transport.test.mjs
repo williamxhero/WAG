@@ -482,12 +482,12 @@ test('real TLS documented-max reserves first three cents, diagnoses versions and
     assert.equal(budget.snapshot().globalMonthlyCents, fixture.calls.length * 3);
   }
   version = 'unknown-private-tier';
-  assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'transport_error');
+  assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'provider_version_mismatch');
   assert.equal(failures.at(-1).kind, 'provider_version_mismatch');
   assert.doesNotMatch(String(failures.at(-1).stack), /unknown-private-tier|dummy-secret/);
   assert.equal(fixture.calls.length, 5, 'no retry on posterior failure');
   assert.equal(budget.snapshot().globalMonthlyCents, 15, 'unknown version consumed reservation; never refund');
-  assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'transport_error');
+  assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'provider_version_mismatch');
   assert.equal(fixture.calls.length, 6, 'failures are not cached');
   version = 'lite';
   for (let index = 6; index < 12; index++) assert.equal((await search({ query: `填满日限额${index}` })).attempts[0].status, 'success');

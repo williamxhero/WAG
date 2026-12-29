@@ -2,7 +2,7 @@
   "schema": "wag.spec138.provider-controlled-sample.v1",
   "captured_at_local_date": "2026-12-29",
   "observation_timestamps_are_utc": true,
-  "method": "Three sequential one-send provider-canary observations on the target host using source from WAG f924b8ed55363acdae401794ac5ce1e3bd7c8177, the exact deployed gateway package-lock, the existing protected credential file, and the shared persistent provider budget. The canary source was extracted to a temporary directory. No gateway service environment, release pointer, or service process was changed. No retry or fallback was performed. Result content and credentials were not retained.",
+  "method": "Four canary invocations on the target host produced three sends. The temporary source initially lacked jsdom. After verifying the deployed gateway package-lock digest, the operator linked the deployed dependencies and ran Baidu again, then Aliyun and Tencent. Each process enabled its provider and set WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED=1 using the existing protected credentials and shared budget. Tariffs and invoices were not independently verified. No gateway service environment, release pointer, or service process changed. Result content and credentials were not retained.",
   "source": {
     "wag_commit": "f924b8ed55363acdae401794ac5ce1e3bd7c8177",
     "canary_sha256": "123b229eac27e1de8e7f4ba734d41dc72d7b3fb86e3bcf7e1416a966a21af5a6",
@@ -19,6 +19,20 @@
     "global_monthly_reserved_cents": 42
   },
   "observations": [
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "4905e637-710b-41f9-806e-5f844bfae84a",
+      "provider": "baidu",
+      "query_id": "q026",
+      "started_at": "2026-12-28T23:36:07.432Z",
+      "attempted_at": null,
+      "elapsed_ms": null,
+      "response_received": false,
+      "headers_ms": null,
+      "status": "provider_configuration_error",
+      "resultcount": 0,
+      "reserved_cents": 0
+    },
     {
       "schema": "wag.provider-observation.v1",
       "observation_id": "c4dfef22-b06d-4dbd-8b16-aa9a18914f91",
@@ -82,7 +96,7 @@
   },
   "limits_and_remaining_gates": [
     "The three calls add four reserved cents, moving the ledger from 42 to 46 cents against the authorized 1000-cent cap.",
-    "Tencent's single invalid response is retained as a failed observation. No retry was made.",
+    "Tencent had previously been stopped. This separate send also failed and sampling stopped again. No automatic retry or fallback occurred.",
     "Reservations are not settlement records.",
     "This standalone canary is not bound to a protected release attempt and does not satisfy the release-bound P1 evaluator, relevance/date evaluation, multi-hour coverage, or month-end settlement requirements."
   ]

@@ -11,9 +11,10 @@ const input = createInterface({ input: process.stdin, crlfDelay: Infinity, termi
 const limit = 1048576;
 const route = process.argv[1];
 const news = ['/gov/cn/news/bm', '/gov/cn/news/yw'].includes(route);
-if (process.argv.length !== 2 || (!news && route !== '/gov/zhengce/zuixin')) process.exit(1);
+const library = route === '/gov/zhengce/zhengceku/bmwj';
+if (process.argv.length !== 2 || (!news && !library && route !== '/gov/zhengce/zuixin')) process.exit(1);
 const handler = news ? 'gov-news-BtO-rGaA.mjs' : 'gov-zhengce-DHk8oRuq.mjs';
-const query = news ? 'sorted=false' : 'sorted=false&limit=3';
+const query = news || library ? 'sorted=false' : 'sorted=false&limit=3';
 // Twenty news articles may require three waits at six reads per minute.
 const deadline = setTimeout(() => process.exit(1), news ? 450000 : 180000);
 process.stdin.once('end', () => process.exit(1));
@@ -37,6 +38,8 @@ globalThis.readPublisher = (get, kind) => {
     const data = Buffer.from(await receive(), 'base64');
     if (data.length > limit) throw new Error('response too large');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    // The parent has already checked the media type, charset and bytes.
+    if (kind === 'library') return { headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }), _data: text };
     return kind === 'json' ? JSON.parse(text) : { data: text };
   });
   return tail;
@@ -44,7 +47,13 @@ globalThis.readPublisher = (get, kind) => {
 const modules = new Map([['./got-BQQP4KR4.mjs', 'html'], ['./ofetch-BqCpylTu.mjs', 'json']]);
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL === 'file:///app/dist/' + handler && modules.has(specifier)) {
+    if (library && context.parentURL === 'file:///app/dist/common-config-DURzwWCR.mjs'
+        && specifier === './ofetch-BqCpylTu.mjs') {
+      const source = 'export function t() { throw new Error("second read denied"); }' +
+        't.raw = url => globalThis.readPublisher(url, "library");';
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) };
+    }
+    if (!library && context.parentURL === 'file:///app/dist/' + handler && modules.has(specifier)) {
       const source = 'export const t = url => globalThis.readPublisher(url, "' + modules.get(specifier) + '")';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) };
     }

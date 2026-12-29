@@ -2,9 +2,13 @@
 
 Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current revision. The verified baseline at `c76b63f69` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52477073258) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52477073354). Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current revision. The verified baseline at `09700c12e` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52482440872) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52482440888). Production gates remain open.
 
 ## Completed
+
+- [x] #141 Added the [department library coverage check](docs/spec141-government-library-20261229.md) with a fixed HTTPS directory, an ordered three-page sample and prior URL checks. All 64 Linux subscription tests, three focused Windows tests and five pinned, networkless RSSHub fixtures passed. No live library observation yet.
+
+- [x] #132 #138 `09700c12e` passed all three [WAG jobs](https://github.com/williamxhero/WAG/actions/runs/52482440872) and the [offline RSSHub suite](https://github.com/williamxhero/WAG/actions/runs/52482440888). The publisher audit and Tencent contract review add no live observations.
 
 - [x] #132 [Audited all 80 publisher shortfalls](docs/spec132-archive-20261229.md#where-the-second-publisher-is-lost) on the original December 16 supplement. The 150 baseline outcomes were unchanged. Only nine queries gained a second publisher in the diagnostic union, including irrelevant hits. Linux passed 28 search, 13 ingest and 48 provider tests.
 
@@ -260,11 +264,11 @@ Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep t
 - [ ] [#60 Engine availability, readiness stability and publication dates](https://github.com/williamxhero/WAG/issues/60) — MCP now surfaces filtered results, fallback time-range status and engine failure classes. Verify two independent engines on ≥80% of ≥20 protected queries, p95 ≤4s, and publication-date coverage improvement.
 - [ ] [#74 Engine supply governance and breaker/cooldown](https://github.com/williamxhero/WAG/issues/74) — Three provider dispatches are summarized [here](docs/spec138-provider-single-call-20261229.md). Typed Tencent transport failure propagation passed full exact-head CI ([receipt](https://github.com/williamxhero/WAG/issues/74#issuecomment-8169206507)). These are not paired supply, breaker or recovery tests. Provider-specific live paired supply, latency, breaker and recovery evidence remain. Cooldowns do not count as quality passes.
 - [ ] [#82 Chinese-first search supply enhancement](https://github.com/williamxhero/WAG/issues/82) — Three q026 provider dispatches are [recorded here](docs/spec138-provider-single-call-20261229.json), including a Tencent failure after an earlier sampling stop. Parent SPEC thresholds remain: gateway success ≥99%, two independent sources ≥60% of queries, recall@10 ≥70%, first-result relevance ≥80%, strict-day ≥80% verified coverage, date-label accuracy ≥95%, and public-account query hits ≥60%.
-- [ ] [#159 End-to-end delivery and mainline integration](https://github.com/williamxhero/WAG/issues/159) — Exact-head full deterministic and installed SPEC103 CI pass at `c76b63f69`. [B closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431). Three provider canaries add partial connectivity evidence. [Reconciliation update](https://github.com/williamxhero/WAG/issues/159#issuecomment-8169207856). Production lifecycle, provider quality, source permission, owner decisions, mainline merge and release gates remain before closure.
+- [ ] [#159 End-to-end delivery and mainline integration](https://github.com/williamxhero/WAG/issues/159) — Exact-head full deterministic and installed SPEC103 CI pass at `09700c12e`. [B closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431). Three provider canaries add partial connectivity evidence. [Reconciliation update](https://github.com/williamxhero/WAG/issues/159#issuecomment-8169207856). Production lifecycle, provider quality, source permission, owner decisions, mainline merge and release gates remain before closure.
 
 ## Pull requests
 
-- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. At `c76b63f69`, full deterministic WAG, both installed SPEC103 profiles and RSSHub offline all passed. [B closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431). Three provider canaries are recorded. Production, quality, source-permission and owner gates remain.
+- [ ] [WAG PR #385](https://github.com/williamxhero/WAG/pull/385) remains draft/open. At `09700c12e`, full deterministic WAG, both installed SPEC103 profiles and RSSHub offline all passed. [B closed](https://github.com/williamxhero/WAG/issues/107#issuecomment-8170329431). Three provider canaries are recorded. Production, quality, source-permission and owner gates remain.
 - [ ] [SearXNG PR #32](https://github.com/williamxhero/searxng-ex/pull/32) remains draft/open at `dac58e082`. [All seven fork checks](https://github.com/williamxhero/searxng-ex/actions/runs/52430824352) and WAG candidate installation passed. Production quality remains open.
 
 ## Guardrails

@@ -81,8 +81,40 @@ def check_news(route, directory):
                       "fixture_reads_including_policy": len(calls), "articles": len(entries)}))
 
 
+def check_library():
+    links = [gov.BASE + "/zhengce/zhengceku/202612/content_%d.htm" % i for i in range(8)]
+    listing = ('<title>Fixture</title><div class="news_box"><div class="list"><ul>' +
+               "".join(f'<li><h4><a href="{link}">Test {i}</a><span class="date">2026-12-01</span></h4></li>'
+                       for i, link in enumerate(links)) + '</ul></div></div>').encode()
+    calls = []
+
+    class Fixture:
+        def fetch(self, url, kind, attempt_id, *, publisher):
+            calls.append(url)
+            if url in gov.REVIEWS:
+                return {"final_url": url, "sha256": gov.REVIEWS[url]}
+            if url != gov.LIBRARY_INDEX:
+                raise AssertionError("unexpected fixture URL")
+            return {"final_url": url, "body": listing, "content_type": "text/html; charset=utf-8"}
+
+    reader = gov.Publisher(Fixture(), {"prior_article_sha256": ["%064x" % i for i in range(3)]}, gov.LIBRARY_ROUTE)
+    status, body = gov.isolated_feed(gov.sha(gov.BRIDGE.read_bytes()), reader.review, reader.request,
+                                     route=gov.LIBRARY_ROUTE)
+    entries = ET.fromstring(body).findall("./channel/item")
+    if (status != 200 or calls != [*gov.REVIEWS, gov.LIBRARY_INDEX]
+            or [entry.findtext("link") for entry in entries] != links
+            or not all(entry.findtext("pubDate") for entry in entries)):
+        raise AssertionError("unexpected isolated library result")
+    reader.accept_feed({"format": "rss", "items": [{"page_url": e.findtext("link")} for e in entries]})
+    if reader.pending != links[:3] or reader.articles:
+        raise AssertionError("unexpected sample selection")
+    print(json.dumps({"synthetic": True, "route": gov.LIBRARY_ROUTE, "status": status,
+                      "fixture_reads_including_policy": len(calls), "articles": len(entries)}))
+
+
 if __name__ == "__main__":
     check(False)
     check(True)
     check_news("/gov/cn/news/bm", "/lianbo/bumen/")
     check_news("/gov/cn/news/yw", "/yaowen/liebiao/")
+    check_library()

@@ -304,6 +304,36 @@ supply a missing page offset. Check the extraction and verified counts
 separately. Keep run artifacts private and reproduce them with their
 original revision.
 
+### Isolated department document library check
+
+The [scope review](spec141-government-library-20261229.md) covers only
+`/gov/zhengce/zhengceku/bmwj`. Use the same private spool, publisher,
+origin, exact catalog and image as the [policy check](#one-isolated-government-policy-check).
+Use a distinct source ID and `rsshub_transport` of `isolated_gov_library_v1`
+without `rsshub_article_limit`. Supply `prior_article_sha256` with the
+three sorted, distinct SHA-256 digests of the exact UTF-8 article URLs
+requested by the earlier policy check. Verify them against the original
+journal in trusted storage before approving the preview. The two news
+checks had no article requests. This selection allows no other routes,
+snapshot retention or scheduling.
+
+The networkless handler requests its original HTTP directory through the
+pipe. The reader recognizes that one input and reads the corresponding
+HTTPS directory on `www.gov.cn` once. It requires HTML with UTF-8 bytes,
+rejects an explicit non-UTF-8 charset and blocks a second read. The
+container returns the RSSHub response with `sorted=false`. WAG counts the
+entire RSS list and all item publication fields before selecting three.
+The first three links must all resolve to reviewed numbered policy pages
+on that host. A duplicate, previously requested page, unknown path or
+short prefix ends selection before any detail request. No replacement
+link is sampled. An interrupted process loses its detail queue. Reopening
+the journal cannot recreate the queue or trigger the handler a second time.
+
+Preview and bind the digest as for the policy check. The maximum is two
+review reads, one directory, three article pages and one local request.
+The reader stops on the first article failure. The remaining slots stay
+in the report. Use the original checkout for each earlier journal.
+
 ### Run and resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies

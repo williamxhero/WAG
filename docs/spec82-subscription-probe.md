@@ -334,6 +334,33 @@ review reads, one directory, three article pages and one local request.
 The reader stops on the first article failure. The remaining slots stay
 in the report. Use the original checkout for each earlier journal.
 
+### Isolated CAC release column check
+
+The [individual review](spec141-cac-releases-20261229.md) applies only
+to `/gov/cac/wxzw/wxfb`. Bind the same catalog, image, private spool and
+loopback origin as the [policy check](#one-isolated-government-policy-check).
+Give the route its own `source_id` of `cac-releases`, publisher `cac-gov-cn`,
+tier `T1`, host `www.cac.gov.cn` and transport `isolated_cac_releases_v1`
+in `rsshub_transport`. The review decision is required before setting
+`robots_terms_approved` to true. Omit article limits and prior URL digests.
+This selection accepts no other route, HTML retention or schedule.
+
+Use the preview and approval digest below. Check that the preview binds
+the reviewed robots digest, homepage and column and lists 33 maximum
+publisher requests, 34 including the local feed. RSSHub receives only
+`sorted=false`. The reader allows one rules check, two discovery reads
+and up to 30 serial article reads. All publisher reads use HTTPS with
+zero redirects. Pages must be UTF-8 HTML. A unique 网信发布 destination
+must match the pinned index. Every list row must have one link. Repeated,
+out-of-scope or invalid dates, including those after the first three rows,
+end discovery before any article read. The reader upgrades exact-host
+HTTP article links to HTTPS and checks the original feed order before
+binding the sampled pages to their actual HTTPS requests.
+
+Report all feed items and publication fields. Reuse only the first three
+page responses for independent extraction. Reopen an existing journal with
+its original checkout and inputs. Lost article bytes remain missing.
+
 ### Run and resume
 
 Python 3.12+ standard library, Node 22+ and the gateway's existing locked npm dependencies

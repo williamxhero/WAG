@@ -1423,6 +1423,168 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(released.coverage_options({gov.ROUTE: {"rsshub_article_limit": 3}}, False),
                              {"rsshub_queries": {gov.ROUTE: "sorted=false&limit=3"}})
 
+    def cac_policy(self):
+        return {gov.CAC_ROUTE: dict(source_id="cac-releases", publisher="cac-test", tier="T1",
+                host="www.cac.gov.cn", robots_terms_approved=True, rsshub_transport=gov.CAC_MODE)}
+
+    def test_cac_selection_pins_the_channel_review_and_disallows_other_sources(self):
+        route = gov.CAC_ROUTE
+        policy = self.directory / "cac.json"
+        policy.write_bytes(probe.canonical(dict(version=1, routes=self.cac_policy())))
+        report = probe.preview(CATALOG, gov.ORIGIN, policy, False)
+        proof = report["rsshub_transport"]
+        self.assertEqual((report["upstream_requests"], report["sample_slots"]), (33, 3))
+        self.assertEqual(report["probe_limits"], {**probe.POLICY, "max_redirects": 0, "max_requests": 34})
+        self.assertEqual((proof["review_sha256"], proof["homepage"], proof["index"]),
+                         (gov.CAC_REVIEWS, gov.CAC_HOME, gov.CAC_INDEX))
+        bound = dict(origin=gov.ORIGIN, coverage_policy_sha256=report["policy_sha256"],
+                     rsshub_queries=report["rsshub_queries"], rsshub_transport=proof)
+        self.assertEqual(probe.bounded_feed_urls(bound), {route: gov.ORIGIN + route + "?sorted=false"})
+        for key, value in (("index", gov.INDEX), ("homepage", gov.CAC_INDEX), ("review_sha256", gov.REVIEWS),
+                           ("mode", gov.NEWS_MODE)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                probe.bounded_feed_urls({**bound, "rsshub_transport": {**proof, key: value}})
+        with self.assertRaises(ValueError):
+            probe.preview(CATALOG, gov.ORIGIN, policy, True)
+        for extra in ({"host": "www.gov.cn"}, {"tier": "T2"}, {"robots_terms_approved": False},
+                      {"rsshub_article_limit": 3}, {"prior_article_sha256": ["a" * 64]}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                probe.coverage_options({route: {**self.cac_policy()[route], **extra}}, False, gov.ORIGIN)
+
+    def test_cac_requires_all_links_before_details_and_rejects_reordered_or_incomplete_feeds(self):
+        from unittest.mock import Mock
+        original = gov.CAC_BASE + "/2026-12/01/c_123.htm"
+        path = original.removeprefix(gov.CAC_BASE)
+        http = Mock()
+        http.fetch.side_effect = lambda url, *a, **kw: dict(final_url=url, body=b"sample", content_type="text/html",
+                                                           sha256=gov.CAC_REVIEWS.get(url, "a" * 64))
+        reader = gov.Publisher(http, self.cac_policy()[gov.CAC_ROUTE], gov.CAC_ROUTE)
+        def denied(value, kind="html"):
+            before = http.fetch.call_count
+            with self.assertRaisesRegex(ValueError, "publisher_not_admitted|page_already_requested"):
+                reader.request(value, kind)
+            self.assertEqual(before, http.fetch.call_count)
+        denied(gov.CAC_HOME)
+        reader.review()
+        denied(gov.CAC_INDEX)
+        denied(gov.CAC_HOME, "json")
+        denied([gov.CAC_INDEX], "cac_channels")
+        reader.request(gov.CAC_HOME, "html")
+        denied(gov.CAC_INDEX)
+        for channels in ([], [gov.CAC_INDEX, gov.INDEX], [gov.INDEX], [gov.CAC_INDEX + "?a"]):
+            denied(channels, "cac_channels")
+        self.assertEqual(reader.request([gov.CAC_INDEX], "cac_channels"), b"approved")
+        denied([gov.CAC_INDEX], "cac_channels")
+        denied(gov.CAC_INDEX.replace("1.htm", "2.htm"))
+        denied([path], "cac_links")
+        reader.request(gov.CAC_INDEX, "html")
+        denied(original)
+        for tail in (None, "", path, original.replace("https:", "http:"), path + "?x", path + "#other",
+                     path.replace("-12/01", "-02/29"), path.replace("/c_", "/%63_"), path + "\n",
+                     "https://other.example" + path, "https://www.cac.gov.cn:443" + path,
+                     "https://user@www.cac.gov.cn" + path, "/wxzf/" + path, "../" + path):
+            denied([original, tail], "cac_links")
+        denied([], "cac_links")
+        denied([path.replace("123", str(i)) for i in range(31)], "cac_links")
+        links = [original, original.replace("123", "124").replace("https:", "http:")]
+        self.assertEqual(reader.request(["../.." + path, links[1]], "cac_links"), b"approved")
+        denied(links, "cac_links")
+        denied(links[1])
+        reader.request(links[0], "html")
+        denied(links[0])
+        def feed(urls):
+            return dict(format="rss", items=[{"page_url": u} for u in urls])
+        with self.assertRaisesRegex(ValueError, "invalid_feed"):
+            reader.accept_feed(feed(links))
+        reader.request(links[1], "html")
+        with self.assertRaisesRegex(ValueError, "invalid_feed"):
+            reader.accept_feed(feed(links[::-1]))
+        parsed = feed(links)
+        reader.accept_feed(parsed)
+        normalized = [u.replace("http:", "https:") for u in links]
+        self.assertEqual([i["page_url"] for i in parsed["items"]], normalized)
+        self.assertEqual([call.args[0] for call in http.fetch.call_args_list],
+                         [*gov.CAC_REVIEWS, gov.CAC_HOME, gov.CAC_INDEX, *normalized])
+
+    def test_cac_tls_stops_at_first_refusal_and_replays_three_exact_pages_without_network(self):
+        server, client = self.tls_fixture_contexts("www.cac.gov.cn")
+        selected = gov.CAC_ROUTE
+        routes = self.cac_policy()
+        rows = [r for r in probe.load_catalog(CATALOG) if r["route"] == selected]
+        reviews = {url: probe.digest(b"review") for url in gov.CAC_REVIEWS}
+        links = [gov.CAC_BASE + f"/2026-10/13/c_{n}.htm" for n in range(5)]
+        window = probe.evidence_bridge({"operation": "window", "now": CLOCK, "window": "rolling_24h"})
+        body = b'<meta property="article:published_time" content="2026-10-13T03:30Z"><p>PRIVATE-BODY</p>'
+
+        def respond(handler):
+            url = gov.CAC_BASE + handler.path
+            if url in reviews:
+                reply(handler, b"drift" if label == "changed" else b"review")
+            elif url == links[1] and label == "throttle":
+                reply(handler, b"PRIVATE-ERROR", status=429)
+            else:
+                bad_encoding = label == "wrong-charset" and url == links[0]
+                bad_type = label == "wrong-type" and url == gov.CAC_HOME
+                headers = {"Content-Type": "text/plain" if bad_type else
+                           "text/html;charset=GBK" if bad_encoding else "text/html;charset=UTF-8"}
+                reply(handler, b"\xff" if label == "invalid" and url == gov.CAC_INDEX else body, headers=headers)
+
+        def serve(expected, start, request, *, route):
+            self.assertEqual(route, selected)
+            start()
+            request(gov.CAC_HOME, "html")
+            request([gov.CAC_INDEX], "cac_channels")
+            request(gov.CAC_INDEX, "html")
+            request(links, "cac_links")
+            for url in links:
+                request(url, "html")
+            return 200, ("<rss><channel>" + "".join("<item><link>" + url +
+                         "</link><pubDate>Tue, 13 Oct 2026 03:30:00 GMT</pubDate></item>" for url in links)
+                         + "</channel></rss>").encode()
+
+        with patch.dict(gov.CAC_REVIEWS, reviews), patch.object(gov, "isolated_feed", side_effect=serve) as runner, \
+                fixture(respond, server) as (port, received):
+            binding = dict(catalog=rows, now=CLOCK, window=window, origin=gov.ORIGIN,
+                           coverage_policy_sha256="a" * 64, selection_sha256="b" * 64,
+                           **probe.coverage_options(routes, False, gov.ORIGIN))
+            for label, cause, requests in (("ok", None, 8), ("changed", "publisher_policy_changed", 1),
+                                           ("wrong-type", "invalid_html_encoding", 2),
+                                           ("invalid", "invalid_html_encoding", 3),
+                                           ("wrong-charset", "invalid_html_encoding", 4),
+                                           ("throttle", "http_429", 5)):
+                received.clear()
+                now = [1000]
+                def transport(log):
+                    return probe.SafeHTTP(log, gov.ORIGIN, resolve=lambda *_: ["8.8.8.8"], context=client,
+                        connect=lambda *args: socket.create_connection(("127.0.0.1", port), args[-1]),
+                        sleep=lambda delay: now.append(now[-1] + delay), clock=lambda: now[-1])
+                journal = self.journal("cac-" + label, **binding)
+                result = probe.run_probe(rows, journal, transport(journal), coverage_routes=routes)
+                self.assertEqual([gov.CAC_BASE + r["path"] for r in received],
+                                 [*reviews, gov.CAC_HOME, gov.CAC_INDEX, *links][:requests])
+                self.assertEqual(result["sources"][0]["cause"], cause)
+                self.assertEqual(result["observed_unique_pages"], 0 if cause else 3)
+                if not cause:
+                    self.assertGreaterEqual(now[-1], 1060)
+                    self.assertEqual([e["page_url"] for e in journal.events if e["type"] == "sample"], links[:3])
+                    feed = next(e for e in journal.events if e["type"] == "feed")
+                    before = journal.events[:journal.events.index(feed)]
+                    for update in (dict(items=feed["items"][::-1]), dict(item_count=6), dict(rejected_urls=1)):
+                        with self.assertRaisesRegex(ValueError, "journal_state"):
+                            probe.validate_event({**feed, **update}, before)
+                    for url in (next(iter(reviews)), gov.CAC_HOME, gov.CAC_INDEX, links[-1]):
+                        req = next(e for e in before if e["type"] == "request" and e["url"] == url)
+                        with self.assertRaisesRegex(ValueError, "journal_state"):
+                            probe.validate_event(feed, [e for e in before if e.get("request_id") != req["id"]])
+                journal.close()
+                saved = journal.path.read_bytes()
+                self.assertNotIn(b"PRIVATE-", saved)
+                with probe.Journal(journal.path, journal.events[0]["binding"]) as reopened:
+                    self.assertEqual(probe.run_probe(rows, reopened, transport(reopened), coverage_routes=routes), result)
+                self.assertEqual(saved, journal.path.read_bytes())
+                self.assertEqual(len(received), requests)
+            self.assertEqual(runner.call_count, 6)
+
     def library_policy(self):
         return {gov.LIBRARY_ROUTE: dict(source_id="gov-library", publisher="gov-test", tier="T1",
                 host="www.gov.cn", robots_terms_approved=True, rsshub_transport=gov.LIBRARY_MODE,

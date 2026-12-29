@@ -1,5 +1,6 @@
 """One reviewed RSSHub route per process. Only SafeHTTP can contact the publisher."""
 import base64
+from datetime import date
 import hashlib
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ from spec82_snapshot_batch import unique_fields
 MODE = "isolated_gov_v1"
 NEWS_MODE = "isolated_gov_news_v1"
 LIBRARY_MODE = "isolated_gov_library_v1"
+CAC_MODE = "isolated_cac_releases_v1"
 ORIGIN = "http://127.0.0.1:18081"
 ROUTE = "/gov/zhengce/zuixin"
 FEED = ORIGIN + ROUTE + "?sorted=false&limit=3"
@@ -33,6 +35,16 @@ NEWS_INDEX = {
 NEWS_ARTICLE = re.compile(re.escape(BASE) +
     r"/(?:yaowen/liebiao|lianbo/(?:bumen|difang))/[0-9]{4}(?:0[1-9]|1[0-2])/content_[0-9]{1,16}\.htm")
 NEWS_LIMIT = 20
+CAC_ROUTE = "/gov/cac/wxzw/wxfb"
+CAC_BASE = "https://www.cac.gov.cn"
+CAC_HOME = CAC_BASE + "/index.htm"
+CAC_INDEX = CAC_BASE + "/wxzw/wxfb/A093702index_1.htm"
+CAC_LIMIT = 30
+CAC_ARTICLE = re.compile(r"(?:(?:https?:)?//www\.cac\.gov\.cn/|/|\.\./\.\./)"
+                         r"(20[0-9]{2})-([0-9]{2})/([0-9]{2})/c_[0-9]{1,20}\.htm")
+CAC_REVIEWS = {
+    CAC_BASE + "/robots.txt": "e59e36f55fdc744014ac903ba4ef473b69dd0864f0ba0cc9f1613ab445602a40",
+}
 # These checks guard against policy drift. Operator approval is still required.
 REVIEWS = {
     BASE + "/robots.txt": "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375",
@@ -52,32 +64,68 @@ def options(routes, retain, origin, image):
     route = next(iter(routes), None)
     news = route in NEWS_INDEX
     library = route == LIBRARY_ROUTE
+    cac = route == CAC_ROUTE
     source = routes.get(route, {})
     if route == ROUTE:
         fields.add("rsshub_article_limit")
-    elif library or "prior_article_sha256" in source:
+    elif library or (news and "prior_article_sha256" in source):
         fields.add("prior_article_sha256")
         prior = source.get("prior_article_sha256")
         if (not isinstance(prior, list) or not 1 <= len(prior) <= NEWS_LIMIT or (library and len(prior) != 3)
                 or not all(isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key) for key in prior)
                 or prior != sorted(set(prior))):
             raise ValueError("invalid previous article binding")
-    mode = LIBRARY_MODE if library else NEWS_MODE if news else MODE
-    if (retain or len(routes) != 1 or (not news and not library and route != ROUTE)
+    mode = CAC_MODE if cac else LIBRARY_MODE if library else NEWS_MODE if news else MODE
+    if (retain or len(routes) != 1 or (not news and not library and not cac and route != ROUTE)
             or set(source) != fields or origin != ORIGIN or image != IMAGE or source["rsshub_transport"] != mode
-            or source["host"] != "www.gov.cn" or source["tier"] != "T1"
+            or source["host"] != ("www.cac.gov.cn" if cac else "www.gov.cn") or source["tier"] != "T1"
             or source["robots_terms_approved"] is not True
             or (route == ROUTE and (type(source["rsshub_article_limit"]) is not int or source["rsshub_article_limit"] != 3))):
         raise ValueError("unsupported RSSHub transport")
-    discovery = 3 if route == ROUTE else 1
-    articles = NEWS_LIMIT if news else 3
+    discovery = 3 if route == ROUTE else 2 if cac else 1
+    articles = CAC_LIMIT if cac else NEWS_LIMIT if news else 3
+    reviews = CAC_REVIEWS if cac else REVIEWS
     return {"mode": source["rsshub_transport"], "image": IMAGE, "bridge_sha256": sha(BRIDGE.read_bytes()),
-            "reader_sha256": sha(Path(__file__).read_bytes()), "review_sha256": dict(REVIEWS),
+            "reader_sha256": sha(Path(__file__).read_bytes()), "review_sha256": dict(reviews),
+            **({"homepage": CAC_HOME, "index": CAC_INDEX} if cac else {}),
             **({"index": NEWS_INDEX[route]} if news else {}),
             **({"index": LIBRARY_INDEX, "handler_input": LIBRARY_INPUT} if library else {}),
             **({"prior_article_sha256": list(source["prior_article_sha256"])} if "prior_article_sha256" in source else {}),
-            "max_review_reads": len(REVIEWS), "max_discovery_reads": discovery, "max_article_reads": articles,
-            "max_redirects": 0, "max_requests_including_loopback": len(REVIEWS) + discovery + articles + 1}
+            "max_review_reads": len(reviews), "max_discovery_reads": discovery, "max_article_reads": articles,
+            "max_redirects": 0, "max_requests_including_loopback": len(reviews) + discovery + articles + 1}
+
+
+def checked_html(response):
+    body = response["body"]
+    if not re.fullmatch(r'text/html(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?',
+                        response.get("content_type") or "", re.I):
+        raise ValueError("invalid_html_encoding")
+    try:
+        body.decode("utf-8-sig")
+    except UnicodeError:
+        raise ValueError("invalid_html_encoding") from None
+    return body
+
+
+def cac_urls(hrefs):
+    """Require the entire column to fit the reviewed budget before any article request."""
+    if not isinstance(hrefs, list) or not 1 <= len(hrefs) <= CAC_LIMIT:
+        raise ValueError("publisher_not_admitted")
+    approved = {}
+    for href in hrefs:
+        match = CAC_ARTICLE.fullmatch(href) if isinstance(href, str) else None
+        if not match:
+            raise ValueError("publisher_not_admitted")
+        try:
+            date(*map(int, match.groups()))
+        except ValueError:
+            raise ValueError("publisher_not_admitted") from None
+        original = urljoin(CAC_INDEX, href)
+        target = original.replace("http://", "https://", 1)
+        if target in approved.values():
+            raise ValueError("page_already_requested")
+        approved[original] = target
+    return approved
 
 
 def news_urls(data, index, prior=()):
@@ -176,7 +224,26 @@ def validate_news_feed(event, events):
     validate_reads(requests, events)
 
 
-def validate_reads(requests, events):
+def validate_cac_feed(event, events):
+    requests = [e for e in events if e["type"] == "request" and e["kind"] != "feed"]
+    urls = [e["url"] for e in requests]
+    prefix = [*CAC_REVIEWS, CAC_HOME, CAC_INDEX]
+    details = urls[len(prefix):]
+    try:
+        approved = cac_urls(details)
+    except ValueError:
+        raise ValueError("journal_state") from None
+    if (urls[:len(prefix)] != prefix or list(approved.values()) != details
+            or event.get("format") != "rss" or event.get("rejected_urls") != 0
+            or event.get("item_count") != len(details) or "pubdate_items" not in event
+            or [item["page_url"] for item in event["items"]] != details[:3]):
+        raise ValueError("journal_state")
+    validate_reads(requests, events, reviews=CAC_REVIEWS)
+
+
+def validate_reads(requests, events, *, reviews=None):
+    if reviews is None:
+        reviews = REVIEWS
     responses = {e["request_id"]: e for e in events if e["type"] == "response"}
     for request in requests:
         url = request["url"]
@@ -185,15 +252,18 @@ def validate_reads(requests, events):
                 or request["id"] != request["attempt_id"] + ":0" or request["kind"] != "page"
                 or response.get("status") != 200 or response.get("cause") is not None
                 or not re.fullmatch("[0-9a-f]{64}", response.get("sha256") or "")
-                or (url in REVIEWS and response.get("sha256") != REVIEWS[url])):
+                or (url in reviews and response.get("sha256") != reviews[url])):
             raise ValueError("journal_state")
 
 
 class Publisher:
     """Enforce the pinned handler's phases and reuse its exact article bytes."""
     def __init__(self, http, source, route=ROUTE):
-        if route not in {ROUTE, LIBRARY_ROUTE} and route not in NEWS_INDEX:
+        if route not in {ROUTE, LIBRARY_ROUTE, CAC_ROUTE} and route not in NEWS_INDEX:
             raise ValueError("unsupported RSSHub transport")
+        self.cac = route == CAC_ROUTE
+        self.cac_channel = False
+        self.cac_links = None
         self.library = route == LIBRARY_ROUTE
         self.pending = []
         self.news_index = NEWS_INDEX.get(route)
@@ -212,27 +282,43 @@ class Publisher:
         return response
 
     def review(self):
-        for url, expected in REVIEWS.items():
+        for url, expected in (CAC_REVIEWS if self.cac else REVIEWS).items():
             if self.read(url)["sha256"] != expected:
                 raise ValueError("publisher_policy_changed")
         self.reviewed = True
 
     def request(self, url, kind):
+        if self.cac and self.reviewed and kind == "cac_channels" and self.directory == CAC_HOME:
+            if self.cac_channel or url != [CAC_INDEX]:
+                raise ValueError("publisher_not_admitted")
+            self.cac_channel = True
+            return b"approved"
+        if self.cac and self.reviewed and kind == "cac_links" and self.directory == CAC_INDEX and self.cac_links is None:
+            self.cac_links = cac_urls(url)
+            return b"approved"
         if not self.reviewed or not isinstance(url, str) or len(url) > 2048:
             raise ValueError("publisher_not_admitted")
+        if self.cac:
+            if kind != "html":
+                raise ValueError("publisher_not_admitted")
+            if ((self.directory is None and url == CAC_HOME) or
+                    (self.directory == CAC_HOME and self.cac_channel and url == CAC_INDEX)):
+                body = checked_html(self.read(url))
+                self.directory = url
+                return body
+            position = len(self.articles)
+            if (not self.cac_links or position >= len(self.cac_links) or url != list(self.cac_links)[position]):
+                raise ValueError("publisher_not_admitted")
+            target = self.cac_links[url]
+            response = self.read(target)
+            body = checked_html(response)
+            self.articles[target] = response if position < 3 else None
+            return body
         if self.library:
             if kind != "library" or url != LIBRARY_INPUT or self.directory is not None:
                 raise ValueError("publisher_not_admitted")
             self.directory = LIBRARY_INDEX
-            response = self.read(LIBRARY_INDEX)
-            body = response["body"]
-            if not re.fullmatch(r'text/html(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?',
-                                response.get("content_type") or "", re.I):
-                raise ValueError("invalid_html_encoding")
-            try:
-                body.decode("utf-8-sig")
-            except UnicodeError:
-                raise ValueError("invalid_html_encoding") from None
+            body = checked_html(self.read(LIBRARY_INDEX))
             self.listed = True
             return body
         if self.news_index:
@@ -267,7 +353,13 @@ class Publisher:
     def accept_feed(self, parsed):
         if parsed["format"] != "rss":
             raise ValueError("invalid_feed")
-        if self.library:
+        if self.cac:
+            if (not self.cac_links or list(self.cac_links.values()) != list(self.articles)
+                    or [item["page_url"] for item in parsed["items"]] != list(self.cac_links)):
+                raise ValueError("invalid_feed")
+            for item in parsed["items"]:
+                item["page_url"] = self.cac_links[item["page_url"]]
+        elif self.library:
             if not self.listed or self.pending:
                 raise ValueError("invalid_feed")
             items = parsed["items"][:3]
@@ -290,7 +382,7 @@ class Publisher:
 
 
 def docker_command(config, expected, route=ROUTE):
-    if route not in {ROUTE, LIBRARY_ROUTE} and route not in NEWS_INDEX:
+    if route not in {ROUTE, LIBRARY_ROUTE, CAC_ROUTE} and route not in NEWS_INDEX:
         raise ValueError("unsupported RSSHub transport")
     source = BRIDGE.read_bytes()
     if sha(source) != expected:
@@ -319,6 +411,8 @@ def exchange(reader, writer, start, request, *, route=ROUTE):
     writer.write(b"start\n")
     writer.flush()
     max_reads = 1 if route == LIBRARY_ROUTE else 1 + NEWS_LIMIT if route in NEWS_INDEX else 6
+    if route == CAC_ROUTE:
+        max_reads = 4 + CAC_LIMIT  # Two index reads and their local link reviews.
     for turn in range(max_reads + 1):
         message = receive(MAX_LINE)
         if set(message) == {"feed", "status"}:
@@ -346,7 +440,7 @@ def isolated_feed(expected, start, request, *, route=ROUTE):
         command = docker_command(config, expected, route)
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as child:
-            timer = threading.Timer(455 if route in NEWS_INDEX else 185, child.kill)
+            timer = threading.Timer(695 if route == CAC_ROUTE else 455 if route in NEWS_INDEX else 185, child.kill)
             timer.daemon = True
             timer.start()
             try:

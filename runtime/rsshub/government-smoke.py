@@ -112,9 +112,60 @@ def check_library():
                       "fixture_reads_including_policy": len(calls), "articles": len(entries)}))
 
 
+def check_cac(*, outside=False, ambiguous=False):
+    links = [gov.CAC_BASE + "/2026-12/02/c_%d.htm" % i for i in range(8)]
+    if outside:
+        links[-1] = "https://other.example/2026-12/02/c_7.htm"
+    home = f'<a href="{gov.CAC_INDEX}">网信发布</a>'.encode()
+    if ambiguous:
+        home += home.replace(b"A093702", b"A093703")
+    listing = ('<title>网信发布</title><div id="loadingInfoPage"><ul>' +
+               "".join(f'<li><a href="{link}">Test {i}</a></li>' for i, link in enumerate(links)) +
+               '</ul></div>').encode()
+    calls = []
+
+    class Fixture:
+        def fetch(self, url, kind, attempt_id, *, publisher):
+            calls.append(url)
+            if url in gov.CAC_REVIEWS:
+                return {"final_url": url, "sha256": gov.CAC_REVIEWS[url]}
+            if url == gov.CAC_HOME:
+                data = home
+            elif url == gov.CAC_INDEX:
+                data = listing
+            elif url in links and not outside:
+                data = '<span id="pubtime">2026年12月02日 09:00</span><div class="main-content">Test</div>'.encode()
+            else:
+                raise AssertionError("unexpected CAC fixture URL")
+            return {"final_url": url, "body": data, "content_type": "text/html"}
+
+    reader = gov.Publisher(Fixture(), {}, gov.CAC_ROUTE)
+    prefix = [*gov.CAC_REVIEWS, gov.CAC_HOME, gov.CAC_INDEX]
+    try:
+        status, body = gov.isolated_feed(gov.sha(gov.BRIDGE.read_bytes()), reader.review, reader.request,
+                                         route=gov.CAC_ROUTE)
+    except ValueError as error:
+        if not (outside or ambiguous) or str(error) != "publisher_not_admitted" or calls != (prefix[:-1] if ambiguous else prefix):
+            raise
+        print(json.dumps({"synthetic": True, "route": gov.CAC_ROUTE, "refusal": str(error),
+                          "fixture_reads_including_policy": len(calls), "article_reads": 0}))
+        return
+    entries = ET.fromstring(body).findall("./channel/item")
+    if (outside or ambiguous or status != 200 or calls != prefix + links
+            or [url for url, response in reader.articles.items() if response] != links[:3]
+            or [entry.findtext("link") for entry in entries] != links
+            or not all(entry.findtext("pubDate") for entry in entries)):
+        raise AssertionError("unexpected isolated CAC result")
+    print(json.dumps({"synthetic": True, "route": gov.CAC_ROUTE, "status": status,
+                      "fixture_reads_including_policy": len(calls), "articles": len(entries)}))
+
+
 if __name__ == "__main__":
     check(False)
     check(True)
     check_news("/gov/cn/news/bm", "/lianbo/bumen/")
     check_news("/gov/cn/news/yw", "/yaowen/liebiao/")
     check_library()
+    check_cac()
+    check_cac(outside=True)
+    check_cac(ambiguous=True)

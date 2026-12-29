@@ -140,8 +140,9 @@ POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
 
 POLICY_ROUTE = "/gov/zhengce/zuixin"
 LIBRARY_ROUTE = "/gov/zhengce/zhengceku/bmwj"
+CAC_ROUTE = "/gov/cac/wxzw/wxfb"
 NEWS_ROUTES = frozenset({"/gov/cn/news/bm", "/gov/cn/news/yw"})
-ISOLATED_ROUTES = NEWS_ROUTES | {LIBRARY_ROUTE}
+ISOLATED_ROUTES = NEWS_ROUTES | {LIBRARY_ROUTE, CAC_ROUTE}
 DIGEST_ROUTE = "/ifanr/digest"
 # The pinned government handler needs sorted=false before article reads.
 # The digest handler instead forwards limit to its API and slices locally.
@@ -181,6 +182,8 @@ HANDLER_NOTES = {
     DIGEST_ROUTE: ["api_then_digest_index", "full_descriptions", "attribution_and_terms_review"],
     "/gov/zhengce/wenjian": ["http_index", "article_reads_before_feed", "upstream_may_ignore_limit"],
     LIBRARY_ROUTE: ["http_index", "non_utf8_index_refetch"],
+    CAC_ROUTE: ["homepage_channel_discovery", "article_reads_before_feed", "all_channel_items",
+                "no_handler_concurrency_cap"],
     **{route: ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
                "first_20_entries", "article_concurrency_3"] for route in NEWS_ROUTES},
     "/gov/npc/c12435": ["http_index", "article_reads_before_feed", "limit_alone_does_not_bound_reads",
@@ -269,11 +272,17 @@ def bounded_feed_urls(binding):
         import spec82_rsshub_government as government
         transport = binding.get("rsshub_transport")
         route = next(iter(queries))
-        library = route == LIBRARY_ROUTE
-        if (len(queries) != 1 or not isinstance(transport, dict) or binding.get("origin") != government.ORIGIN
-                or transport.get("mode") != (government.LIBRARY_MODE if library else government.NEWS_MODE)
-                or transport.get("index") != (government.LIBRARY_INDEX if library else government.NEWS_INDEX[route])
-                or (library and transport.get("handler_input") != government.LIBRARY_INPUT)):
+        if len(queries) != 1 or not isinstance(transport, dict) or binding.get("origin") != government.ORIGIN:
+            raise ValueError("invalid RSSHub query binding")
+        if route == CAC_ROUTE:
+            expected = dict(mode=government.CAC_MODE, index=government.CAC_INDEX, homepage=government.CAC_HOME,
+                            review_sha256=government.CAC_REVIEWS)
+        elif route == LIBRARY_ROUTE:
+            expected = dict(mode=government.LIBRARY_MODE, index=government.LIBRARY_INDEX,
+                            handler_input=government.LIBRARY_INPUT)
+        else:
+            expected = dict(mode=government.NEWS_MODE, index=government.NEWS_INDEX[route])
+        if any(transport.get(k) != v for k, v in expected.items()):
             raise ValueError("invalid RSSHub query binding")
     return {route: binding["origin"] + route + "?" + query for route, query in queries.items()}
 
@@ -938,6 +947,8 @@ def validate_event(event, events):
                 import spec82_rsshub_government as government
                 if route == LIBRARY_ROUTE:
                     government.validate_library_feed(event, events)
+                elif route == CAC_ROUTE:
+                    government.validate_cac_feed(event, events)
                 else:
                     government.validate_news_feed(event, events)
         else:

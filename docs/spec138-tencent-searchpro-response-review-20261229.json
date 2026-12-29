@@ -1,0 +1,29 @@
+{
+  "schema": "wag.spec138.tencent-searchpro-response-review.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "scope": "Public SDK schema comparison only. No Tencent request was made.",
+  "source": {
+    "repository": "TencentCloud/tencentcloud-sdk-go",
+    "commit": "f74b6cd4eb3a53ada277919722be8928ffd3142d",
+    "path": "tencentcloud/wsa/v20250508/models.go",
+    "url": "https://github.com/TencentCloud/tencentcloud-sdk-go/blob/f74b6cd4eb3a53ada277919722be8928ffd3142d/tencentcloud/wsa/v20250508/models.go",
+    "sha256": "cb302086cb2018f21c89f528655915b4af4ab8192bc43554ac8b61d59f8cf702"
+  },
+  "observed_model": {
+    "response_type": "SearchProResponseParams",
+    "fields": ["Query", "Pages", "Version", "Msg", "RequestId"],
+    "pages_type": "slice of JSON strings, omitempty",
+    "version_documentation": "general/flagship",
+    "request_id_documentation": "server-generated for a request that reaches the service"
+  },
+  "comparison": {
+    "target_observation": "The retained sanitized Tencent q026 observation had response keys RequestId, Query and Version, with Pages absent. No field values or result body are retained.",
+    "supported_conclusion": "The HTTP response matches the documented response envelope fields but omits the Pages field used for result data.",
+    "unresolved": [
+      "The generated Go model marks Pages omitempty. This source alone does not say whether an omitted Pages field means a valid empty result or a malformed response.",
+      "The SDK comments do not define empty-result serialization or explain a successful response without Pages.",
+      "No cause can be assigned to account tier, query scope, credentials, service behavior or SDK drift from the retained sanitized evidence."
+    ],
+    "action": "Keep the single failed observation, do not retry the provider, and request an owner or provider-supported interpretation before changing empty-versus-invalid classification."
+  }
+}

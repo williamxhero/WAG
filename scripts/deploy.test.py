@@ -548,6 +548,41 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
             "config_digest": "c" * 64, "registry_digest": "b" * 64,
         }})
 
+    def test_adopt_existing_native_receipt_binds_held_transaction(self):
+        manifest = self.protected_overlay_fixture()
+        tx = self.prepare_protected(manifest)
+        self.activate_held(tx)
+        receipt = self.base / "native-recovery.json"
+        receipt.write_text(json.dumps({"status": "stale_poison", "recovery_id": 12,
+                                       "terminated_count": 0, "senders": "hold"}))
+        result = self.command("adopt-recovery", tx, "--receipt", receipt,
+                              "--authorization", "window-test", TEST_RECOVERY_READY="1",
+                              TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertEqual(state["sender_recovery"]["decision"], "stale_poison")
+        self.assertEqual(state["sender_recovery"]["recovery_id"], 12)
+        self.assertEqual(state["sender_recovery"]["adoption"], "existing_receipt")
+        self.assertNotIn("window-test", (tx / "state.json").read_text())
+        resumed = self.command("resume", tx, "--recovery-id", "12", TEST_RECOVERY_READY="1",
+                               TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+
+    def test_adopt_existing_native_receipt_rejects_malformed_receipt(self):
+        manifest = self.protected_overlay_fixture()
+        tx = self.prepare_protected(manifest)
+        self.activate_held(tx)
+        receipt = self.base / "native-recovery-bad.json"
+        receipt.write_text(json.dumps({"status": "stale_poison", "recovery_id": 12,
+                                       "terminated_count": 1, "senders": "hold"}))
+        result = self.command("adopt-recovery", tx, "--receipt", receipt,
+                              "--authorization", "window-test", TEST_RECOVERY_READY="1",
+                              TEST_RECOVERY_RESULT=self.recovery_snapshot())
+        self.assertNotEqual(result.returncode, 0)
+        state = json.loads((tx / "state.json").read_text())
+        self.assertNotIn("sender_recovery", state)
+        self.assertEqual(state["status"], "activated_held")
+
     def test_held_activation_waits_for_recovery_snapshot_before_resuming(self):
         manifest = self.protected_overlay_fixture()
         original = self.settings.read_bytes()

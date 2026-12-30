@@ -1719,6 +1719,54 @@ def resume_held(tx, state, root, unit_dir, recovery_id):
     start_held(tx, state, root, unit_dir, recovery_id)
 
 
+def adopt_recovery(tx, state, root, unit_dir, receipt_path, authorization):
+    """Bind an already-issued native recovery receipt to a held transaction.
+
+    This is the recovery path for an operator who completed the native
+    maintenance action before the release wrapper could persist its intent.
+    The receipt is treated as an immutable native response.  Adoption only
+    records the receipt in the transaction journal and never calls SQLite or
+    the maintenance API again.
+    """
+    pending(root, tx)
+    if (state["status"] != "activated_held" or state.get("switch_from")
+            or not state.get("searxng") or not state.get("protection")
+            or not valid_release_id(state.get("release_id"))
+            or "sender_recovery" in state or "recovery_id" in state):
+        raise ReleaseError("recovery adoption requires an unused coordinated hold")
+    if not isinstance(receipt_path, str) or not receipt_path:
+        raise ReleaseError("missing native recovery receipt")
+    if not authorization.strip() or not authorization.isprintable() or len(authorization.encode()) > 256:
+        raise ReleaseError("invalid maintenance reference")
+    require_sender_holds(unit_dir)
+    validate_candidate(tx, state, root)
+    verify(root, state["inventory"])
+    if overlay_command(tx, "verify", "--hold-native") != state["searxng"]:
+        raise ReleaseError("held native overlay changed")
+    verify_recovery_ready(state["protection"], installed_cli=root / "scripts/searxng-protection-state.py")
+    try:
+        raw = Path(receipt_path).read_bytes()
+        if len(raw) > 4096:
+            raise ValueError()
+        receipt = recovery_json(raw.decode("utf-8"))
+        identifier, count, decision = (receipt["recovery_id"], receipt["terminated_count"],
+                                       receipt["status"])
+        valid_count = ((decision == "terminated_sender" and 0 < count < 2**63)
+                       or (decision == "stale_poison" and count == 0))
+        if (type(identifier) is not int or not 0 < identifier < 10**18 or type(count) is not int
+                or not valid_count or decision not in {"terminated_sender", "stale_poison"}
+                or receipt != {"status": decision, "recovery_id": identifier,
+                               "terminated_count": count, "senders": "hold"}):
+            raise ValueError()
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+        raise ReleaseError("invalid native recovery receipt; sender holds retained") from None
+    record = dict(recovery_context(state), outcome="confirmed", recovery_id=identifier,
+                  terminated_count=count, decision=decision,
+                  authorization_sha256=digest(authorization.encode()), adoption="existing_receipt")
+    state["sender_recovery"] = record
+    write_state(tx, state, "activated_held")
+
+
 def start_held(tx, state, root, unit_dir, recovery_id):
     pending(root, tx)
     if state["status"] != "activated_held":
@@ -1879,6 +1927,10 @@ def main():
     recover.add_argument("transaction")
     recover.add_argument("--authorization", required=True, help="approved nonsecret maintenance window reference")
     recover.add_argument("--senders-stopped", action="store_true", required=True)
+    adopt = sub.add_parser("adopt-recovery", help="bind an existing native recovery receipt to a held release")
+    adopt.add_argument("transaction")
+    adopt.add_argument("--receipt", required=True, help="path to the exact native recovery JSON receipt")
+    adopt.add_argument("--authorization", required=True, help="approved nonsecret maintenance window reference")
     resume = sub.add_parser("resume")
     resume.add_argument("transaction")
     resume.add_argument("--recovery-id", required=True,
@@ -1954,6 +2006,8 @@ def main():
                 held_activation(tx, state, root, unit_dir)
             elif args.command == "recover-held":
                 recover_held(tx, state, root, unit_dir, args.authorization)
+            elif args.command == "adopt-recovery":
+                adopt_recovery(tx, state, root, unit_dir, args.receipt, args.authorization)
             elif args.command == "resume":
                 resume_held(tx, state, root, unit_dir, args.recovery_id)
             elif args.command == "bootstrap":
@@ -1996,7 +2050,7 @@ def main():
     history = {}
     if args.command == "reconcile-rotation":
         history["rotation"] = "verified" if args.inspect_only else "core_restored"
-    if args.command in {"recover-held", "status"} and "sender_recovery" in state:
+    if args.command in {"recover-held", "adopt-recovery", "status"} and "sender_recovery" in state:
         record = state["sender_recovery"]
         history["sender_recovery"] = {k: record[k] for k in (
             "outcome", "reason", "recovery_id", "terminated_count", "reconciliation_reference") if k in record}

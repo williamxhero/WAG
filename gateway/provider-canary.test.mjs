@@ -286,6 +286,15 @@ test('canary drops poisoned diagnostic fields without serializing sentinels', as
   assert.equal(JSON.stringify(result).includes('sentinel'), false);
 });
 
+test('canary classifies a malformed provider envelope as invalid_response', async () => {
+  const result = await runProviderCanary(['--provider', 'baidu', '--query', 'Private query', '--confirm-send'], {
+    runtimeFactory: () => ({ close() {}, dispatch: async () => ({ results: {}, attempts: null }) }),
+  });
+  assert.equal(result.status, 'invalid_response');
+  assert.equal(result.resultcount, 0);
+  assert.equal(result.spend_cents, null);
+});
+
 test('canary checks the release diagnostic contract before dispatching and rejects mixed releases', async t => {
   for (const layout of ['current', 'missing', 'legacy']) {
     const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-layout-'));

@@ -1,0 +1,537 @@
+{
+  "schema": "wag.spec60.news-production-sampling.v1",
+  "checked_at": "2026-12-30T09:00:45.882Z",
+  "host": "yosef-server",
+  "category": "news",
+  "language": "zh-CN",
+  "query_count": 20,
+  "elapsed_ms": 41624,
+  "p50_ms": 1755,
+  "p95_ms": 2861,
+  "complete_protected_queries": 5,
+  "queries_with_at_least_two_responsive_engines": 4,
+  "rows": [
+    {
+      "query": "中国 经济 政策",
+      "trace_id": "41198722-cf5f-4581-abcd-a4c456c44372",
+      "elapsed_ms": 3812,
+      "results": 20,
+      "protection_status": "complete",
+      "responsive_engine_count": 2,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 10,
+          "connection_attempts": 1,
+          "reason": null
+        },
+        {
+          "engine": "yandex",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 15,
+          "connection_attempts": 1,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "query": "A股 市场 要闻",
+      "trace_id": "04829cfd-3ac5-41d2-9b4b-667621efee1c",
+      "elapsed_ms": 2861,
+      "results": 15,
+      "protection_status": "complete",
+      "responsive_engine_count": 1,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "admitted",
+          "outcome": "empty",
+          "result_count": 0,
+          "connection_attempts": 0,
+          "reason": null
+        },
+        {
+          "engine": "yandex",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 15,
+          "connection_attempts": 0,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "query": "科技 新闻 中国",
+      "trace_id": "59c56fc3-0263-4ce3-a321-f5617fc613fa",
+      "elapsed_ms": 2778,
+      "results": 20,
+      "protection_status": "complete",
+      "responsive_engine_count": 2,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 10,
+          "connection_attempts": 0,
+          "reason": null
+        },
+        {
+          "engine": "yandex",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 15,
+          "connection_attempts": 0,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "query": "国际 新闻 今日",
+      "trace_id": "140942e1-ef98-4850-bc29-c4bbbb9c0070",
+      "elapsed_ms": 2778,
+      "results": 20,
+      "protection_status": "complete",
+      "responsive_engine_count": 2,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 10,
+          "connection_attempts": 0,
+          "reason": null
+        },
+        {
+          "engine": "yandex",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 15,
+          "connection_attempts": 0,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "query": "金融 监管 动态",
+      "trace_id": "60dda235-2801-4880-a613-6f536f17f7d1",
+      "elapsed_ms": 2831,
+      "results": 20,
+      "protection_status": "complete",
+      "responsive_engine_count": 2,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 10,
+          "connection_attempts": 0,
+          "reason": null
+        },
+        {
+          "engine": "yandex",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 15,
+          "connection_attempts": 0,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "query": "新能源 产业 新闻",
+      "trace_id": "010611f8-9c1a-462e-9ab3-9b7088ca3641",
+      "elapsed_ms": 2009,
+      "results": 10,
+      "protection_status": "partial",
+      "responsive_engine_count": 1,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "admitted",
+          "outcome": "ok",
+          "result_count": 10,
+          "connection_attempts": 0,
+          "reason": null
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "人工智能 行业 新闻",
+      "trace_id": "015c3324-b7f5-4496-9905-c663601b7cab",
+      "elapsed_ms": 1756,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "消费 市场 新闻",
+      "trace_id": "5d818499-57d7-49c2-a4f4-84a28aa8047f",
+      "elapsed_ms": 1745,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "房地产 政策 新闻",
+      "trace_id": "a53606d8-b6d5-4a5f-8124-cd2ce2594a92",
+      "elapsed_ms": 1746,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "央行 货币政策",
+      "trace_id": "8e35f0fe-1076-4aa5-adf9-bfb30a3a5d32",
+      "elapsed_ms": 1758,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "资本市场 改革",
+      "trace_id": "fec87cb4-8c70-469e-963e-d75ece78dd5b",
+      "elapsed_ms": 1743,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "互联网 平台 新闻",
+      "trace_id": "0e45e76f-ea59-4c06-a1b3-2aebb15a0f1e",
+      "elapsed_ms": 1747,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "芯片 半导体 新闻",
+      "trace_id": "d55008a6-7ce8-4be0-8406-d21fcb431b3d",
+      "elapsed_ms": 1744,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "汽车 行业 新闻",
+      "trace_id": "f43b53fb-0d5d-4c93-a135-9693532cd7e6",
+      "elapsed_ms": 1757,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "医药 健康 新闻",
+      "trace_id": "fb2e197f-0b2b-40a4-87a4-19bc56d1c450",
+      "elapsed_ms": 1742,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "教育 政策 新闻",
+      "trace_id": "d27464e4-8fcd-452f-98e2-81207e6d0352",
+      "elapsed_ms": 1748,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "能源 价格 新闻",
+      "trace_id": "08175706-e492-4c52-b3bf-6329e06e35a7",
+      "elapsed_ms": 1755,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "外贸 进出口 新闻",
+      "trace_id": "0250b019-d4a4-4de2-8908-df9f4816b3e5",
+      "elapsed_ms": 1749,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "宏观经济 数据",
+      "trace_id": "3e8750c2-721b-4e7a-b8d7-f27cf5a06a3d",
+      "elapsed_ms": 1745,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    },
+    {
+      "query": "上市公司 公告",
+      "trace_id": "2a79e9f4-e542-4bac-bd0a-eba015cf638b",
+      "elapsed_ms": 1818,
+      "results": 0,
+      "protection_status": "refused",
+      "responsive_engine_count": 0,
+      "engines": [
+        {
+          "engine": "chinaso news",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        },
+        {
+          "engine": "yandex",
+          "status": "refused",
+          "outcome": null,
+          "result_count": null,
+          "connection_attempts": null,
+          "reason": "engine_rate"
+        }
+      ]
+    }
+  ],
+  "result": "failed_quality_gate",
+  "scope": "Production evidence only. No paid provider call, release claim, or source-permission decision was made."
+}

@@ -38,6 +38,30 @@ When `core_ok` is true and public connectivity is unknown, inspect `lookup_reaso
 
 ## Inspect one release claim without changing the ledger
 
+### Inspect retained rollback files
+
+Run the reviewed coordinator on the deployment host with release lock access.
+
+```sh
+python3 scripts/release.py inspect-rollback "$(cat /data/web-access-gateway/.release-current)"
+```
+
+The command checks the current installation, retained protection binding,
+previous marker, snapshot layout and each previous inventory file by SHA-256.
+Service links must point to inventoried systemd files and dependency links to
+the previous candidate's directories. It does not hash dependency trees,
+change service state, restore files or issue a search. A failure calls for
+investigating the retained files before scheduling a rollback exercise.
+
+On 2026-12-30 the candidate command ran from stdin on the deployment host
+against committed transaction `runtime-4pshww0c` and target `runtime-l2a_86oa`.
+It checked 150 snapshot entries and verified 138 inventory files. The target
+provenance SHA-256 was `117440e0d8ef08566d8d921e462cc5d7fe28ca58656043d897d2ea6abff5e3e4`.
+Both transactions used the same artifact. The result had
+`rollback_performed: false`. A live compatibility exercise remains outstanding.
+
+### Inspect the current claim
+
 For a committed deployment, run the coordinator from a reviewed checkout with
 access to the release inventory. Read the transaction path from the deployment
 marker. The coordinator checks it again under the release lock.

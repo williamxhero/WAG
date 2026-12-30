@@ -133,6 +133,97 @@ class CLIPinTests(unittest.TestCase):
                 self.assertIn(command, run.call_args.args[0])
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+class RollbackInspectionTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        self.release = r = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(r)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        tx, old = root / "releases/current", root / "releases/old"
+        old.mkdir(parents=True)
+        (old / "provenance.json").write_bytes(b"proof")
+        self.folder = tx / "snapshot"
+        self.folder.mkdir(parents=True)
+        units = root / "units"
+        units.mkdir()
+        self.state = state = {"root": str(root), "unit_dir": str(units), "inventory": {},
+                              "obsolete": ["old.py"], "rollback_target": {"transaction": str(old)}}
+        (root / "old.py").write_bytes(b"original")
+        (root / ".release-current").write_text(str(old))
+        r.UNITS = ("test.service",)
+        for name in r.DEPENDENCY_DIRS:
+            directory = old / "candidate" / name
+            directory.mkdir(parents=True)
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).symlink_to(directory)
+        (root / "systemd").mkdir()
+        (root / "systemd/test.service").write_bytes(b"unit")
+        (units / "test.service").symlink_to(root / "systemd/test.service")
+        state["inventory"]["systemd/test.service"] = {"sha256": r.digest(b"unit")}
+        with patch.object(r, "RUNTIME", ()), patch.object(r, "TIMERS", ()):
+            r.snapshot(tx, state)
+        self.inventory = {"old.py": {"sha256": r.digest(b"original")}, **state["inventory"]}
+        self.args = tx, state, root, units
+
+    def inspect(self):
+        r = self.release
+        with patch.object(r, "verified_current_helper") as current, \
+                patch.object(r, "rollback_target", return_value=({}, self.inventory)), \
+                patch.object(r, "run", side_effect=AssertionError):
+            result = r.inspect_rollback(*self.args)
+            current.assert_called_once_with(*self.args)
+            return result
+
+    def test_retained_obsolete_file(self):
+        result = self.inspect()
+        self.assertEqual(result, {"rollback_performed": False, "verified_inventory_files": 2,
+                                  "snapshot_entries": len(self.state["snapshot"]),
+                                  "target_provenance_sha256": self.release.digest(b"proof")})
+
+    def test_retargeted_links(self):
+        for entry in self.state["snapshot"]:
+            link = self.folder / entry["backup"]
+            if link.is_symlink():
+                original = link.readlink()
+                link.unlink()
+                link.symlink_to(self.args[2])
+                with self.assertRaisesRegex(self.release.ReleaseError, "unexpected rollback link"):
+                    self.inspect()
+                link.unlink()
+                link.symlink_to(original)
+
+    def test_invalid_snapshot(self):
+        entries = self.state["snapshot"]
+        for change in ({"path": "../old.py"}, {"scope": "units"}, {"backup": "1"}, {"present": 1}):
+            with self.subTest(change=change), patch.dict(entries[0], change):
+                with self.assertRaises(self.release.ReleaseError):
+                    self.inspect()
+        self.inventory["missing"] = self.inventory["old.py"]
+        with self.assertRaisesRegex(self.release.ReleaseError, "incomplete"):
+            self.inspect()
+
+    def test_damaged_backup(self):
+        file = self.folder / "0"
+        file.write_bytes(b"changed")
+        with self.assertRaisesRegex(self.release.ReleaseError, "inventory mismatch"):
+            self.inspect()
+        file.unlink()
+        with self.assertRaisesRegex(self.release.ReleaseError, "invalid rollback backup"):
+            self.inspect()
+        file.symlink_to(self.args[2] / "old.py")
+        with self.assertRaisesRegex(self.release.ReleaseError, "invalid rollback backup"):
+            self.inspect()
+
+    def test_wrong_previous_transaction(self):
+        marker = next(e for e in self.state["snapshot"] if e["path"] == ".release-current")
+        (self.folder / marker["backup"]).write_text(str(self.args[0]))
+        with self.assertRaisesRegex(self.release.ReleaseError, "marker mismatch"):
+            self.inspect()
+
+
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
     def test_historical_manifest_cannot_be_substituted_for_committed_release_pin(self):

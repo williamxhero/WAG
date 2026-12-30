@@ -1,6 +1,6 @@
 import { publisherPublicationInstant } from './evidence-metadata.mjs';
 import { verifiedPublisherPage } from './spec82-evidence.mjs';
-import { parseSearchProtection } from './outbound-protection.mjs';
+import { isNativeRefusalReason, parseSearchProtection } from './outbound-protection.mjs';
 import { createHash } from 'node:crypto';
 
 function latency(values) {
@@ -143,6 +143,18 @@ function successfulSearch(row) {
     && !['refused', 'unfinished'].includes(row.outbound_protection?.status);
 }
 
+// A reused connection can carry HTTP traffic without a new TCP attempt.
+// Older captures may only have the connection counter.
+function dispatchState(entry) {
+  const { connection_attempts: tcp, http_attempts: http } = entry;
+  if (entry.outcome === 'not_sent') {
+    return tcp === 0 && (http == null || http === 0) ? 'not_sent' : 'attempt_unknown';
+  }
+  if (Number.isSafeInteger(tcp) && tcp > 0) return 'attempted';
+  if (Number.isSafeInteger(http) && http > 0) return 'attempted';
+  return tcp === 0 && http === 0 ? 'not_sent' : 'attempt_unknown';
+}
+
 // Classify a lack of returned native results independently from any API fallback.
 function nativeOutcome(row) {
   const protection = row.outbound_protection;
@@ -155,9 +167,9 @@ function nativeOutcome(row) {
   if (successfulSearch(row) && nativeEngines(row).size) return 'returned';
   const admitted = (protection?.engines ?? []).filter(e => e.status === 'admitted');
   if (!admitted.length) return 'unknown';
-  const sent = admitted.filter(e => Number.isSafeInteger(e.connection_attempts) && e.connection_attempts > 0);
+  const sent = admitted.filter(e => dispatchState(e) === 'attempted');
   if (sent.some(e => e.outcome === 'ok' && e.result_count > 0)) return 'not_returned';
-  if (admitted.every(e => e.connection_attempts === 0)) return 'not_sent';
+  if (admitted.every(e => dispatchState(e) === 'not_sent')) return 'not_sent';
   if (sent.length !== admitted.length) return 'unknown';
   if (sent.every(e => e.outcome === 'empty' && e.result_count === 0) && protection.status === 'complete') return 'empty';
   if (sent.every(e => ['timeout', 'error', 'access_denied', 'captcha', 'rate_limited', 'parser_error',
@@ -303,16 +315,22 @@ export function summarizeSupply(searches) {
         engine: entry.engine, category: entry.category };
       const id = JSON.stringify(identity);
       if (!hourly.has(id)) hourly.set(id, { ...identity, attempted: 0, nonempty: 0, empty: 0,
-        captcha: 0, refused: 0, skipped: 0, unfinished: 0, not_sent: 0, attempt_unknown: 0, times: [] });
+        captcha: 0, refused: 0, refusal_reasons: {}, skipped: 0, unfinished: 0,
+        http_without_new_connection: 0, not_sent: 0, attempt_unknown: 0, times: [] });
       const bucket = hourly.get(id);
       if (entry.status !== 'admitted') {
         if (['skipped', 'refused', 'unfinished'].includes(entry.status)) bucket[entry.status]++;
+        if (entry.status === 'refused') {
+          // Archived probes may predate the native contract. Never project arbitrary reason text.
+          const reason = isNativeRefusalReason(entry.reason) ? entry.reason : 'unknown';
+          bucket.refusal_reasons[reason] = (bucket.refusal_reasons[reason] ?? 0) + 1;
+        }
         continue;
       }
-      if (entry.connection_attempts === 0) { bucket.not_sent++; continue; }
-      if (!Number.isSafeInteger(entry.connection_attempts) || entry.connection_attempts < 0 ||
-          entry.outcome === 'not_sent') { bucket.attempt_unknown++; continue; }
-      bucket.attempted++;
+      const state = dispatchState(entry);
+      bucket[state]++;
+      if (state !== 'attempted') continue;
+      if (entry.connection_attempts === 0) bucket.http_without_new_connection++;
       if (entry.outcome === 'ok' && entry.result_count > 0) bucket.nonempty++;
       if (entry.outcome === 'empty') bucket.empty++;
       if (entry.outcome === 'captcha') bucket.captcha++;

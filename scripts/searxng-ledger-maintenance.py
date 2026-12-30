@@ -233,6 +233,7 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
     # edits SQLite and leaves the native recovery path unchanged for the real
     # unfinished-attempt case.
     locked = getattr(store, "_locked", None)
+    decision = "terminated_sender"
     if callable(locked):
         try:
             with locked(readonly=True) as db:
@@ -245,10 +246,12 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
                 reason if isinstance(reason, str) else "storage_error",
                 stage="admission_check",
             ) from None
-        if type(unfinished_count) is not int or unfinished_count < 1:
-            raise MaintenanceError("stale_unfinished_poison", stage="admission_check")
+        if type(unfinished_count) is not int:
+            raise MaintenanceError("storage_error", stage="admission_check")
+        if unfinished_count < 1:
+            decision = "stale_poison"
     session = package.begin_production_maintenance(
-        root, manifest=manifest, authorization=authorization, decision="terminated_sender"
+        root, manifest=manifest, authorization=authorization, decision=decision
     )
     # Bind the poison selection to the package's validated store witness. The
     # recovery API clears it atomically with the terminated attempts. Direct
@@ -265,7 +268,7 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
                          for row in db.execute("SELECT rowid,reason FROM poison ORDER BY rowid"))
         return tuple(contract.PoisonSelection(rowid, reason) for rowid, reason in rows
                      if reason == "unfinished_attempt")
-    return recover_session(package, session, root, authorization, "terminated_sender", check_stopped,
+    return recover_session(package, session, root, authorization, decision, check_stopped,
                            clear_poison=poison_witness)
 
 
@@ -388,7 +391,8 @@ def recover_session(package, session, root, authorization, decision, check_stopp
                 or type(terminated) is not int or type(reanchored) is not int
                 or not 0 <= reanchored < 2**63 or not 0 <= terminated < 2**63
                 or (decision == "clock_reanchor" and terminated != 0)
-                or (decision == "terminated_sender" and (terminated == 0 or reanchored != 0))):
+                or (decision == "terminated_sender" and (terminated == 0 or reanchored != 0))
+                or (decision == "stale_poison" and (terminated != 0 or reanchored != 0))):
             raise MaintenanceError("maintenance_refused", stage="recovery_receipt")
         reference = identifier
         try:
@@ -445,7 +449,7 @@ def main():
             return 0
         if args.action == "terminated-sender":
             result = terminated_sender(package, manifest, root, args.authorization, verify_stopped)
-            print(json.dumps({"status": "terminated_sender", "recovery_id": result.recovery_id,
+            print(json.dumps({"status": result.decision, "recovery_id": result.recovery_id,
                               "terminated_count": result.terminated_count, "senders": "hold"}))
             return 0
         if args.action == "source-revision":

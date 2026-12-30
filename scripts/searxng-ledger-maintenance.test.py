@@ -268,8 +268,10 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
             self.invoke(package, Mock())
         self.assertEqual(calls, [])
 
-    def test_stale_unfinished_poison_is_reported_before_native_session(self):
-        package, calls = self.package(self.Session(), None)
+    def test_stale_unfinished_poison_uses_native_stale_recovery(self):
+        session = self.Session(selections=(SimpleNamespace(rowid=1, reason="unfinished_attempt"),))
+        result = self.receipt(terminated_count=0, decision="stale_poison")
+        package, calls = self.package(session, result)
 
         class ReadOnlyStore:
             check_admission = Mock(return_value=self.Refusal("unfinished_attempt"))
@@ -293,10 +295,11 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
                 return self.Locked()
 
         package.open_store.return_value = ReadOnlyStore()
-        with self.assertRaisesRegex(Failure, "stale_unfinished_poison") as raised:
-            self.invoke(package, Mock())
-        self.assertEqual(raised.exception.stage, "admission_check")
-        self.assertEqual(calls, [])
+        actual = self.invoke(package, Mock())
+        self.assertIs(actual, result)
+        self.assertEqual(calls[0][-1], "stale_poison")
+        self.assertEqual(calls[1][3], "stale_poison")
+        self.assertTrue(session.closed)
 
     def invoke(self, package, stopped):
         return maintenance["terminated_sender"](

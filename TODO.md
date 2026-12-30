@@ -1,10 +1,12 @@
 # WAG issue delivery TODO
 
-Last verified 2026-12-29. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
+Last verified 2026-12-30. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track the current revision. The verified baseline at `edf9b99b6` passed [WAG CI](https://github.com/williamxhero/WAG/actions/runs/52541142071) and [RSSHub CI](https://github.com/williamxhero/WAG/actions/runs/52541141983). Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track current revision `25a1e3419`. WAG deterministic and both installed-profile jobs passed in [run 52547926388](https://github.com/williamxhero/WAG/actions/runs/52547926388), and RSSHub offline passed in [run 52547926411](https://github.com/williamxhero/WAG/actions/runs/52547926411). Production gates remain open.
 
 ## Completed
+
+- [x] #74 Rechecked engine-pool classification, configuration, strict-layer validation, cooldown and half-open recovery locally on 2026-12-30. All 15 engine-health tests and the focused search-pool test passed. The full gateway suite is not a valid local result: unrelated fixed-port tests failed with `EADDRINUSE` under this invocation. Exact-head CI above passed. Paired production supply and recovery evidence remain open.
 
 - [x] Published and verified the exact-head #132 CI receipt [comment](https://github.com/williamxhero/WAG/issues/132#issuecomment-8189751122).
 

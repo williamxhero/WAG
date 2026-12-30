@@ -1,0 +1,115 @@
+{
+  "version": "1.1.3",
+  "evidence_window": {
+    "start": "2026-12-29T00:00:00.000Z",
+    "end": "2026-12-30T08:05:39.147Z"
+  },
+  "searches": [
+    {
+      "query": "A股 周末 重大事件 2026年8月30日",
+      "trace_id": "58e8159a-84fe-4746-9981-43ba3d435efa",
+      "count": 15
+    },
+    {
+      "query": "A股 公告 2026年8月30日",
+      "trace_id": "db89c19a-23c4-4804-975b-39de7f5469bd",
+      "count": 15
+    },
+    {
+      "query": "中国 经济 政策 2026年8月30日",
+      "trace_id": "db96d5a5-e53c-4fb6-afb7-09927b18abda",
+      "count": 15
+    },
+    {
+      "query": "市场 风险 反证 2026年8月30日",
+      "trace_id": "2348abce-5f37-462e-8452-42faac8706ff",
+      "count": 15
+    },
+    {
+      "query": "全球 市场 周末 要闻 2026年8月30日",
+      "trace_id": "deba5089-99b0-43be-8b59-1c54fcdfcd45",
+      "count": 15
+    }
+  ],
+  "reads": [
+    {
+      "trace_id": "4de16d14-3cea-4c3d-ad18-48f339201cad",
+      "url": "https://www.163.com/dy/article/L2PF3QHM0512B07B.html",
+      "published_at": "2026-07-26T09:05:04.000Z",
+      "publication_source": "html.meta[property=\"article:published_time\"]",
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "e73f71df-9ad8-4a93-a3bc-ccccd98d8f38",
+      "url": "https://www.au.com/energy/denki/other/contract/",
+      "published_at": null,
+      "publication_source": null,
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "b15ee7ee-9a14-4462-adba-08dc6abea3a1",
+      "url": "https://www.kttml.com/",
+      "published_at": null,
+      "publication_source": null,
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "4cf30299-007e-4498-9259-bed687317ca0",
+      "url": "https://www.bilibili.com/video/BV1yb3t67ELD/",
+      "published_at": "2026-07-30T08:36:15.000Z",
+      "publication_source": "html.jsonld[1].datePublished",
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "96261f89-f13e-4109-b4fa-c1f4466feb99",
+      "url": "https://rentongchemical.com/articles/daily-872a4794e105.html",
+      "published_at": null,
+      "publication_source": "html.jsonld[0].datePublished",
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "dba927eb-5cb7-4a3a-97ef-ec771c027f59",
+      "url": "https://t.10jqka.com.cn/",
+      "published_at": null,
+      "publication_source": null,
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "ff9d41b0-07a6-4f86-a63b-81182d0099bc",
+      "url": "https://www.chnfund.com/article/ARd6616e73-2607-41c1-e57d-3a182155230c",
+      "published_at": null,
+      "publication_source": null,
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "119bf698-1dbf-4637-b8d7-62ed0188f290",
+      "url": "https://www.21jingji.com/article/20261008/herald/3b9445fdfc2e7283794b97c8513b6239.html",
+      "published_at": "2026-10-08T11:35:39.000Z",
+      "publication_source": "html.jsonld[0].datePublished",
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "53b5431b-e549-426d-9c46-4322855c42b1",
+      "url": "https://news.yaoqibang.com/",
+      "published_at": null,
+      "publication_source": null,
+      "in_evidence_window": false
+    },
+    {
+      "trace_id": "cbfc4c4f-883c-45a2-b227-2919f876e03c",
+      "url": "https://www.eastmoney.com/",
+      "published_at": null,
+      "publication_source": null,
+      "in_evidence_window": false
+    }
+  ],
+  "summary": {
+    "searches_succeeded": 5,
+    "searches_with_zero_results": 0,
+    "zero_result_queries": [],
+    "reads_succeeded": 10,
+    "reads_with_publisher_time": 3,
+    "reads_in_evidence_window": 0,
+    "read_failures_before_ten_successes": 9
+  }
+}

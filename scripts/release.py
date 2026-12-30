@@ -772,14 +772,23 @@ def obsolete(root, entries):
     return sorted(names)
 
 
-def snapshot(tx, state):
+DEPENDENCY_DIRS = ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules",
+                   "runtime/crawl4ai-venv")
+
+
+def snapshot_paths(state, include_env):
     root, unit_dir = Path(state["root"]), Path(state["unit_dir"])
     paths = [(root / name, "root") for name in sorted(set(state["inventory"]) | set(state["obsolete"]))]
-    paths += [(root / name, "root") for name in ("runtime/gateway/node_modules",
-              "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv", ".release-current")]
-    if not exists(root / "config/playwright.env"):
+    paths += [(root / name, "root") for name in (*DEPENDENCY_DIRS, ".release-current")]
+    if include_env:
         paths.append((root / "config/playwright.env", "root"))
     paths += [(unit_dir / name, "units") for name in UNITS]
+    return paths
+
+
+def snapshot(tx, state):
+    root, unit_dir = Path(state["root"]), Path(state["unit_dir"])
+    paths = snapshot_paths(state, not exists(root / "config/playwright.env"))
     entries, absent_parents = [], set()
     for index, (file, scope) in enumerate(paths):
         base = root if scope == "root" else unit_dir
@@ -1559,6 +1568,63 @@ def verified_current_helper(tx, state, root, unit_dir):
     return root / helper
 
 
+def inspect_rollback(tx, state, root, unit_dir):
+    """Check the retained runtime files without stopping or restoring services."""
+    verified_current_helper(tx, state, root, unit_dir)
+    target = rollback_target(state, root)
+    if target is None:
+        raise ReleaseError("missing compatible rollback target")
+    previous = state["rollback_target"]["transaction"]
+    if Path(previous) == tx:
+        raise ReleaseError("rollback target is the current transaction")
+    _, inventory = target
+    folder = safe_root(tx / "snapshot")
+    entries = state.get("snapshot")
+    paths = snapshot_paths(state, False)
+    if not isinstance(entries, list):
+        raise ReleaseError("missing rollback snapshot")
+    if len(entries) == len(paths) + 1:
+        paths = snapshot_paths(state, True)
+    if len(entries) != len(paths) or len(set(paths)) != len(paths):
+        raise ReleaseError("invalid rollback snapshot size")
+    verified = 0
+    for index, ((file, scope), entry) in enumerate(zip(paths, entries)):
+        base = root if scope == "root" else unit_dir
+        check_parents(file, base)
+        name = str(file.relative_to(base))
+        if (not isinstance(entry, dict) or entry.get("scope") != scope
+                or entry.get("path") != name or entry.get("backup") != str(index)
+                or type(entry.get("present")) is not bool):
+            raise ReleaseError("invalid rollback snapshot entry")
+        backup = folder / str(index)
+        if exists(backup) != entry["present"]:
+            raise ReleaseError("invalid rollback backup")
+        if scope == "units" or name in DEPENDENCY_DIRS:
+            expected = root / "systemd" / name if scope == "units" else Path(previous) / "candidate" / name
+            if not backup.is_symlink() or os.readlink(backup) != str(expected):
+                raise ReleaseError("unexpected rollback link")
+            if scope == "units":
+                if str(expected.relative_to(root)) not in inventory:
+                    raise ReleaseError("missing rollback unit")
+            else:
+                safe_root(expected)
+            continue
+        if backup.is_symlink():
+            raise ReleaseError("invalid rollback backup")
+        if scope == "root" and name == ".release-current":
+            if not backup.is_file() or backup.read_text().strip() != previous:
+                raise ReleaseError("rollback marker mismatch")
+        elif scope == "root" and name in inventory:
+            if not backup.is_file() or digest(backup.read_bytes()) != inventory[name]["sha256"]:
+                raise ReleaseError("rollback inventory mismatch")
+            verified += 1
+    if verified != len(inventory):
+        raise ReleaseError("incomplete rollback inventory")
+    return {"rollback_performed": False, "snapshot_entries": len(entries),
+            "verified_inventory_files": verified,
+            "target_provenance_sha256": digest((Path(previous) / "provenance.json").read_bytes())}
+
+
 def check_current_admission(tx, state, root, unit_dir):
     helper = verified_current_helper(tx, state, root, unit_dir)
     verify_recovery_ready(state["protection"], installed_cli=helper)
@@ -1919,6 +1985,7 @@ def main():
     reconcile.add_argument("--release-id", required=True)
     reconcile.add_argument("--inspect-only", action="store_true")
     sub.add_parser("inspect-current-claim").add_argument("transaction")
+    sub.add_parser("inspect-rollback").add_argument("transaction")
     for name in ("activate", "bootstrap", "commit", "abort", "restore", "status", "check-admission"):
         sub.add_parser(name).add_argument("transaction")
     held = sub.add_parser("activate-held", help="install coordinated files while protected senders remain held")
@@ -1990,6 +2057,9 @@ def main():
             tx, state, locked_root, unit_dir = transaction(args.transaction)
             if root != locked_root:
                 raise ReleaseError("release transaction moved between roots")
+            if args.command == "inspect-rollback":
+                print(json.dumps(inspect_rollback(tx, state, root, unit_dir)))
+                return
             if args.command == "inspect-current-claim":
                 print(json.dumps(inspect_current_claim(tx, state, root, unit_dir)))
                 return

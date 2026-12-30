@@ -1,0 +1,17 @@
+{
+  "schema": "wag.spec60.release-check.v1",
+  "observed_at": "2026-12-30T10:52:32Z",
+  "transaction": "runtime-l2a_86oa",
+  "release_id": "ec8772d57f884230b64971089e5141ef",
+  "status": "recorded",
+  "search_status": "degraded",
+  "search_reason": "quality_failed",
+  "protection_status": "partial",
+  "backend_transactions": 1,
+  "result_count": 6,
+  "responsive_engine_count": 1,
+  "cooldown_refusals": 1,
+  "egress_status": "not_checked",
+  "readiness_after": {"core_ok": true, "public_connectivity_ok": false, "status": "degraded", "public_reason": "quality_failed"},
+  "interpretation": "one protected release transaction recorded honestly; no public readiness or dual-engine supply claim"
+}

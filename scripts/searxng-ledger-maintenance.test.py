@@ -111,6 +111,11 @@ class RecoveryFixtures:
                 raise self.failure
             return self.selections
 
+        def unfinished_poison(self):
+            if self.failure:
+                raise self.failure
+            return self.selections
+
         def seal(self, *, clear_poison=()):
             if clear_poison != self.selections:
                 raise AssertionError("proof selection changed")

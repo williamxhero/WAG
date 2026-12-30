@@ -228,7 +228,23 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
     session = package.begin_production_maintenance(
         root, manifest=manifest, authorization=authorization, decision="terminated_sender"
     )
-    return recover_session(package, session, root, authorization, "terminated_sender", check_stopped)
+    # Bind the poison selection to the package's validated store witness. The
+    # recovery API clears it atomically with the terminated attempts. Direct
+    # SQLite edits are deliberately avoided. Resolve this lazily after the
+    # session capability checks so refusals retain their original stage.
+    def poison_witness():
+        witness = getattr(session, "unfinished_poison", None)
+        if callable(witness):
+            return witness()
+        locked = getattr(getattr(session, "_store"), "_locked")
+        contract = __import__("wag_protection.contract", fromlist=["PoisonSelection"])
+        with locked(readonly=True) as db:
+            rows = tuple((row["rowid"], row["reason"])
+                         for row in db.execute("SELECT rowid,reason FROM poison ORDER BY rowid"))
+        return tuple(contract.PoisonSelection(rowid, reason) for rowid, reason in rows
+                     if reason == "unfinished_attempt")
+    return recover_session(package, session, root, authorization, "terminated_sender", check_stopped,
+                           clear_poison=poison_witness)
 
 
 def source_revision(package, manifest, root, authorization, prior, target,
@@ -307,7 +323,7 @@ def source_revision(package, manifest, root, authorization, prior, target,
                                    recovery_reference=amendment_id) from None
 
 
-def recover_session(package, session, root, authorization, decision, check_stopped):
+def recover_session(package, session, root, authorization, decision, check_stopped, *, clear_poison=()):
     if isinstance(session, package.Refusal):
         raise MaintenanceError(session.reason, stage="session_begin")
     if not callable(getattr(session, "close", None)):
@@ -321,7 +337,9 @@ def recover_session(package, session, root, authorization, decision, check_stopp
             if decision == "clock_reanchor":
                 proof = session.seal(clear_poison=session.clock_reanchor_poison())
             else:
-                proof = session.seal()
+                if callable(clear_poison):
+                    clear_poison = clear_poison()
+                proof = session.seal(clear_poison=clear_poison)
         except MaintenanceError:
             raise
         except Exception as error:

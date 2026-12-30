@@ -117,6 +117,12 @@ Reassess the relevant decision when publisher terms, authorization or the
 pinned handler changes. [The December 29 review](spec141-publisher-review-20261229.md)
 separates these decisions from copyright restrictions on redistribution.
 
+The [InfoQ handler](spec82-rsshub-infoq-handler-policy-followup-20261228.md)
+can fetch content URLs supplied by a detail API in parallel. Its
+`dynamic_content_url_hold` blocks sampling until the destination hosts,
+paths and content permissions are reviewed. The 36Kr hot list remains
+under `waf_challenge_hold`. Both checks apply on resume as well.
+
 ### Review a subset before contacting RSSHub
 
 Run the following from the repository root with a private [source policy](#private-snapshot-handoff-to-the-index). The preview reads local files only. It creates no journal, sends no requests and grants no approval.

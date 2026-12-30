@@ -591,6 +591,8 @@ class ProbeTests(unittest.TestCase):
         causes = {**{route: "robots_review_hold" for route in probe.ROBOTS_HOLDS},
                   **{route: "publisher_terms_hold" for route in probe.TERMS_HOLDS},
                   **{route: "host_stopped" for route in probe.STOPPED_ENTRIES},
+                  "/infoq/recommend": "dynamic_content_url_hold",
+                  "/36kr/hot-list": "waf_challenge_hold",
                   "/163/news/rank/whole/click/day": "unsupported_rank_category",
                   "/nbd/daily": "policy_bound_feed_redirect_forbidden"}
         rows = [row for row in probe.load_catalog(CATALOG) if row["route"] in causes]
@@ -665,7 +667,7 @@ class ProbeTests(unittest.TestCase):
         report = json.loads(raw)
         self.assertEqual(report["counts"], {"proxy_required": 3, "publisher_terms_hold": 6, "host_stopped": 3,
                          "robots_review_hold": 8, "waf_challenge_hold": 1, "unsafe_feed_redirect": 1,
-                         "unsupported_rank_category": 1, "review_required": 68})
+                         "unsupported_rank_category": 1, "dynamic_content_url_hold": 1, "review_required": 67})
         self.assertEqual((report["route_count"], report["sample_slots"]), (91, 273))
         self.assertEqual(report["catalog_sha256"], probe.digest(CATALOG.read_bytes()))
         rows = probe.load_catalog(CATALOG)
@@ -683,6 +685,24 @@ class ProbeTests(unittest.TestCase):
         bad.write_bytes(probe.canonical(registry))
         with patch.object(probe, "REGISTRY", bad), self.assertRaisesRegex(ValueError, "unmatched"):
             probe.preflight(CATALOG)
+
+    def test_infoq_review_blocks_article_reads_from_an_existing_feed(self):
+        review = json.loads((ROOT / "docs/spec82-rsshub-infoq-handler-policy-followup-20261228.json").read_bytes())
+        self.assertEqual(review["decision"], "disabled_permission_and_dynamic_path_unresolved")
+        row = next(r for r in probe.load_catalog(CATALOG) if r["route"] == review["source"]["route"])
+        self.assertEqual(probe.static_refusal(row), "dynamic_content_url_hold")
+        journal = self.journal(catalog=[row])
+        origin = "http://127.0.0.1:18081"
+        journal.append({"type": "feed", "source": row, "source_url": origin + row["route"],
+                        "status": "ok", "cause": None, "item_count": 1, "format": "rss",
+                        "items": [{"page_url": "https://example.org/1", "feed_dates": []}]})
+        with patch.object(probe, "SafeHTTP") as client:
+            client.origin = origin
+            report = probe.run_probe([row], journal, client)
+            client.fetch.assert_not_called()
+            self.assertEqual(report["raw_event_counts"]["attempt"], 0)
+            self.assertEqual(report["sample_denominator"], 3)
+            self.assertEqual(report["observed_source_samples"], 0)
 
     def test_publisher_sampling_decisions_block_even_an_interrupted_feed_before_article_reads(self):
         findings = json.loads((ROOT / "docs/spec82-rsshub-terms-review-20261228.json").read_bytes())
@@ -1301,6 +1321,7 @@ class ProbeTests(unittest.TestCase):
         rows = probe.load_catalog(CATALOG)
         expected = ['proxy_required' if row['note'] == '走代理' else
                     'robots_review_hold' if row['route'] in probe.ROBOTS_HOLDS else
+                    'dynamic_content_url_hold' if row['route'] == '/infoq/recommend' else
                     'waf_challenge_hold' if row['route'] in probe.WAF_HOLDS else
                     'publisher_terms_hold' if row['route'] in probe.TERMS_HOLDS else
                     'unsafe_feed_redirect' if row['route'] == '/nbd/daily' else

@@ -152,6 +152,7 @@ COVERAGE_QUERIES = {POLICY_ROUTE: "sorted=false&limit=3", DIGEST_ROUTE: "limit=3
 REGISTRY = Path(__file__).with_name("spec82-rsshub-registry.json")
 # The pinned router matches both paths, but it never runs the handler during
 # registry discovery. Recheck these against rank.ts and daily.ts on image changes.
+INFOQ_ROUTE = "/infoq/recommend"
 INVALID_RANK = "/163/news/rank/whole/click/day"
 DAILY_REDIRECT = "/nbd/daily"
 # Reviewed entry paths with a matching robots exclusion. Re-evaluate when
@@ -190,6 +191,7 @@ def review_stopped(host):
 
 
 HANDLER_NOTES = {
+    INFOQ_ROUTE: ["dynamic_content_url_hold", "parallel_detail_posts", "aggregation_permission_unconfirmed"],
     **{route: ["robots_review_hold"] for route in ROBOTS_HOLDS},
     **{route: ["waf_challenge_hold"] for route in WAF_HOLDS},
     **{route: ["publisher_terms_hold"] for route in TERMS_HOLDS},
@@ -232,6 +234,8 @@ def static_refusal(row, *, direct=False, policy_bound=False):
         return "waf_challenge_hold"
     if route in TERMS_HOLDS:
         return "publisher_terms_hold"
+    if route == INFOQ_ROUTE:
+        return "dynamic_content_url_hold"
     if route == INVALID_RANK:
         return "unsupported_rank_category"
     if route == DAILY_REDIRECT:
@@ -609,7 +613,7 @@ class SafeHTTP:
 SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "request_cap", "clock_rollback",
                "timeout", "dns_failed", "non_public_address", "unsafe_publisher_url", "unsafe_feed_redirect",
                "header_cap", "byte_cap", "unsupported_encoding", "transport_error", "tls_failed", "http_403", "http_429",
-               "waf_challenge_hold",
+               "waf_challenge_hold", "dynamic_content_url_hold",
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
                "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted",
                "subscription_disabled", "proxy_required", "unsupported_rank_category",

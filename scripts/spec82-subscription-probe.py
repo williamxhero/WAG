@@ -161,6 +161,9 @@ ROBOTS_HOLDS = frozenset({
     "/weibo/search/hot", "/zhihu/hot", "/zhihu/daily", "/eeo/kuaixun",
     "/bilibili/hot-search", "/bilibili/popular/all", "/xueqiu/hots", "/huxiu/article",
 })
+# The pinned 36Kr hot-list handler invokes RSSHub's WAF challenge path. Keep
+# the route out of automated sampling until an operator reviews that behavior.
+WAF_HOLDS = frozenset({"/36kr/hot-list"})
 # See the 2026-12-28 terms review and the 2026-12-29 follow-up for Xinhua.
 TERMS_HOLDS = frozenset({
     "/sspai/index", "/stcn/article/list/yw", "/stcn/article/list/kx",
@@ -188,6 +191,7 @@ def review_stopped(host):
 
 HANDLER_NOTES = {
     **{route: ["robots_review_hold"] for route in ROBOTS_HOLDS},
+    **{route: ["waf_challenge_hold"] for route in WAF_HOLDS},
     **{route: ["publisher_terms_hold"] for route in TERMS_HOLDS},
     **{route: ["host_stopped", REVIEW_STOPS[host]] for route, host in STOPPED_ENTRIES.items()},
     **{route: ["written_use_permission_unconfirmed", "conditional_list_apis", "article_helper"]
@@ -224,6 +228,8 @@ def static_refusal(row, *, direct=False, policy_bound=False):
         return "host_stopped"
     if route in ROBOTS_HOLDS:
         return "robots_review_hold"
+    if route in WAF_HOLDS:
+        return "waf_challenge_hold"
     if route in TERMS_HOLDS:
         return "publisher_terms_hold"
     if route == INVALID_RANK:
@@ -603,6 +609,7 @@ class SafeHTTP:
 SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "request_cap", "clock_rollback",
                "timeout", "dns_failed", "non_public_address", "unsafe_publisher_url", "unsafe_feed_redirect",
                "header_cap", "byte_cap", "unsupported_encoding", "transport_error", "tls_failed", "http_403", "http_429",
+               "waf_challenge_hold",
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
                "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted",
                "subscription_disabled", "proxy_required", "unsupported_rank_category",

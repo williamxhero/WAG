@@ -664,8 +664,8 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(raw, probe.canonical(probe.preflight(CATALOG)) + b"\n")
         report = json.loads(raw)
         self.assertEqual(report["counts"], {"proxy_required": 3, "publisher_terms_hold": 6, "host_stopped": 3,
-                         "robots_review_hold": 8, "unsafe_feed_redirect": 1,
-                         "unsupported_rank_category": 1, "review_required": 69})
+                         "robots_review_hold": 8, "waf_challenge_hold": 1, "unsafe_feed_redirect": 1,
+                         "unsupported_rank_category": 1, "review_required": 68})
         self.assertEqual((report["route_count"], report["sample_slots"]), (91, 273))
         self.assertEqual(report["catalog_sha256"], probe.digest(CATALOG.read_bytes()))
         rows = probe.load_catalog(CATALOG)
@@ -1301,6 +1301,7 @@ class ProbeTests(unittest.TestCase):
         rows = probe.load_catalog(CATALOG)
         expected = ['proxy_required' if row['note'] == '走代理' else
                     'robots_review_hold' if row['route'] in probe.ROBOTS_HOLDS else
+                    'waf_challenge_hold' if row['route'] in probe.WAF_HOLDS else
                     'publisher_terms_hold' if row['route'] in probe.TERMS_HOLDS else
                     'unsafe_feed_redirect' if row['route'] == '/nbd/daily' else
                     'unsupported_rank_category' if row['route'] == '/163/news/rank/whole/click/day'

@@ -329,8 +329,8 @@ test('canary checks the release diagnostic contract before dispatching and rejec
   }
 });
 
-for (const version of ['standard', 'general']) {
-  test(`Tencent ${version} canary keeps the fixed site and reserves three cents before its only send`, async t => {
+for (const version of ['lite', 'standard', 'general']) for (const scoped of [false, true]) {
+  test(`Tencent ${version} canary selects ${scoped ? 'WeChat' : 'web'} and reserves three cents before its only send`, async t => {
     const root = await mkdtemp(path.join(tmpdir(), 'wag-canary-'));
     const databasePath = path.join(root, 'budget.sqlite');
     const now = () => Date.parse('2026-10-13T12:00:00Z');
@@ -353,7 +353,8 @@ for (const version of ['standard', 'general']) {
         };
         return req;
       } });
-    const result = await runProviderCanary(['--provider', 'tencent', '--query', 'Private query', '--confirm-send'], { runtimeFactory });
+    const query = scoped ? 'WeChat Private query' : 'Private query';
+    const result = await runProviderCanary(['--provider', 'tencent', '--query', query, '--confirm-send'], { runtimeFactory });
     assert.equal(result.status, 'success');
     assert.equal(result.posterior_version, version);
     assert.deepEqual(result.diagnostic, { stage: 'complete', auth_success: true, page_count: 1, parsed_page_count: 1, result_count: 1 });
@@ -362,7 +363,7 @@ for (const version of ['standard', 'general']) {
     assert.equal(result.spend_cents, 3);
     assert.equal(result.budget.globalMonthlyCents, 4);
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].body, { Query: 'Private query', Site: 'mp.weixin.qq.com' });
+    assert.deepEqual(calls[0].body, { Query: query, ...(scoped ? { Site: 'mp.weixin.qq.com' } : {}) });
     assert.equal(calls[0].usage.providers.tencent.monthlyCents, 3);
     assert.equal(/Private|Secret|weixin|dummy/.test(JSON.stringify(result)), false);
   });

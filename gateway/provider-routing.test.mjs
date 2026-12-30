@@ -100,18 +100,19 @@ test('Tencent runtime preserves only projected diagnostics and leaves E4 results
       return req;
     } });
   try {
-    const result = await runtime.dispatch({ provider: 'tencent', query: 'synthetic' });
+    const scoped = { provider: 'tencent', query: 'synthetic', wechat_intent: true };
+    const result = await runtime.dispatch(scoped);
     assert.equal(result.attempts[0].status, 'success');
     assert.deepEqual(result.attempts[0].diagnostic, { stage: 'complete', auth_success: true, page_count: 2, parsed_page_count: 2, result_count: 1 });
     assert.deepEqual(result.results.map(row => row.url), ['https://mp.weixin.qq.com/s/a']);
     assert.equal(result.posterior_version, 'lite');
     assert.equal(result.results[0].date_status, 'claimed');
     assert.equal(budget.snapshot().providers.tencent.monthlyCents, 3);
-    const hit = await runtime.dispatch({ provider: 'tencent', query: 'synthetic' });
+    const hit = await runtime.dispatch(scoped);
     assert.equal(hit.attempts[0].status, 'cache_hit');
     assert.deepEqual(hit.results.map(row => row.url), ['https://mp.weixin.qq.com/s/a']);
     assert.equal(Object.hasOwn(hit.attempts[0], 'diagnostic'), false);
-    const other = { provider: 'tencent', query: 'off-site only' };
+    const other = { provider: 'tencent', query: 'WeChat off-site only' };
     const empty = await runtime.dispatch(other);
     assert.equal(empty.attempts[0].status, 'empty');
     assert.equal(empty.attempts[0].diagnostic.result_count, 0);
@@ -121,6 +122,12 @@ test('Tencent runtime preserves only projected diagnostics and leaves E4 results
     assert.deepEqual(cached.results, []);
     assert.equal(sends, 2);
     assert.equal(budget.snapshot().providers.tencent.monthlyCents, 6);
+    const web = await runtime.dispatch({ provider: 'tencent', query: scoped.query });
+    assert.equal(web.attempts[0].status, 'success');
+    assert.deepEqual(web.results.map(row => row.url), ['https://example.test/a']);
+    assert.deepEqual((await runtime.dispatch(scoped)).results, hit.results);
+    assert.equal(sends, 3);
+    assert.equal(budget.snapshot().providers.tencent.monthlyCents, 9);
   } finally { runtime.close(); }
 });
 

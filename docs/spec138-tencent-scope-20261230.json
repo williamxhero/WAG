@@ -1,0 +1,85 @@
+{
+  "schema": "wag.tencent-scope-comparison.v1",
+  "revision": "231b7b899f851e1b7b133946861510ed8d06977f",
+  "query": "OpenAI",
+  "initial_reserved_cents": 46,
+  "observations": [
+    {
+      "scope": "web",
+      "row": {
+        "schema": "wag.provider-observation.v1",
+        "observation_id": "46e97e91-00e9-4723-95fe-8e513d7ac3ef",
+        "provider": "tencent",
+        "query_id": "q008",
+        "started_at": "2026-12-30T13:36:20.443Z",
+        "attempted_at": "2026-12-30T13:36:20.453Z",
+        "elapsed_ms": 674,
+        "response_received": true,
+        "headers_ms": 656,
+        "status": "success",
+        "resultcount": 10,
+        "reserved_cents": 3,
+        "e4counts": {
+          "claimed": 3,
+          "unknown": 7
+        },
+        "diagnostic": {
+          "stage": "complete",
+          "auth_success": true,
+          "page_count": 10,
+          "parsed_page_count": 10,
+          "result_count": 10
+        }
+      },
+      "detail": {
+        "http": 200,
+        "version": "lite",
+        "pages": 10,
+        "wechat": 0,
+        "error": false,
+        "message": false,
+        "echo": true
+      },
+      "total": 49
+    },
+    {
+      "scope": "wechat",
+      "row": {
+        "schema": "wag.provider-observation.v1",
+        "observation_id": "a7a1ad78-3c3c-489b-8e37-02506b2897f9",
+        "provider": "tencent",
+        "query_id": "q008",
+        "started_at": "2026-12-30T13:36:34.377Z",
+        "attempted_at": "2026-12-30T13:36:34.391Z",
+        "elapsed_ms": 173,
+        "response_received": true,
+        "headers_ms": 171,
+        "status": "invalid_response",
+        "resultcount": 0,
+        "reserved_cents": 3,
+        "diagnostic": {
+          "stage": "pages_array",
+          "auth_success": null,
+          "kind": "invalid_response",
+          "pages_type": "undefined",
+          "response_keys": [
+            "RequestId",
+            "Query",
+            "Version"
+          ],
+          "query_echo_matches": true
+        }
+      },
+      "detail": {
+        "http": 200,
+        "version": "lite",
+        "pages": null,
+        "wechat": null,
+        "error": false,
+        "message": false,
+        "echo": true
+      },
+      "total": 52
+    }
+  ]
+}

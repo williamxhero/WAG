@@ -15,6 +15,11 @@ export { PROVIDER_BUDGET_PATH, readClosedProviderMonth } from './provider-budget
 export const PROVIDER_SECRET_PATH = '/data/web-access-gateway/secrets/search-providers.env';
 const NAMES = ['baidu', 'aliyun', 'tencent'];
 
+function wantsWechat(input) {
+  return input.wechat_intent === true || /公众号|微信文章|\bwechat\b/i.test(input.query) ||
+    /(?:^|[\s"'(（，。])(?:site:|https?:\/\/)?mp\.weixin\.qq\.com(?=$|[\s/"')），。])/i.test(input.query);
+}
+
 function abortable(operation, signal) {
   return new Promise((resolve, reject) => {
     const abort = () => reject(Object.assign(new Error('Search deadline exceeded'), { kind: 'timeout' }));
@@ -137,11 +142,20 @@ export function createSearchProviderRuntime({ env = process.env, databasePath = 
       const transport = Object.freeze(Object.assign(input => nativeTransport({ ...input,
         signal: currentSignal ? AbortSignal.any([input.signal, currentSignal]) : input.signal }), { estimatedCostCents: nativeTransport.estimatedCostCents }));
       costs[name] = transport.estimatedCostCents;
-      const adapter = createProviderAdapter({ name, enabled: true, transport, ...(name === 'tencent' ? { site: 'mp.weixin.qq.com',
-        tencentCostPolicy: Object.freeze({ transport, version: 'documented-max', costCents: transport.estimatedCostCents }) } : {}) });
-      configured.push(Object.freeze({ name, enabled: true, cacheIdentity: input => adapter.cacheIdentity(input),
-        get posteriorVersion() { return adapter.posteriorVersion; },
-        async search(input) { currentSignal = input.signal; try { return await adapter.search(input); } finally { currentSignal = undefined; } } }));
+      const options = { name, enabled: true, transport, ...(name === 'tencent' ? {
+        tencentCostPolicy: Object.freeze({ transport, version: 'documented-max', costCents: transport.estimatedCostCents }) } : {}) };
+      const web = createProviderAdapter(options);
+      const wechat = name === 'tencent' && createProviderAdapter({ ...options, site: 'mp.weixin.qq.com' });
+      // The adapter includes its site in both the cache and in-flight identity.
+      const select = input => wechat && wantsWechat(input) ? wechat : web;
+      let active = web;
+      configured.push(Object.freeze({ name, enabled: true, cacheIdentity: input => select(input).cacheIdentity(input),
+        get posteriorVersion() { return active.posteriorVersion; },
+        async search(input) {
+          active = select(input);
+          currentSignal = input.signal;
+          try { return await active.search(input); } finally { currentSignal = undefined; }
+        } }));
     } catch { unavailable[name] = 'provider_configuration_error'; }
   }
   let budget;
@@ -312,8 +326,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
       const pageLimit = strict ? Math.min(maxCandidates, input.news_max_reads ?? maxCandidates) : 20;
       const readFailures = [];
       const bindingFailures = [];
-      const wechat = input.wechat_intent === true || /公众号|微信文章|\bwechat\b/i.test(input.query) ||
-        /(?:^|[\s"'(（，。])(?:site:|https?:\/\/)?mp\.weixin\.qq\.com(?=$|[\s/"')），。])/i.test(input.query);
+      const wechat = wantsWechat(input);
       function merge(items, provider, limit = 20) {
         const positions = new Map();
         for (const item of items) {
@@ -515,6 +528,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
           attempts.push({ provider: name, status: 'verification_budget_exhausted' }); return;
         }
         const response = await dispatchOne({ provider: name, query: input.query,
+          ...(name === 'tencent' ? { wechat_intent: wechat } : {}),
           mode: strict ? 'strict' : input.news_mode ? 'news' : 'general', timeWindow: input.time_range ?? (strict ? 'day' : null), signal, deadlineAt });
         attempts.push(...response.attempts.map(item => ({ ...item, ...(response.posterior_version ? { posterior_version: response.posterior_version } : {}) })));
         const items = response.results.map(item => ({ title: item.title, url: item.url, content: item.snippet,

@@ -219,6 +219,7 @@ function supplyTargets(rows, timed) {
 // snapshot. A failure can start a new cooldown during the request itself.
 function cooldownAudit(rows) {
   const audit = { pool_calls: 0, cooling_slots: 0, selected_while_cooling: 0,
+    http_observed: 0, zero_http_attempts: 0, http_unconfirmed: 0,
     connection_observed: 0, zero_connections: 0, absent_from_complete_summary: 0, unconfirmed: 0 };
   for (const row of rows) {
     const pool = row.engine_pool;
@@ -230,6 +231,13 @@ function cooldownAudit(rows) {
       audit.cooling_slots++;
       if (pool.engines.includes(engine)) audit.selected_while_cooling++;
       const matches = Array.isArray(native?.engines) ? native.engines.filter(e => e.engine === engine) : [];
+      // Count each cooling engine once. A reused socket can carry traffic even
+      // when the native connection counter is zero. Legacy rows lack HTTP counts.
+      if (matches.some(e => Number.isSafeInteger(e.http_attempts) && e.http_attempts > 0)) {
+        audit.http_observed++;
+      } else if (native?.status === 'complete' && matches.length && matches.every(e => e.http_attempts === 0)) {
+        audit.zero_http_attempts++;
+      } else audit.http_unconfirmed++;
       if (matches.some(e => Number.isSafeInteger(e.connection_attempts) && e.connection_attempts > 0)) {
         audit.connection_observed++;
       } else if (native?.status === 'complete' && Array.isArray(native.engines)

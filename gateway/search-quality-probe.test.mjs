@@ -449,11 +449,16 @@ test('cooldown audit uses the selected pool and native attempts, excluding new p
   });
   const rows = [record([entry('b', 1)]), record([entry('a', 0)]), record([entry('a', null)]),
     record([entry('a', 0), entry('a', 1)], 'partial', ['a']), record([entry('b', 1)], 'partial'),
-    record([]), record(null), { params: { query: 'fixture' } }];
+    record([]), record(null), { params: { query: 'fixture' } },
+    record([{ ...entry('a', 0), http_attempts: 1 }, { ...entry('a', 0), http_attempts: 2 }]),
+    record([{ ...entry('a', 0), http_attempts: 0 }]),
+    record([{ ...entry('a', 0), http_attempts: 0 }], 'partial'),
+    record([{ ...entry('a', 0), http_attempts: 1 }], 'partial')];
   assert.ok(!JSON.stringify(rows).includes('omit'));
   assert.deepEqual(summarizeProbe(rows).supply.native_supply[0].cooldown_audit, {
-    pool_calls: 7, cooling_slots: 7, selected_while_cooling: 1, connection_observed: 1,
-    zero_connections: 1, absent_from_complete_summary: 1, unconfirmed: 4,
+    pool_calls: 11, cooling_slots: 11, selected_while_cooling: 1, connection_observed: 1,
+    http_observed: 2, zero_http_attempts: 1, http_unconfirmed: 8,
+    zero_connections: 3, absent_from_complete_summary: 1, unconfirmed: 6,
   });
 });
 

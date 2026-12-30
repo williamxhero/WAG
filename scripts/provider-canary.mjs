@@ -96,6 +96,13 @@ export async function runProviderCanary(args, { runtimeFactory, initializeBudget
   try {
     runtime = factory();
     const response = await runtime.dispatch({ ...input, signal: AbortSignal.timeout(10000) });
+    // A malformed adapter envelope is an upstream contract failure. Keep it
+    // distinct from a budget storage failure in the canary receipt.
+    if (!response || !Array.isArray(response.results) || !Array.isArray(response.attempts)) {
+      return { provider: input.provider, status: 'invalid_response', resultcount: 0,
+        e4counts: { claimed: 0, unknown: 0 }, posterior_version: null, spend_cents: null,
+        budget: safeBudget(response?.provider_budget) };
+    }
     const status = STATUSES.has(response.attempts?.[0]?.status) ? response.attempts[0].status : 'invalid_response';
     const budget = safeBudget(response.provider_budget);
     const spend = response.reserved_cents;

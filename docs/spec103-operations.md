@@ -79,6 +79,12 @@ Check the transaction binding before diagnosing ledger damage. A complete
 claim with stale evidence confirms previous consumption only. It cannot
 refresh readiness or authorize another search.
 
+A `release_consumed` refusal leaves the current claim unverified and exits
+with status 1. The adapter can reject an invalid fingerprint, a missing row
+or a row with different artifact or configuration digests. The refusal alone
+does not establish consumption or reuse. Do not substitute another release's
+receipt or retry the search.
+
 If the release helper reports `status=unknown`, `reason=storage_error` and
 `backend_transactions=0` while claiming an ID, keep the reported `release_id`.
 SQLite may already have committed the claim before a directory sync or lock

@@ -1640,11 +1640,19 @@ def inspect_current_claim(tx, state, root, unit_dir):
     interpreter = load(manifest).get("python_executable")
     if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
         raise ReleaseError("missing approved interpreter")
-    output, _ = run([interpreter, "-I", "-S", "-B", helper, "reconcile-release-claim",
-                     "--root", "/var/lib/wag-route-probe", "--manifest", manifest,
-                     "--manifest-digest", binding["manifest_sha256"], "--release-id", attempt],
-                    "committed claim audit", timeout=30)
-    receipt = recovery_json(output)
+    command = [interpreter, "-I", "-S", "-B", helper, "reconcile-release-claim",
+               "--root", "/var/lib/wag-route-probe", "--manifest", manifest,
+               "--manifest-digest", binding["manifest_sha256"], "--release-id", attempt]
+    output, status = run(command, "committed claim audit", timeout=30, allowed=(0, 1))
+    try:
+        receipt = recovery_json(output)
+    except (ValueError, RecursionError):
+        raise ReleaseError("committed claim audit failed") from None
+    if status:
+        if (status == 1 and isinstance(receipt, dict) and set(receipt) == {"error", "reason"}
+                and receipt["error"] is True and receipt["reason"] == "release_consumed"):
+            raise ReleaseError("committed claim audit refused (release_consumed)")
+        raise ReleaseError("committed claim audit failed")
     descriptor = dict(version=2, contract="wag.outbound.v2",
                       **{k: binding[k] for k in ("artifact_digest", "registry_digest", "config_digest")})
     claim = receipt.get("release_claim") if isinstance(receipt, dict) else None

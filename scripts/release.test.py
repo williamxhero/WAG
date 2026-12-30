@@ -338,6 +338,27 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
                 self.assertEqual(argv[4:6], [root / helper, "reconcile-release-claim"])
                 self.assertEqual(argv[-6:], ["--manifest", manifest, "--manifest-digest", pin,
                                              "--release-id", state["release_id"]])
+                self.assertEqual(run.call_args.kwargs["allowed"], (0, 1))
+                refusal = '{"error":true,"reason":"release_consumed"}'
+                for output, status, expected in (
+                    (refusal, 1, "committed claim audit refused (release_consumed)"),
+                    (refusal, 0, "committed claim mismatch"),
+                    (refusal, 2, "committed claim audit failed"),
+                    (refusal.replace("true", "1"), 1, "committed claim audit failed"),
+                    ('{"extra":"private",' + refusal[1:], 1, "committed claim audit failed"),
+                    ('{"error":false,' + refusal[1:], 1, "committed claim audit failed"),
+                    ("[]", 1, "committed claim audit failed"),
+                    ("private", 1, "committed claim audit failed"),
+                    (json.dumps(receipt), 1, "committed claim audit failed"),
+                ):
+                    with self.subTest(output=output, status=status):
+                        run.reset_mock()
+                        run.return_value = (output, status)
+                        with self.assertRaises(release.ReleaseError) as caught:
+                            inspect()
+                        self.assertEqual(str(caught.exception), expected)
+                        run.assert_called_once()
+                        self.assertEqual(run.call_args.args[0], argv)
                 for wrong in (dict(receipt, descriptor=dict(receipt["descriptor"], registry_digest="f"*64)),
                               dict(receipt, release_claim=dict(claim, release_id="e"*32)),
                               dict(receipt, release_claim=dict(claim, ingress_used=1))):

@@ -2,6 +2,8 @@
 
 Last verified 2026-12-30. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
+- [x] #60 #74 #103 #108 Production recovery on `yosef-server` on 2026-12-30. The SearXNG uWSGI worker holding `/var/lib/wag-route-probe/lock` was identified from `/proc/locks`, the service was restarted, and the installed `terminated-sender` maintenance flow reconciled one interrupted native Bing attempt (`recovery_id=10`, `terminated_count=1`). All five core services returned active and the protection descriptor snapshot succeeded. Core readiness passed. Public readiness remains degraded with no current release-bound public evidence. A live smoke run passed 10/12 cases, with only protected-supply completeness and public readiness failing, so no production-quality gate is claimed.
+
 [PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) include exact-head verification of product-code candidate `3671a11f7`: all WAG jobs passed in [run 52656329104](https://github.com/williamxhero/WAG/actions/runs/52656329104), and RSSHub offline passed in [run 52656329192](https://github.com/williamxhero/WAG/actions/runs/52656329192). Production gates remain open.
 
 ## Completed

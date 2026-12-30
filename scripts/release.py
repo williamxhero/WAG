@@ -1682,15 +1682,20 @@ def recover_held(tx, state, root, unit_dir, authorization):
             if record["outcome"] == "refused":
                 raise ReleaseError(reason + "; sender holds retained")
             raise ReleaseError("maintenance failed; reconcile before proceeding")
-        identifier, count = receipt["recovery_id"], receipt["terminated_count"]
+        identifier, count, decision = (receipt["recovery_id"], receipt["terminated_count"],
+                                       receipt["status"])
+        valid_count = ((decision == "terminated_sender" and 0 < count < 2**63)
+                       or (decision == "stale_poison" and count == 0))
         if (type(identifier) is not int or not 0 < identifier < 10**18 or type(count) is not int
-                or not 0 < count < 2**63 or receipt != {"status": "terminated_sender", "recovery_id": identifier,
-                                                       "terminated_count": count, "senders": "hold"}):
+                or not valid_count or decision not in {"terminated_sender", "stale_poison"}
+                or receipt != {"status": decision, "recovery_id": identifier,
+                               "terminated_count": count, "senders": "hold"}):
             raise ValueError()
     except (ValueError, KeyError, TypeError):
         raise ReleaseError("invalid terminated sender receipt; sender holds retained") from None
     require_sender_holds(unit_dir)
-    record.update(outcome="confirmed", recovery_id=identifier, terminated_count=count)
+    record.update(outcome="confirmed", recovery_id=identifier, terminated_count=count,
+                  decision=decision)
     write_state(tx, state, "activated_held")
 
 
@@ -1700,7 +1705,10 @@ def resume_held(tx, state, root, unit_dir, recovery_id):
     record = state.get("sender_recovery")
     if (not isinstance(record, dict) or record.get("outcome") != "confirmed"
             or type(record.get("recovery_id")) is not int or record["recovery_id"] != int(recovery_id)
-            or type(record.get("terminated_count")) is not int or not 0 < record["terminated_count"] < 2**63
+            or type(record.get("terminated_count")) is not int
+            or not ((record.get("decision") == "stale_poison" and record["terminated_count"] == 0)
+                    or (record.get("decision", "terminated_sender") == "terminated_sender"
+                        and 0 < record["terminated_count"] < 2**63))
             or not isinstance(record.get("authorization_sha256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", record["authorization_sha256"])
             or "reconciliation_reference" in record or "reason" in record

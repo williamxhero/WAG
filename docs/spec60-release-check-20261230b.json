@@ -1,0 +1,17 @@
+{
+  "schema": "wag.spec60.release-check.v1",
+  "observed_at": "2026-12-30T11:??:??Z",
+  "transaction": "runtime-4pshww0c",
+  "release_id": "49f8130e3e074a61932ce26d24d47165",
+  "status": "recorded",
+  "search_status": "degraded",
+  "search_reason": "quality_failed",
+  "protection_status": "partial",
+  "backend_transactions": 1,
+  "result_count": 6,
+  "responsive_engine_count": 1,
+  "cooldown_refusals": 1,
+  "egress_status": "not_checked",
+  "interpretation": "second independent protected release transaction reproduced the same single-engine degraded result"
+}
+

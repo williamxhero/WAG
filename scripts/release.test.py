@@ -224,63 +224,6 @@ class RollbackInspectionTests(unittest.TestCase):
             self.inspect()
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
-class CurrentClaimReuseTests(unittest.TestCase):
-    def test_current_claim_reuses_verified_predecessor_after_release_consumed(self):
-        spec = importlib.util.spec_from_file_location("release", SOURCE)
-        release = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(release)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            tx, previous = root / "releases/current", root / "releases/previous"
-            tx.mkdir(parents=True)
-            previous.mkdir()
-            (root / "units").mkdir()
-            (root / ".release-current").write_text(str(tx))
-            helper = "scripts/searxng-protection-state.py"
-            (root / "scripts").mkdir()
-            (root / helper).write_bytes(b"installed")
-            inventory = {helper: {"sha256": release.digest(b"installed")}}
-            fields = {"artifact_digest": "a"*64, "registry_digest": "b"*64, "config_digest": "c"*64}
-            manifest = root / "manifest.json"
-            manifest.write_text(json.dumps(dict(fields, schema="wag.protection-artifact.v2",
-                contract="wag.outbound.v2", mode="production",
-                python_executable="/usr/bin/python3.12",
-                module_root="/opt/wag-searxng/artifacts/" + "a"*64 + "/runtime")))
-            binding = release.protection_binding(manifest)
-            (root / "secrets").mkdir()
-            (root / "secrets/gateway.env").write_text(
-                f"WAG_PROTECTION_MANIFEST={manifest}\n"
-                f"WAG_PROTECTION_MANIFEST_SHA256={binding['manifest_sha256']}\n")
-            current = dict(schema=1, status="committed", root=str(root),
-                           unit_dir=str(root / "units"), inventory=inventory,
-                           protection=binding, searxng=True, release_id="d"*32,
-                           rollback_target={"transaction": str(previous),
-                                            "protection": binding})
-            old = dict(current, release_id="e"*32, rollback_target=None)
-            release.save(tx / "state.json", current)
-            release.save(tx / "provenance.json", dict(inventory=inventory,
-                protection=binding, verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
-            release.save(previous / "state.json", old)
-            release.save(previous / "provenance.json", dict(inventory=inventory,
-                protection=binding, verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
-            receipt = dict(enabled=True,
-                descriptor=dict(fields, version=2, contract="wag.outbound.v2"),
-                release_claim=dict(release_id=old["release_id"], state="complete",
-                    ingress_used=True, evidence_state="stale", boot_matches=True, age_s=300))
-            with patch.object(release, "verified_current_helper"), \
-                    patch.object(release, "rollback_target",
-                                 return_value=(binding, inventory)), \
-                    patch.object(release, "run", side_effect=[
-                        (json.dumps({"error": True, "reason": "release_consumed"}), 1),
-                        (json.dumps(receipt), 0),
-                    ]):
-                result = release.inspect_current_claim(tx, current, root, root / "units")
-            self.assertEqual(result["current_release_id"], current["release_id"])
-            self.assertEqual(result["release_id"], old["release_id"])
-            self.assertTrue(result["claim_reused"])
-
-
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
     def test_historical_manifest_cannot_be_substituted_for_committed_release_pin(self):
@@ -395,6 +338,27 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
                 self.assertEqual(argv[4:6], [root / helper, "reconcile-release-claim"])
                 self.assertEqual(argv[-6:], ["--manifest", manifest, "--manifest-digest", pin,
                                              "--release-id", state["release_id"]])
+                self.assertEqual(run.call_args.kwargs["allowed"], (0, 1))
+                refusal = '{"error":true,"reason":"release_consumed"}'
+                for output, status, expected in (
+                    (refusal, 1, "committed claim audit refused (release_consumed)"),
+                    (refusal, 0, "committed claim mismatch"),
+                    (refusal, 2, "committed claim audit failed"),
+                    (refusal.replace("true", "1"), 1, "committed claim audit failed"),
+                    ('{"extra":"private",' + refusal[1:], 1, "committed claim audit failed"),
+                    ('{"error":false,' + refusal[1:], 1, "committed claim audit failed"),
+                    ("[]", 1, "committed claim audit failed"),
+                    ("private", 1, "committed claim audit failed"),
+                    (json.dumps(receipt), 1, "committed claim audit failed"),
+                ):
+                    with self.subTest(output=output, status=status):
+                        run.reset_mock()
+                        run.return_value = (output, status)
+                        with self.assertRaises(release.ReleaseError) as caught:
+                            inspect()
+                        self.assertEqual(str(caught.exception), expected)
+                        run.assert_called_once()
+                        self.assertEqual(run.call_args.args[0], argv)
                 for wrong in (dict(receipt, descriptor=dict(receipt["descriptor"], registry_digest="f"*64)),
                               dict(receipt, release_claim=dict(claim, release_id="e"*32)),
                               dict(receipt, release_claim=dict(claim, ingress_used=1))):

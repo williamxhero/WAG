@@ -79,12 +79,11 @@ Check the transaction binding before diagnosing ledger damage. A complete
 claim with stale evidence confirms previous consumption only. It cannot
 refresh readiness or authorize another search.
 
-When a committed release keeps the same protected artifact and registry as its
-compatible predecessor, the native adapter can return the release_consumed
-refusal for the new release ID. The coordinator then audits the predecessor ID
-from the verified rollback target and reports claim_reused: true with both IDs.
-This preserves the one-claim invariant and does not turn a consumed claim into
-fresh evidence.
+A `release_consumed` refusal leaves the current claim unverified and exits
+with status 1. The adapter can reject an invalid fingerprint, a missing row
+or a row with different artifact or configuration digests. The refusal alone
+does not establish consumption or reuse. Do not substitute another release's
+receipt or retry the search.
 
 If the release helper reports `status=unknown`, `reason=storage_error` and
 `backend_transactions=0` while claiming an ID, keep the reported `release_id`.

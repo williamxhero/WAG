@@ -1640,43 +1640,30 @@ def inspect_current_claim(tx, state, root, unit_dir):
     interpreter = load(manifest).get("python_executable")
     if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
         raise ReleaseError("missing approved interpreter")
-    claim_command = [interpreter, "-I", "-S", "-B", helper, "reconcile-release-claim",
-                     "--root", "/var/lib/wag-route-probe", "--manifest", manifest,
-                     "--manifest-digest", binding["manifest_sha256"], "--release-id"]
-    output, status = run([*claim_command, attempt], "committed claim audit",
-                         timeout=30, allowed=(0, 1))
-    reused = False
-    claim_release_id = attempt
+    command = [interpreter, "-I", "-S", "-B", helper, "reconcile-release-claim",
+               "--root", "/var/lib/wag-route-probe", "--manifest", manifest,
+               "--manifest-digest", binding["manifest_sha256"], "--release-id", attempt]
+    output, status = run(command, "committed claim audit", timeout=30, allowed=(0, 1))
+    try:
+        receipt = recovery_json(output)
+    except (ValueError, RecursionError):
+        raise ReleaseError("committed claim audit failed") from None
     if status:
-        refusal = recovery_json(output)
-        if refusal.get("error") is not True or refusal.get("reason") != "release_consumed":
-            raise ReleaseError("committed claim audit failed")
-        target = rollback_target(state, root)
-        if target is None:
-            raise ReleaseError("committed claim audit consumed without a compatible predecessor")
-        previous = state["rollback_target"]["transaction"]
-        previous_tx, previous_state, _, _ = transaction(previous)
-        claim_release_id = previous_state.get("release_id")
-        if (previous_tx != Path(previous) or previous_state.get("status") != "committed"
-                or not valid_release_id(claim_release_id)):
-            raise ReleaseError("committed claim audit predecessor is invalid")
-        output, _ = run([*claim_command, claim_release_id], "previous claim audit", timeout=30)
-        reused = True
-    receipt = recovery_json(output)
+        if (status == 1 and isinstance(receipt, dict) and set(receipt) == {"error", "reason"}
+                and receipt["error"] is True and receipt["reason"] == "release_consumed"):
+            raise ReleaseError("committed claim audit refused (release_consumed)")
+        raise ReleaseError("committed claim audit failed")
     descriptor = dict(version=2, contract="wag.outbound.v2",
                       **{k: binding[k] for k in ("artifact_digest", "registry_digest", "config_digest")})
     claim = receipt.get("release_claim") if isinstance(receipt, dict) else None
     # The installed adapter validates age and state transitions. Return only bounded audit fields.
-    if (not isinstance(claim, dict) or claim.get("release_id") != claim_release_id
+    if (not isinstance(claim, dict) or claim.get("release_id") != attempt
             or receipt.get("enabled") is not True or canonical(receipt.get("descriptor")) != canonical(descriptor)
             or claim.get("state") not in ("claimed", "complete", "unknown")
             or claim.get("evidence_state") not in ("absent", "invalid", "stale", "valid")
             or any(type(claim.get(k)) is not bool for k in ("ingress_used", "boot_matches"))):
         raise ReleaseError("committed claim mismatch")
-    result = {k: claim[k] for k in ("release_id", "state", "ingress_used", "evidence_state", "boot_matches")}
-    if reused:
-        result.update(claim_reused=True, current_release_id=attempt)
-    return result
+    return {k: claim[k] for k in ("release_id", "state", "ingress_used", "evidence_state", "boot_matches")}
 
 
 def recovery_json(output):

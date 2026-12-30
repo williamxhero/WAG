@@ -179,6 +179,10 @@ test('the local cooldown is capped and only applies to classes without a SearXNG
   for (const raw of ['暂停服务: 验证码', '请求过于频繁', '拒绝访问']) health.recordFailure('quark', raw, clock.t);
   assert.equal(health.shouldSkip('quark', clock.t), false, 'not locally cooled');
 
+  // SearXNG also reports suspended timeouts. They must use the native suspension only.
+  assert.equal(health.recordFailure('bing', '暂停服务: 超时', clock.t).cooled, false);
+  assert.equal(health.shouldSkip('bing', clock.t), false, 'native suspension is not duplicated locally');
+
   // timeout / upstream_error / crash are the ones that need the local cooldown, capped at the TTL.
   for (let i = 0; i < 5; i++) health.recordFailure('bing', '超时', clock.t);
   assert.deepEqual(health.snapshot(clock.t).cooldown_engines.map(item => item.engine), ['bing']);

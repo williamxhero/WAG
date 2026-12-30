@@ -29,6 +29,7 @@ const RATE_LIMITED = /频繁|限流|too many requests|rate[\s_-]?limit|^429$|\b(
 const UPSTREAM_ERROR = /服务器\s*API\s*错误|(?:server|upstream)[\s_-]*(?:api[\s_-]*)?error|bad gateway|service unavailable/i;
 const CRASH = /崩溃|crash|panic/i;
 const FORBIDDEN = /拒绝访问|forbidden|access denied|blocked/i;
+const SUSPENDED = /暂停服务|suspended/i;
 
 // Map a raw SearXNG failure reason (for example `暂停服务: 验证码`) to a stable class. Anything we do
 // not recognize is `unknown` — never silently folded into a class we would act on.
@@ -42,6 +43,10 @@ export function classifyFailureReason(raw) {
   if (CRASH.test(text)) return 'crash';
   if (FORBIDDEN.test(text)) return 'forbidden';
   return 'unknown';
+}
+
+function hasSearxngSuspension(raw) {
+  return SUSPENDED.test(String(raw ?? ''));
 }
 
 // Failure counts by class for one response's `unresponsive_engines` list ([engine, reason] pairs).
@@ -150,7 +155,11 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
     if (!engine) return { engine, failureClass: 'unknown', cooled: false };
     prune(t);
     const failureClass = classifyFailureReason(rawReason);
-    if (!LOCALLY_COOLED_CLASSES.has(failureClass)) return { engine, failureClass, cooled: false };
+    // SearXNG's suspended responses already carry the engine's own backoff state.
+    // Do not add a second WAG cooldown for a suspended timeout or upstream failure.
+    if (!LOCALLY_COOLED_CLASSES.has(failureClass) || hasSearxngSuspension(rawReason)) {
+      return { engine, failureClass, cooled: false };
+    }
     const prior = entries.get(engine);
     const failures = prior ? prior.failures + 1 : 1;
     // Exponential backoff across failed half-open attempts, capped by the state TTL.

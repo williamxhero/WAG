@@ -1,0 +1,14 @@
+{
+  "schema": "wag.spec60.single-live-observation.v1",
+  "observed_at": "2026-12-30T10:01:38.058Z",
+  "trace_id": "b65c5a90-6dd6-4bd7-86c2-84e80cdf397e",
+  "query": "人工智能 产业政策 2026年12月",
+  "categories": "news",
+  "engines": ["chinaso news", "yandex"],
+  "result_count": 16,
+  "sampled_first_10_engine_counts": {"yandex": 10},
+  "sampled_first_10_category_counts": {"general": 10},
+  "diagnostics_fields_present": false,
+  "quality_gate": "failed",
+  "interpretation": "single bounded observation only; no supply, freshness, or readiness claim"
+}

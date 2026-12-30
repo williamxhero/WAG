@@ -1,0 +1,9 @@
+{
+  "schema": "wag.spec60-healthcheck-mode.v1",
+  "observed_at": "2026-12-30T10:24:00Z",
+  "host": "yosef-server",
+  "services": {"searxng":"active","web-access-gateway":"active","web-access-egress-proxy":"active","web-access-crawl4ai":"active","web-access-playwright":"active"},
+  "core_only": {"exit_code": 0,"core_ok": true,"public_connectivity_ok": false,"status":"degraded"},
+  "full": {"exit_code": 1,"core_ok": true,"public_connectivity_ok": false,"status":"degraded","proxy_restarts":0},
+  "interpretation": "core dependencies healthy; public connectivity remains unknown and full healthcheck intentionally fails closed"
+}

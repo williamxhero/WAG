@@ -645,6 +645,38 @@ test('published_at coverage separates verified page instants from API claims and
   }
 });
 
+test('zero new connections alone cannot establish whether HTTP was attempted', () => {
+  const rows = [1, null, undefined, 0].map(http_attempts => ({
+    params: { query: 'fixture' }, query_echo_ok: true, results: [], started_at: '2026-12-30T09:01:00Z',
+    outbound_protection: { status: 'complete', engines: [{ engine: 'a', category: 'news',
+      status: 'admitted', outcome: 'empty', result_count: 0, connection_attempts: 0, http_attempts }] },
+  }));
+  const supply = summarizeProbe(rows).supply;
+  const [bucket] = supply.hourly;
+  assert.equal(bucket.attempted, 1);
+  assert.equal(bucket.http_without_new_connection, 1);
+  assert.equal(bucket.empty, 1);
+  assert.equal(bucket.not_sent, 1);
+  assert.equal(bucket.attempt_unknown, 2);
+  assert.deepEqual(supply.native_supply[0].native_outcomes, { empty: 1, unknown: 2, not_sent: 1 });
+});
+
+test('hourly native refusals separate throttling from cooldown without counting outbound attempts', () => {
+  const searches = ['engine_rate', 'cooldown', 'engine_rate', 'private detail', undefined, '__proto__',
+    'operator_hold', 'domestic_rate'].map((reason, index) => ({
+    trace_id: String(index), params: { query: 'q' }, started_at: '2026-12-30T09:01:00Z',
+    outbound_protection: { engines: [{ engine: index === 7 ? 'b' : 'a', category: 'news',
+      status: index === 6 ? 'unfinished' : 'refused', reason }] },
+  }));
+  const { hourly } = summarizeProbe(searches).supply;
+  assert.equal(hourly[0].refused, 6);
+  assert.equal(hourly[0].unfinished, 1);
+  assert.deepEqual(hourly[0].refusal_reasons, { engine_rate: 2, cooldown: 1, unknown: 3 });
+  assert.deepEqual(hourly[1].refusal_reasons, { domestic_rate: 1 });
+  assert.equal(hourly[0].attempted, 0);
+  assert.equal(hourly[0].success_rate, null);
+});
+
 test('offline supply keeps refused hours, separates configurations and rejects duplicate traces', () => {
   const report = { probe: 'wag-search-quality-probe', gateway_host: 'fixture' };
   function row(trace_id, hour, status, outcome, elapsed_s, config_digest = 'a') {

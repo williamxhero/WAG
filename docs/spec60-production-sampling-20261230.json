@@ -1,0 +1,20 @@
+{
+  "schema": "wag.spec60.production-sampling.v1",
+  "checked_at": "2026-12-30T03:24:00Z",
+  "host": "yosef-server",
+  "method": "20 sequential authenticated web_search calls through the installed MCP gateway",
+  "query_count": 20,
+  "p50_ms": 1751,
+  "p95_ms": 2446,
+  "complete_protected_queries": 0,
+  "queries_with_at_least_two_responsive_engines": 0,
+  "partial_queries": 5,
+  "refused_queries": 15,
+  "engine_observations": {
+    "bing": {"cooldown_refusals": 20},
+    "yandex": {"successful_partial_queries": 5, "engine_rate_refusals": 15}
+  },
+  "result": "failed_quality_gate",
+  "failure_reason": "No query had two responsive engines. Bing remained in cooldown and Yandex entered engine_rate after five admitted searches.",
+  "scope": "Production evidence only. No paid provider call, release claim, or source-permission decision was made."
+}

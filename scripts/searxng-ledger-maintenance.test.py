@@ -268,6 +268,36 @@ class TerminatedSenderTests(RecoveryFixtures, unittest.TestCase):
             self.invoke(package, Mock())
         self.assertEqual(calls, [])
 
+    def test_stale_unfinished_poison_is_reported_before_native_session(self):
+        package, calls = self.package(self.Session(), None)
+
+        class ReadOnlyStore:
+            check_admission = Mock(return_value=self.Refusal("unfinished_attempt"))
+
+            class Locked:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *unused):
+                    return False
+
+                def execute(self, statement):
+                    self.statement = statement
+                    return self
+
+                def fetchone(self):
+                    return (0,)
+
+            def _locked(self, *, readonly):
+                self.readonly = readonly
+                return self.Locked()
+
+        package.open_store.return_value = ReadOnlyStore()
+        with self.assertRaisesRegex(Failure, "stale_unfinished_poison") as raised:
+            self.invoke(package, Mock())
+        self.assertEqual(raised.exception.stage, "admission_check")
+        self.assertEqual(calls, [])
+
     def invoke(self, package, stopped):
         return maintenance["terminated_sender"](
             package, {}, Path("/fixture"), "window-test", stopped

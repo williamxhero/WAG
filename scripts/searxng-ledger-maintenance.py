@@ -225,6 +225,28 @@ def terminated_sender(package, manifest, root, authorization, check_stopped):
         raise MaintenanceError("maintenance_refused", stage="admission_check")
     if admission.reason != "unfinished_attempt":
         raise MaintenanceError(admission.reason, stage="admission_check")
+    # A previous recovery can reconcile every attempt while leaving the
+    # unfinished-attempt poison row behind.  The native terminated-sender
+    # contract cannot consume that poison without an unfinished attempt, so
+    # detect the stale state before opening a maintenance session.  This is a
+    # read-only diagnostic through the validated store witness.  It never
+    # edits SQLite and leaves the native recovery path unchanged for the real
+    # unfinished-attempt case.
+    locked = getattr(store, "_locked", None)
+    if callable(locked):
+        try:
+            with locked(readonly=True) as db:
+                unfinished_count = db.execute(
+                    "SELECT count(*) FROM attempts WHERE outcome IS NULL"
+                ).fetchone()[0]
+        except Exception as error:
+            reason = getattr(error, "reason", None)
+            raise MaintenanceError(
+                reason if isinstance(reason, str) else "storage_error",
+                stage="admission_check",
+            ) from None
+        if type(unfinished_count) is not int or unfinished_count < 1:
+            raise MaintenanceError("stale_unfinished_poison", stage="admission_check")
     session = package.begin_production_maintenance(
         root, manifest=manifest, authorization=authorization, decision="terminated_sender"
     )

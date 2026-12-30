@@ -27,3 +27,15 @@ The official `terminated-sender` flow reached its native recovery call and retur
 Add an approved native stale-poison recovery operation in the A artifact, then run the WAG wrapper against that operation. This requires a new reviewed A artifact or an explicitly supported native API. WAG-only changes cannot safely clear the poison while preserving the ledger recovery contract.
 
 The diagnostic wrapper change is committed as `8dab90b9b`. A formal protected release was prepared and activated with this wrapper, but commit reached the native overlay/protection verification and timed out because the stale native poison remains. The transaction was restored, all rollback hold files were removed, and all five production services were restarted and verified active. The current committed release remains `runtime-nn8hxiti`.
+
+## Completed native recovery and redeployment
+
+The stale-poison contract was built into native artifact `ef30495ab965a98427904c8200f28e62aaca6c94011f753201ce6f0d6b326e9b`.
+Its manifest SHA256 is `e66764dbd071684a807b1327f4fa8e3207643da6221ba16338e2a81585fad771`.
+Fresh isolated validation passed after rebuilding the wheel and installed RECORD files.
+
+Native recovery completed with `recovery_id=12`, `decision=stale_poison`, `terminated_count=0`, and `reanchored_count=0`.
+The committed WAG runtime is now `/data/web-access-gateway/releases/runtime-sqzj_n02`.
+All five production services are active. The native descriptor reports `admission=available` with `reason=null`.
+Ledger verification reports `unfinished_attempts=0` and an empty `poison` table.
+The authenticated readiness endpoint reports `core_ok=true`. Public connectivity remains degraded until fresh live evidence is collected.

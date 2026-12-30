@@ -1,0 +1,125 @@
+{
+  "schema": "wag.spec141.publisher-review.v1",
+  "reviewed_on_utc": "2026-12-29",
+  "rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "user_agent": "WAG-Source-Review/0.1",
+  "homepages": [
+    {
+      "url": "https://www.qbitai.com/",
+      "observed_at": "2026-12-29T06:45:12+00:00",
+      "status": 200,
+      "bytes": 67858,
+      "sha256": "b590552d600bcddb5acdee981631e9c6fb4844ae2da065ed2416a62858d112a8",
+      "robots_sha256": "81957330d19c27f928a67509d12934cb0672748517780a81325301f47a973237",
+      "routes": [
+        "/qbitai/category/资讯"
+      ],
+      "assessment": "query_link_unreviewed"
+    },
+    {
+      "url": "https://www.jiemian.com/",
+      "observed_at": "2026-12-29T06:45:15+00:00",
+      "status": 200,
+      "bytes": 152871,
+      "sha256": "adfa1343e64d1649032e0158ae819de1096d05ac88a20cded0de79e9c22af7ec",
+      "robots_sha256": "a904ffc03a393392f3cb89280d140e4b6b38dc8fdf0e5c3113f8ad8aada4704a",
+      "routes": [
+        "/jiemian/lists/800",
+        "/jiemian/lists/801",
+        "/jiemian/lists/65"
+      ],
+      "assessment": "written_authorization_required"
+    },
+    {
+      "url": "https://www.pingwest.com/",
+      "observed_at": "2026-12-29T06:45:17+00:00",
+      "status": 200,
+      "bytes": 34186,
+      "sha256": "a330eb503b57e3f1101b8d3d9a57f7c3fd845dd4cabd72d3ac19e413996f6e4a",
+      "robots_sha256": "44be5468a23d79600f8325e5b2498d8c6a663fa209f952e3771fdd061fb68d95",
+      "routes": [
+        "/pingwest/status"
+      ],
+      "assessment": "about_page_inconclusive"
+    },
+    {
+      "url": "https://www.geekpark.net/",
+      "observed_at": "2026-12-29T06:45:20+00:00",
+      "status": 403,
+      "bytes": 110,
+      "sha256": "82c0f1d4d746dd376c3968a4040767f9b403c94ba8b3c14568eb946daf0876cc",
+      "robots_sha256": "8cf1dc00ae14c2d20964bfda92ea3089f939678ff7ab01988802495303cd2179",
+      "routes": [
+        "/geekpark"
+      ],
+      "assessment": "homepage_refused"
+    },
+    {
+      "url": "https://www.guancha.cn/",
+      "observed_at": "2026-12-29T06:45:22+00:00",
+      "status": 200,
+      "bytes": 272282,
+      "sha256": "89b09693778f585d34a3c40f66f4873654349d1d2763034b0a421451fc21b85e",
+      "robots_sha256": "f415bc119cf3bc3e3b27aed4f636afdfa9e5e6d212dfb2eb94ccff90aa57fce7",
+      "routes": [
+        "/guancha/headline"
+      ],
+      "assessment": "permission_required_for_reuse"
+    },
+    {
+      "url": "https://www.ithome.com/",
+      "observed_at": "2026-12-29T06:45:25+00:00",
+      "status": 200,
+      "bytes": 141999,
+      "sha256": "22cffd792c7f37822b091a5de58fbbcb98ffb352fdb53e21fdbe9cd3f1a525fd",
+      "robots_sha256": "815a1947ffdc4a022dc9c93c9c72a36886c7d21b3550256b16155160ac7e6162",
+      "routes": [
+        "/ithome/ranking/24h"
+      ],
+      "assessment": "no_relevant_link_identified"
+    },
+    {
+      "url": "https://www.cls.cn/",
+      "observed_at": "2026-12-29T06:45:27+00:00",
+      "status": 200,
+      "bytes": 192345,
+      "sha256": "b86b2736958943031cd82f58607ea2e09818010153d5dcf823bb194f4077712c",
+      "robots_sha256": "c1556d4b2bfc308333797146669a697db0795dfdd6dbb039bf57a688595ee0fa",
+      "routes": [
+        "/cls/telegraph",
+        "/cls/depth/1000"
+      ],
+      "assessment": "query_link_unreviewed"
+    }
+  ],
+  "policy_or_about_pages": [
+    {
+      "url": "https://www.jiemian.com/about/copyright.html",
+      "observed_at": "2026-12-29T06:46:13+00:00",
+      "status": 200,
+      "bytes": 90919,
+      "sha256": "426df0505fe020bf74842e77f5469545d366f01c35084564ec0c5bbc61d5f51c",
+      "robots_sha256": "a904ffc03a393392f3cb89280d140e4b6b38dc8fdf0e5c3113f8ad8aada4704a"
+    },
+    {
+      "url": "https://www.pingwest.com/about",
+      "observed_at": "2026-12-29T06:46:15+00:00",
+      "status": 200,
+      "bytes": 16070,
+      "sha256": "025b183e60aee3a48ac551282597c26df92860763900c6481ebf3a353ae54a19",
+      "robots_sha256": "44be5468a23d79600f8325e5b2498d8c6a663fa209f952e3771fdd061fb68d95"
+    },
+    {
+      "url": "https://www.guancha.cn/about/Copyright.shtml",
+      "observed_at": "2026-12-29T06:46:18+00:00",
+      "status": 200,
+      "bytes": 23251,
+      "sha256": "dc70ad5bc0d84d7929775943e56fc597549587536297fe2b805f1256e9633200",
+      "robots_sha256": "f415bc119cf3bc3e3b27aed4f636afdfa9e5e6d212dfb2eb94ccff90aa57fce7"
+    }
+  ],
+  "feed_requests": 0,
+  "article_requests": 0,
+  "routes_admitted": []
+}

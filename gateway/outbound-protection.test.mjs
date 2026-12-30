@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createOutboundProtectionState, ProtectionError } from './outbound-protection.mjs';
+import { createOutboundProtectionState, parseProtectionJson, ProtectionError } from './outbound-protection.mjs';
 
 const root = '/var/lib/wag-route-probe';
 const manifestPath = '/protected/manifest.json';
@@ -24,6 +24,39 @@ function refused(reason) {
   return error => error instanceof ProtectionError && error.reason === reason
     && error.message === 'SearXNG protection state unavailable';
 }
+
+test('protected JSON preserves independent objects and ignores structural text inside strings', () => {
+  const text = '[{"x": 1.0, "label": "{\\"x\\":2}"}, {"x" : 1e-2}]';
+  assert.deepEqual(parseProtectionJson(Buffer.from(text)), JSON.parse(text));
+  assert.throws(() => parseProtectionJson(Buffer.from('[{"x":0,"\\u0078" :1}]')), SyntaxError);
+  assert.throws(() => parseProtectionJson(Buffer.from([34, 255, 34])), TypeError);
+});
+
+test('CLI rejects ambiguous success, descriptor and refusal fields', { skip: process.platform === 'win32' }, async t => {
+  for (const [response, code] of [
+    [JSON.stringify({ enabled: true, descriptor }).replace('"version"', '"version":1,"\\u0076ersion"'), 0],
+    ['{"error":true,"reason":"storage_error","reason":"lock_busy"}', 1],
+  ]) {
+    const state = await fixture(t, 'console.log(' + JSON.stringify(response) + '); process.exitCode=' + code);
+    await assert.rejects(state.snapshot(), refused('parse_error'));
+  }
+  const state = await fixture(t, 'console.log(\'{"success":false,"success":true}\')');
+  await assert.rejects(state.consumeReleaseIngress('e'.repeat(32)), refused('parse_error'));
+});
+
+test('public evidence requires a timezone and a native search reason', { skip: process.platform === 'win32' }, async t => {
+  const evidence = { version: 2, release_id: 'e'.repeat(32), artifact_digest: descriptor.artifact_digest,
+    config_digest: descriptor.config_digest, checked_at: '2026-12-25T01:02:03.456789+00:00', age_s: 0.125,
+    search: { status: 'refused', reason: 'lock_busy', result_count: null, responsive_engine_count: null,
+      protection_status: 'refused', quality_evidence_digest: null }, egress: { status: 'not_checked', reason: null } };
+  for (const change of [{}, { checked_at: '2026-12-25T01:02:03' },
+    { search: { ...evidence.search, reason: 'unsafe_interpreter' } }]) {
+    const value = { enabled: true, descriptor, public_snapshot: { ...evidence, ...change } };
+    const state = await fixture(t, 'console.log(' + JSON.stringify(JSON.stringify(value)) + ')');
+    if (Object.keys(change).length) await assert.rejects(state.snapshot(), refused('invalid_response'));
+    else assert.deepEqual(await state.snapshot(), value);
+  }
+});
 
 test('off state performs no subprocess and cannot consume an ingress receipt', async () => {
   const state = createOutboundProtectionState({ root });

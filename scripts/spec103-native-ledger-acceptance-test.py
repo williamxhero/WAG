@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import zipfile
 
 
@@ -25,6 +26,10 @@ GROUP = 24151
 READER, WRITER, DENIED = 24152, 24153, 24154
 NATIVE, GATEWAY = 999, 1000
 NATIVE_GID = 988
+YANDEX_BODY = (b'<li class="serp-item"><h3 class="b-serp-item__title">'
+               b'<a class="b-serp-item__title-link" href="https://fixture.invalid/source">'
+               b'<span>Yandex fixture</span></a></h3><div class="b-serp-item__content">'
+               b'<div class="b-serp-item__text">Local result</div></div></li>')
 
 
 def require_loopback():
@@ -79,7 +84,7 @@ def as_uid(uid, script, *args, gid=GROUP, supplementary=False, readonly_mount=No
                    "readonly-fixture", str(readonly_mount), *command]
     # Isolated Python still reads SearXNG application variables and host settings.
     env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
-    env.update(SEARXNG_DISABLE_ETC_SETTINGS="1", LC_ALL="C.UTF-8", HOME=str(script.parent))
+    env.update(SEARXNG_DISABLE_ETC_SETTINGS="1", LC_ALL="C.UTF-8", HOME=str(script.parent), TMPDIR=str(script.parent))
     result = subprocess.run(command, env=env, capture_output=True, check=False, text=True, timeout=10)
     if result.returncode != 0:
         raise RuntimeError(f"ledger worker {uid} failed: {result.stderr[-1200:]}")
@@ -102,6 +107,61 @@ def loopback_dispatch(store, port):
                             parse=lambda body: [body] if body == b"charged" else [])
 
 
+def pause_dispatch(store, manifest, role, port):
+    """Use the installed parser and a single guarded HTTP peer in this namespace."""
+    import httpx
+    import wag_protection
+
+    probe = runpy.run_path(str(HERE / "searxng-route-probe.py"))
+    with probe["native_settings"](manifest):
+        runtime = probe["load_engine"](wag_protection, manifest, {
+            "engine": "yandex", "name": "yandex", "disabled": False, "categories": ["general"],
+        })
+        from searx.network.client import get_loop
+        from searx.network.protected import GuardedTransport
+
+        params = runtime.build("general")
+        callbacks = []
+        if role == "pause-challenge":
+            # The same body is usable without the challenge header. No HTTP dispatch.
+            control = probe["parser_response"](200, headers={"Content-Type": "text/html"}, content=YANDEX_BODY,
+                                               request=httpx.Request("GET", params["url"]))
+            if len(runtime.parse(control, params)) != 1:
+                raise RuntimeError("the challenge control did not produce one result")
+
+        async def request():
+            async with httpx.AsyncClient(transport=GuardedTransport(), trust_env=False) as client:
+                response = await client.get(f"http://127.0.0.1:{port}/pause", follow_redirects=False)
+            return probe["parser_response"](response.status_code, headers=response.headers, content=response.content,
+                                             request=httpx.Request("GET", params["url"]))
+
+        def send(context, *_):
+            callbacks.append("send")
+            return context.run_async(request, get_loop())
+
+        if role == "pause-probe":
+            result = probe["attempt_arm"](store, runtime, SimpleNamespace(send=send), params,
+                                          "proxy", time.monotonic() + 3)
+            if result != {"status": "cooldown", "refused": True, "reserved": False, "attempted": False} or callbacks:
+                raise RuntimeError("probe crossed a persisted native pause")
+            return result["status"]
+
+        def build():
+            callbacks.append("build")
+            return params
+
+        dispatch = store.run_engine("yandex", caller="native_search", deadline_mono=time.monotonic() + 3,
+                                    build=build, send=send, parse=lambda response: runtime.parse(response, params))
+        if isinstance(dispatch, wag_protection.Refusal):
+            if callbacks:
+                raise RuntimeError("refused native sender executed a callback")
+            return dispatch.reason
+        if (callbacks != ["build", "send"] or dispatch.reservations != 1 or dispatch.connection_attempts != 1
+                or dispatch.http_attempts != 1 or dispatch.deadline_exceeded):
+            raise RuntimeError("native challenge accounting disagreed")
+        return dispatch.outcome
+
+
 def worker(role, manifest_path, port=0):
     import wag_protection
 
@@ -110,14 +170,15 @@ def worker(role, manifest_path, port=0):
     def prohibit_connect(event, args):
         if event == "socket.connect":
             connects.append(args[1])
-            if (role != "loopback" or os.getuid() != NATIVE or os.getgid() != NATIVE_GID
+            if (role not in ("loopback", "pause-challenge", "pause-expired")
+                    or os.getuid() != NATIVE or os.getgid() != NATIVE_GID
                     or os.getgroups() != [GROUP] or connects != [("127.0.0.1", port)]):
                 raise RuntimeError("unexpected migration fixture connection")
 
     sys.addaudithook(prohibit_connect)
     os.umask(0o007)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if (role == "loopback" or os.getuid() == GATEWAY) and os.getgroups() != [GROUP]:
+    if (role == "loopback" or role.startswith("pause-") or os.getuid() == GATEWAY) and os.getgroups() != [GROUP]:
         raise RuntimeError("missing supplementary ledger group")
     if role == "readonly" and not os.statvfs(manifest["root"]).f_flag & os.ST_RDONLY:
         raise RuntimeError("migration worker did not enter a read-only mount")
@@ -129,6 +190,11 @@ def worker(role, manifest_path, port=0):
         if not isinstance(store, wag_protection.Refusal) or connects:
             raise RuntimeError("invalid storage permitted a connection or a dispatch")
         return {**result, "status": store.reason, "connections": len(connects)}
+    if role.startswith("pause-"):
+        if isinstance(store, wag_protection.Refusal):
+            raise RuntimeError(f"could not reopen the disposable store: {store.reason}")
+        status = pause_dispatch(store, manifest, role, port)
+        return {**result, "status": status, "connections": len(connects)}
     if isinstance(store, wag_protection.Refusal):
         return {**result, "status": store.reason}
     if role == "read":
@@ -251,6 +317,112 @@ def migrated_loopback(executable, manifest_path, ledger):
             "reader_confirmed_dispatch": True, "refusals": refusals}
 
 
+def expiry_clock_observation(ledger):
+    """Report clock deltas from this disposable store without publishing its identity."""
+    from wag_protection.ledger import _clock, _clock_matches
+
+    with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+        previous = json.loads(db.execute("SELECT checkpoint FROM state").fetchone()[0])
+        clock_errors = db.execute("SELECT count(*) FROM poison WHERE reason='clock_error'").fetchone()[0]
+    now = _clock()
+    wall = now["wall"] - previous["wall"]
+    mono = now["mono"] - previous["mono"]
+    return {"same_boot": previous["boot"] == now["boot"], "wall_seconds": round(wall, 6),
+            "monotonic_seconds": round(mono, 6), "difference_seconds": round(wall - mono, 6),
+            "clock_matches": _clock_matches(previous, now), "clock_error_rows": clock_errors}
+
+
+def cross_uid_pause(executable, manifest_path, ledger, *, wait_for_expiry=False):
+    """New native challenge, then fresh probe and native processes against the same store."""
+    observations = []
+
+    def state():
+        with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            rows = db.execute("SELECT caller,connection_attempted,http_attempted,outcome,finished_mono "
+                              "FROM attempts WHERE engine='yandex' ORDER BY attempt_id").fetchall()
+            pauses = db.execute("SELECT strikes,until FROM pauses WHERE engine='yandex'").fetchall()
+            return rows, pauses
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 3
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            observations.append((self.path, state()[0]))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            if len(observations) == 1:
+                self.send_header("x-yandex-captcha", "captcha")
+            self.end_headers()
+            self.wfile.write(YANDEX_BODY)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        def launch(role, expected, connections):
+            uid, gid = (GATEWAY, GATEWAY) if role == "pause-probe" else (NATIVE, NATIVE_GID)
+            result = as_uid(uid, executable, "--worker", role, manifest_path,
+                            server.server_port, gid=gid, supplementary=True)
+            if result != {"uid": uid, "gid": gid, "status": expected, "connections": connections}:
+                raise RuntimeError(f"unexpected cross-UID pause outcome for {role}: {result}")
+            return result
+
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        try:
+            outcome = launch("pause-challenge", "captcha", 1)["status"]
+            rows, pauses = state()
+            pending = ("native_search", 1, 1, None, None)
+            if (observations != [("/pause", [pending])] or len(rows) != 1 or rows[0][:4] != (*pending[:3], outcome)
+                    or len(pauses) != 1 or pauses[0][0] != 1):
+                raise RuntimeError("native challenge was not durably charged exactly once")
+            duration = pauses[0][1] - rows[0][4]
+            if not 3599.999 <= duration <= 3600.001:
+                raise RuntimeError("the native parser suspension was shortened or extended")
+            saved = digest(ledger)
+
+            def verify_refusal(role):
+                refused = launch(role, "cooldown", 0)
+                if state() != (rows, pauses) or digest(ledger) != saved or len(observations) != 1:
+                    raise RuntimeError(f"{role} mutated the ledger or sent a request")
+                return refused
+
+            probe = verify_refusal("pause-probe")
+            native = verify_refusal("pause-native")
+            evidence = {"engine": "yandex", "first": outcome, "pause_seconds": round(duration), "control_results": 1,
+                        "native_uid": native["uid"], "probe_uid": probe["uid"],
+                        "reopened_probe": probe["status"], "reopened_native": native["status"],
+                        "charges": len(rows), "http_attempts": len(observations),
+                        "refused_connections": probe["connections"] + native["connections"],
+                        "refused_ledger_unchanged": True}
+            if wait_for_expiry:
+                print(json.dumps({"waiting_for_actual_expiry": evidence}), file=sys.stderr, flush=True)
+                while (remaining := pauses[0][1] - time.monotonic()) > 0:
+                    time.sleep(remaining)
+                # This read is diagnostic only. Admission always belongs to the installed worker.
+                print(json.dumps({"before_expiry_worker": expiry_clock_observation(ledger)}),
+                      file=sys.stderr, flush=True)
+                try:
+                    resumed = launch("pause-expired", "ok", 1)["status"]
+                except (RuntimeError, subprocess.SubprocessError):
+                    print(json.dumps({"failed_expiry_worker": expiry_clock_observation(ledger),
+                                      "additional_http_requests": len(observations) - 1,
+                                      "attempts_and_pause_unchanged": state() == (rows, pauses)}),
+                          file=sys.stderr, flush=True)
+                    raise
+                after, remaining_pauses = state()
+                if (len(observations) != 2 or observations[1] != ("/pause", rows + [pending])
+                        or len(after) != 2 or after[0] != rows[0] or after[1][:4] != (*pending[:3], resumed)
+                        or after[1][4] < pauses[0][1] or remaining_pauses):
+                    raise RuntimeError("expiry did not retain history and clear only the successful engine pause")
+                evidence["after_expiry"] = {"outcome": resumed, "http_attempts": 1, "pause_cleared": True,
+                                            "elapsed_seconds": round(after[1][4] - rows[0][4], 3)}
+            return evidence
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def replaced_entry(maintenance, manifest, executable, boundary, name):
     """Switch one inode without changing content or permissions at a stopped-sender boundary."""
     import wag_protection
@@ -296,14 +468,15 @@ def replaced_entry(maintenance, manifest, executable, boundary, name):
     return {"boundary": boundary, "entry": name, "migration": "identity_error", "writer": denied}
 
 
-def run(fork, wheel):
+def run(fork, wheel, profile="native", *, wait_for_expiry=False):
     if os.getuid() != 0 or os.geteuid() != 0:
         raise RuntimeError("real ownership transitions require a root fixture coordinator")
-    pinned = json.loads((HERE.parent / "config/searxng/native-ci-artifact.json").read_text(encoding="utf-8"))
+    wag_commit = git_head(HERE.parent)
+    checks = runpy.run_path(str(HERE / "spec103-wheel.py"))
+    pinned = checks["ci_pin"](profile)
     if (git_head(fork) != pinned["fork_commit"] or git_head(fork, "HEAD^{tree}") != pinned["fork_tree"]
             or digest(fork / "requirements-protection.lock") != pinned["dependency_lock_sha256"]):
         raise RuntimeError("migration fixture requires the pinned fork checkout")
-    checks = runpy.run_path(str(HERE / "spec103-wheel.py"))
     verified = checks["verify_wheel"](wheel, pinned["wheel_sha256"])
     import wag_protection
     from wag_protection import contract
@@ -335,6 +508,9 @@ def run(fork, wheel):
         executable = scratch / "worker.py"
         shutil.copyfile(__file__, executable)
         executable.chmod(0o644)
+        probe = scratch / "searxng-route-probe.py"
+        shutil.copyfile(HERE / probe.name, probe)
+        probe.chmod(0o644)
         boundaries = []
 
         def check_stopped():
@@ -382,6 +558,14 @@ def run(fork, wheel):
             total = db.execute("SELECT count(*) FROM attempts WHERE phase!='legacy'").fetchone()[0]
             if total != len(rows) + 1:
                 raise RuntimeError("unexpected additional reservation")
+        cross_pause = cross_uid_pause(executable, manifest_path, ledger, wait_for_expiry=wait_for_expiry)
+        with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True)) as db:
+            if (history(db) != before or db.execute("SELECT engine,strikes,until FROM pauses "
+                                                    "WHERE engine='quark'").fetchall() != [pause]):
+                raise RuntimeError("native challenge changed migrated history or an unrelated pause")
+            additional = 2 if wait_for_expiry else 1
+            if db.execute("SELECT count(*) FROM attempts WHERE phase!='legacy'").fetchone()[0] != total + additional:
+                raise RuntimeError("unexpected reservation during pause test")
         bad_root = scratch / "bad-anchor"
         seed(bad_root)
         bad_root.with_suffix(".identity").write_bytes(b"2" * 32)
@@ -397,14 +581,20 @@ def run(fork, wheel):
             raise RuntimeError("migration accepted a mismatched legacy anchor")
         replacements = [replaced_entry(maintenance, manifest, executable, boundary, entry)
                         for boundary in (1, 2) for entry in ("identity", "anchor", "lock", "ledger.sqlite")]
-        return {"scope": "offline-synthetic", "schema_version": schema, "same_byte_replacements": replacements,
-                **checks["runtime_identity"](), "dependency_lock_sha256": pinned["dependency_lock_sha256"],
-                "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"],
-                "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
-                "legacy_rows": len(actual_history), "pause_preserved": True,
-                "identity_preserved": True, "snapshot_status": read["public_snapshot"], "authorized_reservations": total,
-                "denied_status": denied["status"], "wrong_group_status": wrong_group["status"], "denied_ledger_unchanged": True,
-                "mismatched_anchor_refused": True, "http_attempts": loopback["http_attempts"], "loopback": loopback}
+        report = {
+            "scope": "offline-synthetic", "schema_version": schema, "same_byte_replacements": replacements,
+            **checks["runtime_identity"](), "dependency_lock_sha256": pinned["dependency_lock_sha256"],
+            "wag_commit": wag_commit, "fork_commit": pinned["fork_commit"],
+            "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
+            "legacy_rows": len(actual_history), "pause_preserved": True,
+            "identity_preserved": True, "snapshot_status": read["public_snapshot"],
+            "authorized_reservations": total + additional, "cross_uid_pause": cross_pause,
+            "denied_status": denied["status"], "wrong_group_status": wrong_group["status"],
+            "denied_ledger_unchanged": True, "mismatched_anchor_refused": True,
+            "http_attempts": loopback["http_attempts"] + additional, "loopback": loopback,
+        }
+        checks["verify_migration"](report, verified, waited_for_expiry=wait_for_expiry)
+        return report
 
 
 if __name__ == "__main__":
@@ -416,8 +606,12 @@ if __name__ == "__main__":
         parser.add_argument("--fork-source", type=Path, required=True)
         parser.add_argument("--wheel", type=Path, required=True)
         parser.add_argument("--evidence", type=Path, required=True)
+        parser.add_argument("--profile", choices=("native", "claim"), default="native")
+        parser.add_argument("--wait-for-expiry", action="store_true",
+                            help="also wait for actual expiry on the disposable ledger (about an hour)")
         args = parser.parse_args()
-        report = run(args.fork_source.resolve(strict=True), args.wheel.resolve(strict=True))
+        report = run(args.fork_source.resolve(strict=True), args.wheel.resolve(strict=True), args.profile,
+                     wait_for_expiry=args.wait_for_expiry)
         with args.evidence.open("x", encoding="utf-8") as output:
             json.dump(report, output, indent=2, sort_keys=True)
             output.write("\n")

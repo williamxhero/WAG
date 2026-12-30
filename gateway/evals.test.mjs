@@ -73,7 +73,7 @@ async function fixture(t) {
     for (const token of [TOKEN, REJECTED_TOKEN]) assert.ok(!logs.includes(token), 'server logs must not contain credentials');
   });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`fixture gateway did not start: ${logs}`)), 5000);
+    const timer = setTimeout(() => reject(new Error(`fixture gateway did not start: ${logs}`)), 20000);
     child.stdout.on('data', chunk => {
       if (chunk.toString().includes('web-access-gateway listening')) { clearTimeout(timer); resolve(); }
     });

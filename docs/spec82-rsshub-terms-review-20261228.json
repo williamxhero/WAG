@@ -1,0 +1,282 @@
+{
+  "schema": "wag.spec82.rsshub-terms-page-review.v1",
+  "reviewed_on_utc": "2026-12-28T03:27:25+00:00",
+  "request_user_agent": "WAG-Source-Review/0.1",
+  "scope": "Seventeen publisher terms, copyright or policy page candidates. Earlier page request counts are recorded per entry. Two additional ifanr page candidates each received two read-only HTTPS GETs because the slash-terminated URL redirected. One Sina corporate copyright page on a separate policy host was reviewed; its robots response was a 302. No article, feed, RSSHub route, production service or shared proxy was contacted. This follow-up fetched the two new site statements three times each for extraction and encoding checks, the existing NMPA usage guide twice, and the MEE, NMPA and MIIT homepages once each. The client allowed redirects. No subscription was sampled.",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "all_91_routes_remain_disabled": true,
+  "pages": [
+    {
+      "publisher_host": "sspai.com",
+      "url": "https://sspai.com/page/agreement",
+      "robots_note": "Observed robots rules do not disallow this path.",
+      "review_summary": "The user agreement states that access by automated robots, crawlers, data-mining tools or similar tools is prohibited. It also says protected service content may not be used without written consent, including for commercial purposes.",
+      "assessment": "explicit_automated_access_restriction_no_route_sampling_without_written_permission",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 30886,
+      "sha256": "37c05416e632d67647c9ff83b152f896f6024987221f82dbd64898c960f4d3d4",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/sspai/index"
+      ]
+    },
+    {
+      "publisher_host": "www.bjnews.com.cn",
+      "url": "https://www.bjnews.com.cn/site/copyright",
+      "robots_note": "Observed robots rules do not disallow this path and specify crawl-delay 5.",
+      "review_summary": "The copyright notice says commercial use requires written special authorization. It also prohibits redistribution, reposting, copying, adaptation, display or other use of content or service without written authorization.",
+      "assessment": "reuse_permission_not_established_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 13313,
+      "sha256": "6e5872bb5aba3f6939385670632b97e6e0ed28f69af6330848e3991273bfd59a",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/bjnews/cat/depth"
+      ]
+    },
+    {
+      "publisher_host": "stcn.com",
+      "url": "https://stcn.com/public/copyright.html",
+      "robots_note": "robots.txt returned 404. No permission is inferred from the missing file.",
+      "review_summary": "The copyright notice prohibits unauthorized reproduction, distribution, copying, display, crawling, caching and related use of original content.",
+      "assessment": "explicit_crawl_and_reuse_restriction_no_route_sampling_without_written_permission",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 24019,
+      "sha256": "cdc187f4aa56576230b230a984eb715b9bc705cedfff7fcce534dbeba0ce0884",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/stcn/article/list/yw",
+        "/stcn/article/list/kx",
+        "/stcn/article/rank/yw"
+      ]
+    },
+    {
+      "publisher_host": "www.gov.cn",
+      "url": "https://www.gov.cn/home/2014-02/23/content_5046258.htm",
+      "robots_note": "Observed robots rules do not disallow this policy-page path; this does not authorize feed-route use.",
+      "review_summary": "The site statement restricts commercial verbatim republication and says media or internet sites must obtain authorization before reposting content or services supplied by other units. It does not establish permission for RSSHub collection or display.",
+      "assessment": "reuse_permission_not_established_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 23495,
+      "sha256": "35a655fb198ed41eb643c2c25ec6fbdd45943e637bba662dbcffea0b176733d4",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/cn/news/bm",
+        "/gov/cn/news/yw",
+        "/gov/zhengce/wenjian",
+        "/gov/zhengce/zhengceku/bmwj",
+        "/gov/zhengce/zuixin"
+      ]
+    },
+    {
+      "publisher_host": "www.chinanews.com.cn",
+      "url": "https://www.chinanews.com.cn/common/footer/law.shtml",
+      "robots_note": "Observed robots rules do not disallow this policy-page path; this does not authorize feed-route use.",
+      "review_summary": "The statement says specified China News Service and China News Network content may not be reproduced, linked, reposted or otherwise used by media, websites or individuals without written authorization. Authorized media must use its contribution service. No written authorization is present.",
+      "assessment": "explicit_written_authorization_required_no_route_sampling_without_written_permission",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 11369,
+      "sha256": "49b1888cda1344497a1cd388eeb67c33beb912eb1fb93ee5dd96ba722538d0e8",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/chinanews"
+      ]
+    },
+    {
+      "publisher_host": "www.eeo.com.cn",
+      "url": "https://www.eeo.com.cn/aboutus/banquan.html",
+      "robots_note": "Observed robots rules do not disallow this policy-page path; this does not authorize feed-route use.",
+      "review_summary": "The notice requires written special authorization for commercial, profit or advertising use and restricts reproduction, copying, alteration, display or use of content or service without written authorization. No applicable written authorization is present.",
+      "assessment": "explicit_written_authorization_required_no_content_reuse_without_permission",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 23341,
+      "sha256": "31f7b1c3889908e447dc166352a65c3719ccdb1c32ebfedc7a2f0469ed25e85a",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/eeo/kuaixun"
+      ]
+    },
+    {
+      "publisher_host": "www.infzm.com",
+      "url": "https://www.infzm.com/terms",
+      "robots_note": "Observed robots response did not specify a nonempty disallow for this path; this does not establish content-use permission.",
+      "review_summary": "The URL returned HTTP 200 with a page titled “更多频道 | 南方周末”. It did not expose an identifiable terms or copyright statement in the reviewed response. Permission remains unestablished.",
+      "assessment": "candidate_terms_url_not_terms_page_permission_unestablished_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 31155,
+      "sha256": "833fa818693f9caf7560b4f2f1f272222bdf22bb8ad5ebb8eae48e43ad063baf",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/infzm/hot"
+      ]
+    },
+    {
+      "publisher_host": "huanqiu.com",
+      "url": "https://corp.huanqiu.com/terms/",
+      "robots_note": "Publisher namespace robots observation did not disallow the reviewed policy page; this does not authorize feed-route use.",
+      "review_summary": "The service terms say site content is protected and may be used only under authorization from 环球网 and relevant rights holders. They prohibit unauthorized copying, publishing, reposting, adaptation, compilation or commercial use. No authorization is present.",
+      "assessment": "explicit_authorized_use_only_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 27808,
+      "sha256": "49fb0a8366cae4bc939f88a8a99e1d1311b12c010cd5c29c0da9ac52be2fa821",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/huanqiu/news/china"
+      ],
+      "policy_host": "corp.huanqiu.com"
+    },
+    {
+      "publisher_host": "huanqiu.com",
+      "url": "https://corp.huanqiu.com/copyright/",
+      "robots_note": "The route's actual publisher host china.huanqiu.com returned robots.txt HTTP 200 with Allow: /. This does not grant content-use rights.",
+      "review_summary": "The copyright statement requires written authorization for reposting, linking or other use of content credited to 环球时报 or 环球网. It says other content may belong to third parties. No written authorization is present.",
+      "assessment": "explicit_written_authorization_required_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "request_count": 2,
+      "bytes": 16595,
+      "sha256": "fa72b6da359e42987b9f48f75374f547b688bfccdeab82162e776d3d016e5100",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/huanqiu/news/china"
+      ],
+      "policy_host": "corp.huanqiu.com"
+    },
+    {
+      "publisher_host": "www.csrc.gov.cn",
+      "url": "https://www.csrc.gov.cn/csrc/c100227/c1362477/content.shtml",
+      "robots_note": "The publisher-host robots.txt request returned HTTP 302. Redirects were not followed, so route-level robots status remains unknown.",
+      "review_summary": "The legal statement identifies CSRC as owner of site information and says it may not be changed, sold or leased without permission. The route handler may fetch CSRC list and detail pages. Permission for the proposed collection and display is not established.",
+      "assessment": "reuse_permission_not_established_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "request_count": 2,
+      "bytes": 13516,
+      "sha256": "dbd710f54289f4663faa7ac439a5d04769b0d60d05150953bcf7f924202f54fc",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/csrc/news"
+      ]
+    },
+    {
+      "publisher_host": "www.stats.gov.cn",
+      "url": "https://www.stats.gov.cn/wzgl/202302/t20230217_1912857.html",
+      "robots_note": "Robots returned 404 for the namespace host. No permission is inferred from a missing file.",
+      "review_summary": "The statement permits reasonable, good-faith quotation of public news or reference information with attribution, but excludes third-party or restricted content and imposes conditions on reuse. Whether the proposed feed aggregation satisfies those conditions is unverified.",
+      "assessment": "reasonable_public_information_reuse_with_conditions_permission_not_confirmed",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 127670,
+      "sha256": "fcb330d080046d9700e53c9a6416b3a97ca52a5cea770e7d467c2ea98589b5fe",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/stats/sj/zxfb"
+      ]
+    },
+    {
+      "publisher_host": "www.nmpa.gov.cn",
+      "url": "https://www.nmpa.gov.cn/hudong/wzhshyzhn/index.html",
+      "robots_note": "Robots returned 403 for the namespace host. No route permission is inferred.",
+      "review_summary": "The page is a site usage guide and copyright footer. It does not provide a clear content-aggregation license in the reviewed response.",
+      "assessment": "site_guide_no_content_license_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 33058,
+      "sha256": "9b9fa28c1cd4ae7975d8cc946eedf64d0cc3f3838433ddf9f2f93894557a2439",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/nmpa/xxgk/ggtg"
+      ]
+    },
+    {
+      "publisher_host": "www.ifanr.com",
+      "url": "https://www.ifanr.com/about/contribute",
+      "robots_note": "The route handler calls sso.ifanr.com/api/v5/wp/buzz and www.ifanr.com/digest. www.ifanr.com/robots.txt does not disallow /digest. sso.ifanr.com/robots.txt returned HTTP 404, which does not establish permission for the API path.",
+      "review_summary": "The page footer states that commercial use of ifanr content requires permission and non-commercial use is available under CC BY-NC 4.0. The RSSHub handler returns post title and full post_content, but the route output does not establish that the license attribution requirements are met. The source route also depends on an API host whose robots status is unresolved.",
+      "assessment": "conditional_cc_by_nc_attribution_and_api_policy_unverified_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "request_count": 2,
+      "bytes": 32907,
+      "sha256": "b58817e3aee23f8fd450a72432d1345f0f913d56579cb7cf0bc329fb4e969648",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/ifanr/digest"
+      ]
+    },
+    {
+      "publisher_host": "www.ifanr.com",
+      "url": "https://www.ifanr.com/privacypolicy",
+      "robots_note": "This privacy page is not the route target. The related /ifanr/digest route remains disabled pending attribution and API-host review.",
+      "review_summary": "The privacy policy describes collection, storage and use of personal information. It does not grant a content aggregation or reuse license.",
+      "assessment": "privacy_policy_no_content_license_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "request_count": 2,
+      "bytes": 53561,
+      "sha256": "58b3601946476f7e2b73ddb5948fc8916c25daa0e97c01ad4365d80d8b77128c",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/ifanr/digest"
+      ]
+    },
+    {
+      "publisher_host": "finance.sina.com.cn",
+      "policy_host": "corp.sina.com.cn",
+      "url": "https://corp.sina.com.cn/chn/copyright.html",
+      "robots_note": "The policy host robots.txt returned HTTP 302. The redirect was not followed, so policy-host robots status is unknown. This policy page does not authorize requests to the finance.sina.com.cn route host.",
+      "review_summary": "The declaration says Sina independently or jointly owns rights in site content and prohibits copying, mirroring or other use of Sina-owned copyrighted or intellectual-property content without written permission, subject to applicable law. It also notes that some rights are jointly held with content providers, so third-party rights may apply.",
+      "assessment": "written_permission_required_for_sina_owned_content_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 25812,
+      "sha256": "6a6e8ced314992953edba492b20d70daa812abc2ca1a7c9dc4326d6e807e9f77",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/sina/finance/china",
+        "/sina/rollnews"
+      ]
+    },
+    {
+      "publisher_host": "www.mee.gov.cn",
+      "url": "https://www.mee.gov.cn/home/wzsm/",
+      "robots_note": "Previous robots.txt response was HTTP 302. Handler permissions remain unresolved.",
+      "review_summary": "The statement restricts commercial republication in the original format and prohibits distortion or tampering. Media and websites need authorization from the supplying organization to republish third-party material.",
+      "assessment": "explicit_content_republication_restriction_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "request_count": 3,
+      "bytes": 34384,
+      "sha256": "308b09182ec3d5d963a1888e8a857374acf678713925c9050b26116cf1428bc4",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/mee/ywdt/hjywnews"
+      ]
+    },
+    {
+      "publisher_host": "www.nmpa.gov.cn",
+      "url": "https://www.nmpa.gov.cn/hudong/wzhshm/index.html",
+      "robots_note": "Previous robots.txt response was HTTP 403. Handler permissions remain unresolved.",
+      "review_summary": "The statement restricts commercial republication in the original format and prohibits distortion or tampering. Media and websites need authorization from the supplying organization to republish third-party material.",
+      "assessment": "explicit_content_republication_restriction_keep_route_disabled",
+      "status": 200,
+      "content_type": "text/html",
+      "request_count": 3,
+      "bytes": 16008,
+      "sha256": "bcb398fd1f1ab7e0ad7611d313db2093db1dee0ca018c8b9c3584c61231d4271",
+      "redirect_location": null,
+      "candidate_routes": [
+        "/gov/nmpa/xxgk/ggtg"
+      ]
+    }
+  ],
+  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings"
+}

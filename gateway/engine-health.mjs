@@ -25,7 +25,7 @@ export const FAILURE_CLASSES = ['captcha', 'timeout', 'rate_limited', 'upstream_
 // the more specific classes are checked before the generic ones.
 const CAPTCHA = /验证码|captcha/i;
 const TIMEOUT = /超时|timed?\s*out|timeout/i;
-const RATE_LIMITED = /频繁|too many requests|rate[\s_-]?limit/i;
+const RATE_LIMITED = /频繁|限流|too many requests|rate[\s_-]?limit|^429$|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?)[:\s=]+429\b/i;
 const UPSTREAM_ERROR = /服务器\s*API\s*错误|(?:server|upstream)[\s_-]*(?:api[\s_-]*)?error|bad gateway|service unavailable/i;
 const CRASH = /崩溃|crash|panic/i;
 const FORBIDDEN = /拒绝访问|forbidden|access denied|blocked/i;
@@ -36,8 +36,8 @@ export function classifyFailureReason(raw) {
   const text = String(raw ?? '').trim();
   if (!text) return 'unknown';
   if (CAPTCHA.test(text)) return 'captcha';
-  if (TIMEOUT.test(text)) return 'timeout';
   if (RATE_LIMITED.test(text)) return 'rate_limited';
+  if (TIMEOUT.test(text)) return 'timeout';
   if (UPSTREAM_ERROR.test(text)) return 'upstream_error';
   if (CRASH.test(text)) return 'crash';
   if (FORBIDDEN.test(text)) return 'forbidden';
@@ -109,7 +109,7 @@ export function parseEngineList(value) {
 
 function readPositiveInt(value, fallback) {
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 // Read the opt-in pool configuration. Every value defaults to empty (or a bounded default), so an
@@ -135,7 +135,7 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
 
   function prune(t) {
     for (const [engine, entry] of entries) {
-      if (entry.until <= t && t - entry.updatedAt >= stateTtlMs) entries.delete(engine);
+      if (!entry.probing && t >= entry.expiresAt) entries.delete(engine);
     }
   }
 
@@ -143,11 +143,12 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
   function shouldSkip(engine, t = now()) {
     prune(t);
     const entry = entries.get(engine);
-    return Boolean(entry && entry.until > t);
+    return Boolean(entry && (entry.until > t || entry.probing));
   }
 
   function recordFailure(engine, rawReason, t = now()) {
     if (!engine) return { engine, failureClass: 'unknown', cooled: false };
+    prune(t);
     const failureClass = classifyFailureReason(rawReason);
     if (!LOCALLY_COOLED_CLASSES.has(failureClass)) return { engine, failureClass, cooled: false };
     const prior = entries.get(engine);
@@ -155,7 +156,9 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
     // Exponential backoff across failed half-open attempts, capped by the state TTL.
     const duration = Math.min(cooldownMs * (2 ** (failures - 1)), stateTtlMs);
     const until = t + duration;
-    entries.set(engine, { until, failures, reason: String(rawReason ?? ''), failure_class: failureClass, updatedAt: t });
+    // At the cap, expiry would otherwise erase the failure history just as the probe opens.
+    const expiresAt = duration === stateTtlMs ? until + stateTtlMs : t + stateTtlMs;
+    entries.set(engine, { until, failures, reason: String(rawReason ?? ''), failure_class: failureClass, expiresAt });
     return { engine, failureClass, cooled: true, failures, until_ms: until };
   }
 
@@ -173,7 +176,60 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
     return { cooldown_engines };
   }
 
-  return { shouldSkip, recordFailure, recordSuccess, snapshot };
+  // Called synchronously after pool selection, before any await. The request owns only
+  // entries it found half-open. A later failure replaces the object and invalidates the claim.
+  function beginAttempt(engines) {
+    const probes = new Map();
+    for (const engine of engines ?? []) {
+      const entry = entries.get(engine);
+      if (entry) {
+        entry.probing = true;
+        probes.set(engine, entry);
+      }
+    }
+    return {
+      observe(response, t, protection) {
+        // Only use the validated native summary when present. The legacy list
+        // can contain translated text and details that must not reach diagnostics.
+        if (protection) {
+          const timedOut = new Set();
+          const responsive = new Set();
+          const unsuccessful = new Set();
+          for (const { engine, status, outcome } of protection.engines) {
+            if (status === 'skipped') continue;
+            if (status === 'admitted' && (outcome === 'ok' || outcome === 'empty')) {
+              responsive.add(engine);
+            } else {
+              unsuccessful.add(engine);
+              if (status === 'admitted' && outcome === 'timeout') timedOut.add(engine);
+            }
+          }
+          // An engine may have several category entries in the same request.
+          for (const engine of timedOut) recordFailure(engine, 'timeout', t);
+          for (const engine of responsive) {
+            if (!unsuccessful.has(engine) && probes.has(engine) && probes.get(engine) === entries.get(engine)) {
+              recordSuccess(engine);
+            }
+          }
+          return;
+        }
+        const failed = new Set();
+        for (const item of Array.isArray(response.unresponsive_engines) ? response.unresponsive_engines : []) {
+          if (!Array.isArray(item) || !item[0] || failed.has(item[0])) continue;
+          if (recordFailure(item[0], item[1], t).cooled) failed.add(item[0]);
+        }
+        for (const result of Array.isArray(response.results) ? response.results : []) {
+          const engine = result?.engine;
+          if (probes.has(engine) && probes.get(engine) === entries.get(engine)) recordSuccess(engine);
+        }
+      },
+      release() {
+        for (const entry of probes.values()) entry.probing = false;
+      },
+    };
+  }
+
+  return { shouldSkip, recordFailure, recordSuccess, snapshot, beginAttempt };
 }
 
 // Apply a configured pool for one layer: validate a strict pool against `time_range_support`, drop

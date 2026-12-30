@@ -1,8 +1,7 @@
 // Offline only: reuse the accepted extractor/evaluator; never fetch or persist HTML.
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { mismatchedPageIdentity } from './spec82-page-identity.mjs';
-import { extractPageEvidence, normalizePagePublicationDate, normalizeUrlForDedup } from './evidence-metadata.mjs';
+import { extractPageEvidence, normalizePagePublicationDate, normalizeUrlForDedup, pagePublicationEvidenceLevel } from './evidence-metadata.mjs';
 import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 
@@ -16,9 +15,12 @@ function rawDate(value) {
     && /\d{4}/.test(value) && !/secret|token|password|bearer|api.?key/i.test(value) ? value : null;
 }
 function dateRecord(record) {
-  const raw = rawDate(record.raw);
+  const raw = rawDate(record.original ?? record.raw);
+  const source = record.source;
+  const known = typeof source === 'string' && (pagePublicationEvidenceLevel(source)
+    || /^(?:html\.|feed\.item\.)[\w.[\]=" -]+$/.test(source));
   return Object.fromEntries(Object.entries({
-    source: typeof record.source === 'string' && /^(?:html\.|feed\.item\.)[\w.[\]=" -]+$/.test(record.source) ? record.source.slice(0, 160) : null,
+    source: known ? source.slice(0, 160) : null,
     raw, value: record.value ?? null, on: record.on ?? null, precision: record.precision ?? null,
     evidence_level: record.evidence_level ?? null, valid_date: record.valid_date ?? null,
   }).filter(([, value]) => value !== undefined));
@@ -70,23 +72,56 @@ function snapshotArticle(html, url, selector, titleSelector, clusterTitleSelecto
   }
 }
 
+async function readRequest() {
+  const limit = 1_100_000;
+  const pageLimit = 1_048_576;
+  // A single control byte can occupy six bytes in a JSON string.
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > limit + 5 * pageLimit) throw new Error();
+    chunks.push(chunk);
+  }
+  const request = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  const page = request.operation === 'evaluate' || request.operation === 'snapshot_article';
+  if (page) {
+    if (typeof request.html !== 'string') throw new Error();
+    const bytes = Buffer.byteLength(request.html);
+    if (bytes > pageLimit) throw new Error();
+    // Discount only the escaping added by the Python serializer to the HTML.
+    if (size > limit) size -= Buffer.byteLength(JSON.stringify(request.html)) - 2 - bytes;
+  }
+  if (size > limit) throw new Error();
+  return request;
+}
+
 try {
-  const input = readFileSync(0);
-  if (input.length > 1100000) throw new Error();
-  const request = JSON.parse(input);
+  const request = await readRequest();
   const window = resolveNewsWindow({ now: request.now, window: request.window });
   if (request.operation === 'window') process.stdout.write(JSON.stringify(window));
+  else if (request.operation === 'publication_levels') {
+    process.stdout.write(JSON.stringify(request.sources.map(source =>
+      typeof source === 'string' ? pagePublicationEvidenceLevel(source) : null)));
+  }
+  else if (request.operation === 'local_urls') {
+    process.stdout.write(JSON.stringify(request.urls.map(value => {
+      try {
+        const url = new URL(value);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+        return normalizeUrlForDedup(value);
+      } catch { return null; }
+    })));
+  }
   else if (request.operation === 'snapshot_article') {
-    if (typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
-      || typeof request.selector !== 'string' || !request.selector.length || request.selector.length > 160
+    if (typeof request.selector !== 'string' || !request.selector.length || request.selector.length > 160
       || [request.title_selector, request.cluster_title_selector].some(selector => selector != null
         && (typeof selector !== 'string' || !selector.length || selector.length > 160))) throw new Error();
     process.stdout.write(JSON.stringify(snapshotArticle(request.html, request.url, request.selector,
       request.title_selector, request.cluster_title_selector)));
   }
   else {
-    if (request.operation !== 'evaluate' || typeof request.html !== 'string' || Buffer.byteLength(request.html) > 1048576
-      || !Number.isFinite(Date.parse(request.retrieved_at))) throw new Error();
+    if (request.operation !== 'evaluate' || !Number.isFinite(Date.parse(request.retrieved_at))) throw new Error();
     const finalUrl = safeUrl(request.validated_url);
     const matched = safeUrl(request.page_url) === finalUrl && !mismatchedPageIdentity(request.html, finalUrl, safeUrl);
     const page = extractPageEvidence(request.html, finalUrl, {}, request.retrieved_at, { chinesePublicationDates: true });

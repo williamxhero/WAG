@@ -1,0 +1,844 @@
+{
+  "schema": "wag.spec82.rsshub.unobserved-handler-hosts.v1",
+  "reviewed_on_utc": "2026-12-27T18:35:00+00:00",
+  "source_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "scope": "Static difference between literal handler hosts and the dated robots observations. It is a review queue, not a permission decision. Dynamic placeholders, examples and third-party service hosts may be included. No network request occurred.",
+  "observed_host_count": 68,
+  "unobserved_host_count": 71,
+  "hosts": [
+    {
+      "host": "3g.163.com",
+      "routes": [
+        "/163/news/rank/whole/click/day"
+      ],
+      "handler_sources": [
+        "routes/163/news/rank.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "3g.163.com${pathname",
+      "routes": [
+        "/163/news/rank/whole/click/day"
+      ],
+      "handler_sources": [
+        "routes/163/news/rank.ts"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    },
+    {
+      "host": "DOMAIN",
+      "routes": [
+        "/gov/mof/gss"
+      ],
+      "handler_sources": [
+        "routes/gov/mof/gss.ts"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    },
+    {
+      "host": "a.jiemian.com",
+      "routes": [
+        "/jiemian/lists/65",
+        "/jiemian/lists/800",
+        "/jiemian/lists/801"
+      ],
+      "handler_sources": [
+        "routes/jiemian/lists.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "api-one-wscn.awtmt.com",
+      "routes": [
+        "/wallstreetcn/live",
+        "/wallstreetcn/news"
+      ],
+      "handler_sources": [
+        "routes/wallstreetcn/live.tsx",
+        "routes/wallstreetcn/news.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "api.bilibili.com",
+      "routes": [
+        "/bilibili/hot-search",
+        "/bilibili/popular/all"
+      ],
+      "handler_sources": [
+        "routes/bilibili/hot-search.ts",
+        "routes/bilibili/popular.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "api.factpaper.cn",
+      "routes": [
+        "/thepaper/factpaper"
+      ],
+      "handler_sources": [
+        "routes/thepaper/factpaper.tsx"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "api.thepaper.cn",
+      "routes": [
+        "/thepaper/channel/119908",
+        "/thepaper/channel/25950",
+        "/thepaper/channel/25951"
+      ],
+      "handler_sources": [
+        "routes/thepaper/channel.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "api.xueqiu.com",
+      "routes": [
+        "/xueqiu/hots"
+      ],
+      "handler_sources": [
+        "routes/xueqiu/hots.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "c.m.163.com",
+      "routes": [
+        "/163/today"
+      ],
+      "handler_sources": [
+        "routes/163/today.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "cache.thepaper.cn",
+      "routes": [
+        "/thepaper/sidebar"
+      ],
+      "handler_sources": [
+        "routes/thepaper/sidebar.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "category}.huanqiu.com",
+      "routes": [
+        "/huanqiu/news/china"
+      ],
+      "handler_sources": [
+        "routes/huanqiu/index.ts"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    },
+    {
+      "host": "caty}.ithome.com",
+      "routes": [
+        "/ithome/it"
+      ],
+      "handler_sources": [
+        "routes/ithome/index.ts"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    },
+    {
+      "host": "cdn.gelonghui.com",
+      "routes": [
+        "/gelonghui/live"
+      ],
+      "handler_sources": [
+        "routes/gelonghui/live.tsx"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "column}.caixin.com",
+      "routes": [
+        "/caixin/finance/regulation"
+      ],
+      "handler_sources": [
+        "routes/caixin/category.ts"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    },
+    {
+      "host": "data.cover",
+      "routes": [
+        "/qq/fact"
+      ],
+      "handler_sources": [
+        "routes/qq/fact/index.tsx"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    },
+    {
+      "host": "datanews.caixin.com",
+      "routes": [
+        "/caixin/latest"
+      ],
+      "handler_sources": [
+        "routes/caixin/latest.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "disc.static.szse.cn",
+      "routes": [
+        "/szse/disclosure/listed/notice"
+      ],
+      "handler_sources": [
+        "routes/szse/disclosure/listed-notice.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "district.ce.cn",
+      "routes": [
+        "/ce/district"
+      ],
+      "handler_sources": [
+        "routes/ce/district.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "docs.rsshub.app",
+      "routes": [
+        "/163/news/rank/whole/click/day",
+        "/cls/depth/1000",
+        "/ithome/it",
+        "/ithome/ranking/24h"
+      ],
+      "handler_sources": [
+        "routes/163/news/rank.ts",
+        "routes/cls/depth.ts",
+        "routes/ithome/index.ts",
+        "routes/ithome/ranking.ts"
+      ],
+      "review_class": "documentation_or_rsshub_service",
+      "review_basis": "RSSHub documentation or service host, not a publisher permission target"
+    },
+    {
+      "host": "domain",
+      "routes": [
+        "/21caijing/channel/热点"
+      ],
+      "handler_sources": [
+        "routes/21caijing/channel.ts"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    },
+    {
+      "host": "fgk.chinatax.gov.cn",
+      "routes": [
+        "/gov/chinatax/latest"
+      ],
+      "handler_sources": [
+        "routes/gov/chinatax/latest.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "fm.caixin.com",
+      "routes": [
+        "/caixin/latest"
+      ],
+      "handler_sources": [
+        "routes/caixin/latest.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "gateway.caixin.com",
+      "routes": [
+        "/caixin/finance/regulation",
+        "/caixin/latest"
+      ],
+      "handler_sources": [
+        "routes/caixin/category.ts",
+        "routes/caixin/latest.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "gw.m.163.com",
+      "routes": [
+        "/163/today"
+      ],
+      "handler_sources": [
+        "routes/163/today.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "img.ithome.com",
+      "routes": [
+        "/ithome/it"
+      ],
+      "handler_sources": [
+        "routes/ithome/index.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "k.caixin.com",
+      "routes": [
+        "/caixin/k"
+      ],
+      "handler_sources": [
+        "routes/caixin/k.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "m.thepaper.cn",
+      "routes": [
+        "/thepaper/channel/119908",
+        "/thepaper/channel/25950",
+        "/thepaper/channel/25951",
+        "/thepaper/featured"
+      ],
+      "handler_sources": [
+        "routes/thepaper/channel.ts",
+        "routes/thepaper/featured.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "m.toutiao.com",
+      "routes": [
+        "/toutiao/channel/news_hot"
+      ],
+      "handler_sources": [
+        "routes/toutiao/channel.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "mainssl.geekpark.net",
+      "routes": [
+        "/geekpark"
+      ],
+      "handler_sources": [
+        "routes/geekpark/index.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "money.163.com",
+      "routes": [
+        "/163/news/rank/whole/click/day"
+      ],
+      "handler_sources": [
+        "routes/163/news/rank.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "mp.weixin.qq.com",
+      "routes": [
+        "/gov/nmpa/xxgk/ggtg"
+      ],
+      "handler_sources": [
+        "routes/gov/nmpa/generic.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "news.163.com",
+      "routes": [
+        "/163/news/rank/whole/click/day"
+      ],
+      "handler_sources": [
+        "routes/163/news/rank.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "news.ifeng.com",
+      "routes": [
+        "/ifeng/news"
+      ],
+      "handler_sources": [
+        "routes/ifeng/news.tsx"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "news.inewsweek.cn",
+      "routes": [
+        "/inewsweek/survey"
+      ],
+      "handler_sources": [
+        "routes/inewsweek/index.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "news.sina.com.cn",
+      "routes": [
+        "/sina/rollnews"
+      ],
+      "handler_sources": [
+        "routes/sina/rollnews.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "paper.people.com.cn",
+      "routes": [
+        "/people/paper"
+      ],
+      "handler_sources": [
+        "routes/people/paper.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "papi.jiemian.com",
+      "routes": [
+        "/jiemian/lists/65",
+        "/jiemian/lists/800",
+        "/jiemian/lists/801"
+      ],
+      "handler_sources": [
+        "routes/jiemian/lists.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "rsshub.app",
+      "routes": [
+        "/21caijing/channel/热点",
+        "/geekpark",
+        "/gov/ccdi/yaowenn",
+        "/gov/csrc/news",
+        "/gov/nfra/915",
+        "/gov/nmpa/xxgk/ggtg",
+        "/gov/stats/sj/zxfb",
+        "/ifeng/news",
+        "/stcn/article/list/yw",
+        "/stcn/article/rank/yw"
+      ],
+      "handler_sources": [
+        "routes/21caijing/channel.ts",
+        "routes/geekpark/index.ts",
+        "routes/gov/ccdi/index.ts",
+        "routes/gov/csrc/news.tsx",
+        "routes/gov/nfra/index.ts",
+        "routes/gov/nmpa/generic.ts",
+        "routes/gov/stats/index.tsx",
+        "routes/ifeng/news.tsx",
+        "routes/stcn/index.ts",
+        "routes/stcn/rank.ts"
+      ],
+      "review_class": "documentation_or_rsshub_service",
+      "review_basis": "RSSHub documentation or service host, not a publisher permission target"
+    },
+    {
+      "host": "search.bilibili.com",
+      "routes": [
+        "/bilibili/hot-search"
+      ],
+      "handler_sources": [
+        "routes/bilibili/hot-search.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "site}.people.com.cn",
+      "routes": [
+        "/people"
+      ],
+      "handler_sources": [
+        "routes/people/index.ts"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    },
+    {
+      "host": "sousuo.gov.cn",
+      "routes": [
+        "/gov/zhengce/wenjian"
+      ],
+      "handler_sources": [
+        "routes/gov/zhengce/wenjian.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "sousuo.www.gov.cn",
+      "routes": [
+        "/gov/cn/news/bm",
+        "/gov/cn/news/yw"
+      ],
+      "handler_sources": [
+        "routes/gov/cn/news/index.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "sso.ifanr.com",
+      "routes": [
+        "/ifanr/digest"
+      ],
+      "handler_sources": [
+        "routes/ifanr/digest.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "static.21jingji.com",
+      "routes": [
+        "/21caijing/channel/热点"
+      ],
+      "handler_sources": [
+        "routes/21caijing/channel.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "static.daily.zhihu.com",
+      "routes": [
+        "/zhihu/daily"
+      ],
+      "handler_sources": [
+        "routes/zhihu/daily.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "static.wscn.net",
+      "routes": [
+        "/wallstreetcn/news"
+      ],
+      "handler_sources": [
+        "routes/wallstreetcn/news.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "tv.cctv.com",
+      "routes": [
+        "/cctv/tv/lm/xwlb"
+      ],
+      "handler_sources": [
+        "routes/cctv/xwlb.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "video.caixin.com",
+      "routes": [
+        "/caixin/latest"
+      ],
+      "handler_sources": [
+        "routes/caixin/latest.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "vp.fact.qq.com",
+      "routes": [
+        "/qq/fact"
+      ],
+      "handler_sources": [
+        "routes/qq/fact/index.tsx"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "wp.m.163.com",
+      "routes": [
+        "/163/today"
+      ],
+      "handler_sources": [
+        "routes/163/today.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.caixin.com",
+      "routes": [
+        "/caixin/latest"
+      ],
+      "handler_sources": [
+        "routes/caixin/latest.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.cs.com.cn",
+      "routes": [
+        "/cs"
+      ],
+      "handler_sources": [
+        "routes/cs/index.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.factpaper.cn",
+      "routes": [
+        "/thepaper/factpaper"
+      ],
+      "handler_sources": [
+        "routes/thepaper/factpaper.tsx"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.geekpark.net",
+      "routes": [
+        "/geekpark"
+      ],
+      "handler_sources": [
+        "routes/geekpark/index.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.gelonghui.com",
+      "routes": [
+        "/gelonghui/live"
+      ],
+      "handler_sources": [
+        "routes/gelonghui/live.tsx"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.guancha.cn",
+      "routes": [
+        "/guancha/headline"
+      ],
+      "handler_sources": [
+        "routes/guancha/headline.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.infoq.cn",
+      "routes": [
+        "/infoq/recommend"
+      ],
+      "handler_sources": [
+        "routes/infoq/recommend.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.ithome.com",
+      "routes": [
+        "/ithome/ranking/24h"
+      ],
+      "handler_sources": [
+        "routes/ithome/ranking.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.jiemian.com",
+      "routes": [
+        "/jiemian/lists/65",
+        "/jiemian/lists/800",
+        "/jiemian/lists/801"
+      ],
+      "handler_sources": [
+        "routes/jiemian/lists.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.ndrc.gov.cn",
+      "routes": [
+        "/gov/ndrc/xwdt"
+      ],
+      "handler_sources": [
+        "routes/gov/ndrc/xwdt.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.news.cn",
+      "routes": [
+        "/news/xhsxw"
+      ],
+      "handler_sources": [
+        "routes/news/xhsxw.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.nytimes.com",
+      "routes": [
+        "/nytimes/daily_briefing_chinese"
+      ],
+      "handler_sources": [
+        "routes/nytimes/daily-briefing-chinese.tsx"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.pbc.gov.cn",
+      "routes": [
+        "/gov/pbc/goutongjiaoliu"
+      ],
+      "handler_sources": [
+        "routes/gov/pbc/goutongjiaoliu.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.pingwest.com",
+      "routes": [
+        "/pingwest/status"
+      ],
+      "handler_sources": [
+        "routes/pingwest/status.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.qbitai.com",
+      "routes": [
+        "/qbitai/category/资讯"
+      ],
+      "handler_sources": [
+        "routes/qbitai/category.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.stcn.com",
+      "routes": [
+        "/stcn/article/list/kx",
+        "/stcn/article/list/yw",
+        "/stcn/article/rank/yw"
+      ],
+      "handler_sources": [
+        "routes/stcn/index.ts",
+        "routes/stcn/kx.ts",
+        "routes/stcn/rank.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.szse.cn",
+      "routes": [
+        "/szse/disclosure/listed/notice"
+      ],
+      "handler_sources": [
+        "routes/szse/disclosure/listed-notice.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "www.thepaper.cn",
+      "routes": [
+        "/thepaper/sidebar"
+      ],
+      "handler_sources": [
+        "routes/thepaper/sidebar.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "xueqiu.com",
+      "routes": [
+        "/xueqiu/hots"
+      ],
+      "handler_sources": [
+        "routes/xueqiu/hots.ts"
+      ],
+      "review_class": "publisher_or_upstream_host",
+      "review_basis": "literal handler host requiring route-level robots and terms review"
+    },
+    {
+      "host": "xueqiu.com${item.target",
+      "routes": [
+        "/xueqiu/hots"
+      ],
+      "handler_sources": [
+        "routes/xueqiu/hots.ts"
+      ],
+      "review_class": "dynamic_or_placeholder",
+      "review_basis": "literal extraction contains a template or placeholder token"
+    }
+  ],
+  "review_class_counts": {
+    "publisher_or_upstream_host": 60,
+    "dynamic_or_placeholder": 9,
+    "documentation_or_rsshub_service": 2
+  }
+}

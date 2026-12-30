@@ -1,0 +1,118 @@
+{
+  "schema": "wag.spec138.provider-live-followup.v1",
+  "captured_at_utc": "2026-12-28",
+  "target_release_id": "9ce9277567dd47ad9d9d3d8f24c48d21",
+  "observation_method": "Existing one-send provider-canary on target service account using the installed runtime, existing credential file, and persistent ledger. No retries, fallbacks, or credential values were captured.",
+  "observations": [
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "89a49f9b-056d-491e-a2cc-33f31ae60bcb",
+      "provider": "baidu",
+      "query_id": "q008",
+      "started_at": "2026-12-28T17:22:51.156Z",
+      "attempted_at": "2026-12-28T17:22:51.364Z",
+      "elapsed_ms": 300,
+      "response_received": true,
+      "headers_ms": 256,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 0
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "af3e955c-bcd3-4060-bed5-3efc0f42a8e3",
+      "provider": "baidu",
+      "query_id": "q026",
+      "started_at": "2026-12-28T17:23:17.644Z",
+      "attempted_at": "2026-12-28T17:23:17.889Z",
+      "elapsed_ms": 443,
+      "response_received": true,
+      "headers_ms": 408,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 0
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "cd53f609-4209-4735-9c24-20680ed7fe09",
+      "provider": "aliyun",
+      "query_id": "q008",
+      "started_at": "2026-12-28T17:23:26.880Z",
+      "attempted_at": "2026-12-28T17:23:27.080Z",
+      "elapsed_ms": 524,
+      "response_received": true,
+      "headers_ms": 521,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 1
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "192f115a-7067-473f-892f-b962de330fb2",
+      "provider": "aliyun",
+      "query_id": "q026",
+      "started_at": "2026-12-28T17:23:35.117Z",
+      "attempted_at": "2026-12-28T17:23:35.319Z",
+      "elapsed_ms": 579,
+      "response_received": true,
+      "headers_ms": 576,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 1
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "8e296de9-5be5-4391-bb61-f11aec613030",
+      "provider": "tencent",
+      "query_id": "q026",
+      "started_at": "2026-12-28T17:23:45.582Z",
+      "attempted_at": "2026-12-28T17:23:45.804Z",
+      "elapsed_ms": 181,
+      "response_received": true,
+      "headers_ms": 179,
+      "status": "invalid_response",
+      "resultcount": 0,
+      "reserved_cents": 3,
+      "diagnostic": {
+        "stage": "pages_array",
+        "auth_success": null,
+        "kind": "invalid_response",
+        "pages_type": "undefined",
+        "response_keys": [
+          "RequestId",
+          "Query",
+          "Version"
+        ]
+      }
+    }
+  ],
+  "read_only_ledger": {
+    "previous_snapshot_cny_reserved": 0.35,
+    "current_utc_month": "2026-12",
+    "month_calls": {
+      "baidu": 9,
+      "aliyun": 10,
+      "tencent": 10
+    },
+    "month_reserved_cents": {
+      "baidu": 0,
+      "aliyun": 10,
+      "tencent": 30
+    },
+    "total_reserved_cny": 0.4,
+    "global_monthly_cap_cny": 10.0,
+    "current_utc_day": "2026-12-28",
+    "day_calls": {
+      "baidu": 6,
+      "aliyun": 6,
+      "tencent": 5
+    }
+  },
+  "interpretation": {
+    "baidu": "Two added observations returned 10 results each.",
+    "aliyun": "Two added observations returned 10 results each.",
+    "tencent": "One additional observation returned HTTP response but failed parsing because Response.Pages was absent. Stop further Tencent samples pending diagnosis.",
+    "relevance": "Results themselves are not retained by this canary. These observations do not establish relevance, publication-date quality, or provider billing settlement.",
+    "settlement": "No provider statements were read; reservations are not settled charges."
+  }
+}

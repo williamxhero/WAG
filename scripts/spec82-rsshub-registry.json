@@ -1,0 +1,492 @@
+{
+  "image": "ghcr.io/diygod/rsshub@sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa",
+  "routes": {
+    "/163/news/rank/whole/click/day": {
+      "other_patterns": [],
+      "pattern": "/163/news/rank/:category/:type?/:time?",
+      "warnings": []
+    },
+    "/163/today": {
+      "other_patterns": [],
+      "pattern": "/163/today/:need_content?",
+      "warnings": []
+    },
+    "/21caijing/channel/\u70ed\u70b9": {
+      "other_patterns": [],
+      "pattern": "/21caijing/channel/:name{.+}?",
+      "warnings": []
+    },
+    "/36kr/hot-list": {
+      "other_patterns": [
+        "/36kr/:category/:subCategory?/:keyword?"
+      ],
+      "pattern": "/36kr/hot-list/:category?",
+      "warnings": []
+    },
+    "/36kr/newsflashes": {
+      "other_patterns": [],
+      "pattern": "/36kr/:category/:subCategory?/:keyword?",
+      "warnings": []
+    },
+    "/baidu/top": {
+      "other_patterns": [],
+      "pattern": "/baidu/top/:board?",
+      "warnings": []
+    },
+    "/bilibili/hot-search": {
+      "other_patterns": [],
+      "pattern": "/bilibili/hot-search",
+      "warnings": [
+        "browser"
+      ]
+    },
+    "/bilibili/popular/all": {
+      "other_patterns": [],
+      "pattern": "/bilibili/popular/all/:embed?",
+      "warnings": []
+    },
+    "/bjnews/cat/depth": {
+      "other_patterns": [],
+      "pattern": "/bjnews/cat/:cat",
+      "warnings": []
+    },
+    "/caixin/finance/regulation": {
+      "other_patterns": [],
+      "pattern": "/caixin/:column/:category",
+      "warnings": []
+    },
+    "/caixin/k": {
+      "other_patterns": [],
+      "pattern": "/caixin/k",
+      "warnings": []
+    },
+    "/caixin/latest": {
+      "other_patterns": [],
+      "pattern": "/caixin/latest",
+      "warnings": []
+    },
+    "/cctv/china": {
+      "other_patterns": [],
+      "pattern": "/cctv/:category",
+      "warnings": []
+    },
+    "/cctv/tech": {
+      "other_patterns": [],
+      "pattern": "/cctv/:category",
+      "warnings": []
+    },
+    "/cctv/tv/lm/xwlb": {
+      "other_patterns": [],
+      "pattern": "/cctv/:site/:category/:name",
+      "warnings": []
+    },
+    "/cctv/world": {
+      "other_patterns": [],
+      "pattern": "/cctv/:category",
+      "warnings": []
+    },
+    "/ce/district": {
+      "other_patterns": [],
+      "pattern": "/ce/district/:category?",
+      "warnings": []
+    },
+    "/chinanews": {
+      "other_patterns": [],
+      "pattern": "/chinanews",
+      "warnings": []
+    },
+    "/cls/depth/1000": {
+      "other_patterns": [],
+      "pattern": "/cls/depth/:category?",
+      "warnings": []
+    },
+    "/cls/telegraph": {
+      "other_patterns": [],
+      "pattern": "/cls/telegraph/:category?",
+      "warnings": []
+    },
+    "/cs": {
+      "other_patterns": [],
+      "pattern": "/cs/:category{.+}?",
+      "warnings": []
+    },
+    "/eeo/kuaixun": {
+      "other_patterns": [
+        "/eeo/:column?/:category?"
+      ],
+      "pattern": "/eeo/kuaixun",
+      "warnings": []
+    },
+    "/geekpark": {
+      "other_patterns": [],
+      "pattern": "/geekpark/:column?",
+      "warnings": []
+    },
+    "/gelonghui/live": {
+      "other_patterns": [],
+      "pattern": "/gelonghui/live",
+      "warnings": []
+    },
+    "/gov/cac/wxzw/wxfb": {
+      "other_patterns": [],
+      "pattern": "/gov/cac/:path{.+}",
+      "warnings": []
+    },
+    "/gov/ccdi/yaowenn": {
+      "other_patterns": [],
+      "pattern": "/gov/ccdi/:path{.+}?",
+      "warnings": [
+        "antiCrawler"
+      ]
+    },
+    "/gov/chinatax/latest": {
+      "other_patterns": [],
+      "pattern": "/gov/chinatax/latest",
+      "warnings": []
+    },
+    "/gov/cn/news/bm": {
+      "other_patterns": [],
+      "pattern": "/gov/cn/news/:uid",
+      "warnings": []
+    },
+    "/gov/cn/news/yw": {
+      "other_patterns": [],
+      "pattern": "/gov/cn/news/:uid",
+      "warnings": []
+    },
+    "/gov/csrc/news": {
+      "other_patterns": [],
+      "pattern": "/gov/csrc/news/:suffix{.+}?",
+      "warnings": []
+    },
+    "/gov/mee/ywdt/hjywnews": {
+      "other_patterns": [],
+      "pattern": "/gov/mee/ywdt/:category?",
+      "warnings": []
+    },
+    "/gov/mfa/wjdt/fyrbt": {
+      "other_patterns": [],
+      "pattern": "/gov/mfa/wjdt/:category?",
+      "warnings": []
+    },
+    "/gov/miit/zcwj": {
+      "other_patterns": [],
+      "pattern": "/gov/miit/zcwj",
+      "warnings": []
+    },
+    "/gov/moe/newest_file": {
+      "other_patterns": [],
+      "pattern": "/gov/moe/:type",
+      "warnings": []
+    },
+    "/gov/mof/gss": {
+      "other_patterns": [],
+      "pattern": "/gov/mof/gss/:category?",
+      "warnings": []
+    },
+    "/gov/mohurd/policy": {
+      "other_patterns": [],
+      "pattern": "/gov/mohurd/policy",
+      "warnings": []
+    },
+    "/gov/ndrc/xwdt": {
+      "other_patterns": [],
+      "pattern": "/gov/ndrc/xwdt/:category{.+}?",
+      "warnings": []
+    },
+    "/gov/nfra/915": {
+      "other_patterns": [],
+      "pattern": "/gov/nfra/:id?",
+      "warnings": []
+    },
+    "/gov/nmpa/xxgk/ggtg": {
+      "other_patterns": [],
+      "pattern": "/gov/nmpa/:path{.+}?",
+      "warnings": []
+    },
+    "/gov/npc/c12435": {
+      "other_patterns": [],
+      "pattern": "/gov/npc/:caty",
+      "warnings": []
+    },
+    "/gov/pbc/goutongjiaoliu": {
+      "other_patterns": [],
+      "pattern": "/gov/pbc/goutongjiaoliu",
+      "warnings": []
+    },
+    "/gov/stats/sj/zxfb": {
+      "other_patterns": [],
+      "pattern": "/gov/stats/:path{.+}?",
+      "warnings": []
+    },
+    "/gov/zhengce/wenjian": {
+      "other_patterns": [
+        "/gov/zhengce/:category{.+}?"
+      ],
+      "pattern": "/gov/zhengce/wenjian/:pcodeJiguan?",
+      "warnings": []
+    },
+    "/gov/zhengce/zhengceku/bmwj": {
+      "other_patterns": [
+        "/gov/zhengce/:category{.+}?"
+      ],
+      "pattern": "/gov/zhengce/zhengceku/:department",
+      "warnings": []
+    },
+    "/gov/zhengce/zuixin": {
+      "other_patterns": [
+        "/gov/zhengce/:category{.+}?"
+      ],
+      "pattern": "/gov/zhengce/zuixin",
+      "warnings": []
+    },
+    "/guancha/headline": {
+      "other_patterns": [
+        "/guancha/:category?"
+      ],
+      "pattern": "/guancha/headline",
+      "warnings": []
+    },
+    "/huanqiu/news/china": {
+      "other_patterns": [],
+      "pattern": "/huanqiu/news/:category?",
+      "warnings": []
+    },
+    "/huxiu/article": {
+      "other_patterns": [],
+      "pattern": "/huxiu/article",
+      "warnings": [
+        "antiCrawler"
+      ]
+    },
+    "/ifanr/digest": {
+      "other_patterns": [],
+      "pattern": "/ifanr/digest",
+      "warnings": []
+    },
+    "/ifeng/news": {
+      "other_patterns": [],
+      "pattern": "/ifeng/news/:path{.+}?",
+      "warnings": []
+    },
+    "/inewsweek/survey": {
+      "other_patterns": [],
+      "pattern": "/inewsweek/:channel",
+      "warnings": []
+    },
+    "/infoq/recommend": {
+      "other_patterns": [],
+      "pattern": "/infoq/recommend",
+      "warnings": []
+    },
+    "/infzm/hot": {
+      "other_patterns": [
+        "/infzm/:id"
+      ],
+      "pattern": "/infzm/hot",
+      "warnings": []
+    },
+    "/ithome/it": {
+      "other_patterns": [],
+      "pattern": "/ithome/:caty",
+      "warnings": []
+    },
+    "/ithome/ranking/24h": {
+      "other_patterns": [],
+      "pattern": "/ithome/ranking/:type",
+      "warnings": []
+    },
+    "/jiemian/lists/65": {
+      "other_patterns": [],
+      "pattern": "/jiemian/lists/:id",
+      "warnings": []
+    },
+    "/jiemian/lists/800": {
+      "other_patterns": [],
+      "pattern": "/jiemian/lists/:id",
+      "warnings": []
+    },
+    "/jiemian/lists/801": {
+      "other_patterns": [],
+      "pattern": "/jiemian/lists/:id",
+      "warnings": []
+    },
+    "/nbd/daily": {
+      "other_patterns": [
+        "/nbd/:id?"
+      ],
+      "pattern": "/nbd/daily",
+      "warnings": []
+    },
+    "/news/xhsxw": {
+      "other_patterns": [],
+      "pattern": "/news/xhsxw",
+      "warnings": []
+    },
+    "/nytimes/daily_briefing_chinese": {
+      "other_patterns": [
+        "/nytimes/:lang?"
+      ],
+      "pattern": "/nytimes/daily_briefing_chinese",
+      "warnings": []
+    },
+    "/people": {
+      "other_patterns": [],
+      "pattern": "/people/:site?/:category{.+}?",
+      "warnings": []
+    },
+    "/people/paper": {
+      "other_patterns": [
+        "/people/:site?/:category{.+}?"
+      ],
+      "pattern": "/people/paper/:page?",
+      "warnings": []
+    },
+    "/pingwest/status": {
+      "other_patterns": [],
+      "pattern": "/pingwest/status",
+      "warnings": []
+    },
+    "/qbitai/category/\u8d44\u8baf": {
+      "other_patterns": [],
+      "pattern": "/qbitai/category/:category",
+      "warnings": []
+    },
+    "/qq/fact": {
+      "other_patterns": [],
+      "pattern": "/qq/fact",
+      "warnings": []
+    },
+    "/sina/finance/china": {
+      "other_patterns": [],
+      "pattern": "/sina/finance/china/:lid?",
+      "warnings": []
+    },
+    "/sina/rollnews": {
+      "other_patterns": [],
+      "pattern": "/sina/rollnews/:lid?",
+      "warnings": []
+    },
+    "/sspai/index": {
+      "other_patterns": [],
+      "pattern": "/sspai/index",
+      "warnings": []
+    },
+    "/stcn/article/list/kx": {
+      "other_patterns": [
+        "/stcn/article/list/:id?"
+      ],
+      "pattern": "/stcn/article/list/kx",
+      "warnings": []
+    },
+    "/stcn/article/list/yw": {
+      "other_patterns": [],
+      "pattern": "/stcn/article/list/:id?",
+      "warnings": []
+    },
+    "/stcn/article/rank/yw": {
+      "other_patterns": [],
+      "pattern": "/stcn/article/rank/:id?",
+      "warnings": []
+    },
+    "/szse/disclosure/listed/notice": {
+      "other_patterns": [],
+      "pattern": "/szse/disclosure/listed/notice/:query?",
+      "warnings": []
+    },
+    "/thepaper/channel/119908": {
+      "other_patterns": [],
+      "pattern": "/thepaper/channel/:id",
+      "warnings": []
+    },
+    "/thepaper/channel/25950": {
+      "other_patterns": [],
+      "pattern": "/thepaper/channel/:id",
+      "warnings": []
+    },
+    "/thepaper/channel/25951": {
+      "other_patterns": [],
+      "pattern": "/thepaper/channel/:id",
+      "warnings": []
+    },
+    "/thepaper/factpaper": {
+      "other_patterns": [],
+      "pattern": "/thepaper/factpaper/:status?",
+      "warnings": []
+    },
+    "/thepaper/featured": {
+      "other_patterns": [],
+      "pattern": "/thepaper/featured",
+      "warnings": []
+    },
+    "/thepaper/sidebar": {
+      "other_patterns": [],
+      "pattern": "/thepaper/sidebar/:sec?",
+      "warnings": []
+    },
+    "/tmtpost/new": {
+      "other_patterns": [],
+      "pattern": "/tmtpost/new",
+      "warnings": []
+    },
+    "/toutiao/channel/news_hot": {
+      "other_patterns": [],
+      "pattern": "/toutiao/channel/:category",
+      "warnings": [
+        "antiCrawler"
+      ]
+    },
+    "/wallstreetcn/live": {
+      "other_patterns": [],
+      "pattern": "/wallstreetcn/live/:category?/:score?",
+      "warnings": []
+    },
+    "/wallstreetcn/news": {
+      "other_patterns": [],
+      "pattern": "/wallstreetcn/news/:category?",
+      "warnings": []
+    },
+    "/weibo/search/hot": {
+      "other_patterns": [],
+      "pattern": "/weibo/search/hot/:fulltext?",
+      "warnings": []
+    },
+    "/xueqiu/hots": {
+      "other_patterns": [],
+      "pattern": "/xueqiu/hots",
+      "warnings": []
+    },
+    "/yicai/brief": {
+      "other_patterns": [],
+      "pattern": "/yicai/brief",
+      "warnings": []
+    },
+    "/yicai/latest": {
+      "other_patterns": [],
+      "pattern": "/yicai/latest",
+      "warnings": []
+    },
+    "/zaobao/realtime/china": {
+      "other_patterns": [],
+      "pattern": "/zaobao/realtime/:section?",
+      "warnings": []
+    },
+    "/zaobao/znews/china": {
+      "other_patterns": [],
+      "pattern": "/zaobao/znews/:section?",
+      "warnings": []
+    },
+    "/zhihu/daily": {
+      "other_patterns": [],
+      "pattern": "/zhihu/daily",
+      "warnings": []
+    },
+    "/zhihu/hot": {
+      "other_patterns": [],
+      "pattern": "/zhihu/hot/:category?",
+      "warnings": [
+        "antiCrawler"
+      ]
+    }
+  }
+}

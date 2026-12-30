@@ -1,0 +1,352 @@
+{
+  "schema": "wag.spec82.rsshub-route-source-robots-followup.v1",
+  "reviewed_on": "2026-12-28",
+  "request_user_agent": "WAG-Source-Review/0.1",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "source_map_digest_format": "SHA-256 of UTF-8 JSON bytes with LF line endings",
+  "scope": "Thirteen route decisions are bound to pinned RSSHub handler sources. One read-only robots lookup per actual request host, redirects not followed. No feed, article, API response or publisher content fetched.",
+  "route_references": {
+    "/weibo/search/hot": {
+      "handler_source": "routes/weibo/search/hot.tsx",
+      "handler_sha256": "a8a1ca8f8fbc06f1af4ee6b61fedaca783b8e4e9dacde76d3b3300203f8254b1",
+      "actual_source_paths": [
+        "s.weibo.com/top/summary",
+        "m.weibo.cn/api/container/getIndex",
+        "m.weibo.cn/search"
+      ],
+      "status": "m.weibo.cn source path is robots-disallowed; s.weibo.com robots redirected and was not followed"
+    },
+    "/baidu/top": {
+      "handler_source": "routes/baidu/top.tsx",
+      "handler_sha256": "04ae86ca67a4e0346d381afef9936cf55c907c8de0c5315ee1284146fbb21af1",
+      "actual_source_paths": [
+        "top.baidu.com/board"
+      ],
+      "status": "robots.txt returned 404; no permission inferred"
+    },
+    "/zhihu/hot": {
+      "handler_source": "routes/zhihu/hot.ts",
+      "handler_sha256": "7b174dee1ff7ff4296626095845de2df3513840a4e95d8af2650da5a1b138645",
+      "actual_source_paths": [
+        "api.zhihu.com/topstory/hot-lists/total"
+      ],
+      "status": "source path is robots-disallowed"
+    },
+    "/zhihu/daily": {
+      "handler_source": "routes/zhihu/daily.ts",
+      "handler_sha256": "2af4624758e090b9556a0b71ba7b9700d14b66be33cdaa24118a801f8e568f4b",
+      "actual_source_paths": [
+        "daily.zhihu.com/api/4/stories/latest",
+        "daily.zhihu.com/api/4/story/:id"
+      ],
+      "status": "source paths are robots-disallowed"
+    },
+    "/eeo/kuaixun": {
+      "handler_source": "routes/eeo/kuaixun.ts",
+      "handler_sha256": "707d6fb70a4a316338bebc2a7abe8d42e329070abb9b71aa6467f80b90c13a1e",
+      "actual_source_paths": [
+        "app.eeo.com.cn/kuaixun/"
+      ],
+      "status": "app.eeo.com.cn actual API host has wildcard Disallow: /."
+    },
+    "/chinanews": {
+      "handler_source": "routes/chinanews/index.ts",
+      "handler_sha256": "05790bca903bd98d9158abc53116682ca8865a1e2f6b808e0e1548928b9f77a9",
+      "actual_source_paths": [
+        "www.chinanews.com.cn/"
+      ],
+      "status": "robots permits the observed root path; terms review withholds admission without written authorization."
+    },
+    "/sspai/index": {
+      "handler_source": "routes/sspai/index.ts",
+      "handler_sha256": "954b479408631249ec5ce3aa8954fb6c3551d1835155a87d6294e668b5585cbb",
+      "actual_source_paths": [
+        "sspai.com/api/v1/article/index/page/get",
+        "sspai.com/api/v1/article/info/get"
+      ],
+      "status": "robots does not disallow the observed API prefix; user agreement prohibits automated access without written consent."
+    },
+    "/infzm/hot": {
+      "handler_source": "routes/infzm/hot.ts",
+      "handler_sha256": "0e6d3bcf0c405320e5fe8e44590a73979c7e9193aa828fff84f98a8c32985ef8",
+      "actual_source_paths": [
+        "www.infzm.com/hot_contents"
+      ],
+      "status": "robots has an empty Disallow value; candidate terms page was inconclusive."
+    },
+    "/gov/zhengce/zuixin": {
+      "handler_source": "routes/gov/zhengce/zuixin.ts",
+      "handler_sha256": "0ed52ef9d4a3bfa847b7cc45067014f731f622eb3bd2fa49816acaeee6e8a0f2",
+      "actual_source_paths": [
+        "www.gov.cn/zhengce/zuixin.htm",
+        "www.gov.cn/"
+      ],
+      "status": "no matching disallow was observed; site statement does not establish aggregation permission."
+    },
+    "/bilibili/hot-search": {
+      "handler_source": "routes/bilibili/hot-search.ts",
+      "handler_sha256": "59053fdf3399a8030a3a4a63520e51863729f20870017a2c75434cdd9c0f8921",
+      "actual_source_paths": [
+        "api.bilibili.com/x/web-interface/wbi/search/square"
+      ],
+      "status": "api.bilibili.com robots has User-agent: * Disallow: /; the actual API request path is disallowed."
+    },
+    "/bilibili/popular/all": {
+      "handler_source": "routes/bilibili/popular.ts",
+      "handler_sha256": "3a0c68afa869028b2954b58125656122d91936f141085d5627aca75811a997b0",
+      "actual_source_paths": [
+        "api.bilibili.com/x/web-interface/popular"
+      ],
+      "status": "api.bilibili.com robots has User-agent: * Disallow: /; the actual API request path is disallowed."
+    },
+    "/xueqiu/hots": {
+      "handler_source": "routes/xueqiu/hots.ts",
+      "handler_sha256": "f322f1283d35d652c8ba5e717f25aff39ebad03e9cbff7a3dcf7b29c58746275",
+      "actual_source_paths": [
+        "api.xueqiu.com/statuses/hots.json"
+      ],
+      "status": "api.xueqiu.com robots has User-agent: * Disallow: /; the actual API request path is disallowed."
+    },
+    "/gov/pbc/goutongjiaoliu": {
+      "handler_source": "routes/gov/pbc/goutongjiaoliu.ts",
+      "handler_sha256": "878a6d2d8255d758ecf05f08647e3489510d3b8cb1c5d4fbfa2fbfad3a00f856",
+      "actual_source_paths": [
+        "www.pbc.gov.cn/goutongjiaoliu/113456/113469/index.html"
+      ],
+      "status": "www.pbc.gov.cn robots allows Baiduspider but has User-agent: * Disallow: /; the actual request path is disallowed for this client."
+    }
+  },
+  "host_observations": [
+    {
+      "host": "s.weibo.com",
+      "url": "https://s.weibo.com/robots.txt",
+      "checked_paths": [
+        "/top/summary"
+      ],
+      "status": 302,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "redirect_location": "https://weibo.com/sorry?pagenotfound&",
+      "path_decisions": [
+        {
+          "path": "/top/summary",
+          "can_fetch": null
+        }
+      ]
+    },
+    {
+      "host": "m.weibo.cn",
+      "url": "https://m.weibo.cn/robots.txt",
+      "checked_paths": [
+        "/api/container/getIndex",
+        "/search"
+      ],
+      "status": 200,
+      "bytes": 403,
+      "sha256": "99320dbae30971e1151b2a3c44018c1411d2bc2093b8b9e0f6477df9a2e94745",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/api/container/getIndex",
+          "can_fetch": false
+        },
+        {
+          "path": "/search",
+          "can_fetch": false
+        }
+      ]
+    },
+    {
+      "host": "top.baidu.com",
+      "url": "https://top.baidu.com/robots.txt",
+      "checked_paths": [
+        "/board"
+      ],
+      "status": 404,
+      "bytes": 365,
+      "sha256": "72951289c33f268ef4cfdf7bcbb463ca03ddd5b1ce03e7cd7e84fcd247bdb0c6",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/board",
+          "can_fetch": null
+        }
+      ]
+    },
+    {
+      "host": "api.zhihu.com",
+      "url": "https://api.zhihu.com/robots.txt",
+      "checked_paths": [
+        "/topstory/hot-lists/total"
+      ],
+      "status": 200,
+      "bytes": 2099,
+      "sha256": "5dba3aab634beacf020be441bcc7f71cfb854464d5b7cdfa24b4d90ba3ff3369",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/topstory/hot-lists/total",
+          "can_fetch": false
+        }
+      ]
+    },
+    {
+      "host": "daily.zhihu.com",
+      "url": "https://daily.zhihu.com/robots.txt",
+      "checked_paths": [
+        "/api/4/stories/latest",
+        "/api/4/story/:id"
+      ],
+      "status": 200,
+      "bytes": 2099,
+      "sha256": "5dba3aab634beacf020be441bcc7f71cfb854464d5b7cdfa24b4d90ba3ff3369",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/api/4/stories/latest",
+          "can_fetch": false
+        },
+        {
+          "path": "/api/4/story/:id",
+          "can_fetch": false
+        }
+      ]
+    },
+    {
+      "host": "app.eeo.com.cn",
+      "url": "https://app.eeo.com.cn/robots.txt",
+      "status": 200,
+      "bytes": 342,
+      "sha256": "d108993027b02d667ba9a3a4604d4c96d1532384f1874b3c184a453328012898",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/",
+          "can_fetch": false
+        }
+      ],
+      "note": "wildcard disallow"
+    },
+    {
+      "host": "www.chinanews.com.cn",
+      "url": "https://www.chinanews.com.cn/robots.txt",
+      "status": 200,
+      "bytes": 858,
+      "sha256": "ac7e449a3af3fd62e0eb105c8ae07b82d5782352a23cac08bb6e405188af9a06",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/",
+          "can_fetch": true
+        }
+      ],
+      "note": "allow"
+    },
+    {
+      "host": "sspai.com",
+      "url": "https://sspai.com/robots.txt",
+      "status": 200,
+      "bytes": 153,
+      "sha256": "532e78026142da234f6461b1167bf87d7cf36c31d6e0297ed24d2bc1a0222f72",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/api/v1/article/index/page/get",
+          "can_fetch": true
+        }
+      ],
+      "note": "not disallowed"
+    },
+    {
+      "host": "www.infzm.com",
+      "url": "https://www.infzm.com/robots.txt",
+      "status": 200,
+      "bytes": 24,
+      "sha256": "e5c4b84484ee4216e9373be99380320c25dd94805f99f0a805846f087636553f",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/hot_contents",
+          "can_fetch": true
+        }
+      ],
+      "note": "empty disallow"
+    },
+    {
+      "host": "www.gov.cn",
+      "url": "https://www.gov.cn/robots.txt",
+      "status": 200,
+      "bytes": 811,
+      "sha256": "5291b88da747d0481465f4c92e13eb5dbc8dccb981bcb47ab7f2db66275bd375",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/zhengce/zuixin.htm",
+          "can_fetch": true
+        }
+      ],
+      "note": "not disallowed"
+    },
+    {
+      "host": "api.bilibili.com",
+      "url": "https://api.bilibili.com/robots.txt",
+      "checked_paths": [
+        "/x/web-interface/wbi/search/square",
+        "/x/web-interface/popular"
+      ],
+      "status": 200,
+      "bytes": 30,
+      "sha256": "c3ed3b5665fe59826dc5859796097af6f1340df9056c521de4928639aa9bffef",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/x/web-interface/wbi/search/square",
+          "can_fetch": false
+        },
+        {
+          "path": "/x/web-interface/popular",
+          "can_fetch": false
+        }
+      ],
+      "note": "User-agent: * Disallow: /."
+    },
+    {
+      "host": "api.xueqiu.com",
+      "url": "https://api.xueqiu.com/robots.txt",
+      "checked_paths": [
+        "/statuses/hots.json"
+      ],
+      "status": 200,
+      "bytes": 26,
+      "sha256": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/statuses/hots.json",
+          "can_fetch": false
+        }
+      ],
+      "note": "User-agent: * Disallow: /."
+    },
+    {
+      "host": "www.pbc.gov.cn",
+      "url": "https://www.pbc.gov.cn/robots.txt",
+      "checked_paths": [
+        "/goutongjiaoliu/113456/113469/index.html"
+      ],
+      "status": 200,
+      "bytes": 64,
+      "sha256": "87d70c024099460438ffbeafe4e620241544c934cf19e026c33bed8e00d5facf",
+      "redirect_location": null,
+      "path_decisions": [
+        {
+          "path": "/goutongjiaoliu/113456/113469/index.html",
+          "can_fetch": false
+        }
+      ],
+      "note": "User-agent: * Disallow: /; the Baiduspider allow does not override the wildcard group for this client."
+    }
+  ],
+  "all_routes_remain_disabled": true,
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6"
+}

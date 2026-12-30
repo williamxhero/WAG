@@ -1,0 +1,586 @@
+{
+  "api-web-article.huxiu.com": {
+    "status": 200,
+    "outcome": "rules_retrieved_route_path_not_assessed",
+    "redirect_location": null,
+    "bytes": 26,
+    "robots_sha256": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+    "groups": [
+      {
+        "agents": [
+          "*"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      }
+    ],
+    "content_type": "text/plain",
+    "observed_at": "2026-12-28T18:43:02.082545+00:00"
+  },
+  "api.tmtpost.com": {
+    "status": 404,
+    "outcome": "robots_not_found_no_permission_inferred",
+    "redirect_location": null,
+    "bytes": 1130,
+    "robots_sha256": "16ce845440c38f491f80553aee7a8144dcc0a82c46258deaffdd10a0fa3d2db2",
+    "groups": [],
+    "content_type": "text/html; charset=UTF-8",
+    "observed_at": "2026-12-28T18:43:04.162551+00:00"
+  },
+  "china.huanqiu.com": {
+    "status": 200,
+    "outcome": "rules_retrieved_route_path_not_assessed",
+    "redirect_location": null,
+    "bytes": 24,
+    "robots_sha256": "20d4ca089c5d043e94023417eb197d79341d35813827807d5fece1ed374a83d4",
+    "groups": [
+      {
+        "agents": [
+          "*"
+        ],
+        "rules": [
+          {
+            "directive": "allow",
+            "value": "/"
+          }
+        ]
+      }
+    ],
+    "content_type": "text/plain",
+    "observed_at": "2026-12-28T18:43:05.530069+00:00"
+  },
+  "feed.mix.sina.com.cn": {
+    "status": 404,
+    "outcome": "robots_not_found_no_permission_inferred",
+    "redirect_location": null,
+    "bytes": 1630,
+    "robots_sha256": "fe08a2d470c428a3f4958c1909d1ad7cd1ab256229e21b1e396007ed59717ab5",
+    "groups": [],
+    "content_type": "text/html; charset=UTF-8",
+    "observed_at": "2026-12-28T18:43:06.856128+00:00"
+  },
+  "finance.caixin.com": {
+    "status": 200,
+    "outcome": "rules_retrieved_route_path_not_assessed",
+    "redirect_location": null,
+    "bytes": 256,
+    "robots_sha256": "db545e46476320de5bc6eacbd0368d759231549b14a5ccae51c09086d91a54bd",
+    "groups": [
+      {
+        "agents": [
+          "Twitterbot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": ""
+          }
+        ]
+      },
+      {
+        "agents": [
+          "*"
+        ],
+        "rules": [
+          {
+            "directive": "allow",
+            "value": "/regulation/"
+          },
+          {
+            "directive": "allow",
+            "value": "/bank/"
+          },
+          {
+            "directive": "allow",
+            "value": "/assets/"
+          },
+          {
+            "directive": "allow",
+            "value": "/market/"
+          },
+          {
+            "directive": "allow",
+            "value": "/innovation/"
+          },
+          {
+            "directive": "allow",
+            "value": "/investment/"
+          },
+          {
+            "directive": "allow",
+            "value": "/insurance_trust/"
+          },
+          {
+            "directive": "allow",
+            "value": "/stock/"
+          },
+          {
+            "directive": "disallow",
+            "value": "/*?$"
+          },
+          {
+            "directive": "disallow",
+            "value": "/?*"
+          },
+          {
+            "directive": "disallow",
+            "value": "/*?NOJP"
+          },
+          {
+            "directive": "disallow",
+            "value": "/*?*=*"
+          }
+        ]
+      }
+    ],
+    "content_type": "text/plain; charset=UTF-8",
+    "observed_at": "2026-12-28T18:43:08.344188+00:00"
+  },
+  "it.ithome.com": {
+    "status": 200,
+    "outcome": "rules_retrieved_route_path_not_assessed",
+    "redirect_location": null,
+    "bytes": 1145,
+    "robots_sha256": "bfed0c6d449a79f425773e50b0fb4782f01441d41e395df02b397396abf47047",
+    "groups": [
+      {
+        "agents": [
+          "*"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/ithome/"
+          },
+          {
+            "directive": "disallow",
+            "value": "/*?*"
+          },
+          {
+            "directive": "disallow",
+            "value": "/?*"
+          },
+          {
+            "directive": "disallow",
+            "value": "/WebResource.axd"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "GPTBot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "ChatGPT-User"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "Google-Extended"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "CCBot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "Claudebot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "Secret Llama"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "Amazonbot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "anthropic-ai"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "AwarioRssBot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "AwarioSmartBot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "Claude-Web"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "cohere-ai"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "DataForSeoBot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "Diffbot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "FacebookBot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "magpie-crawler"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "NewsNow"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "news-please"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "omgili"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "omgilibot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "peer39_crawler"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "peer39_crawler/1.0"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "PerplexityBot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "Scrapy"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      },
+      {
+        "agents": [
+          "TurnitinBot"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/"
+          }
+        ]
+      }
+    ],
+    "content_type": "text/plain",
+    "observed_at": "2026-12-28T18:43:09.504545+00:00"
+  },
+  "www.36kr.com": {
+    "status": 200,
+    "outcome": "rules_retrieved_route_path_not_assessed",
+    "redirect_location": null,
+    "bytes": 307,
+    "robots_sha256": "aa757cf1837ae201bfc796ba696a335c24d4ae8a274f6f0b9ac9ad2236f0c2eb",
+    "groups": [
+      {
+        "agents": [
+          "*"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/users"
+          },
+          {
+            "directive": "disallow",
+            "value": "/xiaozhi"
+          },
+          {
+            "directive": "disallow",
+            "value": "/asynces"
+          },
+          {
+            "directive": "disallow",
+            "value": "/goods"
+          },
+          {
+            "directive": "disallow",
+            "value": "/p/q/"
+          },
+          {
+            "directive": "disallow",
+            "value": "/search/"
+          },
+          {
+            "directive": "disallow",
+            "value": "/my?project_id=*"
+          },
+          {
+            "directive": "disallow",
+            "value": "/login?ok_url=*"
+          },
+          {
+            "directive": "disallow",
+            "value": "/loginWithPwd?ok_url=*"
+          },
+          {
+            "directive": "disallow",
+            "value": "/ndapi/"
+          },
+          {
+            "directive": "disallow",
+            "value": "/coupons/"
+          },
+          {
+            "directive": "disallow",
+            "value": "/projectDetails/"
+          },
+          {
+            "directive": "disallow",
+            "value": "/api/"
+          },
+          {
+            "directive": "disallow",
+            "value": "/detail/"
+          }
+        ]
+      }
+    ],
+    "content_type": "text/plain",
+    "observed_at": "2026-12-28T18:43:10.906369+00:00"
+  },
+  "www.cls.cn": {
+    "status": 200,
+    "outcome": "rules_retrieved_route_path_not_assessed",
+    "redirect_location": null,
+    "bytes": 517,
+    "robots_sha256": "c1556d4b2bfc308333797146669a697db0795dfdd6dbb039bf57a688595ee0fa",
+    "groups": [
+      {
+        "agents": [
+          "*"
+        ],
+        "rules": [
+          {
+            "directive": "disallow",
+            "value": "/hwwebscan_verify.html"
+          },
+          {
+            "directive": "disallow",
+            "value": "/Iy6GOsvTTa.txt"
+          },
+          {
+            "directive": "disallow",
+            "value": "/wb_82fb1c33119f7a95.txt"
+          },
+          {
+            "directive": "disallow",
+            "value": ".jpg$"
+          },
+          {
+            "directive": "disallow",
+            "value": ".jpeg$"
+          },
+          {
+            "directive": "disallow",
+            "value": ".gif$"
+          },
+          {
+            "directive": "disallow",
+            "value": ".png$"
+          },
+          {
+            "directive": "disallow",
+            "value": ".bmp$"
+          }
+        ]
+      }
+    ],
+    "content_type": "text/plain; charset=UTF-8",
+    "observed_at": "2026-12-28T18:43:12.640989+00:00"
+  },
+  "www.yicai.com": {
+    "status": 404,
+    "outcome": "robots_not_found_no_permission_inferred",
+    "redirect_location": null,
+    "bytes": 1844,
+    "robots_sha256": "96635021cfffc0d99fd2f9b1b3f9a119304bf0d8173c78873f05eedd409c4cd4",
+    "groups": [],
+    "content_type": "text/html; charset=utf-8",
+    "observed_at": "2026-12-28T18:43:14.109182+00:00"
+  }
+}

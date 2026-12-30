@@ -2,12 +2,31 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractPageEvidence } from './evidence-metadata.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
-import { reprintRankFusion } from './spec82-reprint-fusion.mjs';
+import { JSDOM } from 'jsdom';
+import { publisherFingerprint, publisherReprints, reprintRankFusion } from './spec82-reprint-fusion.mjs';
 
 const now = '2026-10-13T04:00:00.000Z';
 const window = resolveNewsWindow({ now });
 const title = '城市轨道交通建设计划正式发布';
 const body = '市交通部门公布城际铁路项目的首轮站点安排，建设范围包括老城与新区之间的通勤走廊。项目说明同时列出了施工阶段、换乘方案以及后续公开征求意见的时间。';
+
+test('publisher fingerprints require an article and distinguish stories behind shared boilerplate', () => {
+  function fingerprint(html) {
+    const dom = new JSDOM(html);
+    try { return publisherFingerprint(dom.window.document); }
+    finally { dom.window.close(); }
+  }
+  const intro = '每日新闻共同导语'.repeat(600);
+  const story = value => '<article><h1>' + title + '</h1><p>' + intro + value + '</p></article>';
+  const first = story(body.repeat(90));
+  const other = story('本市昨日举行青年艺术展览活动，水彩、油画以及雕塑作品均由当地美术学院学生创作，展览将持续至下月中旬。'.repeat(100));
+  const copy = first.replace('<p>', '<aside>另一栏目</aside><p>');
+  assert.equal(fingerprint(first + other), null);
+  assert.equal(fingerprint('<article><h1>' + title + '</h1><nav>' + body + '</nav></article>'), null);
+  assert.equal(fingerprint('<h1>' + title + '</h1><p>' + body + '</p>'), null);
+  const stored = JSON.parse(JSON.stringify([fingerprint(first), fingerprint(other), fingerprint(copy)]));
+  assert.deepEqual(publisherReprints(new Map([['a', stored[0]], ['b', stored[1]], ['c', stored[2]]])), [['a', 'c']]);
+});
 
 function article(url, date, fields = {}) {
   const html = date ? `<meta name="pubdate" content="${date}">` : '';
@@ -174,6 +193,26 @@ test('strict replay reads witness bodies only for plausible titles and only once
     { strict: true, witnesses });
   assert.deepEqual(results.map(row => row.url), [different.url]);
   assert.deepEqual(reads, ['original']);
+});
+
+test('an earlier matching archive page still constrains strict dates when a later witness sorts first', () => {
+  const alternate = '市政年度规划审议通过并进入执行阶段';
+  const copy = article('https://news.test/reprint', '2026-10-13T03:00:00Z', { cluster_title: alternate });
+  const ranked = [source('news', 'media', 'T2', copy)];
+  const witnesses = [
+    { source: 'new', publisher: 'city', tier: 'T1',
+      result: article('https://a.test/new', '2026-10-13T01:00:00Z', { title: alternate }) },
+    { source: 'old', publisher: 'archive', tier: 'T5',
+      result: article('https://z.test/old', '2026-10-10T01:00:00Z') },
+  ];
+  for (const order of [witnesses, [...witnesses].reverse()]) {
+    const [group] = reprintRankFusion(ranked, window, { witnesses: order });
+    assert.equal(group.url, witnesses[1].result.url);
+    assert.equal(group.status, 'out_of_window');
+    assert.equal(group.reprint_count, 1);
+    assert.deepEqual(group.contributors.map(item => item.publisher), ['media']);
+    assert.deepEqual(reprintRankFusion(ranked, window, { strict: true, witnesses: order }), []);
+  }
 });
 
 test('a matching witness can identify the original without adding rank credit or independent results', () => {

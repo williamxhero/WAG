@@ -35,11 +35,34 @@ function hex(value, length) {
   return typeof value === 'string' && value.length === length && !/[^a-f0-9]/.test(value);
 }
 
+// JSON.parse validates syntax but silently overwrites duplicate names. Scan
+// only structural tokens in the validated text, decoding escapes in keys.
+export function parseProtectionJson(bytes) {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  const value = JSON.parse(text);
+  const objects = [];
+  for (const match of text.matchAll(/([{}])|("(?:[^"\\]|\\.)*")(\s*:)?/g)) {
+    const token = match[1];
+    const key = match[2];
+    const colon = match[3];
+    if (token === '{') objects.push(new Set());
+    else if (token === '}') objects.pop();
+    else if (colon) {
+      const names = objects.at(-1);
+      const name = JSON.parse(key);
+      if (names.has(name)) throw new SyntaxError('Duplicate JSON key');
+      names.add(name);
+    }
+  }
+  return value;
+}
+
 function validEvidence(value, descriptor) {
   return fields(value, ['version', 'release_id', 'artifact_digest', 'config_digest', 'checked_at', 'age_s', 'search', 'egress'])
     && value.version === VERSION && hex(value.release_id, 32)
     && value.artifact_digest === descriptor.artifact_digest && value.config_digest === descriptor.config_digest
-    && typeof value.checked_at === 'string' && Number.isFinite(Date.parse(value.checked_at))
+    && typeof value.checked_at === 'string' && value.checked_at.length <= 80
+    && /(?:Z|[+-]\d{2}:?\d{2})$/.test(value.checked_at) && Number.isFinite(Date.parse(value.checked_at))
     && Number.isFinite(value.age_s) && value.age_s >= 0 && value.age_s <= 60
     && fields(value.search, ['status', 'result_count', 'responsive_engine_count', 'protection_status', 'quality_evidence_digest', 'reason'])
     && ['passed', 'degraded', 'refused', 'not_checked', 'unknown'].includes(value.search.status)
@@ -51,7 +74,7 @@ function validEvidence(value, descriptor) {
     && ['passed', 'degraded', 'not_checked'].includes(value.egress.status)
     && [null, 'not_checked', 'connect_failed', 'deadline_exceeded', 'provenance_error'].includes(value.egress.reason)
     && (value.egress.status !== 'passed' || value.egress.reason === null)
-    && (value.search.reason === null || REASONS.has(value.search.reason)
+    && (value.search.reason === null || NATIVE_REASONS.has(value.search.reason)
       || ['empty', 'quality_failed', 'public_not_checked', 'operation_failed'].includes(value.search.reason))
     && (value.search.status !== 'passed' || (value.search.reason === null && value.search.result_count > 0
       && value.search.responsive_engine_count >= 2 && value.search.protection_status === 'complete'
@@ -73,7 +96,7 @@ function validateSnapshot(value) {
 function parseResponse(code, stdout) {
   if (code !== 0 && code !== 1) throw new ProtectionError('cli_error');
   let value;
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(stdout)); }
+  try { value = parseProtectionJson(stdout); }
   catch { throw new ProtectionError('parse_error'); }
   if (code === 1) {
     if (!fields(value, ['error', 'reason']) || value.error !== true || !REASONS.has(value.reason)) {

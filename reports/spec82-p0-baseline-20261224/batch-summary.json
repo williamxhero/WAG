@@ -8,12 +8,49 @@
     "unknown": 0
   },
   "coverage": {
+    "both_attempted_ids": {
+      "bing": [
+        "q001"
+      ],
+      "chinaso news": [
+        "q026",
+        "q027",
+        "q028",
+        "q030"
+      ],
+      "quark": [],
+      "yandex": [
+        "q001",
+        "q002",
+        "q003",
+        "q004",
+        "q006"
+      ]
+    },
     "general_news_queries_per_engine": {
       "bing": 1,
       "chinaso news": 5,
       "quark": 0,
       "yandex": 6
     },
+    "incomplete_pairs": [
+      {
+        "attempted": {
+          "direct": false,
+          "proxy": false
+        },
+        "engine": "chinaso news",
+        "query_id": "q029"
+      },
+      {
+        "attempted": {
+          "direct": false,
+          "proxy": false
+        },
+        "engine": "yandex",
+        "query_id": "q005"
+      }
+    ],
     "strict_day": {
       "evaluated": false,
       "query_ids": [

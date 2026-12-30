@@ -1,0 +1,634 @@
+{
+  "schema": "wag.spec82.rsshub-handler-entry-review.v1",
+  "commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "reviewed_on": "2026-12-29",
+  "scope": "Static handler entry points at default parameters. Query strings omitted. Prior HTTPS robots observations are host metadata only. Null indicates a missing same-scheme record or no direct entry. Dynamic dependencies, terms, rate limits, dates and live availability require separate checks. No handler executed and no publisher requested.",
+  "routes": [
+    {
+      "route": "/szse/disclosure/listed/notice",
+      "handler_source": "routes/szse/disclosure/listed-notice.ts",
+      "handler_sha256": "5e1a1be9072e96db87159d48b1911cdc7a3a662b4b15017b80b7a3861af849c6",
+      "entry": "https://www.szse.cn/disclosure/listed/notice",
+      "notes": "Announcement API /api/disc/announcement/annList. Attachment links are enclosures.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/news/xhsxw",
+      "handler_source": "routes/news/xhsxw.ts",
+      "handler_sha256": "37c8dfbb22eff8bf7d6f3f110c917667aa3f290a2475ad63604c7759c3428781",
+      "entry": "http://www.news.cn/xhsxw.htm",
+      "notes": "Dynamic ds_ID.json and detail pages.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/people",
+      "handler_source": "routes/people/index.ts",
+      "handler_sha256": "37abdfec447d96c0fc80d01b23e25c1fbd0ea57a904fbff9909bab19b3d40253",
+      "entry": "http://www.people.com.cn/GB/59476",
+      "notes": "Default www site and category. Channel redirect and detail links require independent review.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/people/paper",
+      "handler_source": "routes/people/paper.ts",
+      "handler_sha256": "11baabef36864ba2316a39b05ad801eb1cd6eeb6ef0f02733bd64470da51e843",
+      "entry": "https://paper.people.com.cn/rmrb/pc/layout/index.html",
+      "notes": "Edition pages then linked articles.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/huanqiu/news/china",
+      "handler_source": "routes/huanqiu/index.ts",
+      "handler_sha256": "e43b1de9de50169f6a67d6a5026ae5f8e719bfb1e30541c02d6dde88e3473031",
+      "entry": "https://china.huanqiu.com/api/channel_pc",
+      "notes": "Dynamic node query on /api/list and details.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/ce/district",
+      "handler_source": "routes/ce/district.ts",
+      "handler_sha256": "057c7a774d9726e5d121fa260b78a0fc3e1163df298417d88c5c6bf0bc9d8e21",
+      "entry": "http://district.ce.cn/newarea/roll/index.shtml",
+      "notes": "Default roll category followed by linked details.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/cs",
+      "handler_source": "routes/cs/index.ts",
+      "handler_sha256": "02d07e8b4444a513db42d5f0a9ae825c8e86c257d489d535e154e2945b330e05",
+      "entry": "https://www.cs.com.cn/yaowen.html",
+      "notes": "Default xwzx channel. Data helper and site detail links.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/caixin/latest",
+      "handler_source": "routes/caixin/latest.ts",
+      "handler_sha256": "126d848ffbfbf96ee224f0e3453a20fd0878b14fa386a531012e5c4d3442fd73",
+      "entry": "https://gateway.caixin.com/api/dataplatform/scroll/index",
+      "notes": "Preview parser by default. Full text outside reviewed scope.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/caixin/k",
+      "handler_source": "routes/caixin/k.ts",
+      "handler_sha256": "f11f1baca64d2723fa59b7c47664520baea3a733488e6b20a890ce196403f3fc",
+      "entry": "https://k.caixin.com/app/v1/list",
+      "notes": "List API with generated web detail links.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/caixin/finance/regulation",
+      "handler_source": "routes/caixin/category.ts",
+      "handler_sha256": "62d662813b2539fb60da749bec1777c9fd3b7f2786cf489a4546920e3df972b7",
+      "entry": "https://finance.caixin.com/regulation",
+      "notes": "Secondary gateway.caixin.com/api/extapi/homeInterface.jsp then article parser.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/yicai/latest",
+      "handler_source": "routes/yicai/latest.ts",
+      "handler_sha256": "ae8562ad4ceddf9ee66f3b810466d8e0a188042042596547cd1edb9fb372aed3",
+      "entry": "https://www.yicai.com/api/ajax/getlatest",
+      "notes": "Page 1, default size 30. Details via shared helper.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/yicai/brief",
+      "handler_source": "routes/yicai/brief.ts",
+      "handler_sha256": "b280ddf770d57f16955f408b19ac748e1ed47666e4889b36f33ff7c1dc19e71c",
+      "entry": "https://www.yicai.com/api/ajax/getbrieflist",
+      "notes": "Type 0, page 1, default size 50.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/jiemian/lists/800",
+      "handler_source": "routes/jiemian/lists.ts",
+      "handler_sha256": "10bb67489b3e5e63f55ffcedca8d75989df7829406db14c4ddf6c7bdd875c8ba",
+      "entry": "https://www.jiemian.com/lists/800.html",
+      "notes": "Conditional list APIs on a.jiemian.com and papi.jiemian.com, common fallback and article helper.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/21caijing/channel/热点",
+      "handler_source": "routes/21caijing/channel.ts",
+      "handler_sha256": "d1029c4458c05a5488f2eb14dc57ba93fd525f4c56d7cec5bb951223eb58bdc0",
+      "entry": "https://static.21jingji.com/m/webMenu.json",
+      "notes": "Dynamic menu selection, m.21jingji.com channel and authorization dependencies. No dispatch.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/nbd/daily",
+      "handler_source": "routes/nbd/daily.ts",
+      "handler_sha256": "4c6b9bf3ad308053b04c82142ec6799214c737d4f39d83d20f5cfbf106a22e2e",
+      "entry": null,
+      "notes": "Redirect to /nbd/332, which targets www.nbd.com.cn/columns/332/. Policy-bound discovery rejects redirects.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/wallstreetcn/news",
+      "handler_source": "routes/wallstreetcn/news.ts",
+      "handler_sha256": "508a65eb00e4e8ed6c2948d1a4addbbd1aece9274adb7b7ddf2cbd22d9bf4b68",
+      "entry": "https://api-one-wscn.awtmt.com/apiv1/content/information-flow",
+      "notes": "Global channel with article or live details.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/wallstreetcn/live",
+      "handler_source": "routes/wallstreetcn/live.tsx",
+      "handler_sha256": "f9cf8c22a3760c194797bbe4dcaf7181b5ce8539a475fddc71d0a410fa0dd21a",
+      "entry": "https://api-one-wscn.awtmt.com/apiv1/content/lives",
+      "notes": "Default global-channel, default limit 100.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/cls/telegraph",
+      "handler_source": "routes/cls/telegraph.tsx",
+      "handler_sha256": "7c1599b335ef1614c186787110d7cd2eeb9a1ec698b1242165c07c9e4db769a0",
+      "entry": "https://www.cls.cn/api/cache",
+      "notes": "Unfiltered telegraph branch, default limit 50.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/cls/depth/1000",
+      "handler_source": "routes/cls/depth.ts",
+      "handler_sha256": "034c70ff27f45213434e33a385c3515395bf384a66b3ed286b2424cbdef286e1",
+      "entry": "https://www.cls.cn/v3/depth/home/assembled/1000",
+      "notes": "Article detail paths under /detail/.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/stcn/article/list/yw",
+      "handler_source": "routes/stcn/index.ts",
+      "handler_sha256": "ee83a357f08d18c04884013a4d1b0530d5fa04f09d1f35103e25ba85a3a4ac33",
+      "entry": "https://www.stcn.com/article/list/yw.html",
+      "notes": "Linked details, default limit 30.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/stcn/article/list/kx",
+      "handler_source": "routes/stcn/kx.ts",
+      "handler_sha256": "52bd0ab93450bb98a9b8f692b6fa21380f3451f3ac1aa8a9bba50fc068522d14",
+      "entry": "https://www.stcn.com/article/list/kx.html",
+      "notes": "Linked details, default limit 30.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/gelonghui/live",
+      "handler_source": "routes/gelonghui/live.tsx",
+      "handler_sha256": "c120f0eb81ffcc60b0f8fa3b4b123e0379e4294e9225ec99055d51c5af1c0f53",
+      "entry": "https://www.gelonghui.com/api/live-channels/all/lives/v4",
+      "notes": "All-channel live list.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/sina/finance/china",
+      "handler_source": "routes/sina/finance/china.ts",
+      "handler_sha256": "cf175c5e594dba4d15c494f42ff924f91fa2880f304d9cfc55af76a91ce0852a",
+      "entry": "https://feed.mix.sina.com.cn/api/roll/get",
+      "notes": "Finance page 155, lid 1686. Article parser and conditional video API.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/thepaper/featured",
+      "handler_source": "routes/thepaper/featured.ts",
+      "handler_sha256": "cdccc879db9e5afcda6b20826ea35219aa2e6bfebb6fcd0ea3092da1fedac321",
+      "entry": "https://m.thepaper.cn/",
+      "notes": "Featured list. Written permission not established.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/thepaper/channel/25950",
+      "handler_source": "routes/thepaper/channel.ts",
+      "handler_sha256": "a4ac83f56cfefb84892ccd1bb664bcda2917fd15a5d3cf487b5eeb1584cff73d",
+      "entry": "https://m.thepaper.cn/channel/25950",
+      "notes": "Channel API on api.thepaper.cn. Written permission not established.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/thepaper/channel/25951",
+      "handler_source": "routes/thepaper/channel.ts",
+      "handler_sha256": "a4ac83f56cfefb84892ccd1bb664bcda2917fd15a5d3cf487b5eeb1584cff73d",
+      "entry": "https://m.thepaper.cn/channel/25951",
+      "notes": "Channel API on api.thepaper.cn. Written permission not established.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/thepaper/factpaper",
+      "handler_source": "routes/thepaper/factpaper.tsx",
+      "handler_sha256": "46fec67a021d2fdc9f9e9c9542f511ec87053dcbfec8acc339661cfbebb276c2",
+      "entry": "https://api.factpaper.cn/fact-check/front/proveList",
+      "notes": "Separate rights review for Factpaper. Details under /fact-check/front/proveInfo.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/jiemian/lists/801",
+      "handler_source": "routes/jiemian/lists.ts",
+      "handler_sha256": "10bb67489b3e5e63f55ffcedca8d75989df7829406db14c4ddf6c7bdd875c8ba",
+      "entry": "https://www.jiemian.com/lists/801.html",
+      "notes": "Conditional list APIs on a.jiemian.com and papi.jiemian.com, common fallback and article helper.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/bjnews/cat/depth",
+      "handler_source": "routes/bjnews/cat.ts",
+      "handler_sha256": "146a7a756befb63de01a9d948bb27379e87a56641ef50151cf04c6b944467bb3",
+      "entry": "https://www.bjnews.com.cn/depth",
+      "notes": "Article helper, default limit 15.",
+      "https_robots_observation": {
+        "source": "robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/inewsweek/survey",
+      "handler_source": "routes/inewsweek/index.ts",
+      "handler_sha256": "01c5354285d980952296b4469afffdb9e8b2d5106298cd1b40ff1f5694e1cac7",
+      "entry": "http://news.inewsweek.cn/survey",
+      "notes": "Linked article requests.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/guancha/headline",
+      "handler_source": "routes/guancha/headline.ts",
+      "handler_sha256": "8a5adf3b2e36f4b89cd35c16038ef80067be0c5f5132eb2bd9add39206162d49",
+      "entry": "https://www.guancha.cn/GuanChaZheTouTiao/list_1.shtml",
+      "notes": "Full text helper for linked content.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/sina/rollnews",
+      "handler_source": "routes/sina/rollnews.ts",
+      "handler_sha256": "87d636a166d2a36c33b21d74c22b054f5a5bf1fef9d2d6f325c2c7d99b269742",
+      "entry": "https://feed.mix.sina.com.cn/api/roll/get",
+      "notes": "Roll page 153, lid 2509. Article parser and conditional video API.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/163/today",
+      "handler_source": "routes/163/today.ts",
+      "handler_sha256": "ac7828189524e4e2d6cdcee2d7b81234254e1c610ddb100892347fc1ab08bb49",
+      "entry": "https://gw.m.163.com/nc/api/v1/feed/static/normal-list",
+      "notes": "Content enabled by default, default size 30, linked details.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/ifeng/news",
+      "handler_source": "routes/ifeng/news.tsx",
+      "handler_sha256": "26bfecee7f4a4e91ea690700c9bd54f22f5787dda447b6eae7b6f982c17aaf0f",
+      "entry": "https://news.ifeng.com/",
+      "notes": "No optional path supplied, default limit 20.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/qq/fact",
+      "handler_source": "routes/qq/fact/index.tsx",
+      "handler_sha256": "efafc61a5e11f6b0729601d075aaf4b087015638fbfd555c6adb7a4ee0892f25",
+      "entry": "https://vp.fact.qq.com/api/article/list",
+      "notes": "Dynamic detail links.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/36kr/newsflashes",
+      "handler_source": "routes/36kr/index.ts",
+      "handler_sha256": "a15cec024638a5e24487dce255106b1dc57945311f80fbac865a6670b6677309",
+      "entry": "https://www.36kr.com/newsflashes",
+      "notes": "Newsflashes path avoids the news prefix substitution.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/jiemian/lists/65",
+      "handler_source": "routes/jiemian/lists.ts",
+      "handler_sha256": "10bb67489b3e5e63f55ffcedca8d75989df7829406db14c4ddf6c7bdd875c8ba",
+      "entry": "https://www.jiemian.com/lists/65.html",
+      "notes": "Conditional list APIs on a.jiemian.com and papi.jiemian.com, common fallback and article helper.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/thepaper/channel/119908",
+      "handler_source": "routes/thepaper/channel.ts",
+      "handler_sha256": "a4ac83f56cfefb84892ccd1bb664bcda2917fd15a5d3cf487b5eeb1584cff73d",
+      "entry": "https://m.thepaper.cn/channel/119908",
+      "notes": "Channel API on api.thepaper.cn. Written permission not established.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/huxiu/article",
+      "handler_source": "routes/huxiu/channel.ts",
+      "handler_sha256": "015dd7c860bbf22c7fc5101b2f505dfc70241aa56396371b151ab1e485973590",
+      "entry": "https://api-web-article.huxiu.com/web/channel/articleListV1",
+      "notes": "Article processing helper, default limit 20.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/tmtpost/new",
+      "handler_source": "routes/tmtpost/new.ts",
+      "handler_sha256": "db492ace0a51adf9b99909ce5e75d79b3b81753062bc3a15bc3dc6c9fe271630",
+      "entry": "https://api.tmtpost.com/v1/lists/new",
+      "notes": "Shared list and article processing helper.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/ithome/it",
+      "handler_source": "routes/ithome/index.ts",
+      "handler_sha256": "06b3e6ff22f5f9988ab0414b70acec0a42bac029fbc33f7b3d81c7a914df225d",
+      "entry": "https://it.ithome.com/",
+      "notes": "Up to ten entries then linked details.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/geekpark",
+      "handler_source": "routes/geekpark/index.ts",
+      "handler_sha256": "42e9959c6d0af9e720c99b888614fe36fba766b85a31813c517706676c109e36",
+      "entry": "https://mainssl.geekpark.net/api/v2",
+      "notes": "Detail API under /api/v1/posts/ and homepage on geekpark.net.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/ifanr/digest",
+      "handler_source": "routes/ifanr/digest.ts",
+      "handler_sha256": "b88c5f3de74e6afa03f9f2fe0e7d47f239d1e3aa8446ba6439113047276f1457",
+      "entry": "https://sso.ifanr.com/api/v5/wp/buzz",
+      "notes": "Also www.ifanr.com/digest. Attribution and noncommercial license conditions unresolved.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/pingwest/status",
+      "handler_source": "routes/pingwest/status.ts",
+      "handler_sha256": "67c2a748f169c9a85fbaf3da7cc023ff59a147e46be1fa4fc230d0f18d90dc30",
+      "entry": "https://www.pingwest.com/api/state/list",
+      "notes": "State list with linked items.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/qbitai/category/资讯",
+      "handler_source": "routes/qbitai/category.ts",
+      "handler_sha256": "843134e65d4e2754cc4199d6685517461662db6e46002257fa5f2b4a49fbbbb1",
+      "entry": "https://www.qbitai.com/category/%E8%B5%84%E8%AE%AF/feed",
+      "notes": "Native RSS followed by article reads for all entries on cache misses.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/zaobao/realtime/china",
+      "handler_source": "routes/zaobao/realtime.ts",
+      "handler_sha256": "37123df9e092eeee9a01431c4d90ec8004fdcc45b1ee271170ae4f8fcde1fb44",
+      "entry": "https://www.zaobao.com/realtime/china",
+      "notes": "Shared helper uses final origin to resolve article links.",
+      "https_robots_observation": {
+        "source": "robots-review",
+        "status": 301,
+        "outcome": "redirect_not_followed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/zaobao/znews/china",
+      "handler_source": "routes/zaobao/znews.ts",
+      "handler_sha256": "39505049c5c8ce45b364e7e887d8ba2b993f09c4fb2ea01f7441de1baaeb65eb",
+      "entry": "https://www.zaobao.com/news/china",
+      "notes": "znews resolves to news. Shared helper follows article links.",
+      "https_robots_observation": {
+        "source": "robots-review",
+        "status": 301,
+        "outcome": "redirect_not_followed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/nytimes/daily_briefing_chinese",
+      "handler_source": "routes/nytimes/daily-briefing-chinese.tsx",
+      "handler_sha256": "694b08bf1ec0dfcc59d8296d526085e2da946c3474f4c8bd7078a2358c219ca9",
+      "entry": "https://www.nytimes.com/zh-hans/series/daily-briefing-chinese",
+      "notes": "Linked article reads.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/toutiao/channel/news_hot",
+      "handler_source": "routes/toutiao/channel.ts",
+      "handler_sha256": "93967d63b51eb3adbf53d7c230de65d5033e2f5e98b1e5d870ec11065872aff8",
+      "entry": "https://www.toutiao.com/api/pc/list/feed",
+      "notes": "Access controls unresolved. Do not dispatch.",
+      "https_robots_observation": {
+        "source": "robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/thepaper/sidebar",
+      "handler_source": "routes/thepaper/sidebar.ts",
+      "handler_sha256": "615a77e0de63cdeda495bd8b30365f9153ca58f9fbab2576752d85958e553ce4",
+      "entry": "https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar",
+      "notes": "Sidebar data. Written permission not established.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/163/news/rank/whole/click/day",
+      "handler_source": "routes/163/news/rank.ts",
+      "handler_sha256": "65ba37b231acf1d16100353af613d4f89b8bae0a73877e62ab4cb4d5cd1af9ad",
+      "entry": null,
+      "notes": "Unsupported category whole. Handler rejects the category before fetching a list.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/36kr/hot-list",
+      "handler_source": "routes/36kr/hot-list.ts",
+      "handler_sha256": "0415356a6ac5e6c6c71d93b22efd145ed8891e0eeacad95e4f9509558fc59d11",
+      "entry": "https://www.36kr.com/",
+      "notes": "Default 24-hour category. Access controls unresolved. Do not dispatch.",
+      "https_robots_observation": null,
+      "enabled": false
+    },
+    {
+      "route": "/ithome/ranking/24h",
+      "handler_source": "routes/ithome/ranking.ts",
+      "handler_sha256": "84215bf4d5c1ff39ca9929077717ce4677836a5a49361c3634d9c1cee1a063e6",
+      "entry": "https://www.ithome.com/block/rank.html",
+      "notes": "Daily ranking selector d-1.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 200,
+        "outcome": "rules_retrieved_route_path_not_assessed"
+      },
+      "enabled": false
+    },
+    {
+      "route": "/stcn/article/rank/yw",
+      "handler_source": "routes/stcn/rank.ts",
+      "handler_sha256": "5a0bdc5ad9f7ecbfa5c12327c656d30251575e1e13dea24cad0c99946d2cec5f",
+      "entry": "https://www.stcn.com/article/category-news-rank.html",
+      "notes": "Also /article/list/yw.html and linked details.",
+      "https_robots_observation": {
+        "source": "handler-robots-review",
+        "status": 404,
+        "outcome": "robots_not_found_no_permission_inferred"
+      },
+      "enabled": false
+    }
+  ]
+}

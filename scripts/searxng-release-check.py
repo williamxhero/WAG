@@ -23,7 +23,12 @@ release = runpy.run_path(str(HERE / 'release.py'))
 adapter = runpy.run_path(str(HERE / 'searxng-protection-state.py'))
 LIMIT = 1024 * 1024
 TOTAL_S = 10
-EXPIRY_SIGNALS = (signal.SIGALRM, signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+# ``SIGALRM`` and ``setitimer`` are POSIX-only.  The bounded child calls and
+# monotonic deadline checks below still enforce the operation budget on hosts
+# without them, so importing the release checker remains possible on Windows.
+EXPIRY_SIGNALS = tuple(signal_value for signal_name in ('SIGALRM', 'SIGTERM', 'SIGINT', 'SIGHUP')
+                        if (signal_value := getattr(signal, signal_name, None)) is not None)
+HAS_REAL_TIMER = hasattr(signal, 'setitimer') and hasattr(signal, 'ITIMER_REAL')
 MCP_DEADLINE_EXIT = 124
 EGRESS_S = 1.5
 EVIDENCE_RESERVE_S = 0.25
@@ -122,6 +127,55 @@ def run_bounded(command, deadline, *, data=None, env=None):
     return child.returncode, output
 
 
+def unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def validate_client_result(result, request):
+    """Only the three release-search-once envelopes establish a dispatch count."""
+    if not isinstance(result, dict):
+        raise ValueError
+    if set(result) == {'backend_transactions'}:
+        count = result['backend_transactions']
+        if type(count) is not int or count != 0:
+            raise ValueError
+        return result
+    search = result.get('search')
+    if not isinstance(search, dict) or set(search) != {
+            'status', 'result_count', 'responsive_engine_count', 'protection_status', 'reason'}:
+        raise ValueError
+    responsive = search['responsive_engine_count']
+    protection = search['protection_status']
+    if type(responsive) is not int or responsive < 0 or protection not in ('complete', 'partial', 'refused', 'unfinished'):
+        raise ValueError
+    if search['status'] == 'refused':
+        if (set(result) != {'search', 'release_id', 'backend_transactions'}
+                or result['release_id'] != request['releaseId']
+                or type(result['backend_transactions']) is not int or result['backend_transactions'] != 1
+                or search['result_count'] is not None or protection == 'complete'
+                or search['reason'] != 'operation_failed'):
+            raise ValueError
+        return result
+    payload = result.get('payload')
+    count = search['result_count']
+    if (set(result) != {'search', 'payload', 'total_ms'} or not isinstance(payload, dict)
+            or type(result['total_ms']) is not int or not 0 <= result['total_ms'] <= TOTAL_S * 1000
+            or payload.get('release_id') != request['releaseId'] or payload.get('query') != request['search']['query']
+            or type(payload.get('backend_transactions')) is not int or payload['backend_transactions'] != 1
+            or type(count) is not int or not isinstance(payload.get('results'), list)
+            or not 0 <= count == len(payload['results']) <= 20):
+        raise ValueError
+    if search['status'] == 'passed':
+        if protection != 'complete' or responsive < 2 or not count or search['reason'] is not None:
+            raise ValueError
+    elif search['status'] != 'degraded' or search['reason'] != ('quality_failed' if count else 'empty'):
+        raise ValueError
+    return result
+
+
 def one_search(node, script, request, deadline):
     request['budgetMs'] = max(1, int(remaining(deadline) * 1000))
     try:
@@ -134,7 +188,7 @@ def one_search(node, script, request, deadline):
         raise DeadlineExceeded()
     if status != 0 or len(output) > LIMIT:
         raise ValueError
-    return json.loads(output)
+    return validate_client_result(json.loads(output, object_pairs_hook=unique_fields), request)
 
 
 def egress_diagnostic(deadline, fixture_ca=None):
@@ -237,8 +291,14 @@ def check(args, deadline, observed):
         observed['release_id'] = attempt
         receipt = store.claim_release(attempt, artifact, config, deadline)
         if isinstance(receipt, package.Refusal):
+            # A can report storage_error after SQLite commits, during directory
+            # sync or lock cleanup. Retain the ID for a separate read-only audit.
+            if receipt.reason == 'storage_error':
+                return {'status': 'unknown', 'reason': receipt.reason}
             observed.pop('release_id')
             return {'status': 'refused', 'reason': receipt.reason}
+
+        diagnostics = {}
 
         def operation():
             observed['backend_transactions'] = None
@@ -261,6 +321,19 @@ def check(args, deadline, observed):
                     'schema': 1, 'release_id': attempt, 'artifact_digest': artifact, 'config_digest': config,
                     'checked_at': checked_at, 'payload': payload, 'total_ms': result['total_ms'],
                 }, deadline)
+                if evidence['status'] == 'degraded':
+                    # Keep the sealed evidence and native contract unchanged. Only
+                    # project bounded fields from the validated search response.
+                    diagnostics.update(search_reason=evidence['reason'],
+                                       protection_status=evidence['protection_status'],
+                                       responsive_engine_count=evidence['responsive_engine_count'],
+                                       result_count=evidence['result_count'])
+                    summary = payload.get('outbound_protection')
+                    engines = summary.get('engines') if isinstance(summary, dict) else None
+                    if isinstance(engines, list) and engines:
+                        diagnostics['cooldown_refusals'] = sum(
+                            isinstance(entry, dict) and entry.get('status') == 'refused'
+                            and entry.get('reason') == 'cooldown' for entry in engines)
             egress = {'status': 'not_checked', 'reason': 'not_checked'}
             if args.check_egress and evidence['status'] == 'passed' and evidence['quality_evidence_digest'] is not None:
                 egress = egress_diagnostic(deadline, fixture_ca)
@@ -272,7 +345,8 @@ def check(args, deadline, observed):
         result = store.run_release_check(receipt, operation)
         if isinstance(result, package.Refusal):
             return {'status': 'unknown', 'reason': result.reason}
-        return {'status': 'recorded', 'search_status': result['search']['status'], 'egress_status': result['egress']['status']}
+        return {'status': 'recorded', 'search_status': result['search']['status'],
+                'egress_status': result['egress']['status'], **diagnostics}
 
 
 def main():
@@ -288,7 +362,8 @@ def main():
     observed = {'backend_transactions': 0}
     for event in EXPIRY_SIGNALS:
         signal.signal(event, expire)
-    signal.setitimer(signal.ITIMER_REAL, TOTAL_S)
+    if HAS_REAL_TIMER:
+        signal.setitimer(signal.ITIMER_REAL, TOTAL_S)
     try:
         result = check(args, started + TOTAL_S, observed)
     except (DeadlineExceeded, subprocess.TimeoutExpired):
@@ -298,7 +373,8 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, ImportError, release['ReleaseError']):
         result = {'status': 'unknown' if 'release_id' in observed else 'not_checked', 'reason': 'provenance_error'}
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        if HAS_REAL_TIMER:
+            signal.setitimer(signal.ITIMER_REAL, 0)
     print(json.dumps({**result, **observed, 'elapsed_ms': round((time.monotonic() - started) * 1000)}))
     return 0 if (result.get('search_status') == 'passed'
                  and (not args.check_egress or result.get('egress_status') == 'passed')) else 1

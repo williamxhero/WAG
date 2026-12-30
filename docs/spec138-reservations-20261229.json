@@ -1,0 +1,280 @@
+{
+  "schema": "wag.spec138.reservation-review.v1",
+  "runtime": "v22.23.2",
+  "source_sha256": {
+    "provider-budget.mjs": "8d8e6480302b920b5d4e4c0f959d9661187dccc02e0787a5f4c1b8779efe9553",
+    "provider-contract.mjs": "f65d98d597df1b67f29ac3c94a908cc387bb3c0a2881699af691583dbb40c286"
+  },
+  "unchanged_sha256": "5b81ddcce80bc90ba11efaff0f5f3cda3234cca01c1248b859a70f6edf44d78c",
+  "ledger": {
+    "schema": "wag.provider-reservations.v1",
+    "observed_at": "2026-12-29T07:12:13.736Z",
+    "month": "2026-12",
+    "daily": [
+      {
+        "day": "2026-12-17",
+        "provider": "tencent",
+        "calls": 1
+      },
+      {
+        "day": "2026-12-19",
+        "provider": "aliyun",
+        "calls": 2
+      },
+      {
+        "day": "2026-12-19",
+        "provider": "baidu",
+        "calls": 1
+      },
+      {
+        "day": "2026-12-22",
+        "provider": "tencent",
+        "calls": 2
+      },
+      {
+        "day": "2026-12-27",
+        "provider": "aliyun",
+        "calls": 2
+      },
+      {
+        "day": "2026-12-27",
+        "provider": "baidu",
+        "calls": 2
+      },
+      {
+        "day": "2026-12-27",
+        "provider": "tencent",
+        "calls": 2
+      },
+      {
+        "day": "2026-12-28",
+        "provider": "aliyun",
+        "calls": 9
+      },
+      {
+        "day": "2026-12-28",
+        "provider": "baidu",
+        "calls": 9
+      },
+      {
+        "day": "2026-12-28",
+        "provider": "tencent",
+        "calls": 6
+      }
+    ],
+    "providers": {
+      "baidu": {
+        "reservations": 12,
+        "reserved_cents": 0
+      },
+      "aliyun": {
+        "reservations": 13,
+        "reserved_cents": 13
+      },
+      "tencent": {
+        "reservations": 11,
+        "reserved_cents": 33
+      }
+    },
+    "reserved_cents": 46
+  },
+  "reviewed_comments": [
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/138#issuecomment-7804314253",
+      "posted_at": "2026-12-17T11:22:49Z",
+      "body_sha256": "c8497bd8dbd25f46fb7ef09068695754a810797a93103903ddf4f9a10737f69c",
+      "reservations": [
+        {
+          "provider": "tencent",
+          "reserved_cents": 3,
+          "observation_id": null
+        }
+      ],
+      "global_after_cents": 3
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/134#issuecomment-7872164116",
+      "posted_at": "2026-12-19T18:10:33Z",
+      "body_sha256": "8d705f8353a96cedf30c9497345279b6e070c5067d0f0bf824b442c667815ef6",
+      "reservations": [
+        {
+          "provider": "baidu",
+          "reserved_cents": 0,
+          "observation_id": null
+        }
+      ],
+      "global_after_cents": 3
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/135#issuecomment-7872197745",
+      "posted_at": "2026-12-19T18:12:08Z",
+      "body_sha256": "14562abb7074c17987e5041ea2b821433c3e593be2cdc0bb937159121e63bb35",
+      "reservations": [
+        {
+          "provider": "aliyun",
+          "reserved_cents": 1,
+          "observation_id": null
+        }
+      ],
+      "global_after_cents": 4
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/135#issuecomment-7872536869",
+      "posted_at": "2026-12-19T18:33:32Z",
+      "body_sha256": "ef6dcae543e9e807e86070356f36a6e00fb29b4e77707549ff0deb542f338309",
+      "reservations": [
+        {
+          "provider": "aliyun",
+          "reserved_cents": 1,
+          "observation_id": null
+        }
+      ],
+      "global_after_cents": 5
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/138#issuecomment-7957700424",
+      "posted_at": "2026-12-22T15:56:26Z",
+      "body_sha256": "ccb5405ee55828cee60a28c091dce121d616275fc657c98490993e796e1ed947",
+      "reservations": [
+        {
+          "provider": "tencent",
+          "reserved_cents": 3,
+          "observation_id": null
+        }
+      ],
+      "global_after_cents": 8
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/138#issuecomment-7958804693",
+      "posted_at": "2026-12-22T16:28:53Z",
+      "body_sha256": "9a0eff923d016b9bcbd4d3fec951172754dc15058bda40fba98169b6376a5c90",
+      "reservations": [
+        {
+          "provider": "tencent",
+          "reserved_cents": 3,
+          "observation_id": null
+        }
+      ],
+      "global_after_cents": null
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/138#issuecomment-8123357857",
+      "posted_at": "2026-12-27T15:05:49Z",
+      "body_sha256": "280c47ce14faf74272ad6e06dd0aa93e8e5fdb32cfffbce5b9d2bafcf7f51409",
+      "reservations": [
+        {
+          "provider": "baidu",
+          "reserved_cents": 0,
+          "observation_id": null
+        },
+        {
+          "provider": "aliyun",
+          "reserved_cents": 1,
+          "observation_id": null
+        },
+        {
+          "provider": "tencent",
+          "reserved_cents": 3,
+          "observation_id": null
+        }
+      ],
+      "global_after_cents": 15
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/138#issuecomment-8129112104",
+      "posted_at": "2026-12-27T19:55:36Z",
+      "body_sha256": "d4627d112b438080c1e993a21867a841422d0bf8fbd4ab0bfe949d737f1fdea9",
+      "reservations": [
+        {
+          "provider": "baidu",
+          "reserved_cents": 0,
+          "observation_id": null
+        },
+        {
+          "provider": "aliyun",
+          "reserved_cents": 1,
+          "observation_id": null
+        },
+        {
+          "provider": "tencent",
+          "reserved_cents": 3,
+          "observation_id": null
+        }
+      ],
+      "global_after_cents": 19
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/138#issuecomment-8137039772",
+      "posted_at": "2026-12-28T02:43:41Z",
+      "body_sha256": "b8dd084b62a3ac2b5a69bfc86e437668490d593bc3adcdbffd6543e2ba9c1d9d",
+      "reservations": [
+        {
+          "provider": "baidu",
+          "reserved_cents": 0,
+          "observation_id": "86f3eeea-e596-4f83-8cd9-871a616750ee"
+        },
+        {
+          "provider": "aliyun",
+          "reserved_cents": 1,
+          "observation_id": "93ac2c61-f5d9-4e17-8d3e-81ee65da84a3"
+        },
+        {
+          "provider": "tencent",
+          "reserved_cents": 3,
+          "observation_id": "18535509-07dd-4406-84d3-87e8b1f38f74"
+        }
+      ],
+      "global_after_cents": null
+    },
+    {
+      "source": "https://github.com/williamxhero/WAG/issues/138#issuecomment-8142054978",
+      "posted_at": "2026-12-28T06:52:25Z",
+      "body_sha256": "3e31b50613560e909da552ea7a41775f78aa5097caf795214821b9943e6afb6e",
+      "reservations": [
+        {
+          "provider": "baidu",
+          "reserved_cents": 0,
+          "observation_id": "bb7d1c2b-26c3-4a90-b4c6-909393d03a4d"
+        },
+        {
+          "provider": "aliyun",
+          "reserved_cents": 1,
+          "observation_id": "cbfeaf0f-74ac-41bb-a883-72707166e7fc"
+        },
+        {
+          "provider": "tencent",
+          "reserved_cents": 3,
+          "observation_id": "ab8be98f-c30d-4108-8e5f-5001c0325beb"
+        }
+      ],
+      "global_after_cents": 27
+    }
+  ],
+  "unallocated_comment": {
+    "source": "https://github.com/williamxhero/WAG/issues/136#issuecomment-8137173033",
+    "posted_at": "2026-12-28T02:50:31Z",
+    "body_sha256": "c44724a8009a606c6af5732bb5eaed123dc2c719b73ca2a925d89fca1bd8d34c"
+  },
+  "source_reports": [
+    {
+      "path": "docs/spec138-provider-live-observations-20261228.json",
+      "sha256": "dca992193989be7fa16013df85778f2c6ec4d0a1771f5a015cbd78d22c92cd74"
+    },
+    {
+      "path": "docs/spec138-provider-live-followup-20261229.json",
+      "sha256": "5d2d31283d20b4ce200f7884cc7132bfd8c2021a7b66df144b5ab01fd3e42887"
+    },
+    {
+      "path": "docs/spec138-provider-e4-live-20261229.json",
+      "sha256": "f3ea016c6d5664589328f657383267f3a878a80f9b02165728f5dc8ac48db21d"
+    },
+    {
+      "path": "docs/spec138-provider-observation-refusal-20261229.json",
+      "sha256": "9cd663a7603214f83b0c3b5264c1d3b75544a78108f74f504f1a9bf61fa6cff3"
+    },
+    {
+      "path": "docs/spec138-provider-single-call-20261229.json",
+      "sha256": "551b1f882d7121ffeff74ed97501270ce6f75ca7528eeaf5cb20ce4fcbdee045"
+    }
+  ]
+}

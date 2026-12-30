@@ -14,6 +14,7 @@ Two layers:
 Every number asserted here was measured against the live instance and is
 recorded in docs/searxng-engine-pool-timeouts-20261008.md.
 """
+import copy
 import importlib.util
 import json
 import os
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -32,17 +34,17 @@ WRAPPER = SOURCE / "scripts" / "searxng-apply-overlay.sh"
 OVERLAY = SOURCE / "config" / "searxng" / "settings-overlay.yml"
 
 # Engines the reviewed overlay turns on for a default (general) or news query.
-ENABLED = {"yandex", "quark", "bing", "chinaso news"}
+ENABLED = {"yandex", "bing", "chinaso news"}
 # Engines the reviewed overlay keeps off, with the measured failure mode that
 # justifies it.  google news is listed on purpose: it is not a workaround for
 # google in this SearXNG release, it answers 403 from the same retired endpoint.
 DISABLED = {
-    "google", "google news", "brave", "mojeek", "duckduckgo", "qwant",
+    "quark", "google", "google news", "brave", "mojeek", "duckduckgo", "qwant",
     "baidu", "sogou", "360search", "startpage", "crowdview", "mwmbl",
     "naver", "privacywall",
 }
 BUDGET = 3.0
-CURRENT_A_ARTIFACT = "138dd978a84776f460cdf83961393082bf2be141b5fa3a19f0e494349544ade8"
+CURRENT_A_ARTIFACT = "ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c"
 
 # A fixture shaped like the live file: unrelated sections, a secret_key, an
 # operator backend engine with an api key and an operator proxy map that the
@@ -106,13 +108,20 @@ class OverlayReviewTests(unittest.TestCase):
 
     def test_reviewed_enabled_and_disabled_pool_is_exactly_what_was_measured(self):
         merged = self.engines(self.merged)
-        enabled = {name for name in self.names if not merged[name]["disabled"]}
-        disabled = {name for name in self.names if merged[name]["disabled"]}
+        enabled = {name for name in self.names if not merged[name]["disabled"]
+                   and not merged[name].get("inactive", False)}
+        disabled = {name for name in self.names if merged[name]["disabled"]
+                    or merged[name].get("inactive", False)}
         self.assertEqual(enabled, ENABLED)
         self.assertEqual(disabled, DISABLED)
         # Explicit regression guard: switching google to google news would only
         # trade one 403 engine for another in this SearXNG release.
         self.assertTrue(merged["google news"]["disabled"])
+
+    def test_live_hold_remains_inactive(self):
+        quark = self.engines(self.merged)["quark"]
+        self.assertTrue(quark["inactive"])
+        self.assertTrue(quark["disabled"])
 
     def test_overlay_re_disables_a_stale_local_setting(self):
         stale = self.helper.merge({"engines": []}, yaml.safe_load(BASE))
@@ -142,6 +151,33 @@ class OverlayReviewTests(unittest.TestCase):
             f"/opt/wag-searxng/artifacts/{CURRENT_A_ARTIFACT}/review.json",
         )
 
+    def test_reviewed_native_route_switch_is_narrow_and_immutable(self):
+        from release import CHINASO_ROUTE
+        previous, candidate = [dict(registry_digest=r, config_digest=c, manifest=f"/{r}/review.json")
+                               for r, c in CHINASO_ROUTE]
+        proxy = {"all://": ["http://127.0.0.1:7890"]}
+        base = {"use_default_settings": {"engines": {"keep_only": ["bing", "chinaso news", "quark", "yandex"]}},
+                "outgoing": {"proxies": proxy, "wag_protection": {
+                    "enabled": True, "root": "/var/lib/wag-route-probe", "artifact_manifest": previous["manifest"]}},
+                "engines": [{"name": "bing", "proxies": proxy}, {"name": "yandex", "proxies": proxy},
+                            {"name": "quark", "disabled": True},
+                            {"name": "chinaso news", "engine": "chinaso", "inactive": False, "disabled": False}]}
+        original = copy.deepcopy(base)
+        actual = self.helper.switched_settings(base, previous, candidate)
+        self.assertEqual(base, original)
+        self.assertEqual(actual["engines"][-1].pop("proxies"), {})
+        self.assertEqual(actual["outgoing"]["wag_protection"].pop("artifact_manifest"), candidate["manifest"])
+        actual["outgoing"]["wag_protection"]["artifact_manifest"] = previous["manifest"]
+        self.assertEqual(actual, original)
+        for index, override in ((0, {"proxies": {}}), (1, {"network": "default"}), (2, {"disabled": False}),
+                                (3, {"proxies": None}), (3, {"inactive": True}), (3, {"engine": "bing"})):
+            changed = copy.deepcopy(base)
+            changed["engines"][index].update(override)
+            with self.subTest(override=override), self.assertRaises(self.helper.ReleaseError):
+                self.helper.switched_settings(changed, previous, candidate)
+        with self.assertRaises(self.helper.ReleaseError):
+            self.helper.switched_settings(base, previous, dict(candidate, config_digest="a" * 64))
+
     def test_approved_native_projection_is_preserved(self):
         base = yaml.safe_load(BASE)
         with tempfile.TemporaryDirectory() as folder:
@@ -169,6 +205,23 @@ class OverlayReviewTests(unittest.TestCase):
         for name in ENABLED:
             self.assertEqual(merged[name].get("timeout"), BUDGET, name)
 
+    def test_chinaso_direct_route_is_explicit_when_no_operator_override_exists(self):
+        merged = self.engines(self.merged)
+        self.assertEqual(merged["chinaso news"].get("proxies"), {})
+
+    def test_chinaso_operator_proxy_override_survives_overlay(self):
+        base = yaml.safe_load(BASE)
+        base["engines"].append({
+            "name": "chinaso news",
+            "disabled": False,
+            "proxies": {"https://": ["http://operator-proxy.invalid:8080"]},
+        })
+        merged = self.engines(self.helper.merge(base, self.overlay))
+        self.assertEqual(
+            merged["chinaso news"]["proxies"],
+            {"https://": ["http://operator-proxy.invalid:8080"]},
+        )
+
     def test_operator_proxy_map_and_unrelated_settings_survive_the_merge(self):
         self.assertEqual(self.merged["outgoing"]["proxies"], self.base["outgoing"]["proxies"])
         self.assertEqual(self.merged["outgoing"]["unrelated"], "keep")
@@ -185,7 +238,7 @@ class OverlayReviewTests(unittest.TestCase):
             self.assertEqual(engines[name]["disabled"], False, name)
             self.assertEqual(engines[name]["timeout"], BUDGET, name)
             self.assertTrue(engines[name]["categories"], name)
-        self.assertEqual(engines["quark"]["categories"], ["general", "news"])
+        self.assertTrue(engines["quark"]["inactive"])
         self.assertEqual(engines["chinaso news"]["categories"], ["news"])
         blob = json.dumps(projection, sort_keys=True)
         for secret in ("dummy-settings-secret", "dummy-engine-secret", "dummy-user", "dummy-password"):
@@ -196,7 +249,8 @@ class OverlayReviewTests(unittest.TestCase):
         mutations = {
             "budget": lambda s: s["outgoing"].__setitem__("request_timeout", 8.0),
             "ceiling": lambda s: s["outgoing"].__setitem__("max_request_timeout", 8.0),
-            "engine state": lambda s: self.engines(s)["quark"].__setitem__("disabled", True),
+            "engine state": lambda s: self.engines(s)["quark"].__setitem__("disabled", False),
+            "engine activity": lambda s: self.engines(s)["quark"].__setitem__("inactive", False),
             "engine timeout": lambda s: self.engines(s)["bing"].__setitem__("timeout", 5.0),
             "engine categories": lambda s: self.engines(s)["chinaso news"].__setitem__("categories", ["general"]),
         }
@@ -282,7 +336,8 @@ class OverlayCliTests(unittest.TestCase):
         engines = {e["name"]: e for e in merged["engines"]}
         self.assertEqual(merged["outgoing"]["request_timeout"], BUDGET)
         self.assertEqual(merged["outgoing"]["max_request_timeout"], BUDGET)
-        self.assertEqual(engines["quark"]["disabled"], False)
+        self.assertTrue(engines["quark"]["disabled"])
+        self.assertTrue(engines["quark"]["inactive"])
         self.assertTrue(engines["brave"]["disabled"])
         # A secret-bearing key of an operator engine entry is left untouched.
         self.assertEqual(engines["google"]["api_key"], "dummy-engine-secret")
@@ -345,6 +400,62 @@ class OverlayCliTests(unittest.TestCase):
         self.assertEqual(restore.returncode, 0, restore.stdout + restore.stderr)
         self.assertEqual(self.settings.read_bytes(), BASE.encode())
         self.assertNotIn("systemctl restart searxng.service", self.effects.read_text())
+
+    def test_artifact_rotation_and_interrupted_restore(self):
+        helper = load_helper()
+        root = self.settings.parent
+        ini = root / "uwsgi-wag-artifact.ini"
+        def fixture(label):
+            manifest = root / (label + ".json")
+            manifest.write_text(json.dumps({"module_root": "/" + label}))
+            return {"manifest": str(manifest), "config_digest": "c"*64}
+        previous, candidate = fixture("old"), fixture("new")
+        base = helper.merge(yaml.safe_load(BASE), helper.mapping(OVERLAY))
+        base["outgoing"]["wag_protection"]["artifact_manifest"] = previous["manifest"]
+        self.settings.write_text(yaml.safe_dump(base))
+        ini.write_text(f"[uwsgi]\nenv = SEARXNG_SETTINGS_PATH={self.settings}\n"
+                       "chdir = /old/searx\npythonpath = /old\nworkers = 2\n")
+        original = self.settings.read_bytes(), ini.read_bytes()
+        for attempt in ("interrupted", "complete"):
+            tx = root / attempt
+            tx.mkdir()
+            backup = tx / "searxng"
+            release = dict(release_id="a"*32, switch_settings=str(self.settings), switch_uwsgi=str(ini),
+                           protection=candidate, switch_from=previous)
+            for name in ("state.json", "provenance.json"):
+                helper.save(tx / name, release)
+            with patch.dict(os.environ, dict(self.env, OVERLAY_INACTIVE="1")), patch.object(
+                    helper, "resolved_native_digest", return_value="c"*64):
+                helper.prepare(self.settings, OVERLAY, backup, tx)
+                self.assertEqual((self.settings.read_bytes(), ini.read_bytes()), original)
+                with self.assertRaises(helper.ReleaseError):
+                    helper.operate("apply", backup)
+                ini.write_bytes(original[1] + b"pythonpath = /other\n")
+                with self.assertRaises(helper.ReleaseError):
+                    helper.operate("apply", backup, hold_native=True)
+                ini.write_bytes(original[1])
+                if attempt == "interrupted":
+                    real = helper.replace
+                    def fail_settings(source, target, *args):
+                        if target == self.settings:
+                            raise OSError("interrupted")
+                        real(source, target, *args)
+                    with patch.object(helper, "replace", side_effect=fail_settings), self.assertRaises(OSError):
+                        helper.operate("apply", backup, hold_native=True)
+                    self.assertEqual(self.settings.read_bytes(), original[0])
+                else:
+                    helper.operate("apply", backup, hold_native=True)
+                    self.assertEqual(helper.mapping(self.settings)["outgoing"]["wag_protection"]["artifact_manifest"],
+                                     candidate["manifest"])
+                    helper.operate("verify", backup, hold_native=True)
+                    ini.write_bytes(original[1])
+                    with self.assertRaises(helper.ReleaseError):
+                        helper.operate("verify", backup, hold_native=True)
+                    ini.write_bytes(original[1].replace(b"/old", b"/new"))
+                self.assertEqual(ini.read_bytes(), original[1].replace(b"/old", b"/new"))
+                helper.operate("restore", backup, hold_native=True)
+                self.assertEqual((self.settings.read_bytes(), ini.read_bytes()), original)
+                helper.operate("prove-rollback-settings", backup, expected_protection=previous)
 
     def test_nested_overlay_requires_parent_attempt_before_creating_backup(self):
         tx = Path(self.temp.name) / "runtime-transaction"

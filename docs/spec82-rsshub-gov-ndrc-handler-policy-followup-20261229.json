@@ -1,0 +1,61 @@
+{
+  "schema": "wag.spec82.rsshub-route-handler-policy-followup.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "pinned_rsshub_repository": "DIYgod/RSSHub",
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_path": "docs/spec82-rsshub-source-map-20261228.json",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "candidate_route": "/gov/ndrc/xwdt",
+  "candidate_enabled": false,
+  "handler": {
+    "source_path": "lib/routes/gov/ndrc/xwdt.ts",
+    "source_url": "https://raw.githubusercontent.com/DIYgod/RSSHub/acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6/lib/routes/gov/ndrc/xwdt.ts",
+    "bytes": 3230,
+    "sha256": "423024fd2d2cf9b022409000bcd19b22fa8dfe94281e0e42b1adb8caefb0a73b",
+    "actual_request_host": "www.ndrc.gov.cn",
+    "route_pattern": "/xwdt/:category{.+}?",
+    "default_category": "xwfb",
+    "default_limit": 25,
+    "max_candidate_limit": "Math.max(25, getRouteLimit(ctx, 25)) unless sorted=false",
+    "detail_concurrency": 3,
+    "content_fields": [
+      ".TRS_Editor",
+      ".article_con",
+      ".attachment"
+    ],
+    "publication_field": "meta[name=\"PubDate\"]",
+    "source_lines": {
+      "route_and_categories": "12-50",
+      "limits_and_list_request": "51-61",
+      "list_mapping": "63-73",
+      "detail_fetch_and_content": "75-90"
+    }
+  },
+  "robots_observation": {
+    "source_report": "docs/spec82-rsshub-handler-robots-review-20261228.json",
+    "source_report_sha256": "ba76e41bc2c9fb923c721ab32122c5dedc26ed43e65d2b985a506cea9e0cc18d",
+    "url": "https://www.ndrc.gov.cn/robots.txt",
+    "status": 403,
+    "content_type": "text/html",
+    "response_bytes": 144,
+    "sha256": "362e76c407e00e5693d63102b5bcd20e4c6c61876dd15fe60e1378099d8e12c0",
+    "path_decision": "unresolved_forbidden_response_no_route_permission"
+  },
+  "terms_observation": {
+    "source_report": "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.json",
+    "source_report_sha256": "da644369ce199c9430617aeb0ffa0c6ada31f3b543c0094611e58f4458df2108",
+    "publisher_host": "ndrc.gov.cn",
+    "homepage_status": null,
+    "homepage_error": "URLError",
+    "legal_link_candidates": [],
+    "terms_reviewed": false
+  },
+  "permission_assessment": "The saved robots request to the actual handler host returned HTTP 403 HTML and contains no usable robots policy. The homepage inventory has no terms candidate and its request failed. Neither establishes permission to collect list/detail pages or redistribute selected article HTML and attachments.",
+  "decision": "keep_disabled",
+  "not_performed": [
+    "No NDRC category listing was requested.",
+    "No article detail or attachment was requested.",
+    "No RSSHub route or feed was requested.",
+    "No homepage retry or alternate-host permission inference was made."
+  ]
+}

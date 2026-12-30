@@ -1,0 +1,1088 @@
+{
+  "schema": "wag.spec82.rsshub.handler-host-inventory.v1",
+  "reviewed_on_utc": "2026-12-27T18:30:00+00:00",
+  "rsshub_repository": "DIYgod/RSSHub",
+  "rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "route_count": 91,
+  "scope": "Static inventory of literal URL hosts and radar reference hosts from the 91 pinned RSSHub route handlers. No network requests, feed calls, article requests, or route dispatch occurred. Host strings can include examples, dynamic placeholders, or third-party dependencies and are not permission or admission evidence.",
+  "routes": [
+    {
+      "route": "/gov/zhengce/zuixin",
+      "publisher_url": "www.gov.cn",
+      "handler_source": "routes/gov/zhengce/zuixin.ts",
+      "handler_sha256": "0ed52ef9d4a3bfa847b7cc45067014f731f622eb3bd2fa49816acaeee6e8a0f2",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "www.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/zhengce/wenjian",
+      "publisher_url": "www.gov.cn",
+      "handler_source": "routes/gov/zhengce/wenjian.ts",
+      "handler_sha256": "726bad18ce0b57f72541607b24113c909da4d8ac4d1589eaab00c48cd382aa20",
+      "literal_request_hosts": [
+        "sousuo.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/zhengce/zhengceku/bmwj",
+      "publisher_url": "www.gov.cn",
+      "handler_source": "routes/gov/zhengce/zhengceku.ts",
+      "handler_sha256": "ed44ff77385112ad3697db16bcaddec7bdf43b0207d8894ce33bc41ca349a763",
+      "literal_request_hosts": [
+        "www.gov.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/gov/cn/news/yw",
+      "publisher_url": "www.gov.cn/",
+      "handler_source": "routes/gov/cn/news/index.ts",
+      "handler_sha256": "ede8f479c43800c50261c1f23ac69275ef906aab77477301ff8a822d9e8f6c45",
+      "literal_request_hosts": [
+        "sousuo.www.gov.cn",
+        "www.gov.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/gov/cn/news/bm",
+      "publisher_url": "www.gov.cn/",
+      "handler_source": "routes/gov/cn/news/index.ts",
+      "handler_sha256": "ede8f479c43800c50261c1f23ac69275ef906aab77477301ff8a822d9e8f6c45",
+      "literal_request_hosts": [
+        "sousuo.www.gov.cn",
+        "www.gov.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/gov/npc/c12435",
+      "publisher_url": "www.npc.gov.cn",
+      "handler_source": "routes/gov/npc/index.ts",
+      "handler_sha256": "77f6ac726684cef52dfecd61a54e66d72e0bb8ac81e1d9b5998d1a7d0a243520",
+      "literal_request_hosts": [
+        "www.npc.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "npc.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/ndrc/xwdt",
+      "publisher_url": "ndrc.gov.cn",
+      "handler_source": "routes/gov/ndrc/xwdt.ts",
+      "handler_sha256": "423024fd2d2cf9b022409000bcd19b22fa8dfe94281e0e42b1adb8caefb0a73b",
+      "literal_request_hosts": [
+        "www.ndrc.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "ndrc.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/pbc/goutongjiaoliu",
+      "publisher_url": "pbc.gov.cn",
+      "handler_source": "routes/gov/pbc/goutongjiaoliu.ts",
+      "handler_sha256": "878a6d2d8255d758ecf05f08647e3489510d3b8cb1c5d4fbfa2fbfad3a00f856",
+      "literal_request_hosts": [
+        "www.pbc.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "pbc.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/csrc/news",
+      "publisher_url": "www.csrc.gov.cn",
+      "handler_source": "routes/gov/csrc/news.tsx",
+      "handler_sha256": "87186adc870416146905a89fe51df893daa60cedfe749e782c855c2584535229",
+      "literal_request_hosts": [
+        "rsshub.app",
+        "www.csrc.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.csrc.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/nfra/915",
+      "publisher_url": "www.nfra.gov.cn",
+      "handler_source": "routes/gov/nfra/index.ts",
+      "handler_sha256": "cbe9f6edcac022b32a8172afdfb713e6d7f51919f14be0adaf77d8e408fa631b",
+      "literal_request_hosts": [
+        "rsshub.app",
+        "www.nfra.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.nfra.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/stats/sj/zxfb",
+      "publisher_url": "www.stats.gov.cn",
+      "handler_source": "routes/gov/stats/index.tsx",
+      "handler_sha256": "8a6e08612e306a1531bc7181f4aadb31a11390fd0103d60f483b12770822d6cf",
+      "literal_request_hosts": [
+        "rsshub.app",
+        "www.stats.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.stats.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/miit/zcwj",
+      "publisher_url": "www.miit.gov.cn",
+      "handler_source": "routes/gov/miit/zcwj.ts",
+      "handler_sha256": "7fc96b2c3c3ed97fb9896d823905ff958997025551d2e01f762edf02c764a47d",
+      "literal_request_hosts": [
+        "www.miit.gov.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/gov/mof/gss",
+      "publisher_url": "www.mof.gov.cn",
+      "handler_source": "routes/gov/mof/gss.ts",
+      "handler_sha256": "9fafb99265c3b8acf80d1c5872779816e18959c802a1b32b8f3140af18f174ef",
+      "literal_request_hosts": [
+        "DOMAIN"
+      ],
+      "radar_reference_hosts": [
+        "gss.mof.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/mfa/wjdt/fyrbt",
+      "publisher_url": "www.mfa.gov.cn",
+      "handler_source": "routes/gov/mfa/wjdt.ts",
+      "handler_sha256": "8d51c53d80375e487e83964c75351ff5e7b81227519fbe87dd69202dbe28f48c",
+      "literal_request_hosts": [
+        "www.mfa.gov.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/gov/chinatax/latest",
+      "publisher_url": "www.chinatax.gov.cn",
+      "handler_source": "routes/gov/chinatax/latest.ts",
+      "handler_sha256": "6e1d83be8df3f4439f7f2e280a38776cabbf4051e05e989711c90abf36ed251d",
+      "literal_request_hosts": [
+        "fgk.chinatax.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "fgk.chinatax.gov.cn",
+        "www.chinatax.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/cac/wxzw/wxfb",
+      "publisher_url": "www.cac.gov.cn",
+      "handler_source": "routes/gov/cac/index.ts",
+      "handler_sha256": "f196efdeeb7a0e78e05cb2277ce9e091dc2b5ea51b51551aee7d4ae1b01ee315",
+      "literal_request_hosts": [
+        "www.cac.gov.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/gov/moe/newest_file",
+      "publisher_url": "www.moe.gov.cn",
+      "handler_source": "routes/gov/moe/moe.ts",
+      "handler_sha256": "fc6e05386599ff4933926f411345b2d2f9addc8fbcd78b2663f45151c5204f40",
+      "literal_request_hosts": [
+        "www.moe.gov.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/gov/mee/ywdt/hjywnews",
+      "publisher_url": "www.mee.gov.cn",
+      "handler_source": "routes/gov/mee/ywdt.ts",
+      "handler_sha256": "79b454da7cd5b01720fb0c63de4709da29263d8acdaab665952ee4dbf27fd775",
+      "literal_request_hosts": [
+        "www.mee.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.mee.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/mohurd/policy",
+      "publisher_url": "www.mohurd.gov.cn",
+      "handler_source": "routes/gov/mohurd/policy.ts",
+      "handler_sha256": "b2a724865aca7003261964f3e2a4c3b617e9ca330406a6c861fe7e0d4aaf0650",
+      "literal_request_hosts": [
+        "www.mohurd.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.mohurd.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/nmpa/xxgk/ggtg",
+      "publisher_url": "www.nmpa.gov.cn",
+      "handler_source": "routes/gov/nmpa/generic.ts",
+      "handler_sha256": "282545430ba86d0a5eab05ade0246e1f71c8454c0ed9582e0f101a5ed088228d",
+      "literal_request_hosts": [
+        "mp.weixin.qq.com",
+        "rsshub.app",
+        "www.nmpa.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.nmpa.gov.cn"
+      ]
+    },
+    {
+      "route": "/gov/ccdi/yaowenn",
+      "publisher_url": "www.ccdi.gov.cn",
+      "handler_source": "routes/gov/ccdi/index.ts",
+      "handler_sha256": "0fd3b33a4ed33133ed1cd7d8444e06d40e2f870cc2bb0f6ad18c3a0bf157f9c1",
+      "literal_request_hosts": [
+        "rsshub.app",
+        "www.ccdi.gov.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.ccdi.gov.cn"
+      ]
+    },
+    {
+      "route": "/szse/disclosure/listed/notice",
+      "publisher_url": "szse.cn",
+      "handler_source": "routes/szse/disclosure/listed-notice.ts",
+      "handler_sha256": "5e1a1be9072e96db87159d48b1911cdc7a3a662b4b15017b80b7a3861af849c6",
+      "literal_request_hosts": [
+        "disc.static.szse.cn",
+        "www.szse.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.szse.cn"
+      ]
+    },
+    {
+      "route": "/news/xhsxw",
+      "publisher_url": "news.cn",
+      "handler_source": "routes/news/xhsxw.ts",
+      "handler_sha256": "37c8dfbb22eff8bf7d6f3f110c917667aa3f290a2475ad63604c7759c3428781",
+      "literal_request_hosts": [
+        "www.news.cn"
+      ],
+      "radar_reference_hosts": [
+        "news.cn"
+      ]
+    },
+    {
+      "route": "/people",
+      "publisher_url": "people.com.cn",
+      "handler_source": "routes/people/index.ts",
+      "handler_sha256": "37abdfec447d96c0fc80d01b23e25c1fbd0ea57a904fbff9909bab19b3d40253",
+      "literal_request_hosts": [
+        "site}.people.com.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/people/paper",
+      "publisher_url": "people.com.cn",
+      "handler_source": "routes/people/paper.ts",
+      "handler_sha256": "11baabef36864ba2316a39b05ad801eb1cd6eeb6ef0f02733bd64470da51e843",
+      "literal_request_hosts": [
+        "paper.people.com.cn"
+      ],
+      "radar_reference_hosts": [
+        "paper.people.com.cn"
+      ]
+    },
+    {
+      "route": "/cctv/tv/lm/xwlb",
+      "publisher_url": "news.cctv.com",
+      "handler_source": "routes/cctv/xwlb.ts",
+      "handler_sha256": "9a3d1dfb76918fb0fbece6149fe393076f44e9c9c0c9237a575a734d4295fba7",
+      "literal_request_hosts": [
+        "tv.cctv.com"
+      ],
+      "radar_reference_hosts": [
+        "tv.cctv.com"
+      ]
+    },
+    {
+      "route": "/cctv/china",
+      "publisher_url": "news.cctv.com",
+      "handler_source": "routes/cctv/category.ts",
+      "handler_sha256": "d2cf02c7e83c3e3430ed6a0cec5f6585e96ba0c923423be57e29b41b18280ca6",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "news.cctv.com"
+      ]
+    },
+    {
+      "route": "/cctv/world",
+      "publisher_url": "news.cctv.com",
+      "handler_source": "routes/cctv/category.ts",
+      "handler_sha256": "d2cf02c7e83c3e3430ed6a0cec5f6585e96ba0c923423be57e29b41b18280ca6",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "news.cctv.com"
+      ]
+    },
+    {
+      "route": "/cctv/tech",
+      "publisher_url": "news.cctv.com",
+      "handler_source": "routes/cctv/category.ts",
+      "handler_sha256": "d2cf02c7e83c3e3430ed6a0cec5f6585e96ba0c923423be57e29b41b18280ca6",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "news.cctv.com"
+      ]
+    },
+    {
+      "route": "/chinanews",
+      "publisher_url": "www.chinanews.com.cn",
+      "handler_source": "routes/chinanews/index.ts",
+      "handler_sha256": "05790bca903bd98d9158abc53116682ca8865a1e2f6b808e0e1548928b9f77a9",
+      "literal_request_hosts": [
+        "www.chinanews.com.cn"
+      ],
+      "radar_reference_hosts": [
+        "chinanews.com.cn"
+      ]
+    },
+    {
+      "route": "/huanqiu/news/china",
+      "publisher_url": "huanqiu.com",
+      "handler_source": "routes/huanqiu/index.ts",
+      "handler_sha256": "e43b1de9de50169f6a67d6a5026ae5f8e719bfb1e30541c02d6dde88e3473031",
+      "literal_request_hosts": [
+        "category}.huanqiu.com"
+      ],
+      "radar_reference_hosts": [
+        "huanqiu.com"
+      ]
+    },
+    {
+      "route": "/ce/district",
+      "publisher_url": "www.ce.cn",
+      "handler_source": "routes/ce/district.ts",
+      "handler_sha256": "057c7a774d9726e5d121fa260b78a0fc3e1163df298417d88c5c6bf0bc9d8e21",
+      "literal_request_hosts": [
+        "district.ce.cn"
+      ],
+      "radar_reference_hosts": [
+        "district.ce.cn"
+      ]
+    },
+    {
+      "route": "/cs",
+      "publisher_url": "cs.com.cn",
+      "handler_source": "routes/cs/index.ts",
+      "handler_sha256": "02d07e8b4444a513db42d5f0a9ae825c8e86c257d489d535e154e2945b330e05",
+      "literal_request_hosts": [
+        "www.cs.com.cn"
+      ],
+      "radar_reference_hosts": [
+        "cs.com.cn"
+      ]
+    },
+    {
+      "route": "/caixin/latest",
+      "publisher_url": "caixin.com",
+      "handler_source": "routes/caixin/latest.ts",
+      "handler_sha256": "126d848ffbfbf96ee224f0e3453a20fd0878b14fa386a531012e5c4d3442fd73",
+      "literal_request_hosts": [
+        "datanews.caixin.com",
+        "fm.caixin.com",
+        "gateway.caixin.com",
+        "video.caixin.com",
+        "www.caixin.com"
+      ],
+      "radar_reference_hosts": [
+        "caixin.com"
+      ]
+    },
+    {
+      "route": "/caixin/k",
+      "publisher_url": "caixin.com",
+      "handler_source": "routes/caixin/k.ts",
+      "handler_sha256": "f11f1baca64d2723fa59b7c47664520baea3a733488e6b20a890ce196403f3fc",
+      "literal_request_hosts": [
+        "k.caixin.com"
+      ],
+      "radar_reference_hosts": [
+        "k.caixin.com"
+      ]
+    },
+    {
+      "route": "/caixin/finance/regulation",
+      "publisher_url": "caixin.com",
+      "handler_source": "routes/caixin/category.ts",
+      "handler_sha256": "62d662813b2539fb60da749bec1777c9fd3b7f2786cf489a4546920e3df972b7",
+      "literal_request_hosts": [
+        "column}.caixin.com",
+        "gateway.caixin.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/yicai/latest",
+      "publisher_url": "yicai.com",
+      "handler_source": "routes/yicai/latest.ts",
+      "handler_sha256": "ae8562ad4ceddf9ee66f3b810466d8e0a188042042596547cd1edb9fb372aed3",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "yicai.com"
+      ]
+    },
+    {
+      "route": "/yicai/brief",
+      "publisher_url": "yicai.com",
+      "handler_source": "routes/yicai/brief.ts",
+      "handler_sha256": "b280ddf770d57f16955f408b19ac748e1ed47666e4889b36f33ff7c1dc19e71c",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "yicai.com"
+      ]
+    },
+    {
+      "route": "/jiemian/lists/800",
+      "publisher_url": "jiemian.com",
+      "handler_source": "routes/jiemian/lists.ts",
+      "handler_sha256": "10bb67489b3e5e63f55ffcedca8d75989df7829406db14c4ddf6c7bdd875c8ba",
+      "literal_request_hosts": [
+        "a.jiemian.com",
+        "papi.jiemian.com",
+        "www.jiemian.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/21caijing/channel/热点",
+      "publisher_url": "m.21jingji.com",
+      "handler_source": "routes/21caijing/channel.ts",
+      "handler_sha256": "d1029c4458c05a5488f2eb14dc57ba93fd525f4c56d7cec5bb951223eb58bdc0",
+      "literal_request_hosts": [
+        "domain",
+        "m.21jingji.com",
+        "rsshub.app",
+        "static.21jingji.com"
+      ],
+      "radar_reference_hosts": [
+        "m.21jingji.com"
+      ]
+    },
+    {
+      "route": "/eeo/kuaixun",
+      "publisher_url": "www.eeo.com.cn",
+      "handler_source": "routes/eeo/kuaixun.ts",
+      "handler_sha256": "707d6fb70a4a316338bebc2a7abe8d42e329070abb9b71aa6467f80b90c13a1e",
+      "literal_request_hosts": [
+        "app.eeo.com.cn",
+        "www.eeo.com.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.eeo.com.cn"
+      ]
+    },
+    {
+      "route": "/nbd/daily",
+      "publisher_url": "nbd.com.cn",
+      "handler_source": "routes/nbd/daily.ts",
+      "handler_sha256": "4c6b9bf3ad308053b04c82142ec6799214c737d4f39d83d20f5cfbf106a22e2e",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "nbd.com.cn"
+      ]
+    },
+    {
+      "route": "/wallstreetcn/news",
+      "publisher_url": "wallstreetcn.com",
+      "handler_source": "routes/wallstreetcn/news.ts",
+      "handler_sha256": "508a65eb00e4e8ed6c2948d1a4addbbd1aece9274adb7b7ddf2cbd22d9bf4b68",
+      "literal_request_hosts": [
+        "api-one-wscn.awtmt.com",
+        "static.wscn.net",
+        "wallstreetcn.com"
+      ],
+      "radar_reference_hosts": [
+        "wallstreetcn.com"
+      ]
+    },
+    {
+      "route": "/wallstreetcn/live",
+      "publisher_url": "wallstreetcn.com",
+      "handler_source": "routes/wallstreetcn/live.tsx",
+      "handler_sha256": "f9cf8c22a3760c194797bbe4dcaf7181b5ce8539a475fddc71d0a410fa0dd21a",
+      "literal_request_hosts": [
+        "api-one-wscn.awtmt.com",
+        "wallstreetcn.com"
+      ],
+      "radar_reference_hosts": [
+        "wallstreetcn.com"
+      ]
+    },
+    {
+      "route": "/cls/telegraph",
+      "publisher_url": "cls.cn",
+      "handler_source": "routes/cls/telegraph.tsx",
+      "handler_sha256": "7c1599b335ef1614c186787110d7cd2eeb9a1ec698b1242165c07c9e4db769a0",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "cls.cn"
+      ]
+    },
+    {
+      "route": "/cls/depth/1000",
+      "publisher_url": "cls.cn",
+      "handler_source": "routes/cls/depth.ts",
+      "handler_sha256": "034c70ff27f45213434e33a385c3515395bf384a66b3ed286b2424cbdef286e1",
+      "literal_request_hosts": [
+        "docs.rsshub.app"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/stcn/article/list/yw",
+      "publisher_url": "stcn.com",
+      "handler_source": "routes/stcn/index.ts",
+      "handler_sha256": "ee83a357f08d18c04884013a4d1b0530d5fa04f09d1f35103e25ba85a3a4ac33",
+      "literal_request_hosts": [
+        "rsshub.app",
+        "www.stcn.com"
+      ],
+      "radar_reference_hosts": [
+        "www.stcn.com"
+      ]
+    },
+    {
+      "route": "/stcn/article/list/kx",
+      "publisher_url": "stcn.com",
+      "handler_source": "routes/stcn/kx.ts",
+      "handler_sha256": "52bd0ab93450bb98a9b8f692b6fa21380f3451f3ac1aa8a9bba50fc068522d14",
+      "literal_request_hosts": [
+        "www.stcn.com"
+      ],
+      "radar_reference_hosts": [
+        "www.stcn.com"
+      ]
+    },
+    {
+      "route": "/gelonghui/live",
+      "publisher_url": "gelonghui.com",
+      "handler_source": "routes/gelonghui/live.tsx",
+      "handler_sha256": "c120f0eb81ffcc60b0f8fa3b4b123e0379e4294e9225ec99055d51c5af1c0f53",
+      "literal_request_hosts": [
+        "cdn.gelonghui.com",
+        "www.gelonghui.com"
+      ],
+      "radar_reference_hosts": [
+        "gelonghui.com"
+      ]
+    },
+    {
+      "route": "/sina/finance/china",
+      "publisher_url": "finance.sina.com.cn",
+      "handler_source": "routes/sina/finance/china.ts",
+      "handler_sha256": "cf175c5e594dba4d15c494f42ff924f91fa2880f304d9cfc55af76a91ce0852a",
+      "literal_request_hosts": [
+        "finance.sina.com.cn"
+      ],
+      "radar_reference_hosts": [
+        "finance.sina.com.cn"
+      ]
+    },
+    {
+      "route": "/thepaper/featured",
+      "publisher_url": "thepaper.cn",
+      "handler_source": "routes/thepaper/featured.ts",
+      "handler_sha256": "cdccc879db9e5afcda6b20826ea35219aa2e6bfebb6fcd0ea3092da1fedac321",
+      "literal_request_hosts": [
+        "m.thepaper.cn"
+      ],
+      "radar_reference_hosts": [
+        "thepaper.cn"
+      ]
+    },
+    {
+      "route": "/thepaper/channel/25950",
+      "publisher_url": "thepaper.cn",
+      "handler_source": "routes/thepaper/channel.ts",
+      "handler_sha256": "a4ac83f56cfefb84892ccd1bb664bcda2917fd15a5d3cf487b5eeb1584cff73d",
+      "literal_request_hosts": [
+        "api.thepaper.cn",
+        "m.thepaper.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/thepaper/channel/25951",
+      "publisher_url": "thepaper.cn",
+      "handler_source": "routes/thepaper/channel.ts",
+      "handler_sha256": "a4ac83f56cfefb84892ccd1bb664bcda2917fd15a5d3cf487b5eeb1584cff73d",
+      "literal_request_hosts": [
+        "api.thepaper.cn",
+        "m.thepaper.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/thepaper/factpaper",
+      "publisher_url": "thepaper.cn",
+      "handler_source": "routes/thepaper/factpaper.tsx",
+      "handler_sha256": "46fec67a021d2fdc9f9e9c9542f511ec87053dcbfec8acc339661cfbebb276c2",
+      "literal_request_hosts": [
+        "api.factpaper.cn",
+        "www.factpaper.cn"
+      ],
+      "radar_reference_hosts": [
+        "factpaper.cn"
+      ]
+    },
+    {
+      "route": "/jiemian/lists/801",
+      "publisher_url": "jiemian.com",
+      "handler_source": "routes/jiemian/lists.ts",
+      "handler_sha256": "10bb67489b3e5e63f55ffcedca8d75989df7829406db14c4ddf6c7bdd875c8ba",
+      "literal_request_hosts": [
+        "a.jiemian.com",
+        "papi.jiemian.com",
+        "www.jiemian.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/bjnews/cat/depth",
+      "publisher_url": "www.bjnews.com.cn",
+      "handler_source": "routes/bjnews/cat.ts",
+      "handler_sha256": "146a7a756befb63de01a9d948bb27379e87a56641ef50151cf04c6b944467bb3",
+      "literal_request_hosts": [
+        "www.bjnews.com.cn"
+      ],
+      "radar_reference_hosts": [
+        "www.bjnews.com.cn"
+      ]
+    },
+    {
+      "route": "/infzm/hot",
+      "publisher_url": "www.infzm.com",
+      "handler_source": "routes/infzm/hot.ts",
+      "handler_sha256": "0e6d3bcf0c405320e5fe8e44590a73979c7e9193aa828fff84f98a8c32985ef8",
+      "literal_request_hosts": [
+        "www.infzm.com"
+      ],
+      "radar_reference_hosts": [
+        "infzm.com"
+      ]
+    },
+    {
+      "route": "/inewsweek/survey",
+      "publisher_url": "inewsweek.cn",
+      "handler_source": "routes/inewsweek/index.ts",
+      "handler_sha256": "01c5354285d980952296b4469afffdb9e8b2d5106298cd1b40ff1f5694e1cac7",
+      "literal_request_hosts": [
+        "news.inewsweek.cn"
+      ],
+      "radar_reference_hosts": [
+        "inewsweek.cn"
+      ]
+    },
+    {
+      "route": "/guancha/headline",
+      "publisher_url": "guancha.cn",
+      "handler_source": "routes/guancha/headline.ts",
+      "handler_sha256": "8a5adf3b2e36f4b89cd35c16038ef80067be0c5f5132eb2bd9add39206162d49",
+      "literal_request_hosts": [
+        "www.guancha.cn"
+      ],
+      "radar_reference_hosts": [
+        "guancha.cn"
+      ]
+    },
+    {
+      "route": "/sina/rollnews",
+      "publisher_url": "finance.sina.com.cn",
+      "handler_source": "routes/sina/rollnews.ts",
+      "handler_sha256": "87d636a166d2a36c33b21d74c22b054f5a5bf1fef9d2d6f325c2c7d99b269742",
+      "literal_request_hosts": [
+        "news.sina.com.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/163/today",
+      "publisher_url": "163.com",
+      "handler_source": "routes/163/today.ts",
+      "handler_sha256": "ac7828189524e4e2d6cdcee2d7b81234254e1c610ddb100892347fc1ab08bb49",
+      "literal_request_hosts": [
+        "c.m.163.com",
+        "gw.m.163.com",
+        "wp.m.163.com"
+      ],
+      "radar_reference_hosts": [
+        "wp.m.163.com"
+      ]
+    },
+    {
+      "route": "/ifeng/news",
+      "publisher_url": "feng.ifeng.com",
+      "handler_source": "routes/ifeng/news.tsx",
+      "handler_sha256": "26bfecee7f4a4e91ea690700c9bd54f22f5787dda447b6eae7b6f982c17aaf0f",
+      "literal_request_hosts": [
+        "news.ifeng.com",
+        "rsshub.app"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/qq/fact",
+      "publisher_url": "qq.com",
+      "handler_source": "routes/qq/fact/index.tsx",
+      "handler_sha256": "efafc61a5e11f6b0729601d075aaf4b087015638fbfd555c6adb7a4ee0892f25",
+      "literal_request_hosts": [
+        "data.cover",
+        "vp.fact.qq.com"
+      ],
+      "radar_reference_hosts": [
+        "vp.fact.qq.com"
+      ]
+    },
+    {
+      "route": "/36kr/newsflashes",
+      "publisher_url": "36kr.com",
+      "handler_source": "routes/36kr/index.ts",
+      "handler_sha256": "a15cec024638a5e24487dce255106b1dc57945311f80fbac865a6670b6677309",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/jiemian/lists/65",
+      "publisher_url": "jiemian.com",
+      "handler_source": "routes/jiemian/lists.ts",
+      "handler_sha256": "10bb67489b3e5e63f55ffcedca8d75989df7829406db14c4ddf6c7bdd875c8ba",
+      "literal_request_hosts": [
+        "a.jiemian.com",
+        "papi.jiemian.com",
+        "www.jiemian.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/thepaper/channel/119908",
+      "publisher_url": "thepaper.cn",
+      "handler_source": "routes/thepaper/channel.ts",
+      "handler_sha256": "a4ac83f56cfefb84892ccd1bb664bcda2917fd15a5d3cf487b5eeb1584cff73d",
+      "literal_request_hosts": [
+        "api.thepaper.cn",
+        "m.thepaper.cn"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/huxiu/article",
+      "publisher_url": "huxiu.com",
+      "handler_source": "routes/huxiu/channel.ts",
+      "handler_sha256": "015dd7c860bbf22c7fc5101b2f505dfc70241aa56396371b151ab1e485973590",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "huxiu.com"
+      ]
+    },
+    {
+      "route": "/tmtpost/new",
+      "publisher_url": "tmtpost.com",
+      "handler_source": "routes/tmtpost/new.ts",
+      "handler_sha256": "db492ace0a51adf9b99909ce5e75d79b3b81753062bc3a15bc3dc6c9fe271630",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "www.tmtpost.com"
+      ]
+    },
+    {
+      "route": "/ithome/it",
+      "publisher_url": "ithome.com",
+      "handler_source": "routes/ithome/index.ts",
+      "handler_sha256": "06b3e6ff22f5f9988ab0414b70acec0a42bac029fbc33f7b3d81c7a914df225d",
+      "literal_request_hosts": [
+        "caty}.ithome.com",
+        "docs.rsshub.app",
+        "img.ithome.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/sspai/index",
+      "publisher_url": "sspai.com",
+      "handler_source": "routes/sspai/index.ts",
+      "handler_sha256": "954b479408631249ec5ce3aa8954fb6c3551d1835155a87d6294e668b5585cbb",
+      "literal_request_hosts": [
+        "sspai.com"
+      ],
+      "radar_reference_hosts": [
+        "sspai.com"
+      ]
+    },
+    {
+      "route": "/geekpark",
+      "publisher_url": "geekpark.net",
+      "handler_source": "routes/geekpark/index.ts",
+      "handler_sha256": "42e9959c6d0af9e720c99b888614fe36fba766b85a31813c517706676c109e36",
+      "literal_request_hosts": [
+        "geekpark.net",
+        "mainssl.geekpark.net",
+        "rsshub.app",
+        "www.geekpark.net"
+      ],
+      "radar_reference_hosts": [
+        "geekpark.net",
+        "www.geekpark.net"
+      ]
+    },
+    {
+      "route": "/ifanr/digest",
+      "publisher_url": "www.ifanr.com",
+      "handler_source": "routes/ifanr/digest.ts",
+      "handler_sha256": "b88c5f3de74e6afa03f9f2fe0e7d47f239d1e3aa8446ba6439113047276f1457",
+      "literal_request_hosts": [
+        "sso.ifanr.com",
+        "www.ifanr.com"
+      ],
+      "radar_reference_hosts": [
+        "www.ifanr.com"
+      ]
+    },
+    {
+      "route": "/pingwest/status",
+      "publisher_url": "pingwest.com",
+      "handler_source": "routes/pingwest/status.ts",
+      "handler_sha256": "67c2a748f169c9a85fbaf3da7cc023ff59a147e46be1fa4fc230d0f18d90dc30",
+      "literal_request_hosts": [
+        "www.pingwest.com"
+      ],
+      "radar_reference_hosts": [
+        "pingwest.com"
+      ]
+    },
+    {
+      "route": "/qbitai/category/资讯",
+      "publisher_url": "qbitai.com",
+      "handler_source": "routes/qbitai/category.ts",
+      "handler_sha256": "843134e65d4e2754cc4199d6685517461662db6e46002257fa5f2b4a49fbbbb1",
+      "literal_request_hosts": [
+        "www.qbitai.com"
+      ],
+      "radar_reference_hosts": [
+        "qbitai.com"
+      ]
+    },
+    {
+      "route": "/infoq/recommend",
+      "publisher_url": "infoq.cn",
+      "handler_source": "routes/infoq/recommend.ts",
+      "handler_sha256": "ba7265598a1b86d6b8241d723a8ab76536b4b0f26287bf29384e24c94239d754",
+      "literal_request_hosts": [
+        "www.infoq.cn"
+      ],
+      "radar_reference_hosts": [
+        "infoq.cn"
+      ]
+    },
+    {
+      "route": "/zaobao/realtime/china",
+      "publisher_url": "www.zaobao.com",
+      "handler_source": "routes/zaobao/realtime.ts",
+      "handler_sha256": "37123df9e092eeee9a01431c4d90ec8004fdcc45b1ee271170ae4f8fcde1fb44",
+      "literal_request_hosts": [
+        "www.zaobao.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/zaobao/znews/china",
+      "publisher_url": "www.zaobao.com",
+      "handler_source": "routes/zaobao/znews.ts",
+      "handler_sha256": "39505049c5c8ce45b364e7e887d8ba2b993f09c4fb2ea01f7441de1baaeb65eb",
+      "literal_request_hosts": [
+        "www.zaobao.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/nytimes/daily_briefing_chinese",
+      "publisher_url": "nytimes.com",
+      "handler_source": "routes/nytimes/daily-briefing-chinese.tsx",
+      "handler_sha256": "694b08bf1ec0dfcc59d8296d526085e2da946c3474f4c8bd7078a2358c219ca9",
+      "literal_request_hosts": [
+        "www.nytimes.com"
+      ],
+      "radar_reference_hosts": [
+        "nytimes.com"
+      ]
+    },
+    {
+      "route": "/baidu/top",
+      "publisher_url": "www.baidu.com",
+      "handler_source": "routes/baidu/top.tsx",
+      "handler_sha256": "04ae86ca67a4e0346d381afef9936cf55c907c8de0c5315ee1284146fbb21af1",
+      "literal_request_hosts": [
+        "top.baidu.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/weibo/search/hot",
+      "publisher_url": "weibo.com",
+      "handler_source": "routes/weibo/search/hot.tsx",
+      "handler_sha256": "a8a1ca8f8fbc06f1af4ee6b61fedaca783b8e4e9dacde76d3b3300203f8254b1",
+      "literal_request_hosts": [
+        "m.weibo.cn",
+        "s.weibo.com",
+        "weibo.com"
+      ],
+      "radar_reference_hosts": [
+        "s.weibo.com"
+      ]
+    },
+    {
+      "route": "/zhihu/hot",
+      "publisher_url": "www.zhihu.com",
+      "handler_source": "routes/zhihu/hot.ts",
+      "handler_sha256": "7b174dee1ff7ff4296626095845de2df3513840a4e95d8af2650da5a1b138645",
+      "literal_request_hosts": [
+        "api.zhihu.com",
+        "www.zhihu.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/zhihu/daily",
+      "publisher_url": "www.zhihu.com",
+      "handler_source": "routes/zhihu/daily.ts",
+      "handler_sha256": "2af4624758e090b9556a0b71ba7b9700d14b66be33cdaa24118a801f8e568f4b",
+      "literal_request_hosts": [
+        "daily.zhihu.com",
+        "static.daily.zhihu.com"
+      ],
+      "radar_reference_hosts": [
+        "daily.zhihu.com"
+      ]
+    },
+    {
+      "route": "/toutiao/channel/news_hot",
+      "publisher_url": "www.toutiao.com",
+      "handler_source": "routes/toutiao/channel.ts",
+      "handler_sha256": "93967d63b51eb3adbf53d7c230de65d5033e2f5e98b1e5d870ec11065872aff8",
+      "literal_request_hosts": [
+        "m.toutiao.com",
+        "www.toutiao.com"
+      ],
+      "radar_reference_hosts": [
+        "www.toutiao.com"
+      ]
+    },
+    {
+      "route": "/bilibili/hot-search",
+      "publisher_url": "www.bilibili.com",
+      "handler_source": "routes/bilibili/hot-search.ts",
+      "handler_sha256": "59053fdf3399a8030a3a4a63520e51863729f20870017a2c75434cdd9c0f8921",
+      "literal_request_hosts": [
+        "api.bilibili.com",
+        "search.bilibili.com",
+        "www.bilibili.com"
+      ],
+      "radar_reference_hosts": [
+        "m.bilibili.com",
+        "www.bilibili.com"
+      ]
+    },
+    {
+      "route": "/bilibili/popular/all",
+      "publisher_url": "www.bilibili.com",
+      "handler_source": "routes/bilibili/popular.ts",
+      "handler_sha256": "3a0c68afa869028b2954b58125656122d91936f141085d5627aca75811a997b0",
+      "literal_request_hosts": [
+        "api.bilibili.com",
+        "www.bilibili.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/thepaper/sidebar",
+      "publisher_url": "thepaper.cn",
+      "handler_source": "routes/thepaper/sidebar.ts",
+      "handler_sha256": "615a77e0de63cdeda495bd8b30365f9153ca58f9fbab2576752d85958e553ce4",
+      "literal_request_hosts": [
+        "cache.thepaper.cn",
+        "www.thepaper.cn"
+      ],
+      "radar_reference_hosts": [
+        "thepaper.cn"
+      ]
+    },
+    {
+      "route": "/163/news/rank/whole/click/day",
+      "publisher_url": "163.com",
+      "handler_source": "routes/163/news/rank.ts",
+      "handler_sha256": "65ba37b231acf1d16100353af613d4f89b8bae0a73877e62ab4cb4d5cd1af9ad",
+      "literal_request_hosts": [
+        "3g.163.com",
+        "3g.163.com${pathname",
+        "docs.rsshub.app",
+        "money.163.com",
+        "news.163.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/36kr/hot-list",
+      "publisher_url": "36kr.com",
+      "handler_source": "routes/36kr/hot-list.ts",
+      "handler_sha256": "0415356a6ac5e6c6c71d93b22efd145ed8891e0eeacad95e4f9509558fc59d11",
+      "literal_request_hosts": [],
+      "radar_reference_hosts": [
+        "36kr.com"
+      ]
+    },
+    {
+      "route": "/ithome/ranking/24h",
+      "publisher_url": "ithome.com",
+      "handler_source": "routes/ithome/ranking.ts",
+      "handler_sha256": "84215bf4d5c1ff39ca9929077717ce4677836a5a49361c3634d9c1cee1a063e6",
+      "literal_request_hosts": [
+        "docs.rsshub.app",
+        "www.ithome.com"
+      ],
+      "radar_reference_hosts": []
+    },
+    {
+      "route": "/stcn/article/rank/yw",
+      "publisher_url": "stcn.com",
+      "handler_source": "routes/stcn/rank.ts",
+      "handler_sha256": "5a0bdc5ad9f7ecbfa5c12327c656d30251575e1e13dea24cad0c99946d2cec5f",
+      "literal_request_hosts": [
+        "rsshub.app",
+        "www.stcn.com"
+      ],
+      "radar_reference_hosts": [
+        "www.stcn.com"
+      ]
+    },
+    {
+      "route": "/xueqiu/hots",
+      "publisher_url": "danjuanapp.com",
+      "handler_source": "routes/xueqiu/hots.ts",
+      "handler_sha256": "f322f1283d35d652c8ba5e717f25aff39ebad03e9cbff7a3dcf7b29c58746275",
+      "literal_request_hosts": [
+        "api.xueqiu.com",
+        "xueqiu.com",
+        "xueqiu.com${item.target"
+      ],
+      "radar_reference_hosts": [
+        "xueqiu.com"
+      ]
+    }
+  ]
+}

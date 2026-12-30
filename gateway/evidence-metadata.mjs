@@ -134,6 +134,9 @@ export function matchingPublisherDay(day, instant) {
 }
 
 const BEIJING_PUBLICATION_META = 'meta[property="bytedance:published_time" i]';
+const POLICY_ARTICLE_PATH = /^\/zhengce\/content\/\d{6}\/content_\d+\.htm$/;
+const GOV_NEWS_PATH = /^\/(?:yaowen\/liebiao|lianbo\/(?:bumen|difang))\/\d{4}(?:0[1-9]|1[0-2])\/content_\d{1,16}\.htm$/;
+const GOV_FIRST_PUBLICATION = 'html.meta[name="firstpublishedtime"]';
 const PUBLISHED_AT_SELECTORS = [
   ['meta[property="article:published_time" i]'],
   ['meta[property="og:published_time" i]'],
@@ -162,6 +165,7 @@ const PUBLISHED_AT_SELECTORS = [
 // SPEC82 is narrower than the legacy extractor: creation/upload and generic page dates are not
 // publication proof. Reuse the actual selector vocabulary, never promote an arbitrary html.* label.
 export function pagePublicationEvidenceLevel(source) {
+  if (source === GOV_FIRST_PUBLICATION) return 'E1';
   if (/^html\.jsonld\[\d+\]\.datePublished$/.test(source ?? '')) return 'E1';
   if (['html.chinese.publication_label', 'html.chinese.source_adjacent'].includes(source)) return 'E2';
   for (const [selector] of PUBLISHED_AT_SELECTORS) {
@@ -196,8 +200,20 @@ function contextualPublicationTimeSource(node) {
   const after = node.ownerDocument.createRange();
   after.setStartAfter(node);
   after.setEnd(block, block.childNodes.length);
+  // Range.toString() concatenates the text of adjacent paragraphs. Restrict
+  // the context to inline content on each side of this time element.
+  for (const [direction, range] of [['previousElementSibling', before], ['nextElementSibling', after]]) {
+    outer: for (let cursor = node; cursor !== block; cursor = cursor.parentElement) {
+      for (let sibling = cursor[direction]; sibling; sibling = sibling[direction]) {
+        if (!sibling.matches(PUBLICATION_BLOCKS) && !sibling.querySelector(PUBLICATION_BLOCKS)) continue;
+        if (range === before) range.setStartAfter(sibling);
+        else range.setEndBefore(sibling);
+        break outer;
+      }
+    }
+  }
   if (/(?:发布时间|发布日期)\s*[：:]\s*$/.test(before.toString())) return 'html.chinese.publication_label';
-  if (/^\s*来源\s*[：:]/.test(after.toString()) || /来源\s*[：:]\s*[^\s：:]{1,40}\s+$/.test(before.toString())) return 'html.chinese.source_adjacent';
+  if (/^\s*来源\s*[：:]/.test(after.toString()) || /来源\s*[：:]\s*[^\s：:\uFFFC]{1,40}\s+$/.test(before.toString())) return 'html.chinese.source_adjacent';
   return null;
 }
 
@@ -310,23 +326,53 @@ function declaredConflicts(candidates, allowMatchingDay) {
 
 // Opt-in only: do not let clocks or dates in peripheral page regions become article evidence.
 function removePublicationNoise(document, byline) {
-  for (const node of document.querySelectorAll('aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template')) node.remove();
+  const root = document.documentElement;
+  // A document cannot contain a text node in place of its root. A hidden
+  // root suppresses all evidence, including metadata and JSON-LD.
+  if (root.matches('[hidden], [aria-hidden="true"]') || /^none$/i.test(root.style.display)
+      || /^(hidden|collapse)$/i.test(root.style.visibility)) {
+    root.replaceChildren();
+    return;
+  }
+  // A quoted document can declare its own publication metadata. Keep a boundary
+  // so inline text on either side cannot form a new label/date pair.
+  for (const node of document.querySelectorAll('blockquote, q, cite, aside, footer, nav, [hidden], [aria-hidden="true"], script:not([type="application/ld+json"]), style, template, noscript')) node.replaceWith('\uFFFC');
+  for (const node of document.querySelectorAll('[style]')) {
+    if (/^none$/i.test(node.style?.display) || /^(hidden|collapse)$/i.test(node.style?.visibility)) node.replaceWith('\uFFFC');
+  }
   for (const node of document.querySelectorAll('[class], [id], [role]')) {
+    // Page-wide layout flags such as sidebar-visible do not identify a widget.
+    if (node === root) continue;
     const hook = `${node.id} ${node.className} ${node.getAttribute('role') ?? ''}`;
-    if (/sidebar|comment|recommend|related|today|侧栏|评论|推荐|今日/i.test(hook)) node.remove();
+    if (/sidebar|comment|recommend|related|today|侧栏|评论|推荐|今日/i.test(hook)) node.replaceWith('\uFFFC');
   }
   for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-    if (!/今日|今天|相关推荐|评论/.test(heading.textContent)) continue;
-    const region = heading.closest('section, aside, div');
-    // Article headlines can contain these words. A scoped byline in the same header
-    // distinguishes that headline from a section heading such as 今日栏目.
-    if (heading.matches('h1') && byline && (region?.querySelector(byline.selector) ||
+    if (!heading.isConnected || !/今日|今天|相关推荐|评论/.test(heading.textContent)) continue;
+    const region = heading.closest('section, div, article, main');
+    // Keep topical headlines while excluding standalone widget titles.
+    if (heading.matches('h1') && byline && ((byline.selector && region?.querySelector(byline.selector)) ||
       (byline.publicationDaySelector && region?.querySelector(byline.publicationDaySelector)))) continue;
-    region?.remove();
+    const label = heading.textContent.replace(/\s+/g, '');
+    if (heading.matches('h1') && heading.closest('article, main')
+        && !/^(?:今日|今天|相关推荐|评论)(?:栏目|推荐|热点|热榜|要闻|新闻|头条|资讯|列表|区)?(?:[（(]\d+[）)])?$/.test(label)) continue;
+    // A flat article can contain multiple sections. Stop at a peer or
+    // higher-level heading and never discard an earlier publication line.
+    let start = heading;
+    while (start.parentElement.matches('header, div') && start.parentElement.closest('article, main, section')
+        && start.parentElement.childElementCount === 1
+        && start.parentElement.textContent.trim() === start.textContent.trim()) start = start.parentElement;
+    while (start.nextSibling) {
+      const next = start.nextSibling;
+      if (next.nodeName === 'MAIN' || (next.nodeName === 'ARTICLE' && !start.closest('article, main, section'))) break;
+      if (/^H[1-6]$/.test(next.nodeName) && next.nodeName <= heading.nodeName) break;
+      next.remove();
+    }
+    start.replaceWith('\uFFFC');
   }
 }
 
 const PUBLICATION_BLOCKS = 'p, div, li, header, section, article, main';
+const PUBLICATION_BOUNDARIES = 'h1, h2, h3, h4, h5, h6, td, th, dt, dd, figure, figcaption, pre';
 const CHINESE_DATE = String.raw`(?:\d{4}年\s*\d{1,2}月\s*\d{1,2}日|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})(?:[T\s]+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?(?![\dA-Za-z:+./-]|\s+\d)`;
 const EXACT_BYLINE_DATE = ['publication_label', new RegExp(`^(${CHINESE_DATE})$`, 'g')];
 const EXACT_LOCAL_DATE = ['publication_label', /^((?:\d{4}\/\d{1,2}\/\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}) \d{1,2}:\d{2}(?::\d{2})?)$/g];
@@ -334,7 +380,7 @@ const HONG_KONG_DATELINE = /^(\d{4})年(\d{1,2})月(\d{1,2})日（星期[一二�
 const PUBLICATION_PATTERNS = [
   ['publication_label', new RegExp(`(?:发布时间|发布日期)\\s*[：:]\\s*(${CHINESE_DATE})`, 'g')],
   ['source_adjacent', new RegExp(`(${CHINESE_DATE})\\s*[|｜]?\\s*来源\\s*[：:]`, 'g')],
-  ['source_adjacent', new RegExp(`来源\\s*[：:]\\s*[^\\s：:]{1,40}\\s+(${CHINESE_DATE})`, 'g')],
+  ['source_adjacent', new RegExp(`来源\\s*[：:]\\s*[^\\s：:\uFFFC]{1,40}\\s+(${CHINESE_DATE})`, 'g')],
 ];
 
 const MOF_BYLINE = 'div.box_content > div.conbottom > div.docreltime > span';
@@ -345,7 +391,14 @@ function hongKongDateline(raw) {
 }
 
 // Publisher templates that place a labeled article byline outside main/article.
+const NBS_PUBLICATION_HEADER = 'div.detail-content > div.detail-title > h1 + div.detail-title-des > h2:first-child > p:first-child';
 const PUBLICATION_BYLINES = {
+  'https://mp.weixin.qq.com': {
+    path: /^\/s\/[A-Za-z0-9_-]+$/,
+    selector: '#js_article #img-content > h1#activity-name ~ #meta_content > em#publish_time',
+    pattern: EXACT_BYLINE_DATE,
+    select: visibleWechatByline,
+  },
   [CSRC_ORIGIN]: {
     path: CSRC_ARTICLE_PATH,
     selector: 'div.main > div.content > div.info > p.fl',
@@ -374,7 +427,7 @@ const PUBLICATION_BYLINES = {
       beforeNestedBlocks: true,
     },
     {
-      path: /^\/zhengce\/content\/\d{6}\/content_\d+\.htm$/,
+      path: POLICY_ARTICLE_PATH,
       selector: 'div.abstract.mxxgkabstract > h2 + p',
       previousLabel: /^发布日期\s*[：:]$/,
       pattern: EXACT_BYLINE_DATE,
@@ -436,6 +489,7 @@ const PUBLICATION_BYLINES = {
     path: /^\/article\/\d+\.html$/,
     selector: 'div.article-info > p.info-s > span:has(+ span.hit)',
     pattern: EXACT_LOCAL_DATE,
+    corroborate: jiemianPublication,
   },
   'https://www.cac.gov.cn': {
     path: /^\/\d{4}-\d{2}\/\d{2}\/c_\d+\.htm$/,
@@ -449,7 +503,7 @@ const PUBLICATION_BYLINES = {
   'https://news.cctv.com': {
     path: /^\/\d{4}\/\d{2}\/\d{2}\/ARTI[A-Za-z0-9]+\.shtml$/,
     selector: '#title_area > div.info',
-    pattern: ['source_adjacent', new RegExp(`^来源\\s*[：:]\\s*[^|｜]{1,40}[|｜]\\s*(${CHINESE_DATE})$`, 'g')],
+    pattern: ['source_adjacent', new RegExp(`^来源\\s*[：:]\\s*[^|｜\uFFFC]{1,40}[|｜]\\s*(${CHINESE_DATE})$`, 'g')],
   },
   'https://www.chinanews.com.cn': {
     path: /^\/(?:cj|gj|sh|ydyl)\/\d{4}\/\d{2}-\d{2}\/\d+\.shtml$/,
@@ -465,13 +519,17 @@ const PUBLICATION_BYLINES = {
     selector: 'div.main.m_main > div.xl > h2.xl_title + h2.xl_title_sub + div.xl_title2 > div.fl_all > span:first-child',
     pattern: ['publication_label', /^(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)$/g],
   },
-  'https://www.stats.gov.cn': {
+  'https://www.stats.gov.cn': [{
     path: /^\/sj\/zxfb\/\d{6}\/t\d{8}_\d+\.html$/,
     selector: 'div.detail-content > div.detail-text-content > div.txt-content > div.trs_editor_view > div > p:first-child',
-    publicationDaySelector: 'div.detail-content > div.detail-title > h1 + div.detail-title-des > h2:first-child > p:first-child',
+    publicationDaySelector: NBS_PUBLICATION_HEADER,
     nextLabel: /^国家统计局$/,
     pattern: ['publication_label', /^[（(]\s*(\d{4}年\s*\d{1,2}月\s*\d{1,2}日)\s*[）)]$/g],
-  },
+  }, {
+    // Site management pages share the release header, but lack the release body dateline.
+    path: /^\/wzgl\/\d{6}\/t\d{8}_\d+\.html$/,
+    publicationDaySelector: NBS_PUBLICATION_HEADER,
+  }],
   'https://www.forestry.gov.cn': {
     path: /^\/lyj\/1\/(?:mrtt|tpxw)\/\d{8}\/\d+\.html$/,
     selector: 'div.in_box > div.new_name > p',
@@ -503,6 +561,23 @@ const PUBLICATION_BYLINES = {
   },
 };
 
+function hasVisibleText(element) {
+  return /[^\s\uFFFC]/.test(element.textContent);
+}
+
+function visibleWechatByline(document, selector) {
+  const timestamps = document.querySelectorAll('#publish_time');
+  if (timestamps.length !== 1 || !timestamps[0].matches(selector)) return null;
+  const node = timestamps[0];
+  const article = node.parentElement.parentElement;
+  const bodies = article.querySelectorAll(':scope > #js_content');
+  const headings = article.querySelectorAll(':scope > h1#activity-name');
+  if (bodies.length !== 1 || headings.length !== 1 || !hasVisibleText(headings[0])
+      || !(node.compareDocumentPosition(bodies[0]) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING)
+      || !hasVisibleText(bodies[0]) || node.childElementCount) return null;
+  return node;
+}
+
 function articlePublicationByline(document) {
   const url = new URL(document.URL);
   return [].concat(PUBLICATION_BYLINES[url.origin] ?? []).find(rule => rule.path.test(url.pathname));
@@ -520,16 +595,71 @@ function corroboratedPublicationDay(document, selector) {
   return { ...normalizePagePublicationDate(publication.on), source: 'html.chinese.publication_label', raw: publication.on };
 }
 
+// A short bulletin has one header and no second wall clock. Bind its
+// publication field to the article ID in both controls and the page title.
+function jiemianBulletin(document, epoch) {
+  const article = /^https:\/\/www\.jiemian\.com\/article\/([1-9]\d*)\.html$/.exec(document.URL);
+  const views = document.querySelectorAll('div.article-view');
+  if (!article || views.length !== 1 || !epoch.matches('span.date') || epoch.childNodes.length) return false;
+  const view = views[0];
+  for (const part of ['.article-header', '.article-info', '.article-main', '.article-content',
+    '.navbar-container', '.article-opt']) {
+    if (view.querySelectorAll(part).length !== 1) return false;
+  }
+  const heading = view.querySelector(':scope > div.article-header > h1');
+  const body = view.querySelector(':scope > div.article-header + div.article-info + div.article-main > div.article-content');
+  if (!heading || !body || !hasVisibleText(heading) || !hasVisibleText(body)
+      || document.querySelectorAll('h1').length !== 1 || document.querySelectorAll('title').length !== 1
+      || text(document.title) !== text(heading.textContent) + '|界面新闻 · 快讯'
+      || view.querySelector(':scope > div.article-info > p.info-s > span.date') !== epoch) return false;
+  const controls = view.querySelectorAll(':scope > div.navbar-container div.article-opt > div[data-id]');
+  return controls.length === 2 && controls[0].matches('.opt-praise') && controls[1].matches('.opt-collect')
+    && controls[0].parentElement === controls[1].parentElement
+    && [...controls].every(control => control.getAttribute('data-id') === article[1]);
+}
+
+// Full articles have two layouts. Match the headline and local minute
+// before using the publisher's Unix field from the other layout.
+function jiemianPublication(document, selector) {
+  const epochs = document.querySelectorAll('[data-article-publish-time]');
+  const bylines = document.querySelectorAll(selector);
+  if (epochs.length !== 1 || bylines.length !== 1) return null;
+  const epoch = epochs[0];
+  const seconds = epoch.getAttribute('data-article-publish-time');
+  if (!/^[1-9]\d{9}$/.test(seconds)) return null;
+  const ms = Number(seconds) * 1000;
+  if (epoch === bylines[0] && jiemianBulletin(document, epoch)) {
+    return { standalone: true, raw: new Date(ms).toISOString(), original: seconds };
+  }
+  if (!epoch.matches('div.article-info > p:not(.info-s) > span:has(+ span.hit)') || epoch.childNodes.length) return null;
+  const headline = span => {
+    const header = span.closest('div.article-info').previousElementSibling;
+    if (!header?.matches('div.article-header')) return '';
+    const titles = header.querySelectorAll(':scope > h1');
+    return titles.length === 1 ? text(titles[0].textContent) : '';
+  };
+  const title = headline(bylines[0]);
+  if (!title || title !== headline(epoch)) return null;
+  const local = new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replaceAll('-', '/').replace('T', ' ');
+  return { local, raw: new Date(ms).toISOString(), original: seconds };
+}
+
 function chinesePublicationCandidates(document, byline) {
   const siteSelector = byline?.selector;
+  const selected = byline?.select?.(document, siteSelector);
+  const proof = byline?.corroborate?.(document, siteSelector);
   const blocks = siteSelector ? PUBLICATION_BLOCKS + ', ' + siteSelector : PUBLICATION_BLOCKS;
   const candidates = [];
+  if (proof?.standalone) {
+    candidates.push({ ...normalizePagePublicationDate(proof.raw), source: 'html.chinese.publication_label',
+      raw: proof.raw, original: proof.original });
+  }
   if (byline?.publicationDaySelector) {
     const day = corroboratedPublicationDay(document, byline.publicationDaySelector);
     if (day) candidates.push(day);
   }
   for (const node of document.querySelectorAll(blocks)) {
-    const siteByline = siteSelector && node.matches(siteSelector)
+    const siteByline = siteSelector && (byline.select ? node === selected : node.matches(siteSelector))
       && (!byline.previousLabel || byline.previousLabel.test(text(node.previousElementSibling?.textContent)))
       && (!byline.nextLabel || byline.nextLabel.test(text(node.nextElementSibling?.textContent)));
     if (!siteByline && siteSelector && byline.beforeNestedBlocks && node.closest(siteSelector)) continue;
@@ -551,6 +681,11 @@ function chinesePublicationCandidates(document, byline) {
       for (const match of content.matchAll(pattern)) {
         const value = siteByline && byline.normalize ? byline.normalize(match[1]) : match[1];
         const raw = value.replace(/(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/, (_, year, month, day) => `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`).replace(/\s+(Z|[+-]\d{2}:?\d{2})$/i, '$1');
+        if (siteByline && proof && raw === proof.local) {
+          candidates.push({ ...normalizePagePublicationDate(proof.raw), source: `html.chinese.${rule}`,
+            raw: proof.raw, original: proof.original });
+          continue;
+        }
         const normalized = normalizePagePublicationDate(raw);
         if (normalized) candidates.push({ ...normalized, source: `html.chinese.${rule}`, raw });
       }
@@ -570,9 +705,38 @@ export function extractPageEvidence(html, finalUrl, headers = {}, retrievedAt = 
   const byline = chinesePublicationDates ? articlePublicationByline(document) : null;
   if (chinesePublicationDates) removePublicationNoise(document, byline);
   const jsonLd = jsonLdValues(document);
+  // Retain structured declarations above, but never scan script strings as a visible byline.
+  if (chinesePublicationDates) {
+    for (const script of document.querySelectorAll('script[type="application/ld+json"]')) script.replaceWith('\uFFFC');
+    for (const boundary of document.querySelectorAll(PUBLICATION_BOUNDARIES)) {
+      boundary.before('\uFFFC');
+      boundary.after('\uFFFC');
+    }
+  }
   // Some site generators attach their homepage creation time as article metadata.
   const publishedCandidates = websiteRoot ? [] : declaredCandidates(document, jsonLd, 'published_at', { all: chinesePublicationDates });
   if (chinesePublicationDates && !websiteRoot) publishedCandidates.push(...chinesePublicationCandidates(document, byline));
+  const governmentNews = GOV_NEWS_PATH.test(url.pathname);
+  if (chinesePublicationDates && url.origin === 'https://www.gov.cn' && (governmentNews || POLICY_ARTICLE_PATH.test(url.pathname))) {
+    // These templates supply a wall clock. RSSHub's offset is not a page declaration.
+    for (const node of document.querySelectorAll('head meta[name="firstpublishedtime" i]')) {
+      const original = text(node.getAttribute('content'));
+      const match = /^(\d{4}-\d{2}-\d{2})([- ])(\d{2}:\d{2}:\d{2})$/.exec(original);
+      if (!match || (!governmentNews && match[2] !== '-')) continue;
+      const raw = match[1] + ' ' + match[3];
+      const normalized = normalizePagePublicationDate(raw);
+      if (!normalized) continue;
+      // An identical clock with its own explicit zone already carries more information.
+      if (publishedCandidates.some(candidate => candidate.precision === 'instant'
+        && pagePublicationDateText(candidate.raw).replace('T', ' ').replace(/(?:\.0+)?(?:Z|[+-]\d{2}:?\d{2})$/i, '') === raw)) continue;
+      // News bylines display a minute where the metadata may spell out zero seconds.
+      // Preserve the exact tag in diagnostics and compare at the displayed precision only in that case.
+      const sameMinute = governmentNews && raw.endsWith(':00') && publishedCandidates.some(candidate =>
+        candidate.precision === 'unknown-timezone' && candidate.source.startsWith('html.chinese.')
+        && pagePublicationDateText(candidate.raw) === raw.slice(0, -3));
+      publishedCandidates.push({ ...normalized, source: GOV_FIRST_PUBLICATION, raw: sameMinute ? raw.slice(0, -3) : raw, original });
+    }
+  }
   const published = publishedCandidates[0] ?? null;
   const conflicts = declaredConflicts(publishedCandidates, chinesePublicationDates);
   const declaredModified = declaredCandidates(document, jsonLd, 'modified_at')[0] ?? null;

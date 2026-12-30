@@ -1,9 +1,17 @@
-import { isTencentResponseVersion, normalizeProviderResult, projectProviderDiagnostic, providerCacheKey, providerCacheTtlMs } from './provider-contract.mjs';
+import { isTencentResponseVersion, normalizeProviderResult, projectProviderDiagnostic, providerCacheKey, providerCacheTtlMs, tencentResponseKeys } from './provider-contract.mjs';
 
 function failure(kind, diagnostic = null) {
   const safeDiagnostic = projectProviderDiagnostic(diagnostic);
   return Object.assign(new Error(`Provider search failed: ${kind}`), { kind,
     ...(safeDiagnostic ? { diagnostic: safeDiagnostic } : {}) });
+}
+
+function providerErrorKind(code) {
+  if (Number.isSafeInteger(code)) code = String(code);
+  if (typeof code !== 'string' || !code.trim()) return 'invalid_response';
+  if (/Limit|Throttl|TooManyRequests|^429$/i.test(code)) return 'rate_limited';
+  if (/Unauthorized|Auth|AccessKey|^(401|403)$/i.test(code)) return 'authentication';
+  return 'upstream_error';
 }
 
 function resultWithDiagnostic(items, diagnostic) {
@@ -16,13 +24,6 @@ function valueType(value) {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   return typeof value === 'object' ? 'object' : typeof value;
-}
-
-// Keep only bounded structural field names in diagnostics. Response values and
-// nested content are never exposed.
-function safeResponseKeys(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-  return Object.keys(value).filter(key => /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key)).slice(0, 32);
 }
 
 function inputQuery(input = {}) {
@@ -108,7 +109,7 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
             const kind = safeKinds.has(error?.kind) ? error.kind : 'transport_error';
             const diagnostic = tencentDiagnostic ? { stage: 'transport', kind, auth_success: null } : null;
             lastDiagnostic = projectProviderDiagnostic(diagnostic);
-            throw failure('transport_error', lastDiagnostic);
+            throw failure(kind, lastDiagnostic);
           });
         response = await Promise.race([pending, deadline]);
       } finally { clearTimeout(timer); }
@@ -129,15 +130,17 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
         if (typeof data.Response.Error?.Code !== 'string' || !data.Response.Error.Code) {
           fail('invalid_response', { stage: 'response_envelope', envelope_type: 'object', auth_success: null });
         }
-        const code = data.Response.Error.Code;
-        const kind = /Unauthorized|Auth|AccessKey/i.test(code) ? 'authentication' : /Limit|Throttl/i.test(code) ? 'rate_limited' : 'upstream_error';
+        const kind = providerErrorKind(data.Response.Error.Code);
         fail(kind, { stage: 'response_envelope', envelope_type: 'object', auth_success: kind === 'authentication' ? false : null });
       }
-      const code = data.Response?.Error?.Code ?? data.code ?? data.Code;
-      if (code != null) {
-        const kind = /Unauthorized|Auth|AccessKey/i.test(String(code)) ? 'authentication' : /Limit|Throttl/i.test(String(code)) ? 'rate_limited' : 'upstream_error';
-        fail(kind);
+      // Some HTTP 200 failures retain a result array. Never cache those as
+      // empty or successful searches. Classify codes only, never free text.
+      const errors = [data.code, data.Code, data.error_code, data.errorCode].filter(code => code != null);
+      for (const envelope of [data.error, data.Error, data.Response?.Error]) {
+        if (envelope != null) errors.push(envelope.code ?? envelope.Code ?? envelope.error_code ?? null);
       }
+      const failures = errors.map(providerErrorKind);
+      if (failures.length) fail(failures.includes('rate_limited') ? 'rate_limited' : failures[0]);
       if (tencentDiagnostic) stage = 'version_validation';
       let version;
       if (name === 'tencent') {
@@ -149,7 +152,8 @@ export function createProviderAdapter({ name, transport, enabled = false, site =
       if (tencentDiagnostic) stage = 'pages_array';
       let items = name === 'baidu' ? data.references : name === 'aliyun' ? data.pageItems : data.Response?.Pages;
       if (!Array.isArray(items)) fail('invalid_response', tencentDiagnostic ? {
-        stage: 'pages_array', pages_type: valueType(items), response_keys: safeResponseKeys(data.Response), auth_success: null,
+        stage: 'pages_array', pages_type: valueType(items), response_keys: tencentResponseKeys(data.Response), auth_success: null,
+        ...(typeof data.Response.Query === 'string' ? { query_echo_matches: data.Response.Query === query } : {}),
       } : null);
       const pageCount = items.length;
       let parsedPageCount = 0;

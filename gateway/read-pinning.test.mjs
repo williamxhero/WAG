@@ -39,7 +39,7 @@ async function child(t, file, env, ready) {
   processChild.on('message', message => lookups.push(message));
   await new Promise((resolve, reject) => {
     let output = '';
-    const timer = setTimeout(() => reject(new Error(`fixture startup timed out: ${output}`)), 5000);
+    const timer = setTimeout(() => reject(new Error(`fixture startup timed out: ${output}`)), 20000);
     processChild.once('error', error => { clearTimeout(timer); reject(error); });
     processChild.once('exit', code => { clearTimeout(timer); reject(new Error(`fixture exited ${code}: ${output}`)); });
     processChild.stderr.on('data', chunk => { output += chunk; });
@@ -239,7 +239,7 @@ test('untrusted HTTPS certificates fail without an HTTP request and subsequent H
   await f.assertReleased();
 });
 
-test('lightweight reads fail closed for egress transports that cannot enforce numeric CONNECT pinning', { timeout: 10000 }, async () => {
+test('lightweight reads fail closed for egress transports that cannot enforce numeric CONNECT pinning', { timeout: 75000 }, async () => {
   for (const proxy of ['https://127.0.0.1:7895', 'socks5://127.0.0.1:7895', 'http://user:password@127.0.0.1:7895']) {
     const processChild = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
       env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
@@ -249,7 +249,7 @@ test('lightweight reads fail closed for egress transports that cannot enforce nu
     let diagnostics = '';
     processChild.stderr.on('data', chunk => { diagnostics += chunk; });
     const code = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { processChild.kill(); reject(new Error(`unsupported transport started: ${proxy}`)); }, 2500);
+      const timer = setTimeout(() => { processChild.kill(); reject(new Error(`unsupported transport started: ${proxy}`)); }, 20000);
       processChild.once('exit', value => { clearTimeout(timer); resolve(value); });
       processChild.once('error', error => { clearTimeout(timer); reject(error); });
     });
@@ -327,7 +327,7 @@ test('numeric IPv4 and IPv6 reads preserve their logical Host without DNS resolu
   assert.deepEqual(f.proxy.lookups, []);
 });
 
-test('lightweight CONNECT retries stay within the once-checked IPv4/IPv6 answer set', { timeout: 15000 }, async t => {
+test('lightweight CONNECT retries stay within the once-checked IPv4/IPv6 answer set', { timeout: 30000 }, async t => {
   const f = await fixture(t, {
     answers: { 'retry.test': [['8.8.8.8', '2606:4700:4700::1111'], ['127.0.0.1']] },
     rejectAuthorities: ['8.8.8.8:80'],

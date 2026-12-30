@@ -1,0 +1,89 @@
+{
+  "schema": "wag.spec82.rsshub-terms-review-followup.v1",
+  "reviewed_on_utc": "2026-12-28",
+  "publisher_host": "thepaper.cn",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_routes": [
+    "/thepaper/featured",
+    "/thepaper/channel/25950",
+    "/thepaper/channel/25951",
+    "/thepaper/factpaper",
+    "/thepaper/channel/119908",
+    "/thepaper/sidebar"
+  ],
+  "homepage_observation": {
+    "url": "https://www.thepaper.cn/",
+    "status": 200,
+    "title": "澎湃新闻-专注时政与思想-ThePaper.cn",
+    "footer_label": "法律声明",
+    "footer_anchor_has_href": false
+  },
+  "statement_page_observation": {
+    "url": "https://www.thepaper.cn/statement",
+    "status": 200,
+    "content_type": "text/html; charset=utf-8",
+    "bytes": 10355,
+    "sha256": "a92887dc1eb63806394df93f1dfd2c574e62c129f4659ff1b6a84f2af97a1980",
+    "finding": "Rendered HTML is an application shell. The page script identifies api.thepaper.cn as the statement data API."
+  },
+  "statement_data_observation": {
+    "url": "https://api.thepaper.cn/html/staticres/get?url=statement",
+    "status": 200,
+    "content_type": "application/json",
+    "response_bytes": 12130,
+    "response_sha256": "e17d11e69e4c61c247d60cdf967146470c2469a13c97c37d01f99f2c89ad2640",
+    "response_hash_scope": "Full JSON response, including a volatile top-level time field",
+    "captured_at_utc": "2026-12-28T13:53:17.6794050Z",
+    "title": "法律声明",
+    "statement_content_bytes": 11828,
+    "statement_content_sha256": "b470df21994d335756fb37e5c616d95bc0c3f752d199bfeabd8f55021a997568",
+    "content_matched_on_immediate_repeat": true,
+    "terms_summary": [
+      "Requires explicit written authorization",
+      "Requires author attribution and source marking within the authorization scope",
+      "Mentions copyright fees"
+    ],
+    "authorization_evidence_for_wag": false
+  },
+  "handler_scope": {
+    "rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+    "thepaper_host_routes": [
+      "/thepaper/featured",
+      "/thepaper/channel/25950",
+      "/thepaper/channel/25951",
+      "/thepaper/channel/119908",
+      "/thepaper/sidebar"
+    ],
+    "thepaper_hosts_observed_in_handlers": [
+      "m.thepaper.cn",
+      "api.thepaper.cn",
+      "cache.thepaper.cn"
+    ],
+    "factpaper_route": "/thepaper/factpaper",
+    "factpaper_hosts_observed_in_handler": [
+      "api.factpaper.cn",
+      "www.factpaper.cn"
+    ],
+    "factpaper_requires_separate_rights_review": true,
+    "factpaper_homepage_observations": {
+      "www.factpaper.cn": {
+        "url": "https://www.factpaper.cn/",
+        "status": 200,
+        "content_type": "text/html",
+        "bytes": 1357,
+        "sha256": "bb18890ad5c7942909ee7159a014b05f5b513e23ce2428f574b1678713e53953",
+        "title_present": false,
+        "legal_links_found": false
+      },
+      "factpaper.cn": {
+        "url": "https://factpaper.cn/",
+        "status": "tls_connection_error",
+        "details": "No TLS bypass or HTTP fallback was attempted."
+      }
+    },
+    "factpaper_terms_status": "not_established_keep_route_disabled"
+  },
+  "decision": "terms_obtained_written_authorization_missing_keep_thepaper_routes_disabled_factpaper_separate_review_required",
+  "scope": "No RSSHub route, feed endpoint, article endpoint, factpaper content endpoint, or production service was requested. An earlier request to the wrong same-site API hostname returned 302 and was not followed. Repeated requests to the correct API returned stable statement content with changing top-level response time metadata; the statement-content hash is the stable evidence digest. The factpaper review made one homepage GET to www.factpaper.cn and did not request factpaper API/list/detail content."
+}

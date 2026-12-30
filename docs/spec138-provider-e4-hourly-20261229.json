@@ -1,0 +1,318 @@
+{
+  "sources": [
+    "docs/spec138-provider-live-observations-20261228.json",
+    "docs/spec138-provider-live-followup-20261229.json",
+    "docs/spec138-provider-e4-live-20261229.json"
+  ],
+  "excluded_legacy_rows": 3,
+  "hourly": [
+    {
+      "hour": "2026-12-28T15:00:00.000Z",
+      "provider": "aliyun",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 502,
+        "p95_ms": 502
+      },
+      "latency_samples": 1,
+      "p50_ms": 505,
+      "p95_ms": 505
+    },
+    {
+      "hour": "2026-12-28T15:00:00.000Z",
+      "provider": "baidu",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 1,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 643,
+        "p95_ms": 643
+      },
+      "latency_samples": 1,
+      "p50_ms": 735,
+      "p95_ms": 735
+    },
+    {
+      "hour": "2026-12-28T15:00:00.000Z",
+      "provider": "tencent",
+      "query_id": "q008",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 0,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 0,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 272,
+        "p95_ms": 272
+      },
+      "latency_samples": 1,
+      "p50_ms": 274,
+      "p95_ms": 274
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "aliyun",
+      "query_id": "q008",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 521,
+        "p95_ms": 521
+      },
+      "latency_samples": 1,
+      "p50_ms": 524,
+      "p95_ms": 524
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "aliyun",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 576,
+        "p95_ms": 576
+      },
+      "latency_samples": 1,
+      "p50_ms": 579,
+      "p95_ms": 579
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "baidu",
+      "query_id": "q008",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 256,
+        "p95_ms": 256
+      },
+      "latency_samples": 1,
+      "p50_ms": 300,
+      "p95_ms": 300
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "baidu",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 408,
+        "p95_ms": 408
+      },
+      "latency_samples": 1,
+      "p50_ms": 443,
+      "p95_ms": 443
+    },
+    {
+      "hour": "2026-12-28T17:00:00.000Z",
+      "provider": "tencent",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 0,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "success_rate": 0,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 179,
+        "p95_ms": 179
+      },
+      "latency_samples": 1,
+      "p50_ms": 181,
+      "p95_ms": 181
+    },
+    {
+      "hour": "2026-12-28T18:00:00.000Z",
+      "provider": "aliyun",
+      "query_id": "q008",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "e4counts": {
+        "observations": 1,
+        "claimed": 8,
+        "unknown": 2
+      },
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 498,
+        "p95_ms": 498
+      },
+      "latency_samples": 1,
+      "p50_ms": 500,
+      "p95_ms": 500
+    },
+    {
+      "hour": "2026-12-28T18:00:00.000Z",
+      "provider": "aliyun",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "e4counts": {
+        "observations": 1,
+        "claimed": 10,
+        "unknown": 0
+      },
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 541,
+        "p95_ms": 541
+      },
+      "latency_samples": 1,
+      "p50_ms": 544,
+      "p95_ms": 544
+    },
+    {
+      "hour": "2026-12-28T18:00:00.000Z",
+      "provider": "baidu",
+      "query_id": "q008",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "e4counts": {
+        "observations": 1,
+        "claimed": 10,
+        "unknown": 0
+      },
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 486,
+        "p95_ms": 486
+      },
+      "latency_samples": 1,
+      "p50_ms": 530,
+      "p95_ms": 530
+    },
+    {
+      "hour": "2026-12-28T18:00:00.000Z",
+      "provider": "baidu",
+      "query_id": "q026",
+      "attempted": 1,
+      "responses": 1,
+      "nonempty": 1,
+      "empty": 0,
+      "rate_limited": 0,
+      "cache_hits": 0,
+      "budget_denied": 0,
+      "other_not_attempted": 0,
+      "e4counts": {
+        "observations": 1,
+        "claimed": 10,
+        "unknown": 0
+      },
+      "success_rate": 1,
+      "rate_limited_rate": 0,
+      "captcha_rate": null,
+      "headers": {
+        "latency_samples": 1,
+        "p50_ms": 443,
+        "p95_ms": 443
+      },
+      "latency_samples": 1,
+      "p50_ms": 482,
+      "p95_ms": 482
+    }
+  ]
+}

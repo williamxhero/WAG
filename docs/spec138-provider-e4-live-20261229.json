@@ -1,0 +1,125 @@
+{
+  "schema": "wag.spec138.provider-e4-live.v1",
+  "canary_revision": "5d508e3ac8558174fd344f86150eb00abae55371",
+  "canary_sha256": "66d32af69e81a9939cf40b70fe70544e8289c6099cc1c1ea6d4340dd1d0e2765",
+  "routing_sha256": "264f8a34829cbd7410bf3818fb4b585c3b5ab85d628651360a7ca4f63e513f47",
+  "method": "Temporary committed canary using installed target runtime and persistent budget ledger. Monthly entries are [calls, reserved cents]. No retry or service change. E4 claims are unverified.",
+  "before": {
+    "day": "2026-12-28",
+    "daily": {
+      "baidu": 6,
+      "aliyun": 6,
+      "tencent": 5
+    },
+    "monthly": {
+      "tencent": [
+        10,
+        30
+      ],
+      "baidu": [
+        9,
+        0
+      ],
+      "aliyun": [
+        10,
+        10
+      ]
+    }
+  },
+  "observations": [
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "dd52dfeb-ac37-4135-a0af-c2b26ea91055",
+      "provider": "baidu",
+      "query_id": "q008",
+      "started_at": "2026-12-28T18:26:23.016Z",
+      "attempted_at": "2026-12-28T18:26:23.219Z",
+      "elapsed_ms": 530,
+      "response_received": true,
+      "headers_ms": 486,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 0,
+      "e4counts": {
+        "claimed": 10,
+        "unknown": 0
+      }
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "7cf90b34-2465-493c-910a-ded610002f2f",
+      "provider": "baidu",
+      "query_id": "q026",
+      "started_at": "2026-12-28T18:26:27.781Z",
+      "attempted_at": "2026-12-28T18:26:27.987Z",
+      "elapsed_ms": 482,
+      "response_received": true,
+      "headers_ms": 443,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 0,
+      "e4counts": {
+        "claimed": 10,
+        "unknown": 0
+      }
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "63dfe233-132f-4a99-a73d-1072281b48ef",
+      "provider": "aliyun",
+      "query_id": "q008",
+      "started_at": "2026-12-28T18:26:32.502Z",
+      "attempted_at": "2026-12-28T18:26:32.708Z",
+      "elapsed_ms": 500,
+      "response_received": true,
+      "headers_ms": 498,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 1,
+      "e4counts": {
+        "claimed": 8,
+        "unknown": 2
+      }
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "08f0df94-2300-40c3-8a94-1c807ad69f2b",
+      "provider": "aliyun",
+      "query_id": "q026",
+      "started_at": "2026-12-28T18:26:37.240Z",
+      "attempted_at": "2026-12-28T18:26:37.447Z",
+      "elapsed_ms": 544,
+      "response_received": true,
+      "headers_ms": 541,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 1,
+      "e4counts": {
+        "claimed": 10,
+        "unknown": 0
+      }
+    }
+  ],
+  "after": {
+    "day": "2026-12-28",
+    "daily": {
+      "baidu": 8,
+      "aliyun": 8,
+      "tencent": 5
+    },
+    "monthly": {
+      "tencent": [
+        10,
+        30
+      ],
+      "baidu": [
+        11,
+        0
+      ],
+      "aliyun": [
+        12,
+        12
+      ]
+    }
+  }
+}

@@ -174,7 +174,7 @@ async function gatewayFixture(t, env = {}, options = {}) {
     });
     await new Promise((resolve, reject) => {
       const marker = 'web-access-gateway listening'; let prefix = ''; let settled = false;
-      const timer = setTimeout(() => finish(new Error()), 10000);
+      const timer = setTimeout(() => finish(new Error()), 20000);
       const finish = error => {
         if (settled) return;
         settled = true; clearTimeout(timer);

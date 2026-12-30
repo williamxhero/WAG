@@ -7,6 +7,24 @@ ROOT="${WAG_ROOT:-/data/web-access-gateway}"
 mode="${1:-}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+if (( $# > 1 )); then
+  printf '{"layer":"healthcheck","ok":false,"error":{"kind":"invalid_argument"}}\n' >&2
+  exit 2
+fi
+
+case "$mode" in
+  --help|-h)
+    printf 'Usage: %s [--core-only]\n' "${0##*/}"
+    printf 'Run the local WAG healthcheck. --core-only skips public-connectivity readiness.\n'
+    exit 0
+    ;;
+  ''|--core-only) ;;
+  *)
+    printf '{"layer":"healthcheck","ok":false,"error":{"kind":"invalid_argument"}}\n' >&2
+    exit 2
+    ;;
+esac
+
 # Bound the entire command, including service-manager and diagnostic failures.
 if [[ "${WAG_HEALTHCHECK_BOUNDED:-}" != 1 ]]; then
   seconds="${WAG_HEALTHCHECK_TIMEOUT_SECONDS:-45}"
@@ -96,19 +114,22 @@ PY
     printf '{"layer":"%s","ok":false,"error":{"kind":"healthcheck_timeout","message":"No HTTP request budget remains"}}\n' "$layer" >&2
     return 1
   fi
-  # A Type=simple gateway is considered started by systemd before Node has
-  # bound its listener. Retry only that local health endpoint on connection
-  # refusal, within the existing outer deadline. Never retry readiness,
-  # public search, or any provider request.
-  [[ "$layer" == gateway && "$validation" == http ]] && startup_connect_retry=1
+  # systemd can report active before the local listeners bind. Only repeat
+  # failed connects to these startup probes, never HTTP responses or /readyz.
+  case "$layer:$validation" in
+    gateway:http|crawl4ai:http|playwright:playwright) startup_connect_retry=1 ;;
+  esac
   while :; do
     status=0
     : > "$work/body"
     timeout --foreground --signal=TERM --kill-after=1 "$((request_seconds + 1))s" curl --silent --show-error --max-time "$request_seconds" --max-filesize 65536 --output "$work/body" --write-out '%{http_code}' "${header_args[@]}" "$@" > "$work/status" 2> "$work/error" || status=$?
-    if [[ "$startup_connect_retry" != 1 || "$status" != 7 || $((healthcheck_seconds - SECONDS - 3)) -lt 1 ]]; then
+    if [[ "$startup_connect_retry" != 1 || "$status" != 7 ]] || ((healthcheck_seconds - SECONDS - 3 < 2)); then
       break
     fi
     sleep 1
+    remaining=$((healthcheck_seconds - SECONDS - 3))
+    if ((remaining < 1)); then break; fi
+    if ((request_seconds > remaining)); then request_seconds=$remaining; fi
   done
   diagnose "$layer" "$status" "$validation"
 }
@@ -124,7 +145,17 @@ if [[ "$logical_host" == *:* && "$logical_host" != \[*\] ]]; then logical_host="
 gateway_url="http://$probe_host:$GATEWAY_PORT"
 gateway_host_header="Host: $logical_host:$GATEWAY_PORT"
 
-check_command process systemctl is-active --quiet web-access-egress-proxy.service web-access-crawl4ai.service web-access-playwright.service web-access-gateway.service
+# A multi-unit is-active succeeds if *any* unit is active. Require each
+# service under the same shared command deadline and emit one process result.
+check_command process bash -c '
+  for unit; do
+    systemctl is-active --quiet "$unit" || {
+      status=$?
+      printf "Service check failed for %s\n" "$unit" >&2
+      exit "$status"
+    }
+  done
+' healthcheck web-access-egress-proxy.service web-access-crawl4ai.service web-access-playwright.service web-access-gateway.service
 check_http gateway http --noproxy '*' -H "$gateway_host_header" -H "Authorization: Bearer $GATEWAY_TOKEN" "$gateway_url/healthz"
 check_http crawl4ai http --noproxy '*' http://127.0.0.1:11235/healthz
 check_http playwright playwright --noproxy '*' -H 'Host: localhost:8931' http://127.0.0.1:8931/mcp

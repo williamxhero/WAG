@@ -1,0 +1,58 @@
+{
+  "schema": "wag.spec138.tencent-searchpro-response-review.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "scope": "Public documentation and SDK comparison against three retained diagnostics. No new SearchPro call.",
+  "public_reference": {
+    "checked_at_utc_minute": "2026-12-29T07:52Z",
+    "search_pro": {
+      "url": "https://cloud.tencent.com/document/product/1806/121811",
+      "displayed_update": "2026-12-25 03:13:58",
+      "decoded_html_sha256": "22d08fa9b5a734ea5595e63ec0da8e9e83da8a521637e02511826905152b2884",
+      "pages": "Array of String",
+      "success_example": "nonempty array",
+      "successful_zero_result_serialization": "unspecified"
+    },
+    "data_types": "https://cloud.tencent.com/document/product/1806/121819",
+    "errors": "https://cloud.tencent.com/document/product/1806/121820",
+    "billing": {
+      "url": "https://cloud.tencent.com/document/product/1806/121798",
+      "displayed_update": "2026-12-25 14:28:01",
+      "decoded_html_sha256": "a7c6775fc84eafeceb39432b7c239117298a65b23105d35141482dfd667e7bd0",
+      "cny_per_thousand": { "general": 4, "flagship": 26 },
+      "omitted_pages_charge": "unknown"
+    }
+  },
+  "observations": [
+    { "file": "spec138-provider-live-observations-20261228.json", "id": "3bf0c82d-b969-4b23-979b-f142a43179cd", "query_id": "q026" },
+    { "file": "spec138-provider-live-observations-20261228.json", "id": "370668e9-e0bd-4ff4-b621-299f58eb0525", "query_id": "q008" },
+    { "file": "spec138-provider-single-call-20261229.json", "id": "6f446f1e-97fe-491d-b94f-d907aa8e2004", "query_id": "q026", "query_echo_matches": true }
+  ],
+  "source": {
+    "repository": "TencentCloud/tencentcloud-sdk-go",
+    "commit": "f74b6cd4eb3a53ada277919722be8928ffd3142d",
+    "path": "tencentcloud/wsa/v20250508/models.go",
+    "url": "https://github.com/TencentCloud/tencentcloud-sdk-go/blob/f74b6cd4eb3a53ada277919722be8928ffd3142d/tencentcloud/wsa/v20250508/models.go",
+    "sha256": "cb302086cb2018f21c89f528655915b4af4ab8192bc43554ac8b61d59f8cf702"
+  },
+  "observed_model": {
+    "response_type": "SearchProResponseParams",
+    "fields": ["Query", "Pages", "Version", "Msg", "RequestId"],
+    "pages_type": "slice of JSON strings, omitempty",
+    "version_documentation": "general/flagship",
+    "request_id_documentation": "server-generated for a request that reaches the service"
+  },
+  "comparison": {
+    "reported_keys_after_allowlist": ["RequestId", "Query", "Version"],
+    "stage": "pages_array",
+    "pages_type": "undefined",
+    "kind": "invalid_response",
+    "auth_success": null,
+    "supported_conclusion": "The adapter reached the result array check after the envelope, error and version checks. Pages was absent. Unknown response keys are filtered out.",
+    "unresolved": [
+      "The generated Go model marks Pages omitempty. This source alone does not say whether an omitted Pages field means a valid empty result or a malformed response.",
+      "The public API and billing pages define neither successful empty-result serialization nor charges for the missing field.",
+      "No cause can be assigned to account tier, query scope, credentials, service behavior or SDK drift from the retained sanitized evidence."
+    ],
+    "action": "Keep the failed observations, reservations and sampling stop pending a provider-supported interpretation and billing records."
+  }
+}

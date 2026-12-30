@@ -1,3 +1,13 @@
+// These failures affect every provider sharing the ledger. Quota refusals
+// remain local to the attempted reservation, including its estimated cost.
+export function isSharedBudgetFailure(status) {
+  return ['budget_period_changed', 'budget_clock_invalid', 'budget_clock_regression', 'budget_storage_error'].includes(status);
+}
+
+export function stopsProviderBatch(attempts) {
+  return attempts?.some(item => item.status === 'rate_limited' || isSharedBudgetFailure(item.status)) ?? false;
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_MS = 30 * DAY_MS;
 
@@ -26,7 +36,7 @@ const DIAGNOSTIC_STAGE_FIELDS = Object.freeze({
   response_json: ['auth_success', 'kind', 'response_type'],
   response_envelope: ['auth_success', 'envelope_type', 'kind'],
   version_validation: ['auth_success', 'envelope_type', 'kind', 'version_type'],
-  pages_array: ['auth_success', 'kind', 'page_count', 'page_type', 'pages_type', 'response_keys'],
+  pages_array: ['auth_success', 'kind', 'page_count', 'page_type', 'pages_type', 'response_keys', 'query_echo_matches'],
   page_json: ['auth_success', 'kind', 'page_count', 'page_type', 'parsed_page_count'],
   record_validation: ['auth_success', 'kind', 'page_count', 'parsed_page_count', 'record_type', 'result_count'],
   complete: ['auth_success', 'page_count', 'parsed_page_count', 'result_count'],
@@ -34,9 +44,10 @@ const DIAGNOSTIC_STAGE_FIELDS = Object.freeze({
 const DIAGNOSTIC_TYPE_FIELDS = ['response_type', 'envelope_type', 'version_type', 'pages_type', 'page_type', 'record_type'];
 const DIAGNOSTIC_COUNT_FIELDS = ['page_count', 'parsed_page_count', 'result_count'];
 
-function validResponseKeys(value) {
-  return Array.isArray(value) && value.length <= 32 && value.every(key =>
-    typeof key === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key));
+// Only documented SearchPro output fields. Unknown keys can themselves contain private data.
+const SEARCH_PRO_FIELDS = new Set(['Query', 'Pages', 'Version', 'Msg', 'RequestId']);
+export function tencentResponseKeys(response) {
+  return Object.keys(response).filter(key => SEARCH_PRO_FIELDS.has(key));
 }
 
 export function projectProviderDiagnostic(value) {
@@ -61,8 +72,14 @@ export function projectProviderDiagnostic(value) {
     }
   }
   if (Object.hasOwn(value, 'response_keys')) {
-    if (value.stage !== 'pages_array' || !validResponseKeys(value.response_keys)) return null;
-    projected.response_keys = [...value.response_keys];
+    const keys = value.response_keys;
+    if (!Array.isArray(keys) || keys.length > SEARCH_PRO_FIELDS.size ||
+        new Set(keys).size !== keys.length || !Array.from(keys).every(key => SEARCH_PRO_FIELDS.has(key))) return null;
+    projected.response_keys = Object.freeze([...keys]);
+  }
+  if (Object.hasOwn(value, 'query_echo_matches')) {
+    if (!projected.response_keys?.includes('Query') || typeof value.query_echo_matches !== 'boolean') return null;
+    projected.query_echo_matches = value.query_echo_matches;
   }
   for (const key of DIAGNOSTIC_COUNT_FIELDS) {
     if (Object.hasOwn(value, key)) {

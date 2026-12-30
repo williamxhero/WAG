@@ -1,0 +1,103 @@
+{
+  "schema": "wag.spec138.provider-controlled-sample.v1",
+  "captured_at_local_date": "2026-12-29",
+  "observation_timestamps_are_utc": true,
+  "method": "Four canary invocations on the target host produced three sends. The temporary source initially lacked jsdom. After verifying the deployed gateway package-lock digest, the operator linked the deployed dependencies and ran Baidu again, then Aliyun and Tencent. Each process enabled its provider and set WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED=1 using the existing protected credentials and shared budget. Tariffs and invoices were not independently verified. No gateway service environment, release pointer, or service process changed. Result content and credentials were not retained.",
+  "source": {
+    "wag_commit": "f924b8ed55363acdae401794ac5ce1e3bd7c8177",
+    "canary_sha256": "123b229eac27e1de8e7f4ba734d41dc72d7b3fb86e3bcf7e1416a966a21af5a6",
+    "routing_sha256": "e14dc6f5a08b3fe1019361c5c106de50210bc16e086de1d9c83dd1ca77c14351",
+    "gateway_package_lock_sha256": "4863a4a3a034334aa904bfc3510e5d9bd15266d7a3bc703624b85247dafd1d47",
+    "node": "v22.23.2"
+  },
+  "budget_before": {
+    "month": "2026-12",
+    "daily_date": "2026-12-28",
+    "daily_calls": { "baidu": 8, "aliyun": 8, "tencent": 5 },
+    "monthly_calls": { "baidu": 11, "aliyun": 12, "tencent": 10 },
+    "monthly_reserved_cents": { "baidu": 0, "aliyun": 12, "tencent": 30 },
+    "global_monthly_reserved_cents": 42
+  },
+  "observations": [
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "4905e637-710b-41f9-806e-5f844bfae84a",
+      "provider": "baidu",
+      "query_id": "q026",
+      "started_at": "2026-12-28T23:36:07.432Z",
+      "attempted_at": null,
+      "elapsed_ms": null,
+      "response_received": false,
+      "headers_ms": null,
+      "status": "provider_configuration_error",
+      "resultcount": 0,
+      "reserved_cents": 0
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "c4dfef22-b06d-4dbd-8b16-aa9a18914f91",
+      "provider": "baidu",
+      "query_id": "q026",
+      "started_at": "2026-12-28T23:37:54.794Z",
+      "attempted_at": "2026-12-28T23:37:55.001Z",
+      "elapsed_ms": 559,
+      "response_received": true,
+      "headers_ms": 514,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 0,
+      "e4counts": { "claimed": 10, "unknown": 0 }
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "e5ba0ddb-400e-44cf-b876-fa43942d9b0e",
+      "provider": "aliyun",
+      "query_id": "q026",
+      "started_at": "2026-12-28T23:38:06.938Z",
+      "attempted_at": "2026-12-28T23:38:07.160Z",
+      "elapsed_ms": 527,
+      "response_received": true,
+      "headers_ms": 524,
+      "status": "success",
+      "resultcount": 10,
+      "reserved_cents": 1,
+      "e4counts": { "claimed": 10, "unknown": 0 }
+    },
+    {
+      "schema": "wag.provider-observation.v1",
+      "observation_id": "6f446f1e-97fe-491d-b94f-d907aa8e2004",
+      "provider": "tencent",
+      "query_id": "q026",
+      "started_at": "2026-12-28T23:38:15.905Z",
+      "attempted_at": "2026-12-28T23:38:16.114Z",
+      "elapsed_ms": 239,
+      "response_received": true,
+      "headers_ms": 232,
+      "status": "invalid_response",
+      "resultcount": 0,
+      "reserved_cents": 3,
+      "diagnostic": {
+        "stage": "pages_array",
+        "auth_success": null,
+        "kind": "invalid_response",
+        "pages_type": "undefined",
+        "response_keys": ["RequestId", "Query", "Version"],
+        "query_echo_matches": true
+      }
+    }
+  ],
+  "budget_after": {
+    "month": "2026-12",
+    "daily_date": "2026-12-28",
+    "daily_calls": { "baidu": 9, "aliyun": 9, "tencent": 6 },
+    "monthly_calls": { "baidu": 12, "aliyun": 13, "tencent": 11 },
+    "monthly_reserved_cents": { "baidu": 0, "aliyun": 13, "tencent": 33 },
+    "global_monthly_reserved_cents": 46
+  },
+  "limits_and_remaining_gates": [
+    "The three calls add four reserved cents, moving the ledger from 42 to 46 cents against the authorized 1000-cent cap.",
+    "Tencent had previously been stopped. This separate send also failed and sampling stopped again. No automatic retry or fallback occurred.",
+    "Reservations are not settlement records.",
+    "This standalone canary is not bound to a protected release attempt and does not satisfy the release-bound P1 evaluator, relevance/date evaluation, multi-hour coverage, or month-end settlement requirements."
+  ]
+}

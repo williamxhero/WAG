@@ -1,5 +1,7 @@
 """SPEC82 isolated subscription validation; never a production subscription list."""
 import argparse
+from collections import Counter
+from contextlib import ExitStack, closing
 import datetime
 import hashlib
 import http.client
@@ -18,8 +20,10 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from spec82_index import GATEWAY, NODE
-from spec82_snapshot_batch import SnapshotBatch, permitted, private_directory, read_policy
+from spec82_index import CALENDAR_ZONE, GATEWAY, NODE, clock, publication_in_window
+from spec82_snapshot_batch import (SnapshotBatch, permitted, private_directory, read_policy,
+                                   unique_fields, validate_source_identities)
+from spec82_subscription_health import SubscriptionHealth
 
 
 def canonical(value):
@@ -50,7 +54,11 @@ SOURCE_FIELDS = ("name", "tier", "group", "route", "source_line", "note")
 
 
 def load_catalog(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return parse_catalog(Path(path).read_bytes())
+
+
+def parse_catalog(content):
+    data = json.loads(content.decode("utf-8"), object_pairs_hook=unique_fields)
     rows = [{key: row[key] for key in SOURCE_FIELDS} for row in data["rows"]]
     if data.get("count") != 91 or len(rows) != 91 or len({row["route"] for row in rows}) != 91:
         raise ValueError("invalid_catalog")
@@ -72,13 +80,27 @@ def raw_date(value):
     return value
 
 
-def parse_feed(body):
+def parse_feed(body, *, sitemap=False):
     if len(body) > 1048576 or b'\x00' in body or re.search(br"<!DOCTYPE|<!ENTITY", body, re.I):
         raise ValueError("invalid_feed")
     try:
         root = ET.fromstring(body)
-    except ET.ParseError:
+    except (ET.ParseError, LookupError, ValueError):
         raise ValueError("invalid_feed") from None
+    if sitemap:
+        ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+        if root.tag != ns + "urlset":
+            raise ValueError("not_feed")
+        items = []
+        for entry in root.findall(ns + "url"):
+            locations = entry.findall(ns + "loc")
+            url = (locations[0].text or "").strip() if len(locations) == 1 and not len(locations[0]) else ""
+            modified = raw_date(entry.findtext(ns + "lastmod", ""))
+            dates = [{"source": "sitemap.lastmod", "raw": modified}] if modified else []
+            items.append({"page_url": url, "feed_dates": dates})
+        if not items:
+            raise ValueError("empty_feed")
+        return {"format": "sitemap", "item_count": len(items), "items": items}
     atom = "{http://www.w3.org/2005/Atom}"
     if root.tag == "rss" and root.find("channel") is not None:
         entries = root.findall("./channel/item")
@@ -105,11 +127,209 @@ def parse_feed(body):
                 dates.append({"source": "feed.item." + field, "raw": raw})
         # Titles, summaries, GUIDs and feed-level dates are not page proof or durable data.
         items.append({"page_url": url, "feed_dates": dates})
-    return {"format": form, "item_count": len(entries), "items": items}
+    parsed = {"format": form, "item_count": len(entries), "items": items}
+    if form == "rss":
+        # Count before URL filtering, deduplication or the three-page sample.
+        parsed["pubdate_items"] = sum(bool(entry.findtext("pubDate", "").strip()) for entry in entries)
+    return parsed
 
 
 POLICY = {"version": 1, "timeout": 10, "max_bytes": 1048576, "max_redirects": 2,
           "max_requests": 364, "global_per_minute": 30, "host_per_minute": 6}
+
+
+POLICY_ROUTE = "/gov/zhengce/zuixin"
+LIBRARY_ROUTE = "/gov/zhengce/zhengceku/bmwj"
+CAC_ROUTE = "/gov/cac/wxzw/wxfb"
+QBITAI_ROUTE = "/qbitai/category/资讯"
+NEWS_ROUTES = frozenset({"/gov/cn/news/bm", "/gov/cn/news/yw"})
+ISOLATED_ROUTES = NEWS_ROUTES | {LIBRARY_ROUTE, CAC_ROUTE, QBITAI_ROUTE}
+DIGEST_ROUTE = "/ifanr/digest"
+# The pinned government handler needs sorted=false before article reads.
+# The digest handler instead forwards limit to its API and slices locally.
+COVERAGE_QUERIES = {POLICY_ROUTE: "sorted=false&limit=3", DIGEST_ROUTE: "limit=3",
+                    **{route: "sorted=false" for route in ISOLATED_ROUTES}}
+REGISTRY = Path(__file__).with_name("spec82-rsshub-registry.json")
+# The pinned router matches both paths, but it never runs the handler during
+# registry discovery. Recheck these against rank.ts and daily.ts on image changes.
+INVALID_RANK = "/163/news/rank/whole/click/day"
+DAILY_REDIRECT = "/nbd/daily"
+# Reviewed entry paths with a matching robots exclusion. Re-evaluate when
+# either the pinned handler or the publisher's rules change. Other routes
+# still require the ordinary approval process.
+ROBOTS_HOLDS = frozenset({
+    "/weibo/search/hot", "/zhihu/hot", "/zhihu/daily", "/eeo/kuaixun",
+    "/bilibili/hot-search", "/bilibili/popular/all", "/xueqiu/hots", "/huxiu/article",
+})
+# The pinned 36Kr hot-list handler invokes RSSHub's WAF challenge path. Keep
+# the route out of automated sampling until an operator reviews that behavior.
+WAF_HOLDS = frozenset({"/36kr/hot-list"})
+# See the 2026-12-28 terms review and the 2026-12-29 follow-up for Xinhua.
+TERMS_HOLDS = frozenset({
+    "/sspai/index", "/stcn/article/list/yw", "/stcn/article/list/kx",
+    "/stcn/article/rank/yw", "/chinanews", "/news/xhsxw",
+})
+# Carry explicit host stops from the review into the first pass, even when
+# the review and the selection have different journals. A stop covers the
+# observed host only. GeekPark's handler starts at a different API host.
+REVIEW_STOPS = {
+    "www.pingwest.com": "captcha",
+    "www.ndrc.gov.cn": "http_403",
+    "www.nmpa.gov.cn": "http_403",
+    "www.geekpark.net": "http_403",
+}
+STOPPED_ENTRIES = {
+    "/pingwest/status": "www.pingwest.com",
+    "/gov/ndrc/xwdt": "www.ndrc.gov.cn",
+    "/gov/nmpa/xxgk/ggtg": "www.nmpa.gov.cn",
+}
+
+
+def review_stopped(host):
+    return (host or "").lower().rstrip(".") in REVIEW_STOPS
+
+
+HANDLER_NOTES = {
+    **{route: ["robots_review_hold"] for route in ROBOTS_HOLDS},
+    **{route: ["waf_challenge_hold"] for route in WAF_HOLDS},
+    **{route: ["publisher_terms_hold"] for route in TERMS_HOLDS},
+    **{route: ["host_stopped", REVIEW_STOPS[host]] for route, host in STOPPED_ENTRIES.items()},
+    **{route: ["written_use_permission_unconfirmed", "conditional_list_apis", "article_helper"]
+       for route in ("/jiemian/lists/800", "/jiemian/lists/801", "/jiemian/lists/65")},
+    "/guancha/headline": ["reuse_permission_unconfirmed", "full_article_helper"],
+    "/geekpark": ["homepage_review_http_403", "separate_list_and_article_api"],
+    QBITAI_ROUTE: ["article_reads_before_feed", "all_feed_items", "article_concurrency_3"],
+    "/ithome/ranking/24h": ["article_reads_before_feed", "all_ranked_items", "article_concurrency_3"],
+    INVALID_RANK: ["unsupported_rank_category"],
+    DAILY_REDIRECT: ["redirect_to_nbd_332", "policy_bound_feed_redirect_forbidden", "unsafe_feed_redirect"],
+    POLICY_ROUTE: ["article_reads_before_feed", "limit_alone_does_not_bound_reads"],
+    DIGEST_ROUTE: ["api_then_digest_index", "full_descriptions", "attribution_and_terms_review"],
+    "/gov/zhengce/wenjian": ["http_index", "article_reads_before_feed", "upstream_may_ignore_limit"],
+    LIBRARY_ROUTE: ["http_index", "non_utf8_index_refetch"],
+    CAC_ROUTE: ["homepage_channel_discovery", "article_reads_before_feed", "all_channel_items",
+                "no_handler_concurrency_cap"],
+    **{route: ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
+               "first_20_entries", "article_concurrency_3"] for route in NEWS_ROUTES},
+    "/gov/npc/c12435": ["http_index", "article_reads_before_feed", "limit_alone_does_not_bound_reads",
+                        "pdf_enclosure_only", "article_concurrency_3"],
+    "/gov/moe/newest_file": ["article_reads_before_feed", "limit_alone_does_not_bound_reads",
+                             "no_handler_concurrency_cap"],
+}
+
+
+def static_refusal(row, *, direct=False, policy_bound=False):
+    """Return the first known dispatch refusal. Absence never grants permission."""
+    if row["note"] == "走代理":
+        return "proxy_required"
+    if direct:
+        return "host_stopped" if review_stopped(urlsplit(row["route"]).hostname) else None
+    route = row["route"]
+    if route in STOPPED_ENTRIES:
+        return "host_stopped"
+    if route in ROBOTS_HOLDS:
+        return "robots_review_hold"
+    if route in WAF_HOLDS:
+        return "waf_challenge_hold"
+    if route in TERMS_HOLDS:
+        return "publisher_terms_hold"
+    if route == INVALID_RANK:
+        return "unsupported_rank_category"
+    if route == DAILY_REDIRECT:
+        return "policy_bound_feed_redirect_forbidden" if policy_bound else "unsafe_feed_redirect"
+    return None
+
+
+def reviewed_registry(rows):
+    registry = json.loads(REGISTRY.read_bytes(), object_pairs_hook=unique_fields)
+    if set(registry["routes"]) != {row["route"] for row in rows}:
+        raise ValueError("unmatched RSSHub registry")
+    return registry
+
+
+def preflight(catalog):
+    """Inventory static constraints without evaluating a policy or opening a run."""
+    content = catalog.read_bytes()
+    rows = parse_catalog(content)
+    registry = reviewed_registry(rows)
+    counts = Counter()
+    sources = []
+    for row in rows:
+        route = row["route"]
+        refusal = static_refusal(row)
+        counts[refusal or "review_required"] += 1
+        sources.append({"route": route, "source_line": row["source_line"],
+                        "pattern": registry["routes"][route]["pattern"], "note": row["note"],
+                        "handler_notes": HANDLER_NOTES.get(route, []), "refusal": refusal})
+    return {"schema": "wag.spec82.subscription-preflight.v1", "image": registry["image"],
+            "catalog_sha256": digest(content), "registry_sha256": digest(canonical(registry)),
+            "route_count": len(rows), "sample_slots": 3 * len(rows),
+            "counts": dict(counts), "sources": sources}
+
+
+def coverage_options(routes, retain, origin=None):
+    options = {}
+    for route, source in routes.items():
+        if "rsshub_article_limit" not in source:
+            continue
+        limit = source["rsshub_article_limit"]
+        if retain or route not in {POLICY_ROUTE, DIGEST_ROUTE} or type(limit) is not int or limit != 3:
+            raise ValueError("unsupported RSSHub article limit")
+        options[route] = COVERAGE_QUERIES[route]
+    result = {"rsshub_queries": options} if options else {}
+    if any("rsshub_transport" in source for source in routes.values()):
+        # Only the isolated operator checkout ships this reader and its bridge.
+        import spec82_rsshub_government as government
+        image = json.loads(REGISTRY.read_bytes(), object_pairs_hook=unique_fields)["image"]
+        route = next(iter(routes))
+        if route == QBITAI_ROUTE:
+            import spec82_rsshub_qbitai as qbitai
+            result["rsshub_transport"] = qbitai.options(routes, retain, origin, image)
+        else:
+            result["rsshub_transport"] = government.options(routes, retain, origin, image)
+        if route in ISOLATED_ROUTES:
+            result["rsshub_queries"] = {route: COVERAGE_QUERIES[route]}
+    return result
+
+
+def bounded_feed_urls(binding):
+    if "rsshub_queries" not in binding:
+        return {}
+    queries = binding["rsshub_queries"]
+    if (not binding.get("coverage_policy_sha256") or "snapshot_policy_sha256" in binding
+            or not isinstance(queries, dict) or not queries
+            or any(route not in COVERAGE_QUERIES or query != COVERAGE_QUERIES[route]
+                   for route, query in queries.items())):
+        raise ValueError("invalid RSSHub query binding")
+    if queries.keys() & ISOLATED_ROUTES:
+        import spec82_rsshub_government as government
+        transport = binding.get("rsshub_transport")
+        route = next(iter(queries))
+        if len(queries) != 1 or not isinstance(transport, dict) or binding.get("origin") != government.ORIGIN:
+            raise ValueError("invalid RSSHub query binding")
+        if route == QBITAI_ROUTE:
+            import spec82_rsshub_qbitai as qbitai
+            expected = dict(mode=qbitai.MODE, index=qbitai.FEED, review_sha256=qbitai.REVIEWS,
+                            max_article_reads=qbitai.LIMIT, max_redirects=0)
+        elif route == CAC_ROUTE:
+            expected = dict(mode=government.CAC_MODE, index=government.CAC_INDEX, homepage=government.CAC_HOME,
+                            review_sha256=government.CAC_REVIEWS)
+        elif route == LIBRARY_ROUTE:
+            expected = dict(mode=government.LIBRARY_MODE, index=government.LIBRARY_INDEX,
+                            handler_input=government.LIBRARY_INPUT)
+        else:
+            expected = dict(mode=government.NEWS_MODE, index=government.NEWS_INDEX[route])
+        if any(transport.get(k) != v for k, v in expected.items()):
+            raise ValueError("invalid RSSHub query binding")
+    return {route: binding["origin"] + quote(route, safe="/") + "?" + query for route, query in queries.items()}
+
+
+def valid_feed_query(value, parsed, binding):
+    bounded = bounded_feed_urls(binding)
+    if "rsshub_transport" in binding:
+        return value in bounded.values()
+    if parsed.path in bounded:
+        return value == bounded[parsed.path]
+    return not parsed.query
 
 
 def iso_now():
@@ -214,7 +434,8 @@ class SafeHTTP:
         self.policy = dict(POLICY if policy is None else policy)
         if self.policy.keys() != POLICY.keys() or self.policy['version'] != 1 or any(
                 type(self.policy[key]) not in ({int, float} if key == 'timeout' else {int})
-                or not 0 < self.policy[key] <= upper for key, upper in POLICY.items()):
+                or (self.policy[key] == 0 and key != 'max_redirects')
+                or not 0 <= self.policy[key] <= upper for key, upper in POLICY.items()):
             raise ValueError("invalid_policy")
         self.resolve, self.connect = resolve, connect
         self.context = context or ssl.create_default_context()
@@ -250,26 +471,31 @@ class SafeHTTP:
             self.sleep(max(waits) + 0.001)
 
     def fetch(self, value, kind, attempt_id, *, publisher=None):
-        if kind not in {"feed", "page"} or any(event.get("id") == attempt_id and event["type"] == "attempt" for event in self.journal.events):
+        if kind not in {"feed", "publisher_feed", "page"} or any(event.get("id") == attempt_id and event["type"] == "attempt" for event in self.journal.events):
             raise ValueError("already_attempted")
         if kind == "feed":
             parsed = urlsplit(value)
-            if value[:len(self.origin)] != self.origin or f"{parsed.scheme}://{parsed.netloc}" != self.origin or parsed.query or parsed.fragment:
+            if (value[:len(self.origin)] != self.origin or f"{parsed.scheme}://{parsed.netloc}" != self.origin
+                    or parsed.fragment or not valid_feed_query(value, parsed, self.journal.events[0]["binding"])):
                 raise ValueError("unsafe_feed_url")
             url = value
         else:
             url = publisher_url(value)
+            if kind == "publisher_feed" and (publisher is None or url != publisher.get("discovery_url")):
+                raise ValueError("publisher_not_admitted")
             if publisher is not None and not permitted(url, publisher):
                 raise ValueError("publisher_not_admitted")
         self.journal.append({"type": "attempt", "id": attempt_id, "kind": kind, "url": url})
-        visited = {event["url"] for event in self.journal.events if event["type"] == "request" and event["kind"] == "page"}
+        visited = {event["url"] for event in self.journal.events if event["type"] == "request" and event["kind"] != "feed"}
         hops = 0
         while True:
             parsed = urlsplit(url)
             host = parsed.hostname
-            if host in self.stopped():
+            if kind == "page" and digest(url.encode()) in self.journal.events[0]["binding"].get("discovery_url_hashes", ()):
+                raise ValueError("publisher_not_admitted")
+            if review_stopped(host) or host in self.stopped():
                 raise ValueError("host_stopped")
-            if kind == "page" and url in visited:
+            if kind != "feed" and url in visited:
                 raise ValueError("page_already_requested")
             # Rate waits occur before the per-fetch network deadline begins.
             self.reserve(host)
@@ -309,8 +535,11 @@ class SafeHTTP:
                 connection = http.client.HTTPConnection(host, port, timeout=remaining)
                 connection.sock = sock
                 connection.response_class = BoundedResponse
-                connection.request("GET", parsed.path or "/", headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
-                    "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, text/html", "Connection": "close"})
+                target = parsed.path or "/"
+                if kind == "feed" and parsed.query:
+                    target += "?" + COVERAGE_QUERIES[unquote(parsed.path)]
+                connection.request("GET", target, headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
+                    "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html", "Connection": "close"})
                 response = connection.getresponse()
                 headers = response.getheaders()
                 if sum(len(key) + len(item) for key, item in headers) > 16384:
@@ -334,7 +563,7 @@ class SafeHTTP:
                     cause = None
                     if re.search(r"captcha|verify.{0,20}(?:human|browser)|cf-chl-|cloudflare|验证码|人机验证", body[:65536].decode("utf-8", errors="replace"), re.I):
                         cause = "captcha"
-                    elif kind == "feed" and re.search(br"<!doctype\s+html|<html\b", body[:8192], re.I):
+                    elif kind != "page" and re.search(br"<!doctype\s+html|<html\b", body[:8192], re.I):
                         cause = "html_not_feed"
                 if self.monotonic() >= deadline:
                     raise TimeoutError()
@@ -346,18 +575,19 @@ class SafeHTTP:
                 if status in {301, 302, 303, 307, 308}:
                     if hops >= self.policy["max_redirects"] or not location:
                         raise ValueError("redirect_cap")
-                    target = urljoin(url, location)
-                    if kind == "page":
-                        target = publisher_url(target)
-                        if publisher is not None and not permitted(target, publisher):
-                            raise ValueError("publisher_not_admitted")
-                    elif not target.startswith(self.origin + "/") or urlsplit(target).netloc != urlsplit(self.origin).netloc or urlsplit(target).query or urlsplit(target).fragment:
+                    # A same-origin RSSHub path can invoke a different publisher handler.
+                    if kind != "page":
                         raise ValueError("unsafe_feed_redirect")
+                    target = publisher_url(urljoin(url, location))
+                    if publisher is not None and not permitted(target, publisher):
+                        raise ValueError("publisher_not_admitted")
                     url, hops = target, hops + 1
                     continue
                 if status != 200:
                     raise ValueError("http_error")
-                return {"body": body, "final_url": url, "sha256": digest(body), "retrieved_at": self.journal.events[-1]["retrieved_at"]}
+                return {"body": body, "final_url": url, "sha256": digest(body),
+                        "content_type": response.getheader("Content-Type"),
+                        "retrieved_at": self.journal.events[-1]["retrieved_at"]}
             except (OSError, http.client.HTTPException) as error:
                 cause = "timeout" if isinstance(error, TimeoutError) or self.monotonic() >= deadline else "tls_failed" if isinstance(error, ssl.SSLError) else "transport_error"
                 self.journal.append({"type": "response", "request_id": request_id, "cause": cause})
@@ -379,15 +609,88 @@ class SafeHTTP:
 SAFE_CAUSES = {"already_attempted", "host_stopped", "page_already_requested", "request_cap", "clock_rollback",
                "timeout", "dns_failed", "non_public_address", "unsafe_publisher_url", "unsafe_feed_redirect",
                "header_cap", "byte_cap", "unsupported_encoding", "transport_error", "tls_failed", "http_403", "http_429",
+               "waf_challenge_hold",
                "captcha", "html_not_feed", "redirect_cap", "http_error", "invalid_feed", "not_feed", "empty_feed",
-               "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted"}
+               "interrupted_attempt", "evidence_unavailable", "invalid_html_encoding", "publisher_not_admitted",
+               "subscription_disabled", "proxy_required", "unsupported_rank_category",
+               "policy_bound_feed_redirect_forbidden", "robots_review_hold", "publisher_terms_hold",
+               "publisher_policy_changed",
+               "invalid_bridge_message", "bridge_changed", "bridge_unavailable", "article_not_in_memory"}
 
 
 def safe_cause(error):
     return str(error) if type(error) is ValueError and str(error) in SAFE_CAUSES else "probe_error"
 
 
-def run_probe(catalog, journal, http, *, node=None, snapshots=None):
+class IsolatedHTTP:
+    """An isolated feed and its authorized pages share a single audit trail."""
+    def __init__(self, http, publisher, binding, route):
+        import spec82_rsshub_government as government
+        self.origin = http.origin
+        self.http = http
+        self.journal = http.journal
+        self.route = route
+        self.feed = bounded_feed_urls(binding).get(route)
+        if route == QBITAI_ROUTE:
+            import spec82_rsshub_qbitai as qbitai
+            self.publisher = qbitai.Publisher(http, publisher)
+        else:
+            self.publisher = government.Publisher(http, publisher, route)
+        self.bridge = binding["rsshub_transport"]["bridge_sha256"]
+        if (not self.feed or self.origin != government.ORIGIN or binding["origin"] != self.origin
+                or binding.get("catalog_kind") or "snapshot_policy_sha256" in binding
+                or any(not re.fullmatch("[0-9a-f]{64}", binding.get(key, ""))
+                       for key in ("coverage_policy_sha256", "selection_sha256"))):
+            raise ValueError("invalid RSSHub transport binding")
+        maximum = binding["rsshub_transport"]["max_requests_including_loopback"]
+        http.policy = {**http.policy, "max_redirects": 0, "max_requests": min(http.policy["max_requests"], maximum)}
+
+    def fetch(self, value, kind, attempt_id, *, publisher):
+        import spec82_rsshub_government as government
+        if kind == "page":
+            return self.publisher.page(value)
+        if kind != "feed" or value != self.feed or len(self.journal.events) != 1:
+            raise ValueError("interrupted_attempt")
+        self.journal.append({"type": "attempt", "id": attempt_id, "kind": "feed", "url": value})
+        request_id = attempt_id + ":0"
+        started = False
+
+        def start():
+            nonlocal started
+            self.publisher.review()
+            self.http.reserve("127.0.0.1")
+            self.journal.append({"type": "request", "id": request_id, "attempt_id": attempt_id,
+                                 "kind": "feed", "url": value, "host": "127.0.0.1",
+                                 "address": "127.0.0.1", "at": self.http.clock()})
+            started = True
+
+        try:
+            status, body = government.isolated_feed(self.bridge, start, self.publisher.request, route=self.route)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            cause = safe_cause(error) if isinstance(error, ValueError) else "bridge_unavailable"
+            if started:
+                self.journal.append({"type": "response", "request_id": request_id, "cause": cause})
+            raise ValueError(cause) from None
+        cause = None if status == 200 else f"http_{status}" if status in {403, 429} else "http_error"
+        if status == 200 and re.search(br"<!doctype\s+html|<html\b", body[:8192], re.I):
+            cause = "html_not_feed"
+        metadata = {"sha256": digest(body), "retrieved_at": iso_now()}
+        self.journal.append({"type": "response", "request_id": request_id, "status": status,
+                             **metadata, "cause": cause})
+        if cause:
+            raise ValueError(cause)
+        return {"body": body, "final_url": value, **metadata}
+
+
+def run_probe(catalog, journal, http, *, node=None, snapshots=None, coverage_routes=None, health=None,
+              select_pages=None):
+    if snapshots is not None and coverage_routes is not None:
+        raise ValueError("conflicting_retention_modes")
+    routes = snapshots.routes if snapshots is not None else coverage_routes
+    if routes is not None and any(not isinstance(routes.get(row["route"]), dict) for row in catalog):
+        raise ValueError("unapproved_route")
+    if routes is not None:
+        check_direct_selection(catalog, routes)
     feeds = {event["source"]["route"]: event for event in journal.events if event["type"] == "feed"}
     pages = {event["page_url"]: event for event in journal.events if event["type"] == "page"}
     for page in list(pages.values()):
@@ -395,36 +698,73 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None):
             pages.setdefault(page["final_url"], page)
     samples = {(event["route"], event["page_url"]) for event in journal.events if event["type"] == "sample"}
     binding = journal.events[0]["binding"]
+    options = coverage_options(routes or {}, snapshots is not None, binding.get("origin"))
+    if binding.get("rsshub_queries") != options.get("rsshub_queries"):
+        raise ValueError("invalid RSSHub query binding")
+    bounded = bounded_feed_urls(binding)
+    if binding.get("rsshub_transport") != options.get("rsshub_transport"):
+        raise ValueError("invalid RSSHub transport binding")
+    if "rsshub_transport" in options:
+        if catalog != binding["catalog"] or [row["route"] for row in catalog] != list(routes) or select_pages:
+            raise ValueError("invalid RSSHub transport binding")
+        route = next(iter(routes))
+        http = IsolatedHTTP(http, routes[route], binding, route)
+    discovery_urls = set(binding.get("discovery_url_hashes", ()))
     for row in catalog:
-        publisher = snapshots.routes[row["route"]] if snapshots is not None else None
-        source_url = http.origin + quote(row["route"], safe="/")
+        publisher = routes[row["route"]] if routes is not None else None
+        direct = binding.get("catalog_kind") == "publisher_xml"
+        source_url = row["route"] if direct else http.origin + quote(row["route"], safe="/")
+        if row["route"] in bounded:
+            source_url = bounded[row["route"]]
         feed_id = "feed:" + digest(row["route"].encode())
         feed = feeds.get(row["route"])
+        refusal = static_refusal(row, direct=direct, policy_bound=publisher is not None)
+        if refusal:
+            # Keep the full denominator and never resume page reads for an old feed.
+            if feed is None:
+                journal.append({"type": "feed", "source": row, "source_url": source_url,
+                                "status": "blocked", "cause": refusal, "no_request": True, "items": []})
+            continue
+        if health and not health.check(row["route"], publisher):
+            if feed is None:
+                journal.append({"type": "feed", "source": row, "source_url": source_url,
+                                "status": "blocked", "cause": "subscription_disabled", "no_request": True, "items": []})
+            continue
         if feed is None:
             attempted = any(event.get("id") == feed_id and event["type"] == "attempt" for event in journal.events)
             try:
                 if attempted:
                     raise ValueError("interrupted_attempt")
-                response = http.fetch(source_url, "feed", feed_id)
-                parsed = parse_feed(response["body"])
-                items, rejected = [], 0
+                response = http.fetch(source_url, "publisher_feed" if direct else "feed", feed_id, publisher=publisher)
+                parsed = parse_feed(response["body"], sitemap=direct and row["group"] == "sitemap")
+                if "rsshub_transport" in options:
+                    http.publisher.accept_feed(parsed)
+                items, rejected, links = [], 0, set()
                 for item in parsed["items"]:
                     try:
                         url = publisher_url(item["page_url"])
-                        if publisher is not None and not permitted(url, publisher):
+                        if (publisher is not None and not permitted(url, publisher)) or (
+                                direct and digest(url.encode()) in discovery_urls):
                             raise ValueError("publisher_not_admitted")
                     except ValueError:
                         rejected += 1
                         continue
-                    if url not in {entry["page_url"] for entry in items}:
+                    if url not in links:
+                        links.add(url)
                         items.append({**item, "page_url": url})
+                selected = select_pages(row["route"], items) if select_pages else items[:3]
                 feed = {"type": "feed", "source": row, "source_url": source_url, "status": "ok", "cause": None,
                         "final_url": response["final_url"], "sha256": response["sha256"], "retrieved_at": response["retrieved_at"],
-                        "format": parsed["format"], "item_count": parsed["item_count"], "rejected_urls": rejected, "items": items[:3]}
+                        "format": parsed["format"], "item_count": parsed["item_count"], "rejected_urls": rejected, "items": selected}
+                if "pubdate_items" in parsed:
+                    feed["pubdate_items"] = parsed["pubdate_items"]
             except ValueError as error:
                 cause = safe_cause(error)
                 feed = {"type": "feed", "source": row, "source_url": source_url, "status": "blocked" if cause in {"http_403", "http_429", "captcha", "html_not_feed", "host_stopped", "request_cap", "interrupted_attempt"} else "failed",
                         "cause": cause, "no_request": not any(event.get("attempt_id") == feed_id for event in journal.events), "items": []}
+            if health and not feed.get("no_request") and feed["cause"] != "interrupted_attempt":
+                if not health.check(row["route"], publisher, links if feed["status"] == "ok" else []):
+                    raise ValueError("subscription_disabled")
             journal.append(feed)
             feeds[row["route"]] = feed
         for item in feed["items"]:
@@ -445,12 +785,16 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None):
                         raise ValueError("invalid_html_encoding") from None
                     evidence = evidence_bridge({"operation": "evaluate", "now": binding["now"], "window": binding["window"]["window"],
                         "html": html, "page_url": response["final_url"], "validated_url": response["final_url"],
-                        "retrieved_at": response["retrieved_at"], "feed_dates": item["feed_dates"]}, node)
+                        "retrieved_at": response["retrieved_at"],
+                        "feed_dates": [] if feed["format"] == "sitemap" else item["feed_dates"]}, node)
                     page = {"type": "page", "id": page_id, "page_url": url, "status": "ok", "cause": None,
                             **{key: response[key] for key in ("final_url", "sha256", "retrieved_at")}, **evidence}
                 except ValueError as error:
+                    if "rsshub_transport" in options:
+                        http.publisher.pending.clear()
                     page = {"type": "page", "id": page_id, "page_url": url, "status": "blocked", "cause": safe_cause(error),
-                            "classification": "unknown", "no_request": not any(event.get("attempt_id") == page_id for event in journal.events)}
+                            "classification": "unknown", "no_request": not any(
+                                event["type"] == "request" and event["url"] == url for event in journal.events)}
                 if snapshots is not None and page["status"] == "ok" and evidence["evidence"].get("reason") != "mismatched_evidence_url":
                     snapshots.save(response)
                 journal.append(page)
@@ -463,30 +807,92 @@ def run_probe(catalog, journal, http, *, node=None, snapshots=None):
     return aggregate(journal.events, catalog)
 
 
+def page_date_hit(page):
+    proof = page.get("evidence")
+    if (not isinstance(proof, dict) or proof.get("evidence_level") not in ("E1", "E2")
+            or proof.get("status") != page["classification"] or proof.get("reason") is not None
+            or type(proof.get("conflict_count")) is not int or proof["conflict_count"] != 0
+            or proof.get("conflicts") != [] or proof.get("evidence_url") != page["final_url"]):
+        return None
+    # A calendar date can be extracted even when rolling_24h needs an instant.
+    try:
+        captured = clock(page["retrieved_at"])
+        evaluated = clock(page["window"]["evaluated_at"])
+        if clock(proof["checked_at"]) != captured:
+            return None
+        cutoff = min(captured, evaluated)
+        day = datetime.date.fromisoformat(proof["published_on"])
+        if day.isoformat() != proof["published_on"]:
+            return None
+        if proof["precision"] == "instant" and page["classification"] in ("verified", "out_of_window"):
+            published = clock(proof["published_at"])
+            if published <= cutoff and published.date() == day:
+                return proof["evidence_level"]
+        if (proof["precision"] == "day" and day <= cutoff.astimezone(CALENDAR_ZONE).date() and proof.get("published_at") is None
+                and page["classification"] in ("unknown", "verified", "out_of_window")):
+            return proof["evidence_level"]
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        return None
+    return None
+
+
 def aggregate(events, catalog):
     pages = {event["id"]: event for event in events if event["type"] == "page"}
     feeds = {event["source"]["route"]: event for event in events if event["type"] == "feed"}
     reports = []
     for row in catalog:
         observed, classifications, seen = 0, {}, set()
+        causes = Counter()
+        sampled = 0
+        levels = {"E1": 0, "E2": 0}
         for event in events:
             if event["type"] != "sample" or event["route"] != row["route"]:
                 continue
             page = pages[event["page_id"]]
             final = page.get("final_url")
-            if page["status"] != "ok" or not final or final in seen:
+            sampled += 1
+            if page["status"] != "ok":
+                causes["page_" + (page["cause"] or page["status"])] += 1
+                continue
+            if not final or final in seen:
+                causes["duplicate_final_url" if final else "missing_final_url"] += 1
                 continue
             seen.add(final)
             observed += 1
             label = page["classification"]
+            level = page_date_hit(page)
+            if level:
+                levels[level] += 1
+            # Verify the saved label against the run window, independently of extraction coverage.
+            if label == "verified":
+                window = page.get("window")
+                bound = events[0]["binding"].get("window", window)
+                if (not level or window != bound or window.get("window") not in ("calendar_today", "rolling_24h")
+                        or not publication_in_window(page["evidence"], window["window"], clock(window["evaluated_at"]))):
+                    label = "unknown"
             classifications[label] = classifications.get(label, 0) + 1
         feed = feeds.get(row["route"], {})
-        reports.append({"source": row, "feed_status": feed.get("status", "not_checked"), "cause": feed.get("cause"),
+        remaining = 3 - sampled
+        if remaining:
+            if not feed:
+                causes["feed_not_checked"] += remaining
+            elif feed["status"] != "ok":
+                causes["feed_" + (feed["cause"] or feed["status"])] += remaining
+            else:
+                pending = len(feed["items"]) - sampled
+                if pending:
+                    causes["sample_not_recorded"] += pending
+                if remaining > pending:
+                    causes["no_selected_link"] += remaining - pending
+        reports.append({"source": row, "short_sample_causes": dict(causes), "feed_status": feed.get("status", "not_checked"), "cause": feed.get("cause"),
+                        "format": feed.get("format"), "item_count": feed.get("item_count"),
+                        "pubdate_items": feed.get("pubdate_items"), "rejected_urls": feed.get("rejected_urls"),
+                        "page_date_hits": levels, "page_date_hit_rate": sum(levels.values()) / 3,
                         "sample_denominator": 3, "observed_unique_pages": observed, "short_samples": max(0, 3 - observed),
                         "classifications": classifications, "verified_coverage": classifications.get("verified", 0) / 3,
                         "accuracy": None})
     counts = {kind: sum(event["type"] == kind for event in events) for kind in ("attempt", "request", "response", "feed", "page", "sample", "stop")}
-    return {"kind": "coverage_only_not_accuracy", "synthetic": events[0]["binding"].get("synthetic", False),
+    return {"kind": "coverage_only_not_accuracy", "synthetic": bool(events) and events[0]["binding"].get("synthetic", False),
             "sources": reports, "sample_denominator": 3 * len(catalog), "raw_event_counts": counts,
             "observed_unique_pages": len({page["final_url"] for page in pages.values() if page["status"] == "ok"}),
             "observed_source_samples": sum(row["observed_unique_pages"] for row in reports),
@@ -506,7 +912,7 @@ def validate_event(event, events):
         "sample": {"type", "route", "source_url", "page_url", "page_id", "feed_dates"},
     }
     optional = {"response": {"status", "sha256", "retrieved_at"},
-                "feed": {"final_url", "sha256", "retrieved_at", "format", "item_count", "rejected_urls", "no_request"},
+                "feed": {"final_url", "sha256", "retrieved_at", "format", "item_count", "pubdate_items", "rejected_urls", "no_request"},
                 "page": {"final_url", "sha256", "retrieved_at", "window", "evidence", "raw_fields", "feed_dates", "no_request"}}
     if kind not in required or not required[kind] <= event.keys() or not event.keys() <= required[kind] | optional.get(kind, set()):
         raise ValueError("journal_schema")
@@ -524,14 +930,19 @@ def validate_event(event, events):
     if kind in {"attempt", "request", "page"} and any(old["type"] == kind and old["id"] == event["id"] for old in events):
         raise ValueError("journal_state")
     if kind in {"attempt", "request"}:
-        if event["kind"] not in {"feed", "page"}:
+        if event["kind"] not in {"feed", "publisher_feed", "page"}:
             raise ValueError("journal_schema")
-        if event["kind"] == "page" and publisher_url(event["url"]) != event["url"]:
+        if event["kind"] != "feed" and publisher_url(event["url"]) != event["url"]:
             raise ValueError("journal_schema")
+        if event["kind"] == "publisher_feed":
+            binding = events[0]["binding"]
+            if (binding.get("catalog_kind") != "publisher_xml" or not event["url"].startswith("https://")
+                    or event["url"] not in {row["route"] for row in binding["catalog"]}):
+                raise ValueError("journal_schema")
         if event["kind"] == "feed":
             url = urlsplit(event["url"])
             isolated_origin(f"{url.scheme}://{url.netloc}")
-            if url.query or url.fragment:
+            if url.fragment or not valid_feed_query(event["url"], url, events[0]["binding"]):
                 raise ValueError("journal_schema")
     if kind == "request":
         attempts = [old for old in events if old["type"] == "attempt" and old["id"] == event["attempt_id"]]
@@ -539,7 +950,7 @@ def validate_event(event, events):
             raise ValueError("journal_state")
         if type(event["at"]) not in {int, float} or not 0 <= event["at"] < 1e12:
             raise ValueError("journal_schema")
-        if event["kind"] == "page" and not public_address(event["address"]):
+        if event["kind"] != "feed" and not public_address(event["address"]):
             raise ValueError("journal_schema")
         if event["kind"] == "feed" and event["address"] != "127.0.0.1":
             raise ValueError("journal_schema")
@@ -547,6 +958,11 @@ def validate_event(event, events):
         if not any(old["type"] == "request" and old["id"] == event["request_id"] for old in events) or any(old["type"] == "response" and old["request_id"] == event["request_id"] for old in events):
             raise ValueError("journal_state")
     if kind == "feed":
+        if "pubdate_items" in event and (
+                event.get("format") != "rss" or event.get("status") != "ok"
+                or type(event.get("item_count")) is not int or type(event["pubdate_items"]) is not int
+                or not 0 <= event["pubdate_items"] <= event["item_count"]):
+            raise ValueError("journal_schema")
         if not isinstance(event["source"], dict) or set(event["source"]) != set(SOURCE_FIELDS) or not isinstance(event["items"], list) or len(event["items"]) > 3:
             raise ValueError("journal_schema")
         if any(old["type"] == "feed" and old["source"]["route"] == event["source"]["route"] for old in events):
@@ -559,10 +975,46 @@ def validate_event(event, events):
             raise ValueError("journal_schema")
     if kind in {"feed", "page"} and event["status"] not in {"ok", "blocked", "failed"}:
         raise ValueError("journal_schema")
+    if kind in {"feed", "page"} and event["status"] == "ok" and "rsshub_transport" in events[0]["binding"]:
+        # A cached page must be traceable to a successful upstream read. A
+        # rehashed but unrelated page or synthetic feed cannot prove coverage.
+        if kind == "feed":
+            route = event["source"]["route"]
+            attempt = "feed:" + digest(route.encode())
+            url = bounded_feed_urls(events[0]["binding"]).get(route)
+            if not url or event["source_url"] != url or event["source"] not in events[0]["binding"]["catalog"]:
+                raise ValueError("journal_state")
+            if route in ISOLATED_ROUTES:
+                import spec82_rsshub_government as government
+                if route == LIBRARY_ROUTE:
+                    government.validate_library_feed(event, events)
+                elif route == CAC_ROUTE:
+                    government.validate_cac_feed(event, events)
+                elif route == QBITAI_ROUTE:
+                    import spec82_rsshub_qbitai as qbitai
+                    qbitai.validate_feed(event, events)
+                else:
+                    government.validate_news_feed(event, events)
+        else:
+            url = event["page_url"]
+            attempt = "upstream:" + digest(url.encode())
+            if LIBRARY_ROUTE in events[0]["binding"].get("rsshub_queries", {}):
+                import spec82_rsshub_government as government
+                government.validate_library_page(event, events)
+        if event.get("final_url") != url or not any(
+                old["type"] == "request" and old["url"] == url and old["id"] == attempt + ":0"
+                and old["attempt_id"] == attempt for old in events) or not any(
+                old["type"] == "response" and old["request_id"] == attempt + ":0"
+                and old["cause"] is None and old.get("status") == 200
+                and old.get("sha256") == event.get("sha256") and old.get("retrieved_at") == event.get("retrieved_at")
+                for old in events):
+            raise ValueError("journal_state")
     if kind == "sample":
         feed = next((old for old in events if old["type"] == "feed" and old["source"]["route"] == event["route"]), None)
         prior = [old for old in events if old["type"] == "sample" and old["route"] == event["route"]]
-        if not feed or len(prior) >= 3 or any(old["page_url"] == event["page_url"] for old in prior) or not any(old["type"] == "page" and old["id"] == event["page_id"] for old in events):
+        page = next((old for old in events if old["type"] == "page" and old["id"] == event["page_id"]), None)
+        if (not feed or len(prior) >= 3 or any(old["page_url"] == event["page_url"] for old in prior)
+                or not page or event["page_url"] not in (page["page_url"], page.get("final_url"))):
             raise ValueError("journal_state")
         if {"page_url": event["page_url"], "feed_dates": event["feed_dates"]} not in feed["items"] or event["source_url"] != feed["source_url"]:
             raise ValueError("journal_state")
@@ -570,7 +1022,7 @@ def validate_event(event, events):
 
 class Journal:
     """One writer; incomplete lines or changed run identity never permit more requests."""
-    def __init__(self, path, binding):
+    def __init__(self, path, binding, *, readonly=False):
         self.path = Path(path)
         self.events = []
         self.previous = "0" * 64
@@ -579,11 +1031,13 @@ class Journal:
         try:
             if self.path.is_symlink() or self.path.with_suffix(".lock").is_symlink():
                 raise ValueError("unsafe_artifact")
-            self.lock = self.path.with_suffix(".lock").open("a+b")
+            self.lock = self.path.with_suffix(".lock").open("rb" if readonly else "a+b")
             self.lock.seek(0)
             if os.name == "nt":
                 import msvcrt
                 if self.lock.read(1) == b"":
+                    if readonly:
+                        raise ValueError("missing_lock_byte")
                     self.lock.write(b"0")
                     self.lock.flush()
                 self.lock.seek(0)
@@ -598,7 +1052,7 @@ class Journal:
                     for line in stored:
                         if not line.endswith(b"\n"):
                             raise ValueError("journal_corrupt")
-                        envelope = json.loads(line)
+                        envelope = json.loads(line, object_pairs_hook=unique_fields)
                         event = envelope["event"]
                         expected = digest(canonical({"seq": len(self.events), "previous": self.previous, "event": event}))
                         if envelope != {"seq": len(self.events), "previous": self.previous, "event": event, "hash": expected}:
@@ -608,7 +1062,10 @@ class Journal:
                         self.previous = expected
                 if not self.events or self.events[0] != {"type": "run", "binding": binding}:
                     raise ValueError("resume_mismatch")
-                self.file = self.path.open("ab")
+                if not readonly:
+                    self.file = self.path.open("ab")
+            elif readonly:
+                raise ValueError("missing_artifact")
             else:
                 self.file = self.path.open("xb")
                 self.append({"type": "run", "binding": binding})
@@ -652,14 +1109,17 @@ class Journal:
         self.close()
 
 
-def make_binding(catalog_path, origin, now, window):
-    rows = load_catalog(catalog_path)
+def make_binding(catalog_path, origin, now, window, *, publisher_rows=None):
+    content = Path(catalog_path).read_bytes()
+    rows = parse_catalog(content) if publisher_rows is None else publisher_rows
     resolved = evidence_bridge({"operation": "window", "now": now, "window": window})
     implementation = ["scripts/spec82-subscription-probe.py", "scripts/spec82_snapshot_batch.py", "scripts/spec82_index.py",
+                      "scripts/spec82_subscription_health.py", "scripts/spec82-rsshub-registry.json",
                       "gateway/spec82-subscription-evidence.mjs",
                       "gateway/spec82-page-identity.mjs",
                       "gateway/evidence-metadata.mjs", "gateway/spec82-evidence.mjs", "gateway/news-verified.mjs"]
-    return {"version": 1, "synthetic": False, "catalog_sha256": digest(Path(catalog_path).read_bytes()),
+    return {"version": 1, "synthetic": False, "catalog_sha256": digest(content),
+            **({"catalog_kind": "publisher_xml"} if publisher_rows is not None else {}),
             "catalog": rows, "origin": isolated_origin(origin), "now": resolved["evaluated_at"], "window": resolved,
             "policy": POLICY, "implementation": {
                 path: digest((GATEWAY / Path(path).name if path.startswith("gateway/") else ROOT / path).read_bytes())
@@ -667,18 +1127,184 @@ def make_binding(catalog_path, origin, now, window):
             "operator_robots_terms_approved": True}
 
 
+def check_direct_selection(rows, routes):
+    # Legacy one-shot policies express approval by inclusion. Explicit scheduling
+    # restrictions still apply when the same policy is used for a manual sample.
+    for row in rows:
+        entry = routes.get(row["route"])
+        if entry is None:
+            continue
+        if (entry.get("enabled", True) is not True or entry.get("proxy", False) is not False
+                or row["note"] == "走代理"):
+            raise ValueError("source unavailable for direct sampling")
+
+
+def preview(catalog, origin, policy, retain):
+    content = catalog.read_bytes()
+    rows = parse_catalog(content)
+    origin = isolated_origin(origin)
+    checksum = digest(content)
+    routes, _, approval = read_policy(policy, rows, origin=origin, catalog_sha256=checksum)
+    check_direct_selection(rows, routes)
+    return selection_report(rows, origin, checksum, routes, approval, retain)
+
+
+def selection_report(rows, origin, checksum, routes, approval, retain):
+    selected = [{"route": row["route"], "source_id": entry["source_id"], "host": entry["host"],
+                 "tier": entry["tier"], "catalog_tier": row["tier"], "publisher": entry["publisher"]}
+                for row in rows if (entry := routes.get(row["route"]))]
+    registry = reviewed_registry(rows)
+    reference = {"image": registry["image"], "routes": {
+        route: {**registry["routes"][route], "handler_notes": HANDLER_NOTES.get(route, [])}
+        for route in routes}}
+    report = {"schema": "wag.spec82.subscription-preview.v1", "origin": origin, "catalog_sha256": checksum,
+              "offline_registry": reference,
+              "policy_sha256": approval, "retain_html": retain, "routes": selected,
+              "feed_count": len(selected), "sample_slots": 3 * len(selected),
+              "probe_limits": POLICY, "upstream_requests": None, **coverage_options(routes, retain, origin)}
+    if "rsshub_transport" in report:
+        maximum = report["rsshub_transport"]["max_requests_including_loopback"]
+        report.update(probe_limits={**POLICY, "max_redirects": 0, "max_requests": maximum},
+                      upstream_requests=maximum - 1)
+    return {**report, "selection_sha256": digest(canonical(report))}
+
+
+def bind_selection(binding, path, policy_path, retain, selection, direct):
+    if os.name != "posix":
+        raise ValueError("snapshot handoff requires a private POSIX spool")
+    private_directory(path.parent)
+    routes, sources, approval = read_policy(policy_path, binding["catalog"], origin=binding["origin"],
+                                             catalog_sha256=binding["catalog_sha256"])
+    binding.update(coverage_options(routes, retain, binding["origin"]))
+    if "rsshub_transport" in binding and not selection:
+        raise ValueError("selection required for isolated RSSHub")
+    if direct:
+        check_direct_selection(binding["catalog"], routes)
+    if selection is not None:
+        report = selection_report(binding["catalog"], binding["origin"], binding["catalog_sha256"],
+                                  routes, approval, retain)
+        if report["selection_sha256"] != selection:
+            raise ValueError("selection changed")
+        if "rsshub_transport" in binding:
+            if binding["rsshub_transport"] != report["rsshub_transport"]:
+                raise ValueError("selection changed")
+            binding.update(selection_sha256=selection, policy=report["probe_limits"])
+    binding["snapshot_policy_sha256" if retain else "coverage_policy_sha256"] = approval
+    binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
+    return routes, sources
+
+
+def first_pass_part(journal, binding, routes, selection, retain):
+    pages = set()
+    for event in journal.events:
+        if event["type"] == "feed" and event["source"] not in binding["catalog"]:
+            raise ValueError("unselected feed")
+        if event["type"] == "page" and event["status"] == "ok":
+            pages.add(event["final_url"])
+    receipt = {"journal_head": journal.previous, "selection_sha256": selection,
+               "retain_html": retain, "now": binding["now"], "routes": sorted(routes)}
+    return routes, receipt, aggregate(journal.events, binding["catalog"]), pages
+
+
+def first_pass_parts(args, checksum):
+    for retain, batches in ((False, args.coverage_batch), (True, args.snapshot_batch)):
+        for artifact, policy, now, selection in batches:
+            path = Path(artifact).absolute()
+            if path.suffix != ".jsonl" or not path.is_file() or path.resolve().is_relative_to(ROOT.resolve()):
+                raise ValueError("invalid_artifact")
+            binding = make_binding(args.catalog, args.origin, now, args.window)
+            if binding["catalog_sha256"] != checksum:
+                raise ValueError("catalog changed")
+            routes, _ = bind_selection(binding, path, policy, retain, selection, True)
+            with Journal(path, binding, readonly=True) as journal:
+                part = first_pass_part(journal, binding, routes, selection, retain)
+            yield part
+
+
+def first_pass(args):
+    """Recompute disjoint selections, keeping the complete catalog denominator."""
+    content = args.catalog.read_bytes()
+    catalog, checksum = parse_catalog(content), digest(content)
+    return summarize_first_pass(catalog, checksum, first_pass_parts(args, checksum))
+
+
+def summarize_first_pass(catalog, checksum, parts):
+    report = aggregate([], catalog)
+    by_route = {row["source"]["route"]: row for row in report["sources"]}
+    selected, pages, receipts = {}, set(), []
+    for routes, receipt, subset, urls in parts:
+        if selected.keys() & routes.keys():
+            raise ValueError("repeated first-pass route")
+        selected.update(routes)
+        validate_source_identities(selected)
+        pages.update(urls)
+        receipts.append(receipt)
+        for row in subset["sources"]:
+            by_route[row["source"]["route"]].update(row)
+        for key, count in subset["raw_event_counts"].items():
+            report["raw_event_counts"][key] += count
+        for key in ("observed_source_samples", "verified_pages"):
+            report[key] += subset[key]
+    hits = {level: sum(row["page_date_hits"][level] for row in report["sources"]) for level in ("E1", "E2")}
+    causes = Counter()
+    for row in report["sources"]:
+        causes.update(row["short_sample_causes"])
+    if sum(causes.values()) + report["observed_source_samples"] != report["sample_denominator"]:
+        raise ValueError("inconsistent sample accounting")
+    report.update(schema="wag.spec82.subscription-first-pass.v1", catalog_sha256=checksum,
+                  short_sample_causes=dict(causes),
+                  page_date_hits=hits, page_date_hit_rate=sum(hits.values()) / report["sample_denominator"],
+                  batches=receipts, selected_routes=len(selected), observed_unique_pages=len(pages),
+                  unchecked_routes=[route for route, row in by_route.items() if row["feed_status"] == "not_checked"])
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Isolated SPEC82 coverage only; no retries, no accuracy claim.")
-    parser.add_argument("operation", choices=["run", "aggregate"])
-    parser.add_argument("--artifact", required=True)
-    parser.add_argument("--origin", required=True)
-    parser.add_argument("--now", required=True, help="Fixed ISO clock; reuse exactly on resume.")
-    parser.add_argument("--window", choices=["rolling_24h", "calendar_today"], default="rolling_24h")
+    parser.add_argument("operation", choices=["run", "aggregate", "preview", "first-pass", "preflight"])
+    for mode in ("coverage", "snapshot"):
+        parser.add_argument("--" + mode + "-batch", action="append", default=[], nargs=4,
+                            metavar=("JOURNAL", "POLICY", "NOW", "SELECTION_SHA256"))
+    parser.add_argument("--artifact")
+    parser.add_argument("--origin", help="Required for every operation except offline preflight.")
+    parser.add_argument("--now", help="Fixed ISO clock; reuse exactly on resume.")
+    parser.add_argument("--window", choices=["rolling_24h", "calendar_today"])
     parser.add_argument("--operator-approved", action="store_true", help="Explicit isolated-origin ownership and robots/terms approval.")
     parser.add_argument("--catalog", type=Path, default=ROOT / "docs/subscription-validation-20261013.json")
-    parser.add_argument("--snapshot-policy", type=Path, help="Admitted routes and publishers for a private index batch.")
+    parser.add_argument("--selection-sha256", help="Require this exact reviewed preview before opening the journal.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--snapshot-policy", type=Path, help="Admitted routes and publishers for a private index batch.")
+    selection.add_argument("--coverage-policy", type=Path, help="Admitted routes and publishers without HTML retention.")
     args = parser.parse_args(argv)
     try:
+        policy_path = args.snapshot_policy or args.coverage_policy
+        if args.operation == "preflight":
+            if (args.origin is not None or policy_path or args.window is not None
+                    or args.now is not None or args.artifact is not None
+                    or args.selection_sha256 is not None or args.operator_approved
+                    or args.coverage_batch or args.snapshot_batch):
+                raise ValueError("preflight accepts only the catalog")
+            sys.stdout.buffer.write(canonical(preflight(args.catalog)) + b"\n")
+            return 0
+        if not args.origin:
+            parser.error("--origin is required")
+        args.window = args.window or "rolling_24h"
+        if args.operation == "first-pass" or args.coverage_batch or args.snapshot_batch:
+            if (args.operation != "first-pass" or not (args.coverage_batch or args.snapshot_batch)
+                    or policy_path or args.artifact or args.operator_approved or args.now or args.selection_sha256):
+                raise ValueError("invalid first-pass arguments")
+            sys.stdout.buffer.write(canonical(first_pass(args)) + b"\n")
+            return 0
+        if args.selection_sha256 is not None and (not policy_path or args.operation == "preview"):
+            raise ValueError("selection digest needs a policy-bound run or aggregate")
+        if args.operation == "preview":
+            if not policy_path or args.artifact or args.now or args.operator_approved:
+                raise ValueError("preview requires only source configuration")
+            report = preview(args.catalog, args.origin, policy_path, bool(args.snapshot_policy))
+            sys.stdout.buffer.write(canonical(report) + b"\n")
+            return 0
+        if not args.artifact or not args.now:
+            raise ValueError("missing run binding")
         path = Path(args.artifact).absolute()
         if path.suffix != ".jsonl" or not path.parent.is_dir() or path.resolve().is_relative_to(ROOT.resolve()):
             raise ValueError("invalid_artifact")
@@ -688,18 +1314,16 @@ def main(argv=None):
             raise ValueError("missing_artifact")
         binding = make_binding(args.catalog, args.origin, args.now, args.window)
         snapshots = None
-        if args.snapshot_policy:
-            if os.name != "posix":
-                raise ValueError("snapshot handoff requires a private POSIX spool")
-            private_directory(path.parent)
-            routes, sources, approval_sha = read_policy(args.snapshot_policy, binding["catalog"])
-            binding["snapshot_policy_sha256"] = approval_sha
-            binding["catalog"] = [row for row in binding["catalog"] if row["route"] in routes]
-        with Journal(path, binding) as journal:
+        if policy_path:
+            routes, sources = bind_selection(binding, path, policy_path, bool(args.snapshot_policy),
+                                             args.selection_sha256, args.operation == "run")
+        with Journal(path, binding, readonly=args.operation == "aggregate") as journal, ExitStack() as stack:
             if args.operation == "run":
+                health = stack.enter_context(closing(SubscriptionHealth(path.parent))) if policy_path else None
                 if args.snapshot_policy:
                     snapshots = SnapshotBatch(path, routes, sources)
-                report = run_probe(binding["catalog"], journal, SafeHTTP(journal, binding["origin"]), snapshots=snapshots)
+                report = run_probe(binding["catalog"], journal, SafeHTTP(journal, binding["origin"]), snapshots=snapshots,
+                                   coverage_routes=routes if args.coverage_policy else None, health=health)
                 if snapshots is not None:
                     report["snapshot_batch"] = snapshots.export(journal.events, lambda html, url, source: evidence_bridge({
                         "operation": "snapshot_article", "now": binding["now"], "window": args.window,

@@ -1,0 +1,25 @@
+collections:
+  current-rules:
+    path: D:\WILL\TOOLS\web_access_gateway_proj\docs\agents
+    pattern: "**/*.md"
+    context:
+      "": Reviewed agent guidance for this repository. Treat these Markdown files as current authority for issue tracking, triage labels, and domain behavior, and verify the source before applying it.
+  evidence-research:
+    path: D:\WILL\TOOLS\web_access_gateway_proj\docs\research
+    pattern: "**/*.md"
+    context:
+      "": Research notes and dated acceptance material. This collection is evidence, not current policy. Check dates and source status before use.
+  evidence-architecture:
+    path: D:\WILL\TOOLS\web_access_gateway_proj\docs\architecture
+    pattern: "**/*.md"
+    context:
+      "": Architecture snapshots and generated delivery evidence. Verify accompanying README files and dates before treating claims as current.
+  project-guidance:
+    path: D:\WILL\TOOLS\web_access_gateway_proj
+    pattern: "**/AGENTS.md"
+    context:
+      "": Project navigation routes. These AGENTS.md files define repository guidance and documentation authority boundaries. Verify linked source documents before applying rules.
+models:
+  embed: hf:ggml-org/embeddinggemma-300M-GGUF/embeddinggemma-300M-Q8_0.gguf
+  generate: hf:tobil/qmd-query-expansion-1.7B-gguf/qmd-query-expansion-1.7B-q4_k_m.gguf
+  rerank: hf:ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf

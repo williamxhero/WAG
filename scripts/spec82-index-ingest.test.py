@@ -47,6 +47,12 @@ class IndexIngestTests(unittest.TestCase):
         )
         return json.loads(result.stdout) if check else result
 
+    def test_malformed_capture_clock_is_not_normalized_into_an_accepted_snapshot(self):
+        page = self.document("dated", f'<meta name="pubdate" content="{OBSERVED}">')
+        for value in ("2026-01-01X00:00:00Z", "2026-01-01T01:00:00+00:60", "2026-01-01T00:00:00"):
+            self.assertNotEqual(self.run_batch([dict(page, retrieved_at=value)], OBSERVED, check=False).returncode, 0)
+        self.assertEqual(self.run_batch([dict(page, retrieved_at="2026-01-01T08:00:00+08:00")], OBSERVED)["processed"], 1)
+
     def test_scheduled_batch_can_replay_and_cannot_revive_an_old_snapshot(self):
         dated = self.document("dated", f'<meta name="pubdate" content="{OBSERVED}">')
         unknown = self.document("unknown", "<article>没有日期</article>")

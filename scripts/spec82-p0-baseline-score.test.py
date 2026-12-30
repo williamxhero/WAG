@@ -36,6 +36,50 @@ def batch(*items):
 
 
 class BatchTests(unittest.TestCase):
+    def test_ambiguous_saved_reports_are_rejected_before_pooling(self):
+        clean = json.dumps(fixed(1))
+        for field, replacement in (
+            ('"mode":', '"mode": "live", "mode":'),
+            ('"attempted":', '"attempted": false, "attempted":'),
+            ('"status":', '"status": "captcha", "status":'),
+            ('"planned":', '"planned": 0, "planned":'),
+            ('"sample":', '"unused": NaN, "sample":'),
+        ):
+            raw = clean.replace(field, replacement, 1).encode()
+            for scorer in (score, score_batch, module["score_hourly"]):
+                with self.subTest(field=field, scorer=scorer.__name__), self.assertRaises(ValueError):
+                    scorer(raw if scorer is score else [raw])
+
+    def test_active_parser_pair_counts_reserved_arms_separately_from_wire_reservations(self):
+        folder = Path(__file__).resolve().parents[1] / "reports/spec82-p0-baseline-20261225"
+        result = score_batch([(folder / "yandex-q002-live.json").read_bytes()])
+        self.assertEqual(result, json.loads((folder / "batch-summary.json").read_bytes()))
+        self.assertEqual(result["counts"]["reserved"], 2)
+        arms = result["engines"]["yandex"]["arms"]
+        self.assertEqual(sum(a["wire"]["reservations"]["confirmed"] for a in arms.values()), 3)
+
+    def test_hourly_keeps_routes_and_missing_timestamps_separate(self):
+        def hourly(*items):
+            return module["score_hourly"](json.dumps(item).encode() for item in items)
+
+        first, second = fixed(8), fixed(8)
+        for i, row in enumerate(first["samples"]):
+            row["started_at"] = f"2026-12-20T1{i}:59:59.123456Z"
+        second["samples"][0].update(started_at="2026-12-20T10:59:59.123457Z", status="captcha", result_count=None)
+        result = hourly(first, second)
+        direct, proxy = result["hourly"]
+        self.assertEqual((direct["hour"], direct["arm"], direct["captcha_rate"]), ("2026-12-20T10:00:00Z", "direct", .5))
+        self.assertEqual((proxy["hour"], proxy["arm"], proxy["actual_attempted"]), ("2026-12-20T11:00:00Z", "proxy", 1))
+        self.assertEqual(result["undated"][0]["arm"], "proxy")
+        with self.assertRaises(ValueError):
+            hourly(first, first)
+        second["samples"][0]["started_at"] = first["samples"][0]["started_at"]
+        with self.assertRaises(ValueError):
+            hourly(first, second)
+        second["samples"][0]["started_at"] = "2026-12-20"
+        with self.assertRaises(ValueError):
+            hourly(second)
+
     def test_redirect_refusal_is_distinct_from_unrecognized_outcomes(self):
         item = fixed(1, "bing")
         for row, status in zip(item["samples"], ("redirect_refused", "private-detail")):
@@ -47,10 +91,48 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(direct["parsed"], 0)
         self.assertNotIn("private-detail", json.dumps(result))
 
+    def test_forbidden_is_retained_as_a_recognized_engine_outcome(self):
+        item = fixed(1, "bing")
+        for row in item["samples"]:
+            row.update(status="forbidden", result_count=None)
+        result = batch(item)
+        self.assertEqual(result["engines"]["bing"]["arms"]["direct"]["outcomes"], {"forbidden": 1})
+        self.assertEqual(result["sources"][0]["outcomes"], {"direct": "forbidden", "proxy": "forbidden"})
+
+    def test_environment_report_statuses_are_retained(self):
+        for status in ("runtime_unavailable", "unsafe_interpreter"):
+            with self.subTest(status=status):
+                item = fixed(1, "bing", status=status)
+                for row in item["samples"]:
+                    row.update(status="aborted", attempted=False, reserved=False, result_count=None)
+                item["partial"] = True
+                item["counts"] = report(item["samples"])["counts"]
+                result = batch(item)
+                self.assertEqual(result["sources"][0]["status"], status)
+
     def test_saved_baseline_reproduces_batch_and_source_digests(self):
-        folder = Path(__file__).resolve().parents[1] / "reports" / "spec82-p0-baseline-20261224"
-        actual = score_batch(p.read_bytes() for p in sorted(folder.glob("*-q*.json")))
-        self.assertEqual(actual, json.loads((folder / "batch-summary.json").read_bytes()))
+        reports = Path(__file__).resolve().parents[1] / "reports"
+        for name in ("spec82-p0-baseline-20261224", "spec82-p0-ec7caa-20261224"):
+            with self.subTest(batch=name):
+                folder = reports / name
+                actual = score_batch(p.read_bytes() for p in sorted(folder.glob("*-q*.json")))
+                self.assertEqual(actual, json.loads((folder / "batch-summary.json").read_bytes()))
+
+    def test_coverage_distinguishes_missing_skipped_unknown_and_attempted_failures(self):
+        items = [fixed(i, "bing") for i in (1, 2, 3)]
+        for item, state in zip(items, (False, None)):
+            item["samples"][1].update(attempted=state, reserved=state, status="aborted", result_count=None)
+            item["counts"] = report(item["samples"])["counts"]
+        items[2]["samples"][0].update(status="redirect_refused", result_count=None)
+        result = batch(*reversed(items))
+        coverage = result["coverage"]
+        self.assertEqual(coverage["general_news_queries_per_engine"]["bing"], 3)
+        self.assertEqual(coverage["both_attempted_ids"]["bing"], ["q003"])
+        self.assertEqual(coverage["incomplete_pairs"], [
+            {"engine": "bing", "query_id": "q001", "attempted": {"direct": True, "proxy": False}},
+            {"engine": "bing", "query_id": "q002", "attempted": {"direct": True, "proxy": None}},
+        ])
+        self.assertEqual(result["missing_general_news"]["bing"][0], "q004")
 
     def test_pools_observed_latencies_and_keeps_distinct_engine_and_case_denominators(self):
         items = [fixed(i) for i in range(1, 21)] + [fixed(26), fixed(1, "bing")]
@@ -191,9 +273,14 @@ class BaselineScoreTests(unittest.TestCase):
 
     def test_refuses_contradictory_or_invalid_wire_counts(self):
         proxy = arm("proxy", 1, "empty", result_count=0)
+        disconnected = arm("direct", 1, "error", attempted=False, reservations=1,
+                           connection_attempts=0, http_attempts=1)
+        disconnected["reserved"] = True
+        with self.assertRaisesRegex(ValueError, "without a connection"):
+            score(json.dumps(report([disconnected, proxy])).encode())
         direct = arm("direct", 1, "ok", result_count=1, reservations=1)
         for fields in ({"http_attempts": 2}, {"connection_attempts": 0}, {"reservations": 0},
-                       {"connection_attempts": True}, {"http_attempts": -1}):
+                       {"connection_attempts": True}, {"http_attempts": -1}, {"http_attempts": 0}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 score(json.dumps(report([{**direct, **fields}, proxy])).encode())
 

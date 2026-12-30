@@ -7,7 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-function bashPath(value) { return value.replaceAll('\\', '/'); }
+// The Windows bash shim runs in WSL, so ask that environment for the mounted path.
+function bashPath(value) {
+  if (process.platform !== 'win32') return value;
+  const normalized = value.replaceAll('\\', '/');
+  const match = normalized.match(/^([a-z]):\/(.*)$/i);
+  if (!match) throw new Error(`expected an absolute Windows path for WSL bash: ${value}`);
+  return `/mnt/${match[1].toLowerCase()}/${match[2]}`;
+}
 
 test('offline installer links authoritative cleanup units and enables the daily timer', async t => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'wag-cleanup-install-test-'));

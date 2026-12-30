@@ -1,0 +1,79 @@
+{
+  "schema": "wag.spec103.target-readiness-observation.v1",
+  "captured_at_utc": "2026-12-28T17:46:13Z",
+  "target_alias": "yosef-server",
+  "commands": [
+    "bash scripts/healthcheck.sh --core-only",
+    "bash scripts/healthcheck.sh"
+  ],
+  "observations": {
+    "core_only": {
+      "exit_code": 0,
+      "process_ok": true,
+      "gateway": {
+        "http_status": 200,
+        "ok": true
+      },
+      "crawl4ai": {
+        "http_status": 200,
+        "ok": true
+      },
+      "playwright": {
+        "http_status": 400,
+        "ok": true
+      },
+      "readyz": {
+        "http_status": 503,
+        "core_ok": true,
+        "public_connectivity_ok": false,
+        "dependencies": [
+          {
+            "name": "searxng_config",
+            "scope": "core",
+            "ok": true,
+            "http_status": 200,
+            "categories_count": 3,
+            "engines_count": 3
+          },
+          {
+            "name": "crawl4ai",
+            "scope": "core",
+            "lifecycle": "ready",
+            "ok": true,
+            "initialized": true,
+            "http_status": 200
+          },
+          {
+            "name": "playwright",
+            "scope": "core",
+            "ok": true,
+            "http_status": 400
+          },
+          {
+            "name": "searxng_search",
+            "scope": "public_connectivity",
+            "ok": false,
+            "public_unknown": true,
+            "status": "not_checked",
+            "lookup_reason": "evidence_unknown"
+          },
+          {
+            "name": "egress_proxy",
+            "scope": "public_connectivity",
+            "ok": false,
+            "public_unknown": true,
+            "status": "not_checked",
+            "lookup_reason": "evidence_unknown"
+          }
+        ]
+      }
+    },
+    "full_healthcheck": {
+      "exit_code": 1,
+      "reason": "public_connectivity",
+      "proxy_restart_count": 0
+    }
+  },
+  "scope": "Readiness/status requests only. The healthcheck invokes /readyz and core dependency checks. It does not run a provider canary, engine search or egress probe. No credentials or response bodies were recorded.",
+  "assessment": "Target core dependencies are responsive and the core-only healthcheck exits successfully. Public search and egress remain unknown/not_checked, so ordinary full readiness correctly remains degraded. This does not establish public supply or authorize a new release check."
+}

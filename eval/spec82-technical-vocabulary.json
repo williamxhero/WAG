@@ -1,0 +1,32 @@
+{
+  "github_projects": {
+    "vuejs/core": ["Vue", "Vue.js"],
+    "alibaba/druid": ["Alibaba Druid", "阿里巴巴 Druid", "Druid 阿里巴巴"]
+  },
+  "glossaries": {
+    "rust": {
+      "生命周期": "lifetimes",
+      "引用": "references",
+      "注解": "annotations",
+      "借用": "borrowing",
+      "所有权": "ownership",
+      "函数": "functions"
+    },
+    "postgresql": {
+      "声明式": "declarative",
+      "分区": "partitioning",
+      "裁剪": "pruning",
+      "约束排除": "constraint exclusion",
+      "索引": "indexes",
+      "继承": "inheritance"
+    },
+    "pandas": {
+      "合并": "merge",
+      "后缀": "suffixes",
+      "同名列": "overlapping columns",
+      "连接": "join",
+      "验证": "validate",
+      "索引": "index"
+    }
+  }
+}

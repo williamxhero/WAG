@@ -1,0 +1,56 @@
+{
+  "schema": "wag.spec82.rsshub-route-handler-policy-followup.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "pinned_rsshub_repository": "DIYgod/RSSHub",
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_path": "docs/spec82-rsshub-source-map-20261228.json",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "candidate_route": "/gov/chinatax/latest",
+  "candidate_enabled": false,
+  "handler": {
+    "source_path": "lib/routes/gov/chinatax/latest.ts",
+    "source_url": "https://raw.githubusercontent.com/DIYgod/RSSHub/acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6/lib/routes/gov/chinatax/latest.ts",
+    "bytes": 2005,
+    "sha256": "6e1d83be8df3f4439f7f2e280a38776cabbf4051e05e989711c90abf36ed251d",
+    "actual_request_host": "fgk.chinatax.gov.cn",
+    "list_path": "/zcfgk/c100027/list.html",
+    "max_items": 10,
+    "observed_behavior": [
+      "Uses HTTPS for the tax-law knowledge base host fgk.chinatax.gov.cn.",
+      "Selects up to 10 entries with .slice(0, 10) at line 45.",
+      "Resolves selected detail pages concurrently via Promise.all and cache.tryGet and embeds the full .arc_cont HTML in the feed description."
+    ],
+    "source_lines": {
+      "list_request_and_parse": "33-54",
+      "dynamic_detail_fetch_and_content": "55-63",
+      "feed_output": "65-70"
+    }
+  },
+  "robots_observation": {
+    "url": "https://fgk.chinatax.gov.cn/robots.txt",
+    "status": 404,
+    "content_type": "text/html",
+    "response_bytes": 118,
+    "sha256": "b0b0fadb436530e81236a3d97058fc501d732eb24768845c5e97ac8ac3c32176",
+    "path_decision": "unknown_missing_robots_does_not_grant_permission"
+  },
+  "homepage_terms_link_candidate": {
+    "source_report": "docs/spec82-rsshub-terms-link-candidates-remaining-20261228.json",
+    "source_report_sha256": "da644369ce199c9430617aeb0ffa0c6ada31f3b543c0094611e58f4458df2108",
+    "publisher_homepage_host": "www.chinatax.gov.cn",
+    "handler_host": "fgk.chinatax.gov.cn",
+    "url": "https://www.chinatax.gov.cn/zcfgk/c100028/zcwj.html?siteCode=bm29000002&searchWord=&type=&pageSize=10&pageNum=0&orderBy=5&column=政策法规,政策解读,政策指引&label=文字政策解读,法律,行政法规,国务院文件,税务部门规章,税务规范性文件,财税文件,其他文件,工作通知,政策指引&likeDoc=0&wordPlace=0&indexCode=1&participleRule=5",
+    "label": "",
+    "classification": "candidate_link_requires_page_review",
+    "assessment": "The URL is a policy and law search listing, not site terms or a copyright statement. The separate handler host has no reviewed content licence."
+  },
+  "terms_reviewed": false,
+  "permission_assessment": "No terms or written permission for scraping, full-HTML display, or redistribution were established. A robots 404 grants no rights.",
+  "decision": "keep_disabled",
+  "not_performed": [
+    "No tax-law listing was requested.",
+    "No article detail was requested.",
+    "No RSSHub route or feed was requested.",
+    "No permission was inferred from the missing robots file or a policy-search URL."
+  ]
+}

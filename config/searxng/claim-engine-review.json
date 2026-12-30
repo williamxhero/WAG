@@ -1,0 +1,10 @@
+{
+  "fork_commit": "dac58e082e7294979a4a6e23b9249b53fadd41ca",
+  "baseline_registry_digest": "70cee163a44e8605db16e1fc1c7b7fb7fe7fdbd675100e27f58abdf2d3fef03d",
+  "sources": {
+    "bing": "a6fb771e29741d14b52722340da4b1fd6b5c4398cedacab3877021b44dc7755d",
+    "chinaso": "f88be4b7332688f0d64c457505a34ea23221af3a95a8389ef2b15a3ce7fe6a66",
+    "quark": "7bd999240af93e21f45d176d8419b48d9d0723cbd4ae71fdfaf1c6f11ca365e9",
+    "yandex": "b9f169c4c03141fd71769118d4c28260116bbcea5d272f744bc0dcacc4833cd4"
+  }
+}

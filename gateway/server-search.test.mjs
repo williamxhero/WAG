@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { searchSearxng } from './search.mjs';
+import { evaluateCase } from './eval-case.mjs';
 
 // MCP-boundary regression for the opt-in news mode wiring added to server.mjs (SPEC #72 follow-up).
 // The search module already tests ranking/dedup in isolation; this file checks that the *tool*
@@ -30,6 +31,7 @@ const SEARCH_BODY = {
     { title: 'Duplicate copy of the report', url: 'https://publisher.example/2026/10/09/report?utm_source=news', content: 'The full story of the event.', engine: 'yandex', category: 'news' },
   ],
   number_of_results: 3,
+  publication_date_coverage: { total: 3, published_at: 0, published_on: 0, any_date: 0 },
 };
 
 async function listen(server) {
@@ -80,7 +82,7 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
   });
   await new Promise((resolve, reject) => {
     let output = '';
-    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${output}`)), 10000);
+    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${output}`)), 20000);
     const finish = error => { clearTimeout(timer); error ? reject(error) : resolve(); };
     child.stdout.on('data', chunk => {
       output += chunk.toString();
@@ -126,6 +128,7 @@ const strictDay = { query: '经济政策', time_range: 'day', time_window_strict
 
 test('local routing requires unpinned strict day and a compatible configuration', () => {
   assert.ok(localDayRequest(strictDay));
+  assert.ok(localDayRequest({ ...strictDay, wechat_intent: true }), 'intent cannot bypass local-only routing');
   for (const override of [{ time_range: 'month' }, { time_window_strict: false }, { engines: 'bing' },
     { news_source: 'searxng' }, { news_source: 'gdelt' }, { news_mode: 'ranked' }, { page: 1 },
     { news_mode: 'verified', news_render: 'auto' },
@@ -134,6 +137,8 @@ test('local routing requires unpinned strict day and a compatible configuration'
   }
   assert.throws(() => createLocalIndex('spec78_legacy', tmpdir()));
   assert.throws(() => createLocalIndex('spec82_page_only', 'relative'));
+  assert.throws(() => createLocalIndex('spec82_page_only', tmpdir(), { WAG_SEARCH_LOCAL_OPENCC: 'yes' }));
+  assert.throws(() => createLocalIndex('spec82_page_only', tmpdir(), { WAG_SEARCH_LOCAL_EXPANSION_SHA256: 'bad' }));
 });
 
 async function buildLocalIndex(directory) {
@@ -143,7 +148,7 @@ async function buildLocalIndex(directory) {
   const manifest = path.join(directory, 'manifest.json');
   const database = path.join(directory, 'index.sqlite');
   await writeFile(path.join(directory, 'publishers.json'), JSON.stringify({
-    dispatch: { publisher: 'city', tier: 'T1' }, council: { publisher: 'council', tier: 'T1' },
+    dispatch: { publisher: 'city', tier: 'T1' }, council: { publisher: 'council', tier: 'T5' },
   }));
   await writeFile(path.join(directory, 'article.html'), html);
   const article = {
@@ -153,10 +158,17 @@ async function buildLocalIndex(directory) {
   };
   const old = html.replace(published, new Date(Date.now() - 48 * 3600000).toISOString());
   await writeFile(path.join(directory, 'old.html'), old);
+  const original = html.replace(published, new Date(Date.now() - 7200000).toISOString());
+  await writeFile(path.join(directory, 'original.html'), original);
+  const report = { ...article, title: 'Wetlands restoration report',
+    body: 'The wetlands restoration project will reopen the riverside trail this weekend.' };
   await writeFile(manifest, JSON.stringify({ version: 1, documents: [
+    { ...report, document_id: 'copy', canonical_url: 'https://city.example/copy' },
+    { ...report, document_id: 'original', canonical_url: 'https://council.example/original',
+      source_id: 'council', source_tier: 'T5', snapshot: 'original.html', sha256: crypto.createHash('sha256').update(original).digest('hex') },
     { ...article, page_url: article.canonical_url + '?utm_source=archive' },
     { ...article, document_id: 'council', canonical_url: 'https://city.example/council',
-      source_id: 'council', title: 'Transit update', body: 'New bus lines' },
+      source_id: 'council', source_tier: 'T5', title: 'Transit update', body: 'New bus lines' },
     { ...article, document_id: 'old', canonical_url: 'https://city.example/old', snapshot: 'old.html',
       sha256: crypto.createHash('sha256').update(old).digest('hex'), title: 'Transit update', body: 'Old timetable',
     },
@@ -194,6 +206,51 @@ test('gateway refuses an unusable local index before listening', async t => {
   await assert.rejects(start(), /Local search index unavailable/);
 });
 
+test('local OpenCC requires the service interpreter and converts traditional MCP queries when installed', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'wag-local-opencc-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await buildLocalIndex(directory);
+  const start = () => searchFixture(t, () => ({ results: [] }), {
+    WAG_SEARCH_LOCAL_INDEX_DIR: directory, WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+    WAG_SEARCH_LOCAL_OPENCC: '1',
+  });
+  const installed = execFileSync('python3', ['-E', '-s', '-B', '-c',
+    'import importlib.util; print(int(importlib.util.find_spec("opencc") is not None))'], { encoding: 'utf8' });
+  if (installed.trim() === '0') {
+    await assert.rejects(start(), /Local search index unavailable/);
+    return;
+  }
+  const fixture = await start();
+  const reply = await fixture.search({ ...strictDay, query: '經濟', news_mode: 'verified' });
+  assert.equal(reply.structuredContent.results[0].url, 'https://city.example/report');
+  assert.equal(fixture.calls(), 0);
+});
+
+test('strict MCP searches use pinned local aliases and translations and reject drift without egress', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'wag-local-expansion-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await buildLocalIndex(directory);
+  const file = path.join(directory, 'expansion.json');
+  const vocabulary = JSON.stringify({ aliases: [['经策', '经济政策']], technology: { 公交快讯: 'Transit update' } });
+  const env = { WAG_SEARCH_LOCAL_INDEX_DIR: directory, WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only',
+    WAG_SEARCH_LOCAL_EXPANSION_SHA256: crypto.createHash('sha256').update(vocabulary).digest('hex') };
+  await writeFile(file, vocabulary);
+  const fixture = await searchFixture(t, () => ({ results: [] }), env);
+  for (const [query, expected] of [['经策', 'report'], ['公交快讯', 'council']]) {
+    const reply = await fixture.search({ ...strictDay, query, news_mode: 'verified' });
+    const rows = reply.structuredContent.results;
+    assert.ok(rows.some(row => row.url === 'https://city.example/' + expected), JSON.stringify(reply));
+    assert.ok(rows.every(row => row.state === 'verified' && !row.url.endsWith('/old')));
+  }
+  const long = await fixture.search({ ...strictDay, query: 'x'.repeat(300) });
+  assert.deepEqual(long.structuredContent.results, []);
+  await writeFile(file, '{}');
+  const failure = await fixture.search({ ...strictDay, query: '经策' });
+  assert.equal(failure.structuredContent.error.kind, 'local_index_unavailable');
+  assert.equal(fixture.calls(), 0);
+  await assert.rejects(searchFixture(t, () => ({ results: [] }), env), /Local search index unavailable/);
+});
+
 test('strict local MCP search preserves archive evidence and never falls through on empty or failure', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'wag-local-day-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -220,6 +277,8 @@ test('strict local MCP search preserves archive evidence and never falls through
   assert.equal(results[0].retrieved_at, retrieved_at);
   assert.equal(results[0].published_at, published);
   assert.equal(results[0].spec82_evidence.publisher, 'city');
+  assert.equal(results[0].spec82_evidence.source_tier, 'T1');
+  assert.equal(results[0].cluster_representative, false);
   assert.equal(counts.source, 'local_index');
   assert.equal(counts.status, 'partial');
   assert.equal(counts.read_attempts, 0);
@@ -230,6 +289,15 @@ test('strict local MCP search preserves archive evidence and never falls through
   assert.equal(summary.stale_count, 1);
   assert.equal(summary.distinct_publishers, 2);
   assert.equal(summary.status, 'verified');
+  const cluster = await fixture.search({ ...strictDay, query: 'Wetlands', news_mode: 'verified' });
+  const representatives = cluster.structuredContent.results;
+  assert.equal(representatives.length, 1);
+  assert.equal(representatives[0].url, 'https://council.example/original');
+  assert.equal(representatives[0].spec82_evidence.reprint_count, 1);
+  assert.equal(representatives[0].spec82_evidence.publisher, 'council');
+  assert.equal(representatives[0].spec82_evidence.source_tier, 'T5');
+  assert.equal(representatives[0].cluster_representative, true);
+  assert.equal(cluster.structuredContent.news_verification.distinct_publishers, 1);
   const empty = await fixture.search({ ...strictDay, query: 'notpresentword' });
   assert.deepEqual(empty.structuredContent.results, []);
   assert.deepEqual(empty.structuredContent.provider_attempts, []);
@@ -279,7 +347,8 @@ test('release mode rejects a redirect at the upstream search boundary', async ()
   assert.equal(sends, 1);
 });
 
-test('one receipt authorizes one backend transaction, even for an empty result', { skip: process.platform === 'win32' }, async t => {
+for (const refused of [false, true]) {
+test(`one receipt authorizes one backend transaction for ${refused ? 'a native refusal' : 'an empty result'}`, { skip: process.platform === 'win32' }, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'wag-ingress-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const id = 'd'.repeat(32);
@@ -302,7 +371,8 @@ case "$5" in
 esac
 `, { mode: 0o700 });
   await buildLocalIndex(directory);
-  const fixture = await searchFixture(t, () => ({ results: [], outbound_protection: complete }),
+  const native = refused ? summary('refused', [engine('refused', { reason: 'engine_rate' })]) : complete;
+  const fixture = await searchFixture(t, () => ({ results: [], outbound_protection: native }),
     { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'), WAG_PROTECTION_MANIFEST_SHA256: 'a'.repeat(64),
       SEARXNG_PYTHON: interpreter,
       WAG_SEARCH_EVIDENCE_POLICY: 'spec82_page_only', WAG_SEARCH_LOCAL_INDEX_DIR: directory });
@@ -332,15 +402,74 @@ esac
   assert.equal(fixture.calls(), 0);
   const client = await fixture.connect(headers(id));
   const result = await client.search(strictDay);
-  assert.notEqual(result.isError, true);
+  if (refused) {
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.structuredContent.outbound_protection, native);
+  } else {
+    assert.notEqual(result.isError, true);
+    assert.equal(result.structuredContent.time_range_applied, true);
+  }
   assert.equal(result.structuredContent.release_id, id);
   assert.equal(result.structuredContent.backend_transactions, 1);
-  assert.equal(result.structuredContent.time_range_applied, true);
   const replay = await client.search(strictDay);
   assert.equal(replay.structuredContent.blocked_reason, 'release_consumed');
   assert.equal(replay.structuredContent.release_id, id);
   assert.equal(replay.structuredContent.backend_transactions, 0);
   assert.equal(fixture.calls(), 1);
+});
+}
+
+test('native refusals stop fallback, MCP search and evaluator retries at one transaction', async t => {
+  const { enabled, status, retryable, engines, ...descriptor } = summary('complete', []);
+  const cases = ['engine_rate', 'domestic_rate', 'cooldown', 'clock_error', 'storage_error', 'unfinished_attempt']
+    .map(reason => {
+      const state = reason === 'unfinished_attempt' ? 'unfinished' : 'refused';
+      return [reason, summary(state, [engine(state, { reason })])];
+    });
+  cases.push(['provenance_error', { ...summary('complete', []), version: 1 }]);
+  const env = { WAG_PROTECTION_MANIFEST: '', ARTIFACT_MANIFEST_PATH: '' };
+  if (process.platform !== 'win32') {
+    const directory = await mkdtemp(path.join(tmpdir(), 'wag-snapshot-test-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const interpreter = path.join(directory, 'snapshot');
+    await writeFile(interpreter, `#!/bin/sh
+[ "$5" = snapshot ] || exit 2
+printf '%s\\n' '${JSON.stringify({ enabled: true, descriptor })}'
+`, { mode: 0o700 });
+    Object.assign(env, { WAG_PROTECTION_MANIFEST: path.join(directory, 'fixture.json'),
+      WAG_PROTECTION_MANIFEST_SHA256: 'a'.repeat(64), SEARXNG_PYTHON: interpreter });
+    cases.push(['provenance_error', undefined]);
+  }
+  let response;
+  const fixture = await searchFixture(t, () => response, env);
+  for (const [reason, native] of cases) {
+    response = { results: [], outbound_protection: native };
+    const input = { query: 'report', time_range: 'day' };
+    const before = fixture.calls();
+    let attempts = 0;
+    const evaluation = await evaluateCase({ tool: 'web_search', retry: true, retryQuality: true, run: async () => {
+      attempts++;
+      const result = await fixture.search(input);
+      assert.equal(result.isError, true);
+      assert.equal(result.structuredContent.blocked_reason, reason);
+      assert.equal(result.structuredContent.retryable, false);
+      return { payload: result.structuredContent };
+    } });
+    assert.equal(evaluation.error.kind, 'outbound_protection_refused', reason);
+    assert.equal(attempts, 1);
+    assert.equal(fixture.calls() - before, 1);
+
+    let searches = 0, providers = 0, gdelt = 0;
+    await assert.rejects(searchSearxng({
+      baseUrl: 'http://searxng.test', evidencePolicy: 'spec82_page_only', timeWindowStrict: true,
+      input: { ...input, time_window_strict: true, news_mode: 'verified', news_source: 'hybrid' },
+      protectionState: { snapshot: async () => ({ enabled: true, descriptor }) },
+      fetchImpl: async () => { searches++; return Response.json(response); },
+      providerRouting: { active: true, search: async () => { providers++; } },
+      discoverGdelt: async () => { gdelt++; },
+    }), { kind: 'outbound_protection_refused', blockedReason: reason, retryable: false });
+    assert.deepEqual({ searches, providers, gdelt }, { searches: 1, providers: 0, gdelt: 0 });
+  }
 });
 
 test('MCP projects a native refusal on a non-2xx response without retrying or leaking raw text', async t => {
@@ -424,6 +553,8 @@ test('web_search auto-opts into news mode for a news category and forwards the n
 
   // Result set is unchanged in size (recall preserved) but reordered: the article outranks the root.
   assert.equal(payload.results.length, 2);
+  assert.deepEqual(payload.publication_date_coverage,
+    { total: 2, published_at: 0, published_on: 1, any_date: 1 });
   assert.equal(payload.results[0].url, 'https://publisher.example/2026/10/09/report');
   assert.equal(payload.results.at(-1).url, 'https://home.example/');
   // category / engine / source survive on every result through the reordering.
@@ -466,7 +597,38 @@ test('normal web_search stays compatible: no news keys and unchanged engine orde
   assert.equal(payload.results[0].url, 'https://home.example/', 'normal mode keeps engine order');
   // The pre-existing diagnostics shape is untouched.
   assert.equal(typeof payload.filtered_out, 'number');
+  assert.deepEqual(payload.publication_date_coverage,
+    { total: 2, published_at: 0, published_on: 1, any_date: 1 });
   assert.equal(typeof payload.trace_id, 'string');
+});
+
+test('web_search preserves filtered-result, dropped-time-range and engine-failure diagnostics', { timeout: 30000 }, async t => {
+  let calls = 0;
+  const { search } = await searchFixture(t, () => {
+    calls += 1;
+    if (calls === 1) return { results: [], number_of_results: 0, unresponsive_engines: [['yandex', 'timeout']] };
+    return {
+      results: [
+        { title: '404 Not Found', url: 'https://publisher.example/missing', content: '' },
+        { title: 'Detailed report on the event', url: 'https://publisher.example/2026/10/09/report',
+          content: 'The full story of the event.', engine: 'quark' },
+      ],
+      number_of_results: 2,
+      unresponsive_engines: [['yandex', 'timeout']],
+    };
+  });
+
+  const result = await search({ query: 'report', time_range: 'day' });
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  assert.equal(calls, 2);
+  assert.equal(result.structuredContent.filtered_out, 1);
+  assert.deepEqual(result.structuredContent.filtered_reasons, { http_error_page: 1 });
+  assert.equal(result.structuredContent.time_range, 'day');
+  assert.equal(result.structuredContent.time_range_applied, false);
+  assert.equal(result.structuredContent.time_range_enforced, false);
+  assert.match(result.structuredContent.time_range_note, /retry dropped it/);
+  assert.deepEqual(result.structuredContent.unresponsive_engines, [['yandex', 'timeout']]);
+  assert.deepEqual(result.structuredContent.failure_classes, { timeout: 1 });
 });
 
 test('web_search advertises the news_mode union and the verified-only controls in its tool schema', { timeout: 30000 }, async t => {

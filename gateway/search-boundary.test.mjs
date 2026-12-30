@@ -251,6 +251,15 @@ test('web_search preserves the selected SearXNG contract through HTTP/MCP', { ti
     assert.equal(value.results[0].time_range_status, 'within');
   });
 
+  await t.test('an engine rate limit stops even non-strict fallback and survives MCP serialization', async () => {
+    const value = await search([{ results: [], unresponsive_engines: [['bing', 'HTTP 429']] }], input);
+    assert.equal(requests.length, 1);
+    assert.equal(value.time_range_applied, true);
+    assert.equal(value.degraded, true);
+    assert.equal(value.retryable, false);
+    assert.deepEqual(value.failure_classes, { rate_limited: 1 });
+  });
+
   await t.test('a strict empty result is returned without relaxing the time filter over MCP', async () => {
     const value = await search(
       [{ results: [], number_of_results: 0, unresponsive_engines: [['quark', 'captcha']] }],

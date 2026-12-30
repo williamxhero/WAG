@@ -35,6 +35,10 @@ test('classifyFailureReason is stable for empty, unknown and English fixture rea
   assert.equal(classifyFailureReason(undefined), 'unknown');
   assert.equal(classifyFailureReason('some brand new failure'), 'unknown');
   assert.equal(classifyFailureReason('timeout'), 'timeout');
+  assert.equal(classifyFailureReason('timeout after 429 ms'), 'timeout');
+  for (const reason of ['429', 'HTTP/1.1 429', 'status code: 429', '请求限流']) {
+    assert.equal(classifyFailureReason(reason), 'rate_limited');
+  }
   assert.equal(classifyFailureReason('captcha'), 'captcha');
   assert.equal(classifyFailureReason('blocked'), 'forbidden');
 });
@@ -60,6 +64,20 @@ test('enginePoolConfig defaults every pool to empty with bounded cooldown defaul
   assert.deepEqual(config.pools, { general: [], news: [], strict: [] });
   assert.equal(config.cooldownMs, DEFAULT_ENGINE_COOLDOWN_MS);
   assert.equal(config.stateTtlMs, DEFAULT_ENGINE_STATE_TTL_MS);
+});
+
+test('fractional and unsafe durations cannot disable cooldown or retain stale state', () => {
+  for (const value of ['0.5', '1.1', '9007199254740992']) {
+    const config = enginePoolConfig({ WAG_SEARCH_ENGINE_COOLDOWN_MS: value, WAG_SEARCH_ENGINE_STATE_TTL_MS: value });
+    assert.equal(config.cooldownMs, DEFAULT_ENGINE_COOLDOWN_MS);
+    assert.equal(config.stateTtlMs, DEFAULT_ENGINE_STATE_TTL_MS);
+  }
+  const health = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });
+  health.recordFailure('naver', 'timeout', 0);
+  // Direct engine selections can record failures without calling shouldSkip.
+  const next = health.recordFailure('naver', 'timeout', 100);
+  assert.equal(next.failures, 1);
+  assert.equal(next.until_ms, 110);
 });
 
 test('enginePoolConfig reads and clamps the opt-in pools', () => {
@@ -132,6 +150,25 @@ test('a locally-cooled engine is skipped until its cooldown expires, then allowe
   // A success on the half-open attempt clears the state entirely.
   health.recordSuccess('quark');
   assert.equal(health.shouldSkip('quark', 1000), false);
+});
+
+test('native half-open recovery needs an unambiguous success and cannot clear newer failures', () => {
+  const ok = { engine: 'bing', status: 'admitted', outcome: 'ok' };
+  for (const other of [{ ...ok, outcome: 'captcha' }, { ...ok, outcome: 'runtime_error' },
+    { ...ok, outcome: 'rate_limited' }, { engine: 'bing', status: 'refused', reason: 'cooldown' }]) {
+    const health = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });
+    health.recordFailure('bing', 'timeout', 0);
+    const probe = health.beginAttempt(['bing']);
+    probe.observe({ results: [{ engine: 'bing' }] }, 10, { engines: [ok, other] });
+    probe.release();
+    assert.equal(health.shouldSkip('bing', 11), false);
+    assert.equal(health.recordFailure('bing', 'timeout', 11).failures, 2);
+    const late = health.beginAttempt(['bing']);
+    health.recordFailure('bing', 'timeout', 32);
+    late.observe({}, 33, { engines: [ok] });
+    late.release();
+    assert.equal(health.shouldSkip('bing', 33), true);
+  }
 });
 
 test('the local cooldown is capped and only applies to classes without a SearXNG suspension', () => {

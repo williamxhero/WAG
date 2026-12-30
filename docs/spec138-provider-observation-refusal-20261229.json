@@ -1,0 +1,14 @@
+{
+  "schema": "wag.provider-observation.v1",
+  "observation_id": "ea9ebca3-ed9e-4177-9432-9d5d08c0a95e",
+  "provider": "baidu",
+  "query_id": "q008",
+  "started_at": "2026-12-28T20:04:42.868Z",
+  "attempted_at": null,
+  "elapsed_ms": null,
+  "response_received": false,
+  "headers_ms": null,
+  "status": "provider_unconfigured",
+  "resultcount": 0,
+  "reserved_cents": null
+}

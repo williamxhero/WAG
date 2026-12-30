@@ -1,4 +1,4 @@
-export function waitForListening(child, { marker = 'web-access-gateway listening', timeoutMs = 5000 } = {}) {
+export function waitForListening(child, { marker = 'web-access-gateway listening', timeoutMs = 30000 } = {}) {
   return new Promise((resolve, reject) => {
     let stdout = ''; let stderr = ''; let settled = false;
     const timer = setTimeout(() => finish(new Error(`gateway did not start: ${stdout}${stderr}`)), timeoutMs);

@@ -1,0 +1,65 @@
+{
+  "schema": "wag.spec82.cctv-handler-review.v1",
+  "commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "reviewed_on": "2026-12-29",
+  "helper": "lib/routes/cctv/utils/news.ts",
+  "helper_sha256": "17ae4de8155b3cdf421d2c7e8544c1988d020a8758c949607434c12fab486933",
+  "routes": [
+    {
+      "route": "/cctv/tv/lm/xwlb",
+      "handler_source": "routes/cctv/xwlb.ts",
+      "handler_sha256": "9a3d1dfb76918fb0fbece6149fe393076f44e9c9c0c9237a575a734d4295fba7",
+      "entry": "https://tv.cctv.com/lm/xwlb/",
+      "enabled": false
+    },
+    {
+      "route": "/cctv/china",
+      "handler_source": "routes/cctv/category.ts",
+      "handler_sha256": "d2cf02c7e83c3e3430ed6a0cec5f6585e96ba0c923423be57e29b41b18280ca6",
+      "entry": "https://news.cctv.com/2019/07/gaiban/cmsdatainterface/page/china_1.jsonp",
+      "enabled": false
+    },
+    {
+      "route": "/cctv/world",
+      "handler_source": "routes/cctv/category.ts",
+      "handler_sha256": "d2cf02c7e83c3e3430ed6a0cec5f6585e96ba0c923423be57e29b41b18280ca6",
+      "entry": "https://news.cctv.com/2019/07/gaiban/cmsdatainterface/page/world_1.jsonp",
+      "enabled": false
+    },
+    {
+      "route": "/cctv/tech",
+      "handler_source": "routes/cctv/category.ts",
+      "handler_sha256": "d2cf02c7e83c3e3430ed6a0cec5f6585e96ba0c923423be57e29b41b18280ca6",
+      "entry": "https://news.cctv.com/2019/07/gaiban/cmsdatainterface/page/tech_1.jsonp",
+      "enabled": false
+    }
+  ],
+  "xwlb": "One landing request and up to 20 parallel day pages at /lm/xwlb/day/YYYYMMDD.shtml on cache misses.",
+  "categories": "The shared news helper maps every returned item concurrently without a local cap. Item type and cache state determine detail requests.",
+  "detail_paths": {
+    "ART": "api.cntv.cn/Article/getXinwenNextArticleInfo",
+    "PHO": "api.cntv.cn/Article/contentinfo",
+    "VIDE": "vdn.apps.cntv.cn/api/getHttpVideoInfo.do"
+  },
+  "robots": {
+    "news.cctv.com": {
+      "status": 404,
+      "source": "spec82-rsshub-robots-review-20261228.json"
+    },
+    "tv.cctv.com": {
+      "status": 404,
+      "source": "spec82-rsshub-handler-robots-review-20261228.json"
+    },
+    "api.cntv.cn": {
+      "status": 404,
+      "bytes": 150,
+      "sha256": "d03c9c9c5fef19b7e84125dd79b77167d00e1df5f56da4818992e23e67360bbb"
+    },
+    "vdn.apps.cntv.cn": {
+      "status": 404,
+      "bytes": 494,
+      "sha256": "d11dc22c73306cd84bc9869302b02dc8604d596185203a74dd0042c5d2fdd3be"
+    }
+  },
+  "scope": "One HTTPS robots.txt request per new CNTV host, without redirects. No publisher content, route, feed or detail API requested. HTTP 404 does not establish rights. No aggregation permission established."
+}

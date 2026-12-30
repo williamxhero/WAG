@@ -41,6 +41,19 @@ test('typed search refusal never retries even with a transient status or message
   }
 });
 
+test('degraded and partial search markers each suppress quality retries independently', async () => {
+  for (const marker of [{ degraded: true }, { outbound_protection: { status: 'partial' } }]) {
+    let calls = 0;
+    const result = await evaluateCase({ tool: 'web_search', retry: true, retryQuality: true,
+      run: async () => { calls++; return { payload: { ...marker, results: [{ title: 'result' }] } }; },
+      quality: () => ({ passed: true, checks: [] }),
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.degraded, true);
+    assert.equal(result.status, 'failed');
+  }
+});
+
 test('partial search runs the original quality assertions once and cannot pass supply', async () => {
   let calls = 0;
   let checks = 0;

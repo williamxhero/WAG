@@ -84,6 +84,12 @@ test('Tencent applies site scope to parsed result hosts before limiting, after v
 test('rejects error/malformed envelopes and classifies failures without leaking upstream text', async () => {
   const cases = [
     ['baidu', response({ code: 216003, message: 'private error', references: [] }), 'upstream_error'],
+    ['baidu', response({ ...fixtures.baidu, error_code: 429, error_msg: 'private error' }), 'rate_limited'],
+    ['baidu', response({ ...fixtures.baidu, error: { code: 'TooManyRequests', message: 'private' } }), 'rate_limited'],
+    ['baidu', response({ references: [], error: { message: 'private' } }), 'invalid_response'],
+    ['aliyun', response({ ...fixtures.aliyun, Error: { Code: 'InvalidAccessKeyId', Message: 'private' } }), 'authentication'],
+    ['aliyun', response({ pageItems: [], code: 'Failed', errorCode: 'Throttling.User' }), 'rate_limited'],
+    ['aliyun', response({ pageItems: [], errorCode: { toString: 'private' } }), 'invalid_response'],
     ['aliyun', response({ code: 'Retrieval.Arrears', message: 'private error', pageItems: [] }), 'upstream_error'],
     ['tencent', response({ Response: { Error: { Code: 'UnauthorizedOperation', Message: 'private error' }, Pages: [] } }), 'authentication'],
     ['tencent', response({ Response: { Version: 'general', Pages: [] } }), 'provider_version_mismatch'],

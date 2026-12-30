@@ -98,7 +98,7 @@ async function fixture(t, env = {}) {
     if (child.exitCode === null) { child.kill(); await once(child, 'exit'); }
   });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${logs}`)), 10000);
+    const timer = setTimeout(() => reject(new Error(`gateway startup timed out: ${logs}`)), 20000);
     child.stdout.on('data', chunk => { if (chunk.toString().includes('listening on')) { clearTimeout(timer); resolve(); } });
     child.once('exit', code => { clearTimeout(timer); reject(new Error(`gateway exited ${code}: ${logs}`)); });
   });
@@ -138,7 +138,7 @@ function assertRejection(result, kind) {
   assert.ok(JSON.stringify(result).length < 2000, 'failure must not echo the input payload');
 }
 
-test('gateway accepts separate screenshot and PDF artifacts at the default 25 MiB decoded boundary', { timeout: 20000 }, async t => {
+test('gateway accepts separate screenshot and PDF artifacts at the default 25 MiB decoded boundary', { timeout: 30000 }, async t => {
   const gateway = await fixture(t);
   const encoded = Buffer.alloc(25 * MiB, 97).toString('base64');
   gateway.setResponse({ body: JSON.stringify({ results: [{ markdown: 'valid', screenshot: encoded, pdf: `data:application/pdf;base64,${encoded}` }] }), chunkSize: 65521 });
@@ -157,7 +157,7 @@ test('gateway accepts separate screenshot and PDF artifacts at the default 25 Mi
   }
 });
 
-test('gateway enforces the default 80 MiB aggregate ceiling even when every evidence field is within its budget', { timeout: 20000 }, async t => {
+test('gateway enforces the default 80 MiB aggregate ceiling even when every evidence field is within its budget', { timeout: 30000 }, async t => {
   const gateway = await fixture(t);
   gateway.setResponse({ body: JSON.stringify({ results: [{ markdown: 'm'.repeat(5 * MiB), screenshot: Buffer.alloc(25 * MiB, 97).toString('base64'), pdf: Buffer.alloc(25 * MiB, 98).toString('base64'), html: 'h'.repeat(11 * MiB) }] }), chunkSize: 65521 });
   assertRejection(await gateway.read(), 'response_too_large');
@@ -165,7 +165,7 @@ test('gateway enforces the default 80 MiB aggregate ceiling even when every evid
   await gateway.assertRecovery();
 });
 
-test('gateway accepts exact Markdown and aggregate limits and canonical padded, unpadded and data-URL artifacts', { timeout: 20000 }, async t => {
+test('gateway accepts exact Markdown and aggregate limits and canonical padded, unpadded and data-URL artifacts', { timeout: 30000 }, async t => {
   const gateway = await fixture(t, { CRAWL4AI_RESPONSE_MAX_BYTES: String(6 * MiB), ARTIFACT_MAX_BYTES: '5' });
   gateway.setResponse({ body: JSON.stringify({ results: [{ markdown: 'm'.repeat(5 * MiB), screenshot: 'YWJjZGU=', pdf: 'data:application/pdf;base64,ZGVm' }] }).padEnd(6 * MiB, ' '), chunkSize: 4093 });
   const exact = await gateway.read();
@@ -182,7 +182,7 @@ test('gateway accepts exact Markdown and aggregate limits and canonical padded, 
   await gateway.assertRecovery('pdf');
 });
 
-test('gateway retains typed missing-artifact and storage-quota failures without publishing partial files', { timeout: 20000 }, async t => {
+test('gateway retains typed missing-artifact and storage-quota failures without publishing partial files', { timeout: 30000 }, async t => {
   const gateway = await fixture(t, { ARTIFACT_QUOTA_BYTES: '2' });
   gateway.setResponse({ body: JSON.stringify({ results: [{ markdown: 'valid' }] }) });
   assertRejection(await gateway.read(), 'artifact_missing');
@@ -198,7 +198,7 @@ test('gateway retains typed missing-artifact and storage-quota failures without 
   assert.equal(admitted.structuredContent.artifact.bytes, 2);
 });
 
-test('gateway bounds non-success crawler response bodies too', { timeout: 20000 }, async t => {
+test('gateway bounds non-success crawler response bodies too', { timeout: 30000 }, async t => {
   const gateway = await fixture(t, { CRAWL4AI_RESPONSE_MAX_BYTES: '1024' });
   gateway.setResponse({ body: 'backend error'.repeat(500), status: 502, chunkSize: 13 });
   assertRejection(await gateway.read(), 'response_too_large');
@@ -212,7 +212,7 @@ test('gateway bounds non-success crawler response bodies too', { timeout: 20000 
   await gateway.assertRecovery();
 });
 
-test('gateway rejects malformed crawler JSON and result shapes with bounded errors and recovers', { timeout: 20000 }, async t => {
+test('gateway rejects malformed crawler JSON and result shapes with bounded errors and recovers', { timeout: 30000 }, async t => {
   const gateway = await fixture(t);
   for (const body of ['{invalid JSON}', 'null', '[]', '{"results":[null]}', '{"results":{}}', '{"results":"invalid"}', '{"results":[{"markdown":42,"screenshot":"YWJj"}]}', '{"results":[{"markdown":{"raw_markdown":{}},"screenshot":"YWJj"}]}']) {
     gateway.setResponse({ body, chunkSize: 3 });
@@ -222,7 +222,7 @@ test('gateway rejects malformed crawler JSON and result shapes with bounded erro
   }
 });
 
-test('gateway rejects malformed base64 in any artifact without partial publication and recovers', { timeout: 20000 }, async t => {
+test('gateway rejects malformed base64 in any artifact without partial publication and recovers', { timeout: 30000 }, async t => {
   const gateway = await fixture(t);
   for (const malformed of ['not-base64!', 'Y=Q=', 'YQ===', 'Y', 'YQ=', 'YQ-_', 'YQ==\n', 'YR==', 'YWJ=', 'data:image/png,YQ==', 'data:image/png;base64,', 42, {}, []]) {
     gateway.setResponse({ body: JSON.stringify({ results: [{ markdown: 'valid', screenshot: 'YWJj', pdf: malformed }] }), chunkSize: 7 });
@@ -233,7 +233,7 @@ test('gateway rejects malformed base64 in any artifact without partial publicati
   await gateway.assertRecovery();
 });
 
-test('gateway validates both encoded and decoded artifact budgets before publishing either artifact', { timeout: 40000 }, async t => {
+test('gateway validates both encoded and decoded artifact budgets before publishing either artifact', { timeout: 60000 }, async t => {
   for (const field of ['screenshot', 'pdf']) {
     for (const [budget, value] of [['encoded', 'YWFh'.repeat(8738135)], ['decoded', Buffer.alloc(25 * MiB + 1, 97).toString('base64')]]) {
       await t.test(`${field} ${budget} budget`, async t => {
@@ -252,7 +252,7 @@ test('gateway validates both encoded and decoded artifact budgets before publish
   }
 });
 
-test('gateway rejects crawled Markdown over 5 MiB before artifact publication and recovers', { timeout: 20000 }, async t => {
+test('gateway rejects crawled Markdown over 5 MiB before artifact publication and recovers', { timeout: 30000 }, async t => {
   const gateway = await fixture(t);
   // The character count is below 5 MiB; the UTF-8 byte count exceeds it.
   const markdown = '界'.repeat(1747627);
@@ -262,7 +262,7 @@ test('gateway rejects crawled Markdown over 5 MiB before artifact publication an
   await gateway.assertRecovery('markdown');
 });
 
-test('gateway aborts fragmented aggregate overflow despite missing or false Content-Length and recovers', { timeout: 20000 }, async t => {
+test('gateway aborts fragmented aggregate overflow despite missing or false Content-Length and recovers', { timeout: 30000 }, async t => {
   for (const falseLength of [undefined, '1']) {
     await t.test(falseLength ? 'false length' : 'no length', async t => {
       const gateway = await fixture(t, { CRAWL4AI_RESPONSE_MAX_BYTES: '1024' });

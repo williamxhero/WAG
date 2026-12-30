@@ -293,6 +293,24 @@ test('documented-max rejects unknown or malformed result versions and retains ev
     assert.equal(mock.calls[0].res.destroyed, true);
     assert.equal(getEventListeners(signal, 'abort').length, 0);
   }
+  for (const [body, stage, expectedKind] of [
+    [JSON.stringify({ Response: { Version: 'lite', Query: 'synthetic', RequestId: 'req' } }), 'pages_array', 'invalid_response'],
+    [JSON.stringify({ Response: { Query: 'synthetic', Pages: [] } }), 'transport', 'provider_version_mismatch'],
+    [JSON.stringify({ Response: { Error: { Code: 'RequestLimitExceeded', Message: 'private throttle details' } } }), 'response_envelope', 'rate_limited'],
+  ]) {
+    const mock = mockRequest({ chunks: [body] });
+    const transport = createProviderHttpTransport({ ...options('tencent'), request: mock.request,
+      tariff: { confirmed: true, version: 'documented-max', costCents: 3 } });
+    const costPolicy = Object.freeze({ transport, version: 'documented-max', costCents: 3 });
+    const adapter = createProviderAdapter({ name: 'tencent', enabled: true, transport, site: 'mp.weixin.qq.com', tencentCostPolicy: costPolicy });
+    await assert.rejects(adapter.search({ query: 'synthetic' }), error => {
+      assert.equal(error.kind, expectedKind);
+      assert.equal(error.diagnostic.stage, stage);
+      assert.doesNotMatch(JSON.stringify(error.diagnostic), /private throttle details|private sentinel/);
+      return true;
+    });
+    assert.equal(mock.calls.length, 1);
+  }
   for (const body of ['not-json-private', '{', JSON.stringify({ Response: { Error: {} } }), JSON.stringify({ Response: { Error: { Code: null } } })]) {
     const mock = mockRequest({ chunks: [body] });
     await assert.rejects(createProviderHttpTransport({ ...options('tencent'), request: mock.request,
@@ -464,12 +482,12 @@ test('real TLS documented-max reserves first three cents, diagnoses versions and
     assert.equal(budget.snapshot().globalMonthlyCents, fixture.calls.length * 3);
   }
   version = 'unknown-private-tier';
-  assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'transport_error');
+  assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'provider_version_mismatch');
   assert.equal(failures.at(-1).kind, 'provider_version_mismatch');
   assert.doesNotMatch(String(failures.at(-1).stack), /unknown-private-tier|dummy-secret/);
   assert.equal(fixture.calls.length, 5, 'no retry on posterior failure');
   assert.equal(budget.snapshot().globalMonthlyCents, 15, 'unknown version consumed reservation; never refund');
-  assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'transport_error');
+  assert.equal((await search({ query: '未知版本' })).attempts[0].status, 'provider_version_mismatch');
   assert.equal(fixture.calls.length, 6, 'failures are not cached');
   version = 'lite';
   for (let index = 6; index < 12; index++) assert.equal((await search({ query: `填满日限额${index}` })).attempts[0].status, 'success');

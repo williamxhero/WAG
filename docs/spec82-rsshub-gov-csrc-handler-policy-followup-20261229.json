@@ -1,0 +1,57 @@
+{
+  "schema": "wag.spec82.rsshub-route-handler-policy-followup.v1",
+  "reviewed_on_local_date": "2026-12-29",
+  "pinned_rsshub_repository": "DIYgod/RSSHub",
+  "pinned_rsshub_commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "source_map_path": "docs/spec82-rsshub-source-map-20261228.json",
+  "source_map_sha256": "16cdaa2a128b5b98e64c6d8054aed8231c2b28841259118adb4bd423798228f3",
+  "candidate_route": "/gov/csrc/news",
+  "candidate_enabled": false,
+  "handler": {
+    "source_path": "lib/routes/gov/csrc/news.tsx",
+    "source_url": "https://raw.githubusercontent.com/DIYgod/RSSHub/acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6/lib/routes/gov/csrc/news.tsx",
+    "bytes": 3814,
+    "sha256": "87186adc870416146905a89fe51df893daa60cedfe749e782c855c2584535229",
+    "observed_behavior": [
+      "Uses HTTP at www.csrc.gov.cn and accepts an arbitrary suffix path after /csrc/.",
+      "Fetches the supplied category page and reads its channelid metadata.",
+      "When channelid exists, requests /searchList/${channelId} with _pageSize=18 and emits item contentHtml plus attachment links.",
+      "Without channelid, parses the HTML list and fetches every discovered detail page, embedding full .detail-news HTML; Promise.all has no explicit concurrency bound."
+    ],
+    "source_lines": {
+      "base_and_category_request": "29-36",
+      "json_search_list": "38-71",
+      "fallback_dynamic_article_fetches": "72-95"
+    }
+  },
+  "robots_observation": {
+    "actual_handler_protocol": "http",
+    "url": "http://www.csrc.gov.cn/robots.txt",
+    "status": 200,
+    "content_type": "text/html",
+    "response_bytes": 221530,
+    "sha256": "d2ecebbf9be0fa91591beb6f6654f89d4aaa9eed80ce1809ee9b1f54b666fb27",
+    "interpretation": "The endpoint returned a large HTML homepage instead of a robots document. No robots path decision can be derived from this response.",
+    "related_https_observation": {
+      "source": "docs/spec82-rsshub-terms-review-20261228.json",
+      "status": 302,
+      "redirect_followed": false,
+      "robots_policy": "unknown"
+    }
+  },
+  "terms_observation": {
+    "source_report": "docs/spec82-rsshub-terms-review-20261228.json",
+    "source_report_sha256": "82cc49ff970b7943daecdc3668533c6b90c737f759328303d78f3f60c1d5044d",
+    "url": "https://www.csrc.gov.cn/csrc/c100227/c1362477/content.shtml",
+    "status": 200,
+    "response_bytes": 13516,
+    "sha256": "dbd710f54289f4663faa7ac439a5d04769b0d60d05150953bcf7f924202f54fc",
+    "assessment": "The legal statement identifies CSRC as owner of site information and says it may not be changed, sold or leased without permission. The route handler may fetch CSRC list and detail pages. Permission for the proposed collection and display is not established."
+  },
+  "decision": "keep_disabled",
+  "not_performed": [
+    "No CSRC list or detail path was requested.",
+    "No RSSHub route or feed was requested.",
+    "No source permission was inferred from robots or a homepage response."
+  ]
+}

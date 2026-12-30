@@ -116,7 +116,175 @@ class BrowserProbeTests(unittest.TestCase):
             print(f"{driver} release probe: {version}")
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+class CLIPinTests(unittest.TestCase):
+    def test_valid_pin_provenance_refusal_is_distinct_and_still_fatal(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        refusal = (json.dumps({"error": True, "reason": "provenance_error"}), "")
+        empty = (json.dumps({"error": True, "reason": "import_error"}), "")
+        for index, command in enumerate(release.CLI_PIN_COMMANDS):
+            with self.subTest(command=command), patch.object(release, "run") as run:
+                run.side_effect = [refusal, refusal, empty] * index + [refusal] * 3
+                with self.assertRaisesRegex(release.ReleaseError, "valid pin fixture before import"):
+                    release.verify_cli_pin(SOURCE.parent.parent)
+                self.assertEqual(run.call_count, 3 * (index + 1))
+                self.assertIn(command, run.call_args.args[0])
+
+
 class ProviderReleaseGateInventoryTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+    def test_historical_manifest_cannot_be_substituted_for_committed_release_pin(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tx = root / "releases/current"
+            tx.mkdir(parents=True)
+            marker = root / ".release-current"
+            marker.write_text(str(tx))
+            helper = "scripts/searxng-protection-state.py"
+            (root / "scripts").mkdir()
+            (root / helper).write_bytes(b"installed")
+            inventory = {helper: {"sha256": release.digest(b"installed")}}
+            manifests = []
+            for suffix, artifact in (("current", "a"), ("historical", "b")):
+                manifest = root / f"{suffix}.json"
+                manifest.write_text(json.dumps(dict(
+                    artifact_digest=artifact*64, registry_digest="c"*64, config_digest="d"*64,
+                    schema="wag.protection-artifact.v2", contract="wag.outbound.v2",
+                    mode="production", python_executable="/usr/bin/python3.12",
+                    module_root="/opt/wag-searxng/artifacts/" + artifact*64 + "/runtime")))
+                manifests.append(manifest)
+            binding = release.protection_binding(manifests[0])
+            (root / "secrets").mkdir()
+            (root / "secrets/gateway.env").write_text(
+                f"WAG_PROTECTION_MANIFEST={manifests[0]}\n"
+                f"WAG_PROTECTION_MANIFEST_SHA256={binding['manifest_sha256']}\n")
+            state = dict(inventory=inventory, protection=binding, status="committed", searxng=True,
+                         release_id="e"*32)
+            release.save(tx / "provenance.json", dict(inventory=inventory, protection=binding,
+                                                     verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
+            with patch.object(release, "run") as run:
+                substituted = dict(state, protection=release.protection_binding(manifests[1]))
+                with self.assertRaisesRegex(release.ReleaseError, "differs from provenance"):
+                    release.inspect_current_claim(tx, substituted, root, root / "units")
+                run.assert_not_called()
+                run.side_effect = release.ReleaseError("fixture native refusal")
+                with self.assertRaises(release.ReleaseError):
+                    release.inspect_current_claim(tx, state, root, root / "units")
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[argv.index("--manifest")+1], manifests[0])
+                self.assertNotEqual(argv[argv.index("--manifest")+1], manifests[1])
+                self.assertEqual(argv[argv.index("--release-id")+1], state["release_id"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+    def test_current_admission_only_uses_verified_committed_pin_once(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tx = root / "releases/current"
+            tx.mkdir(parents=True)
+            marker = root / ".release-current"
+            marker.write_text(str(tx))
+            helper = "scripts/searxng-protection-state.py"
+            (root / "scripts").mkdir()
+            (root / helper).write_bytes(b"installed")
+            inventory = {helper: {"sha256": release.digest(b"installed")}}
+            fields = {"artifact_digest": "a"*64, "registry_digest": "b"*64, "config_digest": "c"*64}
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps(dict(fields, schema="wag.protection-artifact.v2",
+                contract="wag.outbound.v2", mode="production", python_executable="/usr/bin/python3.12",
+                module_root="/opt/wag-searxng/artifacts/" + "a"*64 + "/runtime")))
+            binding = release.protection_binding(manifest)
+            pin = binding["manifest_sha256"]
+            (root / "secrets").mkdir()
+            env = root / "secrets/gateway.env"
+            env.write_text(f"WAG_PROTECTION_MANIFEST={manifest}\nWAG_PROTECTION_MANIFEST_SHA256={pin}\n")
+            state = dict(inventory=inventory, protection=binding, status="committed", searxng=True,
+                         release_id="d"*32)
+            release.save(tx / "provenance.json", dict(inventory=inventory, protection=binding,
+                                                     verified_cli_pin=list(release.CLI_PIN_COMMANDS)))
+            def check():
+                release.check_current_admission(tx, state, root, root / "units")
+            def inspect():
+                return release.inspect_current_claim(tx, state, root, root / "units")
+            with patch.object(release, "run") as run:
+                for file, value in [(marker, "other"), (root / ".release-pending", "pending"),
+                                    (env, "wrong"), (manifest, manifest.read_text()+" "),
+                                    (root / helper, "drift")]:
+                    old = file.read_bytes() if file.exists() else None
+                    file.write_text(value)
+                    with self.assertRaises(release.ReleaseError):
+                        check()
+                    with self.assertRaises(release.ReleaseError):
+                        inspect()
+                    if old is None:
+                        file.unlink()
+                    else:
+                        file.write_bytes(old)
+                run.assert_not_called()
+                run.return_value = (json.dumps({"descriptor": dict(fields, version=2, contract="wag.outbound.v2"),
+                                               "enabled": True, "admission": "available"}), 0)
+                check()
+                run.assert_called_once()
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[4:6], [root / helper, "check-admission"])
+                self.assertEqual(argv[-2:], ["--manifest-digest", pin])
+                run.reset_mock()
+                claim = dict(release_id=state["release_id"], state="complete", ingress_used=True,
+                             evidence_state="stale", boot_matches=True)
+                receipt = dict(enabled=True, descriptor=dict(fields, version=2, contract="wag.outbound.v2"),
+                               release_claim=dict(claim, age_s=300))
+                run.return_value = (json.dumps(receipt), 0)
+                self.assertEqual(inspect(), claim)
+                run.assert_called_once()
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[4:6], [root / helper, "reconcile-release-claim"])
+                self.assertEqual(argv[-6:], ["--manifest", manifest, "--manifest-digest", pin,
+                                             "--release-id", state["release_id"]])
+                for wrong in (dict(receipt, descriptor=dict(receipt["descriptor"], registry_digest="f"*64)),
+                              dict(receipt, release_claim=dict(claim, release_id="e"*32)),
+                              dict(receipt, release_claim=dict(claim, ingress_used=1))):
+                    run.return_value = (json.dumps(wrong), 0)
+                    with self.assertRaises(release.ReleaseError):
+                        inspect()
+                run.reset_mock()
+                run.side_effect = release.ReleaseError("refused")
+                with self.assertRaises(release.ReleaseError):
+                    check()
+                run.assert_called_once()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux release coordinator")
+    def test_staged_probe_loads_corpus_and_routing_template_offline(self):
+        spec = importlib.util.spec_from_file_location("release", SOURCE)
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        source = SOURCE.resolve().parents[1]
+        _, entries = release.inventory(source)
+        self.assertIn("config/searxng/cn-routing-candidate.yml", release.REQUIRED)
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            for name, entry in entries.items():
+                release.copy(source / entry["source"], stage / name)
+            probe = stage / "scripts/searxng-route-probe.py"
+            settings = stage / "fixture.json"
+            settings.write_text('{"engines":[{"name":"chinaso news","disabled":false}]}')
+
+            def run_probe(*args):
+                result = subprocess.run([sys.executable, "-I", "-B", probe, *args],
+                                        cwd=stage, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                return json.loads(result.stdout)
+
+            self.assertEqual(run_probe("baseline-plan", "--query-id", "q008")["mode"], "offline")
+            proposal = run_probe("candidate", "--isolated-dir", stage, "--settings", settings)
+            self.assertEqual(proposal["overlay"]["engines"], [{"name": "chinaso news", "proxies": {}}])
+
     def test_offline_provider_gate_and_entrypoint_are_required_release_files(self):
         module = ast.parse(SOURCE.read_text())
         required = next(node.value for node in module.body if isinstance(node, ast.Assign)
@@ -126,6 +294,16 @@ class ProviderReleaseGateInventoryTests(unittest.TestCase):
                  if isinstance(node, ast.Constant) and isinstance(node.value, str)}
         self.assertIn("scripts/provider-release-gate.mjs", names)
         self.assertIn("scripts/provider-release-gate.sh", names)
+        self.assertIn("runtime/gateway/provider-month.mjs", names)
+
+    def test_frozen_route_probe_baseline_is_required_in_release_inventory(self):
+        module = ast.parse(SOURCE.read_text())
+        required = next(node.value for node in module.body if isinstance(node, ast.Assign)
+                        and any(isinstance(target, ast.Name) and target.id == "REQUIRED"
+                                for target in node.targets))
+        names = {node.value for node in ast.walk(required)
+                 if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        self.assertIn("eval/spec82-p0-baseline-20261028/test-queries.json", names)
 
 
 if __name__ == "__main__":

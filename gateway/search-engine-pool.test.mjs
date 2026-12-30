@@ -25,6 +25,45 @@ async function searchFixture(bodies, { input = { query: 'example' }, engineHealt
 const ONE_RESULT = { results: [{ title: 'One', url: 'https://example.org/one', content: 'Text', engine: 'yandex' }] };
 const EMPTY_POOLS = { general: [], news: [], strict: [] };
 
+test('only one configured request probes a recovering engine, even at the backoff ceiling', async () => {
+  let t = 0;
+  const health = createEngineHealth({ cooldownMs: 10, stateTtlMs: 20 });
+  const options = { engineHealth: health, enginePools: { general: ['yandex'] }, now: () => t };
+  health.recordFailure('yandex', 'timeout', t);
+  for (t of [10, 30, 50]) {
+    const pending = Promise.withResolvers();
+    const probe = searchFixture([], { ...options, fetchImpl: () => pending.promise });
+    await assert.rejects(searchFixture([], options), { kind: 'search_engine_pool_empty' });
+    pending.resolve(Response.json({ ...ONE_RESULT, unresponsive_engines: [['yandex', 'timeout'], ['yandex', 'crash']] }));
+    const { result } = await probe;
+    assert.equal(result.cooldown_engines[0].until_ms, t + 20);
+  }
+  t = 70;
+  await searchFixture([ONE_RESULT], options);
+  assert.equal(health.recordFailure('yandex', 'timeout', t).failures, 1);
+});
+
+test('a late result cannot clear a newer failure, and unsuccessful probes release their slot', async () => {
+  let t = 0;
+  const health = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });
+  const options = { engineHealth: health, enginePools: { general: ['yandex'] }, now: () => t };
+  const pending = Promise.withResolvers();
+  const late = searchFixture([], { ...options, fetchImpl: () => pending.promise });
+  await searchFixture([{ results: [], unresponsive_engines: [['yandex', 'timeout'], ['yandex', 'crash']] }], options);
+  pending.resolve(Response.json(ONE_RESULT));
+  await late;
+  assert.equal(health.shouldSkip('yandex', 9), true);
+  t = 10;
+  await assert.rejects(searchFixture([], { ...options, fetchImpl: async () => { throw Error('offline'); } }), /offline/);
+  const controller = new AbortController();
+  const cancelled = searchFixture([], { ...options, signal: controller.signal, fetchImpl: () => new Promise(() => {}) });
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  await searchFixture([{ results: [] }, { results: [] }], options);
+  await searchFixture([ONE_RESULT], options);
+  assert.equal(health.recordFailure('yandex', 'timeout', t).failures, 1);
+});
+
 test('selectEngineLayer prefers strict for a time window, then news, then general', () => {
   assert.equal(selectEngineLayer({ query: 'x', time_range: 'day' }), 'strict');
   assert.equal(selectEngineLayer({ query: 'x', time_range: 'day', categories: 'news' }), 'strict');
@@ -132,6 +171,69 @@ test('an engine that just failed is not asked again inside its cooldown, and the
   const third = await searchFixture([ONE_RESULT], { input: { query: 'gold price' }, enginePools, engineHealth, now });
   assert.equal(third.requests[0].searchParams.get('engines'), 'quark,yandex');
   assert.deepEqual(third.result.engine_pool.engines, ['quark', 'yandex']);
+});
+
+test('a legacy challenge or rate limit stops retries and external fallback even without a pool', async () => {
+  for (const [reason, kind] of [['暂停服务: 验证码', 'captcha'], ['HTTP 429', 'rate_limited'],
+    ['请求过于频繁', 'rate_limited'], ['rate limited: timeout', 'rate_limited']]) {
+    const { result, requests } = await searchFixture([
+      { results: [], unresponsive_engines: [['bing', reason]] },
+    ], {
+      input: { query: 'report', time_range: 'day' }, enginePools: EMPTY_POOLS,
+      providerRouting: { active: true, search: () => assert.fail('unexpected fallback') },
+    });
+    assert.equal(requests.length, 1);
+    assert.equal(result.time_range_applied, true);
+    assert.equal(result.retryable, false);
+    assert.equal(result.degraded, true);
+    assert.deepEqual(result.failure_classes, { [kind]: 1 });
+  }
+});
+
+test('a challenge on the relaxed attempt stops discovery, provider dispatch and page reads', async () => {
+  for (const evidencePolicy of ['spec78_legacy', 'spec82_page_only']) {
+    let external = 0;
+    const unexpected = () => { external++; throw Error('unexpected network'); };
+    const { result, requests } = await searchFixture([{ results: [] },
+      { ...ONE_RESULT, unresponsive_engines: [['bing', 'captcha']] }], {
+      input: { query: 'One', news_mode: 'verified', news_source: 'hybrid' }, evidencePolicy,
+      enginePools: { news: ['bing', 'yandex'] }, verifyPage: unexpected, discoverGdelt: unexpected,
+      providerRouting: { active: true, search: unexpected },
+    });
+    assert.equal(requests.length, 2);
+    assert.equal(external, 0);
+    assert.equal(result.retryable, false);
+    assert.deepEqual(result.results, []);
+  }
+});
+
+test('an empty response cools timed-out engines before the relaxed retry', async () => {
+  const { result, requests } = await searchFixture([
+    { results: [], unresponsive_engines: [['quark', '超时']] },
+    { results: [{ title: 'One', url: 'https://example.org/one', engine: 'naver' }] },
+  ], {
+    input: { query: '英伟达', time_range: 'day' },
+    enginePools: { ...EMPTY_POOLS, strict: ['quark', 'naver'] },
+  });
+  assert.deepEqual(requests.map(url => url.searchParams.get('engines')), ['quark,naver', 'naver']);
+  assert.deepEqual(result.engine_pool.engines, ['naver']);
+  assert.deepEqual(result.engine_pool.cooling, ['quark']);
+  assert.deepEqual(result.cooldown_engines.map(entry => entry.engine), ['quark']);
+});
+
+test('all engines cooling after an empty response suppresses retry and preserves diagnostics', async () => {
+  const health = createEngineHealth({ cooldownMs: 1000 });
+  const { result, requests } = await searchFixture([
+    { results: [], unresponsive_engines: [['naver', 'timeout']] },
+  ], {
+    engineHealth: health, now: () => 500,
+    enginePools: { ...EMPTY_POOLS, general: ['naver'] },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(result.attempts, 1);
+  assert.deepEqual(result.failure_classes, { timeout: 1 });
+  assert.equal(health.shouldSkip('naver', 1499), true);
+  assert.equal(health.shouldSkip('naver', 1500), false);
 });
 
 test('a relaxed retry keeps the pooled engines and still drops only the time window', async () => {

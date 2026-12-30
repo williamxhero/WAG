@@ -1,0 +1,162 @@
+{
+  "revision": "695e8da57b8d39cb5bc3274a179fe95bb98cc9a5",
+  "scope": "historical_offline_only",
+  "documents": 328,
+  "source_index_sha256": "e93e595049c35e8fdfe2907d1ae96d93be3ff98109e2b401303ecd099016a68e",
+  "local150_sha256": "30ff5bac052ab995ed209db5b790a44de77d02d7f9fcb772f49b95cc0e7da9aa",
+  "local150": {
+    "plan_sha256": "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc",
+    "index_snapshot_sha256": "8075832508d99e656fe285fe9d54e128b9d5f72e1dd79448158bb09c9d07e241",
+    "publishers_sha256": "c8f5f3dd67227acb1f25a9c97d17e05cac35279f97139e8026f9af9e55904a81",
+    "now": "2026-12-05T16:45:00.000Z",
+    "expansion_config_sha256": null,
+    "convert_chinese": false,
+    "han_fallback": true,
+    "ascii_fallback": true,
+    "corpus_rank": true,
+    "release_lookup": true,
+    "portal_ranking": true,
+    "field_fallback": true,
+    "summary": {
+      "queries": 150,
+      "completed": 150,
+      "query_statuses": {
+        "completed": 150
+      },
+      "categories": {
+        "general": 30,
+        "news": 30,
+        "strict_day": 30,
+        "long_tail": 30,
+        "platform": 30
+      },
+      "languages": {
+        "zh": 105,
+        "en": 45
+      },
+      "positive_queries": 150,
+      "queries_with_retained_expected": 138,
+      "expected_retained_urls": 138,
+      "mean_recall_at_10_when_retained": 0.9420289855072463,
+      "mean_recall_at_10": 0.8666666666666667,
+      "mrr_at_10": 0.8455555555555555,
+      "first_relevant_rate": 0.8266666666666667,
+      "negative_queries_with_results": 0,
+      "queries_with_two_top10_representative_publishers": 72,
+      "queries_with_labelled_reprints_in_top10": 0,
+      "queries_over_labelled_reprint_top10_cap": 0,
+      "strict_queries": 30,
+      "strict_with_verified": 30,
+      "strict_nonverified_results": 0,
+      "strict_reference_dates": 30,
+      "strict_reference_dates_correct": 30,
+      "reprint_pairs": 0,
+      "reprint_unobserved": 0,
+      "reprint_correct": 0,
+      "reprint_false_merges": 0,
+      "reprint_false_splits": 0
+    }
+  },
+  "by_category": {
+    "general": {
+      "queries": 30,
+      "retained": 27,
+      "top10": 25,
+      "first": 25,
+      "two_publishers": 25,
+      "empty": 0
+    },
+    "news": {
+      "queries": 30,
+      "retained": 26,
+      "top10": 26,
+      "first": 24,
+      "two_publishers": 21,
+      "empty": 0
+    },
+    "strict_day": {
+      "queries": 30,
+      "retained": 30,
+      "top10": 30,
+      "first": 26,
+      "two_publishers": 3,
+      "empty": 0
+    },
+    "long_tail": {
+      "queries": 30,
+      "retained": 28,
+      "top10": 24,
+      "first": 24,
+      "two_publishers": 17,
+      "empty": 1
+    },
+    "platform": {
+      "queries": 30,
+      "retained": 27,
+      "top10": 25,
+      "first": 25,
+      "two_publishers": 6,
+      "empty": 1
+    }
+  },
+  "strict": {
+    "capture_complete": true,
+    "captures_sha256": "f3dac78b7988fac221a8deadfca4aa8c2a4d584a20bac6ceb4475173817600a7",
+    "convert_chinese": false,
+    "diagnostics": {
+      "complete_rate": 1.0,
+      "invalid_results": 0,
+      "issues": {},
+      "results": 61
+    },
+    "expansion_sha256": null,
+    "golden_sha256": "a3b082c2b36045ff79ca05485157dab8147a0cc32aac3910d4b3e0bc9bfcfcfc",
+    "index_sha256": "8075832508d99e656fe285fe9d54e128b9d5f72e1dd79448158bb09c9d07e241",
+    "mode": "local_index_replay",
+    "nonverified_results": 0,
+    "plan_sha256": "f34625499995ef00d21f3093050823b21f6513ba3afd058c50d27a9785eb543f",
+    "publishers_sha256": "c8f5f3dd67227acb1f25a9c97d17e05cac35279f97139e8026f9af9e55904a81",
+    "queries": 30,
+    "queries_with_verified": 30,
+    "queries_with_verified_expected": 30,
+    "thresholds_met": true,
+    "verified_expected_query_rate": 1.0,
+    "verified_query_rate": 1.0
+  },
+  "local_p95_ms": 1381.351,
+  "query_verdicts": {
+    "partial": 27,
+    "verified": 3
+  },
+  "page_score_sha256": "2e44cfc8f4280735749e7b2d485ab840cb0201f8d5a7b5c77ae6ee5993ee1987",
+  "golden_page_subset": {
+    "manifest_sha256": "966c84394c8d1632c5dd88a48dffa9b4ac6fb936aeeeedb196923a2a8214c0a9",
+    "page_count": 30,
+    "coverage": {
+      "target_hosts_sha256": "37a377d432d46f96838e820f6301b2f5602cc8eca12fa218af11919294ec7975",
+      "dated_target_hosts": 2,
+      "pages_short_of_200": 170,
+      "unique_snapshots": 30,
+      "duplicate_snapshots": [],
+      "unique_dated_snapshots": 30,
+      "hosts": 5,
+      "dated_hosts": 5,
+      "wechat_dated_pages": 0,
+      "wechat_dated_articles": 0,
+      "wechat_dates_correct": 0
+    },
+    "date_denominator": 30,
+    "dates_correct": 30,
+    "dates_missing": 0,
+    "dates_mismatched": 0,
+    "dates_rejected": 0,
+    "unscored_publications": 0,
+    "verified_without_reference_date": 0,
+    "date_accuracy": 1.0,
+    "date_accuracy_at_least_95_percent": true,
+    "status_correct": 30,
+    "reason_denominator": 0,
+    "reasons_correct": 0,
+    "false_verified": 0
+  }
+}

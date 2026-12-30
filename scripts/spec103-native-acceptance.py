@@ -9,9 +9,11 @@ import importlib.metadata
 import importlib.util
 import io
 import json
+import math
 import os
 from pathlib import Path
 import runpy
+import select
 import selectors
 import signal
 import socket
@@ -219,7 +221,7 @@ def serve(scratch):
             proxy.serve_forever()
 
 
-def run_probe(manifest_path, origin_port, proxy_port):
+def run_probe(manifest_path, origin_port, proxy_port, *, second_pair=False):
     manifest = json.loads(manifest_path.read_text())
     scratch = manifest_path.parent
     probe = probe_module()
@@ -244,8 +246,9 @@ def run_probe(manifest_path, origin_port, proxy_port):
             yield transport
 
     probe.OneSendTransport.runtime = tls_runtime
-    (scratch / "settings.yml").write_text("engines:\n  - {name: bing, engine: bing, disabled: false, categories: [general]}\n")
-    (scratch / "proxies.yml").write_text(f"all://: http://127.0.0.1:{proxy_port}\n")
+    if not second_pair:
+        (scratch / "settings.yml").write_text("engines:\n  - {name: bing, engine: bing, disabled: false, categories: [general]}\n")
+        (scratch / "proxies.yml").write_text(f"all://: http://127.0.0.1:{proxy_port}\n")
     args = SimpleNamespace(manifest=str(manifest_path), manifest_digest=digest(manifest_path), isolated_dir=str(scratch),
                            settings=str(scratch / "settings.yml"), proxy_map=str(scratch / "proxies.yml"))
     ledger = Path(manifest["root"])
@@ -255,6 +258,8 @@ def run_probe(manifest_path, origin_port, proxy_port):
     if (report["partial"] or [s["result_count"] for s in samples] != [1, 1]
             or [s["http_attempts"] for s in samples] != [1, 2]):
         raise RuntimeError("required direct and CONNECT positives failed")
+    if second_pair:
+        return
     with sqlite3.connect((ledger / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
         rows = db.execute("SELECT caller,phase,outcome,connection_attempted,http_attempted FROM attempts ORDER BY attempt_id").fetchall()
     events = (scratch / "events.txt").read_text().splitlines()
@@ -277,9 +282,259 @@ def run_probe(manifest_path, origin_port, proxy_port):
         if baseline["arms"][arm]["wire"] != expected:
             raise RuntimeError("protected baseline accounting does not match the ledger and wire")
     verify_release_egress(manifest_path, manifest)
+    shared = verify_shared_limit(manifest_path, manifest, origin_port, proxy_port)
     print(json.dumps({"positive_arms": 2, "connection_attempts": 2, "http_headers": 3, "ledger_rows": len(rows),
+                      "shared_limit": shared,
                       "release_egress": "passed", "release_egress_connects": 1, "release_egress_heads": 1,
                       "route_probe_report": saved, "route_probe_baseline": baseline}))
+
+
+def quark_floor_seconds(db):
+    """Compare the stored deadline with the exact expression used by the installed ledger."""
+    pause = db.execute("SELECT strikes, finished_mono, until FROM pauses JOIN attempts USING(engine) "
+                       "WHERE engine='quark' AND outcome='captcha'").fetchall()
+    if len(pause) != 1 or pause[0][0] != 1:
+        raise RuntimeError("expected one Quark challenge and first strike")
+    _, finished, until = pause[0]
+    # Subtracting two rounded values can lose a bit and falsely shorten a correct pause.
+    floor = 1800
+    if (not all(type(value) in (int, float) and math.isfinite(value) for value in (finished, until))
+            or until <= finished or until != finished + floor):
+        raise RuntimeError("Quark challenge deadline differs from the first-strike suspension floor")
+    return floor
+
+
+def accounting_gate(fork, wheel, scratch):
+    """Exercise parser suspension and transport failure accounting on disposable state."""
+    with redirect_stdout(io.StringIO()):
+        manifest = json.loads(create_fixture(fork, wheel, scratch).read_bytes())
+    import httpx
+    import wag_protection as package
+    from unittest.mock import patch
+
+    probe = probe_module()
+    root = Path(manifest["root"])
+
+    def open_fixture():
+        return package.open_store(str(root), manifest=manifest, mode="synthetic")
+
+    with probe.native_settings(manifest):
+        quark, bing = [probe.load_engine(package, manifest, {
+            "name": name, "engine": name, "disabled": False, "categories": ["general", "news"],
+        }) for name in ("quark", "bing")]
+    request = quark.build("general")
+    response = probe.parser_response(200, request=httpx.Request("GET", request["url"]),
+                                     text='{"action":"captcha","url":"https://example.invalid/"}')
+    try:
+        quark.parse(response, request)
+    except package.EngineFailure as error:
+        if error.outcome != "captcha" or error.suspension_s != 900:
+            raise
+    else:
+        raise RuntimeError("native Quark challenge not detected")
+    challenge = SimpleNamespace(send=lambda *args: response)
+    first, repeat = [probe.attempt_arm(open_fixture(), quark, challenge, request, arm, time.monotonic() + 3)
+                     for arm in ("direct", "proxy")]
+    if first["status"] != "captcha" or repeat["status"] != "cooldown" or repeat["reserved"] is not False:
+        raise RuntimeError("Quark pause did not survive store reopen and route change")
+
+    # The first address is reserved locally but not listening. The second accepts
+    # TCP but must never receive a fallback. Audit real socket calls independently of the ledger.
+    connects = []
+    sys.addaudithook(lambda event, args: connects.append(args[1]) if event == "socket.connect" else None)
+    with socket.socket() as refused, socket.socket() as silent:
+        refused.bind(("127.0.0.1", 0))
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        bad, good = refused.getsockname(), silent.getsockname()
+        addresses = [bad, good]
+
+        def resolve(host, port, *args, **kwargs):
+            if (host, port) != ("www.bing.com", 443):
+                raise RuntimeError("unexpected fixture host")
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", addr) for addr in addresses]
+
+        with patch.object(socket, "getaddrinfo", resolve), probe.OneSendTransport(
+                {"all://": "http://127.0.0.1:7895"}).runtime() as transport:
+            for index, category in enumerate(("general", "news") * 3 + ("general",)):
+                params = bing.build(category)
+                result = probe.attempt_arm(open_fixture(), bing, transport, params, "direct", time.monotonic() + 3)
+                expected = "engine_rate" if index == 6 else "error"
+                if params["category"] != category or result["status"] != expected:
+                    raise RuntimeError(f"unexpected {category} admission {index}: {result['status']}")
+        if connects != [bad] * 6:
+            raise RuntimeError("unexpected address fallback or retry")
+
+    with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        floor = quark_floor_seconds(db)
+        rows = db.execute("SELECT outcome,connection_attempted,http_attempted FROM attempts "
+                          "WHERE engine='bing' ORDER BY attempt_id").fetchall()
+    if rows != [("error", 1, 0)] * 6:
+        raise RuntimeError("failed connects not charged exactly once")
+    print(json.dumps({"quark_floor_seconds": floor, "reopened": repeat["status"],
+                      "connections": len(connects), "charged": len(rows),
+                      "cross_category": result["status"]}))
+
+
+def timeout_gate(fork, wheel, scratch, arm):
+    """Let a silent peer exhaust the actual protected deadline without retrying."""
+    from unittest.mock import patch
+    with redirect_stdout(io.StringIO()):
+        manifest = json.loads(create_fixture(fork, wheel, scratch).read_bytes())
+    import wag_protection as package
+
+    probe = probe_module()
+    root = Path(manifest["root"])
+    store = package.open_store(str(root), manifest=manifest, mode="synthetic")
+    with probe.native_settings(manifest):
+        runtime = probe.load_engine(package, manifest, {
+            "name": "bing", "engine": "bing", "disabled": False, "categories": ["general"],
+        })
+    request = runtime.build("general")
+    proxy = arm == "proxy"
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+
+        def resolve(host, port, *args, **kwargs):
+            if (host, port) != (("127.0.0.1", 7895) if proxy else ("www.bing.com", 443)):
+                raise RuntimeError("unexpected timeout host")
+            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", silent.getsockname())]
+
+        with patch.object(socket, "getaddrinfo", resolve), probe.OneSendTransport(
+                {"all://": "http://127.0.0.1:7895"}).runtime() as transport:
+            end = time.monotonic() + 2
+            result = probe.attempt_arm(store, runtime, transport, request, arm, end)
+            if not end <= time.monotonic() <= end + 3:
+                raise RuntimeError("timeout did not terminate near the protected deadline")
+        silent.settimeout(2)
+        with silent.accept()[0] as peer:
+            peer.settimeout(2)
+            prefix = b"CONNECT www.bing.com:443 " if proxy else b"\x16\x03"
+            if peer.recv(len(prefix), socket.MSG_WAITALL) != prefix:
+                raise RuntimeError("missing CONNECT or TLS handshake")
+        if select.select([silent], [], [], 0)[0]:
+            raise RuntimeError("unexpected retry after timeout")
+
+    # Deadline cancellation can race the transport timeout. A confirmed timeout
+    # keeps its charge. Uncertain completion must also block later admission.
+    status = result["status"]
+    if status == "unfinished_attempt":
+        denied = store.check_admission()
+        if not isinstance(denied, package.Refusal) or denied.reason != status:
+            raise RuntimeError("unfinished timeout did not block admission")
+    elif status != "timeout":
+        raise RuntimeError(f"unexpected timeout outcome: {status}")
+    with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        rows = db.execute("SELECT outcome,connection_attempted,http_attempted,phase FROM attempts").fetchall()
+    if rows != [("timeout" if status == "timeout" else None, 1, int(proxy),
+                 "proxy_connect" if proxy else "engine_http")]:
+        raise RuntimeError("timeout reservation or wire counts differ")
+    print(json.dumps({"status": status, "charged": len(rows), "connections": 1, "headers": int(proxy)}))
+
+
+def crash_supervisor(fork, wheel, scratch):
+    """Keep the synthetic dispatch alive in parse while its supervisor exits."""
+    with redirect_stdout(io.StringIO()):
+        path = create_fixture(fork, wheel, scratch)
+    import wag_protection as package
+
+    manifest = json.loads(path.read_bytes())
+    reader, writer = os.pipe()
+    if os.fork():
+        os.close(writer)
+        os._exit(0 if os.read(reader, 1) == b"P" else 1)
+    os.close(reader)
+
+    def parse(response, request):
+        os.write(1, f"{os.getpid()}\n".encode())
+        os.write(writer, b"P")
+        os.close(writer)
+        # The independent observer closes stdin after verifying lock ownership.
+        with selectors.DefaultSelector() as ready:
+            ready.register(0, selectors.EVENT_READ)
+            if ready.select(timeout=15) and not os.read(0, 1):
+                os.write(1, b"crash")
+                os._exit(17)
+        os._exit(18)
+
+    store = package.open_store(manifest["root"], manifest=manifest, mode="synthetic")
+    runtime = SimpleNamespace(entry={"name": "bing"}, package=package, parse=parse)
+    transport = SimpleNamespace(send=lambda *args: object())
+    probe_module().attempt_arm(store, runtime, transport, {}, "direct", time.monotonic() + 20)
+    os._exit(19)
+
+
+def verify_worker_crash(fork, wheel, scratch):
+    from wag_protection import Refusal, open_store
+
+    scratch.mkdir()
+    command = [sys.executable, "-I", "-B", __file__, "--crash", fork, wheel, scratch]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as supervisor:
+        try:
+            if supervisor.wait(timeout=30):
+                raise RuntimeError("probe did not reach parse")
+            manifest = json.loads((scratch / "manifest.json").read_bytes())
+            root = manifest["root"]
+            worker_pid = int(supervisor.stdout.readline())
+            locked = open_store(root, manifest=manifest, mode="synthetic")
+            if not isinstance(locked, Refusal) or locked.reason != "lock_busy":
+                raise RuntimeError("probe lost lock after supervisor exit")
+            with os.fdopen(os.pidfd_open(worker_pid), "rb", buffering=0) as worker, selectors.DefaultSelector() as exited:
+                exited.register(worker, selectors.EVENT_READ)
+                supervisor.stdin.close()
+                if not exited.select(timeout=5):
+                    raise RuntimeError("probe worker did not exit")
+        finally:
+            supervisor.stdin.close()
+            if supervisor.poll() is None:
+                supervisor.kill()
+        if supervisor.stdout.read() != b"crash":
+            raise RuntimeError("probe did not exit in parse")
+
+    callbacks = []
+
+    def unexpected(*args):
+        callbacks.append(True)
+
+    store = open_store(root, manifest=manifest, mode="synthetic")
+    result = store if isinstance(store, Refusal) else store.run_engine(
+        "bing", caller="native_search", deadline_mono=time.monotonic() + 3,
+        build=unexpected, send=unexpected, parse=unexpected)
+    with sqlite3.connect((Path(root) / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        rows = db.execute("SELECT caller, outcome, connection_attempted, http_attempted FROM attempts").fetchall()
+    if (not isinstance(result, Refusal) or result.reason != "unfinished_attempt" or callbacks
+            or rows != [("probe", None, 0, 0)]):
+        raise RuntimeError("unfinished probe dispatch did not block native admission")
+    return {"during_parse": locked.reason, "after_exit": result.reason, "unfinished_rows": len(rows)}
+
+
+def verify_shared_limit(manifest_path, manifest, origin_port, proxy_port):
+    """Two probe workers exhaust one synthetic engine budget before native admission."""
+    from wag_protection import Refusal, open_store
+
+    # A clean interpreter keeps the probe supervisor free of native imports.
+    run(sys.executable, "-I", "-S", "-B", __file__, "--second-pair", manifest_path, origin_port, proxy_port)
+    root = Path(manifest["root"])
+    events = manifest_path.parent / "events.txt"
+    expected = ["GET", "CONNECT", "GET", "CONNECT", "HEAD", "GET", "CONNECT", "GET"]
+    callbacks = []
+
+    def unexpected(*args):
+        callbacks.append(True)
+        raise RuntimeError("native caller crossed the shared rate limit")
+
+    store = open_store(str(root), manifest=manifest, mode="synthetic")
+    result = store.run_engine("bing", caller="native_search", deadline_mono=time.monotonic() + 3,
+                              build=unexpected, send=unexpected, parse=unexpected)
+    with sqlite3.connect((root / "ledger.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0) as db:
+        rows = db.execute("SELECT caller,phase,outcome,connection_attempted,http_attempted "
+                          "FROM attempts ORDER BY attempt_id").fetchall()
+    if (not isinstance(result, Refusal) or result.reason != "engine_rate" or callbacks
+            or rows != EXPECTED_ROWS * 2 or events.read_text().splitlines() != expected):
+        raise RuntimeError("cross-process probe and native engine accounting disagreed")
+    return {"probe_pairs": 2, "ledger_rows": len(rows), "native_refusal": result.reason,
+            "native_callbacks": len(callbacks)}
 
 
 def verify_release_egress(manifest_path, manifest):
@@ -358,14 +613,14 @@ def git_head(path, revision="HEAD"):
     return run("git", "-C", path, "rev-parse", revision, capture_output=True, text=True).stdout.strip()
 
 
-def run_gate(fork, wheel, evidence):
-    pinned = json.loads((HERE.parent / "config/searxng/native-ci-artifact.json").read_text())
+def run_gate(fork, wheel, evidence, profile="native"):
+    checks = runpy.run_path(str(HERE / "spec103-wheel.py"))
+    pinned = checks["ci_pin"](profile)
     lock = digest(fork / "requirements-protection.lock")
     tree = git_head(fork, "HEAD^{tree}")
     if (git_head(fork) != pinned["fork_commit"] or tree != pinned["fork_tree"]
             or lock != pinned["dependency_lock_sha256"]):
         raise RuntimeError("fork or lock differs from the pinned native acceptance input")
-    checks = runpy.run_path(str(HERE / "spec103-wheel.py"))
     verified = checks["verify_wheel"](wheel, pinned["wheel_sha256"])
     run("git", "-C", fork, "diff", "--quiet", "HEAD", "--")
     evidence = evidence.absolute()
@@ -376,6 +631,13 @@ def run_gate(fork, wheel, evidence):
             manifest = create_fixture(fork, wheel, scratch)
         child = [sys.executable, "-I", "-S", "-B", __file__]
         run(*child, "--parser-gate", manifest)
+        with tempfile.TemporaryDirectory(prefix="wag-probe-accounting-") as accounting_root:
+            accounting = json.loads(run(sys.executable, "-I", "-B", __file__, "--accounting", fork, wheel,
+                                        accounting_root, stdout=subprocess.PIPE).stdout)
+        for arm in (("proxy", "direct") if profile == "claim" else ("proxy",)):
+            with tempfile.TemporaryDirectory(prefix="wag-probe-timeout-") as timeout_root:
+                accounting[arm] = json.loads(run(sys.executable, "-I", "-B", __file__, "--timeout", fork,
+                                                 wheel, timeout_root, arm, stdout=subprocess.PIPE, timeout=18).stdout)
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=www.bing.com",
             "-addext", "subjectAltName=DNS:www.bing.com,DNS:example.com", "-keyout", scratch / "key.pem", "-out", scratch / "cert.pem",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -386,7 +648,7 @@ def run_gate(fork, wheel, evidence):
                     if not ready.select(timeout=8):
                         raise RuntimeError("loopback fixtures did not start")
                 origin, proxy = server.stdout.readline().split()
-                wire = json.loads(run(*child, "--probe-gate", manifest, origin, proxy, capture_output=True).stdout)
+                wire = json.loads(run(*child, "--probe-gate", manifest, origin, proxy, stdout=subprocess.PIPE).stdout)
                 # Keep the TLS fixture alive for a separate disposable ledger and a real MCP release.
                 lifecycle = scratch / "lifecycle"
                 lifecycle.mkdir()
@@ -394,14 +656,20 @@ def run_gate(fork, wheel, evidence):
             finally:
                 server.terminate()
                 server.wait(timeout=5)
+        proxy_scratch = scratch / "proxy-observer"
+        proxy_scratch.mkdir()
+        observer = run_mcp_fixture("--proxy-observer", fork, manifest, proxy_scratch, timeout=45)
         mcp = run_mcp_fixture(fork, manifest, scratch, timeout=75)
-        document = {"schema": "wag.spec103.native-ci.v1", "scope": "offline-only",
+        # The interrupted dispatch must never share the positive fixture directory.
+        with tempfile.TemporaryDirectory(prefix="wag-probe-crash-") as crash_root:
+            crash = verify_worker_crash(fork, wheel, Path(crash_root) / "crash")
+        document = {"schema": "wag.spec103.native-ci.v1", "probe_accounting": accounting, "scope": "offline-only",
                     "wag_commit": git_head(HERE.parent), "fork_commit": pinned["fork_commit"], "fork_tree": tree,
                     "dependency_lock_sha256": lock, "wheel_sha256": digest(wheel), "verified_wheel_files": verified,
                     **checks["runtime_identity"](), "httpx": importlib.metadata.version("httpx"),
                     "httpcore": importlib.metadata.version("httpcore"), "parser_tests": 1, "parser_skips": 0,
-                    "release_mcp": mcp,
-                    "release_lifecycle": restart, **wire}
+                    "proxy_observer": observer, "release_mcp": mcp,
+                    "release_lifecycle": restart, "worker_crash": crash, **wire}
         with evidence.open("x", encoding="utf-8") as stream:
             json.dump(document, stream, indent=2, sort_keys=True)
             stream.write("\n")
@@ -410,18 +678,27 @@ def run_gate(fork, wheel, evidence):
 
 def main():
     require_loopback()
+    if len(sys.argv) == 6 and sys.argv[1] == "--timeout" and sys.argv[5] in ("proxy", "direct"):
+        return timeout_gate(*map(Path, sys.argv[2:5]), sys.argv[5])
+    if len(sys.argv) == 5 and sys.argv[1] == "--accounting":
+        return accounting_gate(*map(Path, sys.argv[2:]))
+    if len(sys.argv) == 5 and sys.argv[1] == "--crash":
+        return crash_supervisor(*map(Path, sys.argv[2:]))
     if len(sys.argv) == 3 and sys.argv[1] == "--serve":
         return serve(Path(sys.argv[2]))
     if len(sys.argv) == 3 and sys.argv[1] == "--parser-gate":
         return parser_gate(Path(sys.argv[2]))
     if len(sys.argv) == 5 and sys.argv[1] == "--probe-gate":
         return run_probe(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+    if len(sys.argv) == 5 and sys.argv[1] == "--second-pair":
+        return run_probe(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), second_pair=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fork-source", type=Path, required=True)
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--profile", choices=("native", "claim"), default="native")
     args = parser.parse_args()
-    run_gate(args.fork_source.resolve(strict=True), args.wheel.resolve(strict=True), args.evidence)
+    run_gate(args.fork_source.resolve(strict=True), args.wheel.resolve(strict=True), args.evidence, args.profile)
 
 
 if __name__ == "__main__":

@@ -50,7 +50,7 @@ function evidenceLifetime(evidence, descriptor, elapsed) {
       || !SHA256.test(descriptor.artifact_digest) || !SHA256.test(descriptor.config_digest)
       || evidence?.version !== descriptor.version || evidence.artifact_digest !== descriptor.artifact_digest
       || evidence.config_digest !== descriptor.config_digest
-      || !Number.isFinite(evidence.age_s) || evidence.age_s < 0 || elapsed < 0) return 0;
+      || !Number.isFinite(evidence.age_s) || evidence.age_s < 0 || elapsed < 0) return null;
   return PUBLIC_EVIDENCE_LIFETIME_MS - evidence.age_s * 1000 - elapsed;
 }
 
@@ -155,7 +155,7 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
           return { available: result?.enabled === true, evidence: result?.public_snapshot, identity: result?.descriptor };
         } catch (error) {
           if (!PUBLIC_SNAPSHOT_REFUSALS.has(error?.reason)) throw error;
-          return { available: true, evidence: null };
+          return { available: true, evidence: null, refusal: error.reason };
         }
       }),
     ]);
@@ -167,12 +167,17 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
     const identityMatches = nativeEnabled && snapshot.identity && ['artifact_digest', 'registry_digest', 'config_digest']
       .every(key => snapshot.identity[key] === descriptor[key]);
     const remaining = snapshot.available && identityMatches
-      ? evidenceLifetime(evidence, descriptor, finished - started) : 0;
+      ? evidenceLifetime(evidence, descriptor, finished - started) : null;
     const lookupStatus = snapshot.ok && evidence === undefined ? 'not_checked' : 'unknown';
     const search = publicDependency('searxng_search', remaining > 0 ? evidence.search : undefined,
       ['passed', 'degraded', 'refused', 'not_checked', 'unknown'], lookupStatus, snapshotDuration);
     const egress = publicDependency('egress_proxy', remaining > 0 ? evidence.egress : undefined,
       ['passed', 'degraded', 'not_checked'], lookupStatus, snapshotDuration);
+    // A local evidence lookup failure says nothing about the last provider outcome.
+    const lookupReason = snapshot.refusal ?? (descriptor?.admission === 'blocked' ? descriptor.reason
+      : remaining !== null && remaining <= 0 ? 'evidence_expired'
+      : identityMatches && snapshot.available && evidence === undefined ? 'evidence_unknown' : null);
+    if (lookupReason) search.lookup_reason = egress.lookup_reason = lookupReason;
     if (searxng.ok && localConfigured && (!nativeEnabled || snapshot.identity && !identityMatches)) {
       searxng.ok = false;
       searxng.error = { kind: 'protection_identity_mismatch', message: 'SearXNG protection identity differs from WAG configuration' };

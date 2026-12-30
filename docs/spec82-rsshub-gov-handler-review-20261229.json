@@ -1,0 +1,93 @@
+{
+  "schema": "wag.spec82.gov-handler-review.v1",
+  "commit": "acc16e001e9c28ce7a5d7eea1cd671b0f3e6adc6",
+  "reviewed_on": "2026-12-29",
+  "robots_source": "spec82-rsshub-robots-review-20261228.json",
+  "exception": "Only gss.mof.gov.cn was checked separately. GET /robots.txt returned HTTP 302 text/html, 138 bytes. No redirects followed.",
+  "ccdi_helper": "lib/routes/gov/ccdi/utils.ts",
+  "ccdi_helper_sha256": "91b5ad91ef34539fd46940dd69bc1fc350fd8e4b78b999c29aeaca010641afea",
+  "scope": "Static review of pinned source. No aggregation rights established. No feed, list, detail or publisher API requested. All dynamic destinations remain unapproved.",
+  "routes": [
+    {
+      "route": "/gov/nfra/915",
+      "handler_source": "routes/gov/nfra/index.ts",
+      "handler_sha256": "cbe9f6edcac022b32a8172afdfb713e6d7f51919f14be0adaf77d8e408fa631b",
+      "entry": "https://www.nfra.gov.cn/cn/static/data/item/getItemBread/data_itemId=915.json",
+      "robots_status": 404,
+      "notes": "Also requests /cn/static/data/DocInfo/SelectDocByItemIdAndChild/data_itemId=915,pageIndex=1,pageSize=18.json, per-document data and an ItemList page. Default candidate limit 18.",
+      "enabled": false
+    },
+    {
+      "route": "/gov/mof/gss",
+      "handler_source": "routes/gov/mof/gss.ts",
+      "handler_sha256": "9fafb99265c3b8acf80d1c5872779816e18959c802a1b32b8f3140af18f174ef",
+      "entry": "https://gss.mof.gov.cn/gzdt/zhengcefabu/",
+      "robots_status": 302,
+      "notes": "Default category zhengcefabu. Parallel detail requests can follow absolute links. The namespace www.mof.gov.cn is a different origin.",
+      "enabled": false
+    },
+    {
+      "route": "/gov/mfa/wjdt/fyrbt",
+      "handler_source": "routes/gov/mfa/wjdt.ts",
+      "handler_sha256": "8d51c53d80375e487e83964c75351ff5e7b81227519fbe87dd69202dbe28f48c",
+      "entry": "https://www.mfa.gov.cn/web/wjdt_674879/fyrbt_674889",
+      "robots_status": 302,
+      "notes": "Default selection of up to 35 entries with parallel detail requests.",
+      "enabled": false
+    },
+    {
+      "route": "/gov/cac/wxzw/wxfb",
+      "handler_source": "routes/gov/cac/index.ts",
+      "handler_sha256": "f196efdeeb7a0e78e05cb2277ce9e091dc2b5ea51b51551aee7d4ae1b01ee315",
+      "entry": "https://www.cac.gov.cn/index.htm",
+      "robots_status": 200,
+      "notes": "No saved wildcard exclusion matches /index.htm. The channel URL for /wxzw/wxfb is discovered from the homepage. Channel and article paths remain unresolved.",
+      "enabled": false
+    },
+    {
+      "route": "/gov/moe/newest_file",
+      "handler_source": "routes/gov/moe/moe.ts",
+      "handler_sha256": "fc6e05386599ff4933926f411345b2d2f9addc8fbcd78b2663f45151c5204f40",
+      "entry": "https://www.moe.gov.cn/",
+      "robots_status": 302,
+      "notes": "Selects newest_file from nine_con1. Non-live entries can trigger detail requests in parallel.",
+      "enabled": false
+    },
+    {
+      "route": "/gov/mee/ywdt/hjywnews",
+      "handler_source": "routes/gov/mee/ywdt.ts",
+      "handler_sha256": "79b454da7cd5b01720fb0c63de4709da29263d8acdaab665952ee4dbf27fd775",
+      "entry": "https://www.mee.gov.cn/ywdt/",
+      "robots_status": 302,
+      "notes": "Selects section 2 for hjywnews and requests linked details in parallel.",
+      "enabled": false
+    },
+    {
+      "route": "/gov/mohurd/policy",
+      "handler_source": "routes/gov/mohurd/policy.ts",
+      "handler_sha256": "b2a724865aca7003261964f3e2a4c3b617e9ca330406a6c861fe7e0d4aaf0650",
+      "entry": "https://www.mohurd.gov.cn/zhengcefabu/index.html",
+      "robots_status": 404,
+      "notes": "Discovers a data URL from a script attribute before selecting at most one detail link.",
+      "enabled": false
+    },
+    {
+      "route": "/gov/nmpa/xxgk/ggtg",
+      "handler_source": "routes/gov/nmpa/generic.ts",
+      "handler_sha256": "282545430ba86d0a5eab05ade0246e1f71c8454c0ed9582e0f101a5ed088228d",
+      "entry": "https://www.nmpa.gov.cn/xxgk/ggtg/index.html",
+      "robots_status": 403,
+      "notes": "Detail processing branches between local pages and a WeChat helper. Neither path is approved.",
+      "enabled": false
+    },
+    {
+      "route": "/gov/ccdi/yaowenn",
+      "handler_source": "routes/gov/ccdi/index.ts",
+      "handler_sha256": "0fd3b33a4ed33133ed1cd7d8444e06d40e2f870cc2bb0f6ad18c3a0bf157f9c1",
+      "entry": "https://www.ccdi.gov.cn/yaowenn/",
+      "robots_status": 302,
+      "notes": "The helper defaults to 20 candidates and handles redirects and cookies. No helper was executed.",
+      "enabled": false
+    }
+  ]
+}

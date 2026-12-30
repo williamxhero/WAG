@@ -5,7 +5,7 @@ import { evaluateIndexedEvidence } from './spec82-evidence.mjs';
 import { rankFusionCandidates, reciprocalRankScore } from './spec82-rrf.mjs';
 
 // Initial offline weights. Production selection still requires a labeled corpus.
-const TIER_WEIGHT = Object.freeze({ T1: 1.10, T2: 1.05, T3: 1, T4: 0.95, T5: 0.85 });
+export const TIER_WEIGHT = Object.freeze({ T1: 1.10, T2: 1.05, T3: 1, T4: 0.95, T5: 0.85 });
 
 function compareText(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -67,7 +67,42 @@ function matchingGroup(groups, member) {
     && similar(member.bodyHash(), item.bodyHash(), 8)));
 }
 
-function articleMember(url, article, contributions, witness = null) {
+// Search reads retain only JSON-safe fingerprints in the bounded page cache.
+// Do not cluster discovery snippets, navigation, or multi-article listings.
+export function publisherFingerprint(document) {
+  const articles = document.querySelectorAll('article, [itemprop="articleBody"], #js_content');
+  const roots = [...articles].filter(node => !node.parentElement?.closest('article, [itemprop="articleBody"], #js_content'));
+  if (roots.length !== 1 || roots[0].querySelector('article')) return null;
+  const root = roots[0].cloneNode(true);
+  root.querySelectorAll('aside, nav, footer, script, style, template, noscript, [hidden], [aria-hidden="true"]').forEach(node => node.remove());
+  const headline = root.querySelector('h1') ?? (document.querySelectorAll('h1').length === 1 ? document.querySelector('h1') : null);
+  const title = simhash(headline?.textContent.slice(0, 256), 6);
+  if (title === null) return null;
+  root.querySelectorAll('header, h1, time').forEach(node => node.remove());
+  const text = root.textContent.trim();
+  // Bound hashing cost without letting a shared long introduction stand in for the article.
+  const middle = Math.floor(text.length / 2);
+  const sample = text.length <= 4096 ? text :
+    text.slice(0, 1024) + text.slice(middle - 1024, middle + 1024) + text.slice(-1024);
+  const body = simhash(sample, 32);
+  return body === null ? null : { title: title.toString(16), body: body.toString(16) };
+}
+
+export function publisherReprints(fingerprints) {
+  const groups = [];
+  for (const [url, fingerprint] of [...fingerprints].sort(([a], [b]) => compareText(a, b))) {
+    if (![fingerprint?.title, fingerprint?.body].every(value => typeof value === 'string' && /^[a-f0-9]{1,16}$/.test(value))) continue;
+    const member = { url, titles: [BigInt('0x' + fingerprint.title)], bodyHash: () => BigInt('0x' + fingerprint.body) };
+    const group = matchingGroup(groups, member);
+    if (group) group.push(member);
+    else groups.push([member]);
+  }
+  return groups.filter(group => group.length > 1).map(group => group.map(item => item.url));
+}
+
+function articleMember(url, article, contributions, fingerprints, witness = null) {
+  const cached = fingerprints?.get(article);
+  if (cached) return { url, ...cached, contributions, witness };
   const titles = [simhash(article?.title, 6), simhash(article?.cluster_title, 6)].filter(hash => hash !== null);
   // Strict queries consider the entire retained archive. Most witnesses never
   // match a title. Cache even a null fingerprint for short or missing bodies.
@@ -76,6 +111,7 @@ function articleMember(url, article, contributions, witness = null) {
     if (hash === undefined) hash = simhash(article?.body, 32);
     return hash;
   }
+  if (article) fingerprints?.set(article, { titles, bodyHash });
   return { url, titles, bodyHash, contributions, witness };
 }
 
@@ -97,7 +133,7 @@ function publicationFor(contribution, url, window, calendar) {
 // Sources are ranked lists with a registered publisher ID and tier. Results
 // carry canonicalizable URLs, article text and optional trusted page evidence.
 export function reprintRankFusion(sources, window, {
-  limit = 20, strict = false, witnesses = [], corpusOrder = [], preferredUrl, onEvaluated,
+  limit = 20, strict = false, witnesses = [], corpusOrder = [], preferredUrl, onEvaluated, fingerprints,
 } = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 20 || typeof strict !== 'boolean') {
     throw new TypeError('expected an integer limit from 0 through 20 and a boolean strict flag');
@@ -112,7 +148,7 @@ export function reprintRankFusion(sources, window, {
   for (const candidate of candidates.sort((left, right) => compareText(left.url, right.url))) {
     const contributions = candidate.contributions.map(item => ({ ...item, ...metadata.get(item.source) }));
     const article = contributions.find(({ result }) => result.title && result.body)?.result;
-    const member = articleMember(candidate.url, article, contributions);
+    const member = articleMember(candidate.url, article, contributions, fingerprints);
     // Require agreement with every existing member so two weakly related endpoint
     // articles cannot be joined by a chain of pairwise matches.
     const group = matchingGroup(groups, member);
@@ -128,13 +164,26 @@ export function reprintRankFusion(sources, window, {
     }
     return { url: normalizeUrlForDedup(parsed.href), witness };
   }).sort((left, right) => compareText(left.url, right.url) || compareText(left.witness.source, right.witness.source));
+  const matches = [];
   for (const { url, witness } of retained) {
     if (seen.has(url)) continue;
     seen.add(url);
     const contribution = { ...witness, ...metadata.get(witness.source) };
     // A retained witness can constrain the publication date, but cannot start
     // a result cluster or earn reciprocal-rank credit.
-    const member = articleMember(url, witness.result, [], contribution);
+    const member = articleMember(url, witness.result, [], fingerprints, contribution);
+    // Avoid evaluating dates for unrelated archive pages. A group can only
+    // grow, so a witness rejected by every ranked group cannot qualify later.
+    if (!matchingGroup(groups, member)) continue;
+    member.publication = publicationFor(contribution, url, window, calendar);
+    matches.push(member);
+  }
+  // Two witnesses can match different headlines of the same ranked article
+  // without matching each other. Admit the oldest supported date first, then
+  // recheck all members to avoid joining articles through a weak chain.
+  matches.sort((a, b) => (a.publication?.orderedAt ?? Infinity) - (b.publication?.orderedAt ?? Infinity)
+    || b.witness.weight - a.witness.weight || compareText(a.url, b.url));
+  for (const member of matches) {
     matchingGroup(groups, member)?.push(member);
   }
 
@@ -151,10 +200,7 @@ export function reprintRankFusion(sources, window, {
         const publication = publicationFor(contribution, member.url, window, calendar);
         if (publication) publications.push({ ...publication, url: member.url });
       }
-      if (member.witness) {
-        const publication = publicationFor(member.witness, member.url, window, calendar);
-        if (publication) publications.push({ ...publication, url: member.url });
-      }
+      if (member.publication) publications.push({ ...member.publication, url: member.url });
     }
     const publishers = [...credits.values()].sort((left, right) => compareText(left.publisher, right.publisher));
     const byDate = (left, right) => left.orderedAt - right.orderedAt ||

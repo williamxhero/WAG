@@ -2,7 +2,7 @@
 
 Last verified 2026-12-30. GitHub is authoritative for issue and PR state. Keep this file current after each verifiable milestone.
 
-[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) track current revision `25a1e3419`. WAG deterministic and both installed-profile jobs passed in [run 52547926388](https://github.com/williamxhero/WAG/actions/runs/52547926388), and RSSHub offline passed in [run 52547926411](https://github.com/williamxhero/WAG/actions/runs/52547926411). Production gates remain open.
+[PR #385 checks](https://github.com/williamxhero/WAG/pull/385/checks) include exact-head verification of product-code candidate `3671a11f7`: all WAG jobs passed in [run 52656329104](https://github.com/williamxhero/WAG/actions/runs/52656329104), and RSSHub offline passed in [run 52656329192](https://github.com/williamxhero/WAG/actions/runs/52656329192). Production gates remain open.
 
 ## Completed
 

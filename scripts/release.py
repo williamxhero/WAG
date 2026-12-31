@@ -745,8 +745,25 @@ GENERAL_PINS = {
 }
 
 
+FYND_BASE = ("b1044adafe0fa9e848bb717e29911c19e390917506b29ecd85926deb04ff1fbc", GENERAL_TARGET[1])
+FYND_TARGET = (
+    "e15aa7095b8bc81e616d0f42a8684bf298378cfe323356384d9a6144eac35e52",
+    "78e46780655777168bd362a4a79cfd3216426bba67413796a58c04a7ee038181",
+)
+FYND_ENGINES = ("fynd",)
+FYND_ROLLBACK = (FYND_TARGET[0], FYND_BASE[1])
+FYND_ARTIFACT = "721f50987ba50e39016195a67b842c6ebd6014a6b1bd60c91c46ded194fead08"
+FYND_PINS = {
+    FYND_TARGET: "cac10941738d559de1e9cdfe1966b650d7db530e10bbad885132251fd4139290",
+    FYND_ROLLBACK: "490301b863b702d30853fa10a5e7b1e489815c81caf57a2cd53661fd001a196c",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == FYND_ROLLBACK and binding.get("artifact_digest") == FYND_ARTIFACT
+            and binding.get("manifest_sha256") == FYND_PINS[key]):
+        return "prior-supply.json"
     if (key == GENERAL_ROLLBACK and binding.get("artifact_digest") == GENERAL_ARTIFACT
             and binding.get("manifest_sha256") == GENERAL_PINS[key]):
         return "prior-supply.json"
@@ -765,6 +782,11 @@ def manifest_filename(binding):
 def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {FYND_TARGET, FYND_ROLLBACK}:
+        if any(item.get("artifact_digest") != FYND_ARTIFACT or item.get("manifest_sha256") != FYND_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed Fynd configuration switch")
+        return True
     if set(pair) == {GENERAL_TARGET, GENERAL_ROLLBACK}:
         if any(item.get("artifact_digest") != GENERAL_ARTIFACT or item.get("manifest_sha256") != GENERAL_PINS[key]
                for item, key in zip((previous, replacement), pair)):
@@ -792,6 +814,11 @@ def reviewed_config_switch(previous, replacement):
 
 def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (FYND_BASE, FYND_TARGET):
+        if (replacement.get("artifact_digest") != FYND_ARTIFACT
+                or replacement.get("manifest_sha256") != FYND_PINS[FYND_TARGET]):
+            raise ReleaseError("unreviewed Fynd installation")
+        return FYND_ENGINES
     if pair == (SO_TARGET, GENERAL_TARGET):
         if (replacement.get("artifact_digest") != GENERAL_ARTIFACT
                 or replacement.get("manifest_sha256") != GENERAL_PINS[GENERAL_TARGET]):

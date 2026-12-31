@@ -986,5 +986,6 @@ app.listen(cfg.port, cfg.bindHost, () => {
     pools[layer] = { engines: validated.engines, ...(validated.rejected.length ? { rejected: validated.rejected } : {}) };
   }
   console.log(JSON.stringify({ component: 'search-engine-pool', pools, default_images: poolConfig.defaultImages,
+    default_general: poolConfig.defaultGeneral,
     cooldown_ms: poolConfig.cooldownMs, state_ttl_ms: poolConfig.stateTtlMs }));
 });

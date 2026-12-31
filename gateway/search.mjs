@@ -105,6 +105,21 @@ export function newsQueryTerms(query) {
   return terms;
 }
 
+// A reference search can match individual characters of a longer entity name.
+// Keep the provider's order within each group and never promote another source.
+function rankHanReferences(results, phrase, filtered) {
+  const titles = [], mentions = [], other = [];
+  for (const row of results) {
+    const title = String(row.title ?? '').trim();
+    if (/^\p{Script=Han}\s*\((?:kanji|hanzi|chinese character)\)$/iu.test(title)) {
+      filtered.push({ url: row.url, reason: 'single_character_entry' });
+    } else if (title.includes(phrase)) titles.push(row);
+    else if (row.content.includes(phrase)) mentions.push(row);
+    else other.push(row);
+  }
+  return [...titles, ...mentions, ...other];
+}
+
 function resultUrl(value) {
   try {
     const url = new URL(value);
@@ -433,8 +448,9 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // Engine-supply governance (SPEC #74): pick the layer, validate a strict pool, and never ask an
   // engine that is inside its local cooldown. With no pool configured for the layer this is a no-op
   // and the outgoing query stays byte-for-byte the caller's own request.
-  const config = enginePools == null ? enginePoolConfig() : { pools: enginePools, defaultImages: enginePools.images };
-  const pools = images && !input.engines ? { ...config.pools, images: config.defaultImages } : config.pools;
+  const config = enginePools == null ? enginePoolConfig() : null;
+  const pools = enginePools ?? (input.engines ? config.pools
+    : { ...config.pools, images: config.defaultImages, general: config.defaultGeneral });
   // News replay also accepts a fixed ISO reference time. Keep it separate from
   // the process cooldown clock unless the caller supplied a clock function.
   const healthNow = typeof now === 'function' ? now : Date.now;
@@ -583,7 +599,10 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const strictPageEvidence = pageOnly && (strictWindow || verifiedParams !== null);
   const newsEnabled = normalizedNewsMode !== 'off';
   const ranked = newsEnabled ? rankNewsResults(results, input.query) : null;
-  let verifiedResults = ranked ?? results;
+  const referenceOnly = filterEnabled && !newsEnabled && layer === 'general' && !strictWindow &&
+    selected.size === 1 && selected.has('grokipedia') && /^\p{Script=Han}{2,}$/u.test(input.query.trim()) &&
+    results.every(row => row.engine === 'grokipedia');
+  let verifiedResults = referenceOnly ? rankHanReferences(results, input.query.trim(), filtered) : ranked ?? results;
   let newsVerification = null;
   if (verifiedParams && !pageOnly) {
     const verifiedNow = typeof now === 'function' ? now() : now;
@@ -674,7 +693,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     : null;
   const cooldownSnapshot = enginePoolField ? engineHealth.snapshot(healthNow()) : null;
 
-  let routeCandidates = ranked ?? filteredResults;
+  let routeCandidates = referenceOnly ? verifiedResults : ranked ?? filteredResults;
   let routeReader = stopped ? undefined : verifyPage;
   let routeSourceFailures = [];
   if (pageOnly && verifiedParams) {
@@ -725,7 +744,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   }
   return {
     results: verifiedResults,
-    number_of_results: partial || images ? verifiedResults.length : body.number_of_results ?? results.length,
+    number_of_results: partial || images || referenceOnly ? verifiedResults.length : body.number_of_results ?? results.length,
     ...(images ? { image_counts: {
       received: Array.isArray(body.results) ? body.results.length : 0,
       selected: candidates.length, ...counts, filtered: filtered.length, returned: verifiedResults.length,

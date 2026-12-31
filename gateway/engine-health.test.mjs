@@ -81,6 +81,8 @@ test('reviewed candidates require explicit selection in their own layer', () => 
   assert.deepEqual(enginePoolConfig(env).pools.general, ['yandex']);
   assert.deepEqual(enginePoolConfig({ ...env, WAG_SEARCH_ENGINE_POOL_GENERAL: '360search,s1search' }).pools.general,
     ['360search', 's1search']);
+  assert.deepEqual(enginePoolConfig({ ...env, WAG_SEARCH_ENGINE_POOL_GENERAL: 'Yahoo,grokipedia,yahoo news' }).pools.general,
+    ['yahoo', 'grokipedia']);
   const pools = enginePoolConfig({ ...env, WAG_SEARCH_ENGINE_POOL_GENERAL: 'MWMBL,mwmbl,google news,bing',
     WAG_SEARCH_ENGINE_POOL_NEWS: 'naver news,yahoo news,seznam',
     WAG_SEARCH_ENGINE_POOL_STRICT: 'chinaso news,naver news,yahoo news' }).pools;

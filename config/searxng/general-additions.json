@@ -1,0 +1,47 @@
+{
+  "additions": [
+    {
+      "engine": "grokipedia",
+      "module": "grokipedia",
+      "aliases": [
+        "grokipedia"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "gp",
+          "disabled": false,
+          "inactive": false,
+          "categories": [
+            "general"
+          ]
+        }
+      },
+      "source_digest": "0b79632200632a979cd9bbb7725a06664bcadb50881c93e21cd02b8587a59452"
+    },
+    {
+      "engine": "yahoo",
+      "module": "yahoo",
+      "aliases": [
+        "yahoo"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "yh",
+          "disabled": false,
+          "categories": [
+            "general"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "04fd22ac34f6d0c6015dc01cc1c268cae80b288324227b0c8040a578cb7cf8d8"
+    }
+  ],
+  "config_digest": "bc6461df76223df04232b4e7ee8d8d24818e95f20104bd44544dbacf4fd33d73"
+}

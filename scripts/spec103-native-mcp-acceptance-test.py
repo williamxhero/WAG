@@ -726,16 +726,18 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
     result = json.loads(first.stdout)
     active, stopped = (json.loads(repeat.stdout) for repeat in (active_repeat, stopped_repeat))
     pending_reasons = {"lock_busy", "unfinished_attempt"}
-    for repeat, refused, reasons in ((active_repeat, active, pending_reasons), (stopped_repeat, stopped, {"unfinished_attempt"})):
-        if (repeat.returncode != 1 or refused.get("reason") not in reasons
-                or refused["backend_transactions"] != 0):
-            raise RuntimeError(f"release with an unfinished native read was not refused: {refused}")
     with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
         attempts = db.execute("SELECT outcome,connection_attempted,http_attempted FROM attempts WHERE attempt_id>? "
                               "ORDER BY attempt_id", (last_attempt,)).fetchall()
         claim = db.execute("SELECT state,ingress_used,evidence_json FROM release_checks WHERE release_id=?",
                            (BODY_RELEASE_ID,)).fetchone()
         retained = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    for repeat, refused, reasons in ((active_repeat, active, pending_reasons), (stopped_repeat, stopped, {"unfinished_attempt"})):
+        if (repeat.returncode != 1 or refused.get("reason") not in reasons
+                or refused["backend_transactions"] != 0):
+            raise RuntimeError(f"unexpected body deadline replay: {first.returncode}, {result}, {active}, {stopped}, "
+                               f"{attempts}, {claim[:2] if claim else None}, {bool(claim and claim[2])}, "
+                               f"{retained}, {wire.headers - initial_headers}, {(pending / 'search-evidence.json').exists()}")
     if (first.returncode != 1 or result.get("status") != "unknown" or result.get("reason") not in pending_reasons
             or result.get("release_id") != BODY_RELEASE_ID or result["backend_transactions"] != 1
             or not 0 < result["elapsed_ms"] <= 10500 or not body.sent.is_set()

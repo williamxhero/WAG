@@ -50,10 +50,14 @@ registerHooks({
 const { r: registerFeeds } = await import('./dist/registry-helpers-TFWUQbW-.mjs');
 const { default: registry } = await import('./dist/routes-Cua2hXVv.mjs');
 const app = new Hono();
-app.onError((_, c) => c.body(null, 500));
+app.onError((error, c) => {
+  if (error.name === 'InvalidParameterError') context.getStore().reason = 'invalid_parameter';
+  return c.body(null, 500);
+});
 app.use('*', async (c, next) => {
   context.getStore().pattern = matchedRoutes(c)[1]?.path;
   await next();
+  if (c.get('redirect') === '/nbd/332') context.getStore().reason = 'internal_redirect';
   return c.body(null, 204);
 });
 registerFeeds(app, registry);
@@ -61,7 +65,7 @@ const rows = [];
 const paths = JSON.parse(process.argv[2]);
 assert.equal(paths.length, 91);
 assert.equal(new Set(paths).size, paths.length);
-for (const route of paths) {
+async function preview(route) {
   assert.match(route, /^\/(?!\/)[^?#\\\s]+$/u);
   const row = { route };
   await context.run(row, async () => {
@@ -77,6 +81,10 @@ for (const route of paths) {
       clearTimeout(timer);
     }
   });
-  rows.push({ ...row });
+  return { ...row };
 }
-write(JSON.stringify({ basis: 'offline_handler_preview', rows }), () => process.exit(0));
+for (const route of paths) rows.push(await preview(route));
+// Never follow a dynamic redirect. These two independent probes exercise
+// fixed paths without changing the catalog or treating a narrower feed as equivalent.
+const alternatives = [await preview('/nbd/332'), await preview('/163/news/rank/news/click/day')];
+write(JSON.stringify({ basis: 'offline_handler_preview', rows, alternatives }), () => process.exit(0));

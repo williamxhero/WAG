@@ -31,9 +31,15 @@ def inspect(*, handlers=False):
                 or any(row.get("pattern") != registry["routes"][row["route"]]["pattern"]
                        or row.get("incomplete") for row in rows)):
             raise ValueError("Incomplete handler preview")
-        missing = {row["route"] for row in rows if not row.get("host")}
-        if missing != {"/nbd/daily", "/163/news/rank/whole/click/day"}:
+        missing = {row["route"]: row.get("reason") for row in rows if not row.get("host")}
+        if missing != {"/nbd/daily": "internal_redirect", "/163/news/rank/whole/click/day": "invalid_parameter"}:
             raise ValueError("Review changed handler entry points")
+        alternatives = result.get("alternatives", [])
+        if ([(row.get("route"), row.get("host")) for row in alternatives] != [
+                ("/nbd/332", "www.nbd.com.cn"), ("/163/news/rank/news/click/day", "news.163.com")]
+                or any(row.get("incomplete") or row.get("reason") or row.get("scheme") != "https"
+                       or row.get("method") != "GET" for row in alternatives)):
+            raise ValueError("Review changed alternative handlers")
         result["image"] = IMAGE
         return result
     if [row["path"] for row in rows] != paths or result["basis"] != "offline_route_patterns":

@@ -203,7 +203,14 @@ def unique_fields(pairs):
     return fields
 
 
-def review_template(report, attempts):
+REVIEW_V1 = "wag.spec82.gateway-review.v1"
+REVIEW_V2 = "wag.spec82.gateway-review.v2"
+
+
+def review_template(report, attempts, schema=REVIEW_V2):
+    """Keep result text private to reviewers. Never infer relevance from a title match."""
+    if schema not in (REVIEW_V1, REVIEW_V2):
+        raise ValueError("unknown gateway review schema")
     items = []
     for outcome in report["outcomes"]:
         if outcome["status"] not in ("returned", "degraded") or not outcome["result_count"]:
@@ -215,15 +222,17 @@ def review_template(report, attempts):
                           "news_window": attempt["arguments"]["news_window"]} if "reference_clock" in outcome else {}),
                       "first_relevant": None,
                       "results": [{"rank": i, "url": result["url"], "title": result.get("title"),
+                                   **({"snippet": result.get("content"), "engine": result.get("engine")}
+                                      if schema == REVIEW_V2 else {}),
                                    "original_publisher": None, "cluster": None}
                                   for i, result in enumerate(results, 1)]})
-    return {"schema": "wag.spec82.gateway-review.v1", "captures_sha256": report["captures_sha256"],
+    return {"schema": schema, "captures_sha256": report["captures_sha256"],
             "mode": report["mode"], "items": items}
 
 
 def apply_review(report, attempts, rows, review):
-    template = review_template(report, attempts)
     supplied = json.loads(review, object_pairs_hook=unique_fields)
+    template = review_template(report, attempts, supplied["schema"])
     if not template["items"] or not isinstance(supplied["items"], list):
         raise ValueError("no reviewable results")
     labels_by_id = {row["id"]: row for row in rows}
@@ -649,7 +658,8 @@ if __name__ == "__main__":
     mode.add_argument("--captures", type=Path, nargs="+")
     parser.add_argument("--local-replay", type=Path, help="Rescore a separate historical archive beside live captures.")
     judgement = parser.add_mutually_exclusive_group()
-    judgement.add_argument("--review-template", action="store_true")
+    judgement.add_argument("--review-template", action="store_true",
+                           help="Emit private review data including untrusted titles, URLs, snippets and engines.")
     judgement.add_argument("--review", type=Path)
     judgement.add_argument("--audit-date-targets", type=Path,
                            help="Privately compare 50 frozen hosts with Chinese golden or live results.")

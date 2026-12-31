@@ -644,6 +644,39 @@ test('reviewed MCP pools exclude a suspended engine across processes without sup
   assert.deepEqual(calls, ['artic', 'iconify']);
 });
 
+test('reviewed reference search keeps single-character definitions out of entity queries', { timeout: 60000 }, async t => {
+  const calls = [];
+  const backend = (_, params) => {
+    const engine = params.get('engines');
+    calls.push(engine);
+    const rows = [['院 (kanji)', '院'], ['Other', 'Related'], ['Museum', '故宫博物院'],
+      ['故宫博物院', 'Museum'], ['故宫博物院展览', 'Exhibition']];
+    return { number_of_results: rows.length, results: rows.map(([title, content], i) =>
+      ({ engine, title, content, category: 'general', url: 'https://example.org/page/' + i })) };
+  };
+  const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search',
+    WAG_SEARCH_EXPLICIT_GENERAL: 'grokipedia,unlisted' };
+  const { search } = await searchFixture(t, backend, env);
+  const query = '故宫博物院';
+  const ordinary = await search({ query });
+  assert.equal(ordinary.structuredContent.results[0].title, '院 (kanji)');
+  const reference = await search({ query, engines: 'grokipedia' });
+  assert.deepEqual(reference.structuredContent.results.map(row => row.title),
+    ['故宫博物院', '故宫博物院展览', 'Museum', 'Other']);
+  assert.equal(reference.structuredContent.number_of_results, 4);
+  assert.deepEqual(reference.structuredContent.filtered_reasons, { single_character_entry: 1 });
+  for (const term of ['院', 'kanji', '院 kanji']) {
+    const single = await search({ query: term, engines: 'grokipedia' });
+    assert.equal(single.structuredContent.results[0].title, '院 (kanji)');
+  }
+  const unknown = await search({ query, engines: 'unlisted' });
+  assert.equal(unknown.structuredContent.error.kind, 'search_engine_not_allowed');
+  const disabled = await searchFixture(t, backend, { ...env, WAG_SEARCH_ENGINE_POOL_GENERAL: '' });
+  const denied = await disabled.search({ query });
+  assert.equal(denied.structuredContent.error.kind, 'search_engine_pool_empty');
+  assert.deepEqual(calls, ['s1search', ...Array(4).fill('grokipedia')]);
+});
+
 test('specialist image engines require explicit selection and never expand an empty default', { timeout: 60000 }, async t => {
   const calls = [];
   const backend = (_, params) => {

@@ -478,6 +478,9 @@ class SafeHTTP:
     def page_target(self, parsed):
         return parsed.path or "/"
 
+    def accept_header(self, parsed):
+        return "application/rss+xml, application/atom+xml, application/xml, text/html"
+
     def fetch(self, value, kind, attempt_id, *, publisher=None):
         self.last_phase = "validation"
         if kind not in {"feed", "publisher_feed", "page"} or any(event.get("id") == attempt_id and event["type"] == "attempt" for event in self.journal.events):
@@ -552,7 +555,7 @@ class SafeHTTP:
                 connection.response_class = BoundedResponse
                 self.last_phase = "request"
                 connection.request("GET", target, headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
-                    "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html", "Connection": "close"})
+                    "Accept-Encoding": "identity", "Accept": self.accept_header(parsed), "Connection": "close"})
                 self.last_phase = "headers"
                 response = connection.getresponse()
                 headers = response.getheaders()

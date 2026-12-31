@@ -206,6 +206,39 @@ class OverlayReviewTests(unittest.TestCase):
             with self.assertRaises(self.helper.ReleaseError):
                 self.helper.switched_settings(active, candidate, dict(prior, **{field: "0" * 64}))
 
+    def test_domestic_single_send_candidate_preserves_existing_routes_and_timeouts(self):
+        from release import WEB_TARGET, SO_TARGET, SO_ROLLBACK, SO_ARTIFACT, SO_PINS, manifest_filename
+        review = json.loads((OVERLAY.parent / "so-additions.json").read_text())
+        self.assertEqual(review["config_digest"], SO_TARGET[1])
+        row, = review["additions"]
+        self.assertEqual(row["engine"], "360search")
+        self.assertIs(row["domestic"], True)
+        original = dict(registry_digest=WEB_TARGET[0], config_digest=WEB_TARGET[1], manifest="/old/review.json")
+        target, prior = [dict(registry_digest=key[0], config_digest=key[1], artifact_digest=SO_ARTIFACT,
+                              manifest_sha256=SO_PINS[key], manifest=path)
+                         for key, path in ((SO_TARGET, "/new/review.json"), (SO_ROLLBACK, "/new/prior-supply.json"))]
+        self.assertEqual(manifest_filename(prior), "prior-supply.json")
+        base = {"use_default_settings": {"engines": {"keep_only": ["s1search"]}},
+                "outgoing": {"request_timeout": 5.0, "max_request_timeout": 5.0,
+                             "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": original["manifest"]}},
+                "engines": [{"name": "s1search"}]}
+        switch = self.helper.switched_settings
+        active = switch(base, original, target)
+        self.assertEqual(active["engines"][-1], {"name": "360search", "disabled": False, "inactive": False,
+                                                 "categories": ["general"], "timeout": 3.0, "proxies": {}})
+        self.assertEqual(active["outgoing"]["request_timeout"], 5.0)
+        restored = switch(active, target, prior)
+        self.assertEqual(restored["engines"], base["engines"])
+        self.assertEqual(restored["use_default_settings"], base["use_default_settings"])
+        self.assertEqual(restored["outgoing"]["max_request_timeout"], 5.0)
+        self.assertEqual(switch(restored, prior, target), active)
+        for key in ("artifact_digest", "manifest_sha256"):
+            with self.assertRaises(self.helper.ReleaseError):
+                switch(base, original, dict(target, **{key: "0" * 64}))
+            with self.assertRaises(self.helper.ReleaseError):
+                switch(active, target, dict(prior, **{key: "0" * 64}))
+
     def test_image_config_rollback_retains_registry_and_reverses_settings(self):
         from release import IMAGE_INSTALLATIONS
         for artifact, pins in IMAGE_INSTALLATIONS.items():

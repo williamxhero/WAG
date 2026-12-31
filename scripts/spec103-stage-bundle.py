@@ -178,7 +178,8 @@ def stage_additions(manifest, review, reviewed_pairs, json_digest, root, files):
     inventory = {}
     for row in rows:
         module = row["module"]
-        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", module):
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", module) and not (
+                module == row["engine"] == "360search" and row["domestic"] is True):
             raise ValueError("invalid engine module")
         relative = f"searx/engines/{module}.py"
         actual = digest((root / relative).read_bytes())

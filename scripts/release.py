@@ -720,8 +720,23 @@ WEB_CATEGORIES = {
 }
 
 
+SO_TARGET = (
+    "7b5a94baaa6fc6c9f80b649b218991761e6a006c618a5b832187fdc40925468d",
+    "d6de78e53670114f505bbaccb5d03d491a32802b97c8b2f79481777b7cc02081",
+)
+SO_ROLLBACK = (SO_TARGET[0], WEB_TARGET[1])
+SO_ARTIFACT = "673d212565b0ec78d9c2750c07ccd6dd674cf1e53e4c0454dda868763b22237a"
+SO_PINS = {
+    SO_TARGET: "05a05e9780e4d3a5dc8cc99e7bd299746c59c8a1ecd0f998330182afe5fed72e",
+    SO_ROLLBACK: "af81f0093c87a5ffd45a6b622a8513d0773be1c6cf6955340342c2958f7863ad",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == SO_ROLLBACK and binding.get("artifact_digest") == SO_ARTIFACT
+            and binding.get("manifest_sha256") == SO_PINS[key]):
+        return "prior-supply.json"
     if (key == WEB_ROLLBACK and binding.get("artifact_digest") == WEB_ARTIFACT
             and binding.get("manifest_sha256") == WEB_PINS[key]):
         return "prior-supply.json"
@@ -734,6 +749,11 @@ def manifest_filename(binding):
 def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {SO_TARGET, SO_ROLLBACK}:
+        if any(item.get("artifact_digest") != SO_ARTIFACT or item.get("manifest_sha256") != SO_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed 360 search configuration switch")
+        return True
     if set(pair) == {WEB_TARGET, WEB_ROLLBACK}:
         if any(item.get("artifact_digest") != WEB_ARTIFACT or item.get("manifest_sha256") != WEB_PINS[key]
                for item, key in zip((previous, replacement), pair)):
@@ -751,6 +771,11 @@ def reviewed_config_switch(previous, replacement):
 
 def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (WEB_TARGET, SO_TARGET):
+        if (replacement.get("artifact_digest") != SO_ARTIFACT
+                or replacement.get("manifest_sha256") != SO_PINS[SO_TARGET]):
+            raise ReleaseError("unreviewed 360 search installation")
+        return ("360search",)
     if pair == (IMAGE_TARGET, WEB_TARGET):
         if (replacement.get("artifact_digest") != WEB_ARTIFACT
                 or replacement.get("manifest_sha256") != WEB_PINS[WEB_TARGET]):

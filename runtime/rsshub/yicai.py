@@ -1,17 +1,14 @@
 """First-pass Yicai diagnostics. Defaults to a networkless fixture run."""
 import argparse
-import importlib
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "scripts"))
-probe = importlib.import_module("spec82-subscription-probe")
-pipe = importlib.import_module("spec82_rsshub_government")
+sys.path.insert(0, str(HERE))
+from feed_fixture import pipe, probe, render_fixture
 BASE = "https://www.yicai.com"
 TARGETS = {"brief": "/api/ajax/getbrieflist?type=0&page=1&pagesize=3",
            "latest": "/api/ajax/getlatest?page=1&pagesize=3"}
@@ -42,20 +39,6 @@ def links(data):
     if len(set(urls)) != len(urls):
         raise ValueError("invalid_feed")
     return urls
-
-
-def render_fixture(request):
-    source = (HERE / "yicai-fixture.mjs").read_text(encoding="utf-8")
-    command = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none",
-               "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-               "--log-driver", "none", "--user", "65534:65534", "--pids-limit", "128", "--memory", "768m",
-               "--env", "PORT=18081", "--env", "LISTEN_INADDR_ANY=false", "--env", "CACHE_TYPE=memory",
-               "--entrypoint", "node", pipe.IMAGE, "--input-type=module", "-e", source]
-    try:
-        result = subprocess.run(command, input=probe.canonical(request), capture_output=True, timeout=30, check=True)
-    except (OSError, subprocess.SubprocessError):
-        raise ValueError("bridge_unavailable") from None
-    return probe.parse_feed(result.stdout)
 
 
 def render(kind, data, pages):

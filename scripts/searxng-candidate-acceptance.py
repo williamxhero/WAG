@@ -1,6 +1,7 @@
 """Exercise disabled general search adapters with synthetic responses only."""
 import unittest
 from urllib.parse import quote_plus
+from uuid import UUID
 
 from searx import settings
 from searx.engines import load_engine
@@ -9,7 +10,52 @@ from searx.network.protected import GuardedResponse
 
 QUERY = "北京大学"
 PAGE = "https://example.org/article"
+DEDICATED = {"findborg", "fynd", "purili", "searchrockit", "searchzee", "startpagina", "tonline"}
 CASES = {
+    "findborg": ("www.findborg.com/apis/proxy.php?q={}&type=search",
+                 {"data": {"web": {"results": [{"url": PAGE, "title": QUERY, "description": "Text"}]}}}),
+    "purili": ("puri.li/api/search?q={}&page=1",
+               {"results": [{"url": PAGE, "title": QUERY, "description": "Text"}]}),
+    "searchrockit": ("searchrockit.com/results/web?q={}&p=1",
+                     '<div class="results-list"><div class="result-item">'
+                     '<a class="result-item--title" href="{url}">{title}</a>'
+                     '<a class="result-item--desc">Text</a></div></div>'),
+    "searchzee": ("searchzee.com/api/search?q={}&type=web&offset=0",
+                  {"results": [{"url": PAGE, "title": QUERY, "summary": "Text"}]}),
+    "startpagina": ("search.kompas.services/api/v2/search/web/?q={}&page_size=10&page=1",
+                    {"results": [{"original_url": PAGE, "title": QUERY, "description": "Text"}],
+                     "related_searches": []}),
+    "tonline": ("suche.t-online.de/web?q={}&mandant=toi&dia=suche&ptl=std&page=1",
+                '<div id="google_re"><div class="doc"><a href="{url}"><span class="tMMReshl">{title}</span>'
+                '</a><div class="tMMRest">Text</div></div></div>'),
+    "authentic": ("authentic.inbeta.cc/?q={}&p=0",
+                  '<ol class="res"><li><a href="{url}">{title}</a><div class="s">Text</div></li></ol>'),
+    "avalw": ("avalw.org/api/search?q={}&page=1&limit=10&tbm=all",
+              {"results": [{"url": PAGE, "title": QUERY, "snippet": "Text"}]}),
+    "cl0q": ("cl0q.com/search?q={}&limit=20&offset=0",
+             {"results": [{"domain": "example.org/article", "title": QUERY, "description": "Text"}]}),
+    "crowdview": ("crowdview-next-js.onrender.com/api/search-v3?query={}",
+                  {"results": [{"link": PAGE, "title": QUERY, "snippet": "<b>Text</b>"}]}),
+    "kozmonavt": ("kozmonavt.su/s?q={}",
+                  '<div class="list"><section><a href="/?q=example.org/article">{title}</a>'
+                  '<div class="snip">Text</div></section></div>'),
+    "kukei": ("kukei.eu/?q={}",
+              '<ul><li class="result-item-first-level"><a href="{url}"><h3>{title}</h3></a><p>Text</p></li></ul>'),
+    "littlelayer": ("litterlayer.com/load_results/?q={}&page=1",
+                    {"results": [{"url": PAGE, "title": QUERY, "description": "Text"}]}),
+    "rawweb": ("api.rawweb.org/api/search?keyword={}&page=1&lang=*",
+               {"data": [{"link": PAGE, "title": QUERY, "content": "<b>Text</b>"}]}),
+    "unobtanium": ("unobtanium.rocks/search?search={}&page=0",
+                   '<ul class="search-results"><li><a href="{url}"><b>{title}</b></a>'
+                   '<p>Metadata</p><p>Text</p></li></ul>'),
+    "searchch": ("search.ch/web/api/loadmore.html?path=/web/&q={}&page=1",
+                 '<div class="www-feed-web-result"><a class="sl-gus-result-url" href="{url}">Link</a>'
+                 '<a class="sl-gus-result-title">{title}</a><div class="sl-gus-result-body">Text</div></div>'),
+    "xonaly": ("xonaly.com/?query={}",
+               '<div class="results-block"><ul><li><div class="result-title"><a href="{url}">{title}</a></div>'
+               '<p class="excerpt">Text</p></li></ul></div>'),
+    "yioop": ("yioop.com/?q={}&limit=0&f=api",
+              '<div class="result"><h2><a href="{url}">{title}</a></h2><p>Text</p></div>'),
     "abcnyheter": ("startsiden.abcnyheter.no/sok/?q={}&page=1",
                    '<ul class="results__list"><li class="result"><a href="{url}"><h3>{title}</h3></a>'
                    '<div>Text</div></li></ul>'),
@@ -38,7 +84,8 @@ class CandidateTests(unittest.TestCase):
         for name, (target, fixture) in CASES.items():
             with self.subTest(engine=name):
                 cfg = next(row for row in settings["engines"] if row["name"] == name)
-                self.assertEqual(cfg["engine"], "fynd" if name == "fynd" else "xpath" if isinstance(fixture, str) else "json_engine")
+                generic = "xpath" if isinstance(fixture, str) else "json_engine"
+                self.assertEqual(cfg["engine"], name if name in DEDICATED else generic)
                 engine = load_engine(dict(cfg, disabled=False, inactive=False))
                 self.assertFalse(engine.disabled)
                 self.assertIn("general", engine.categories)
@@ -47,14 +94,23 @@ class CandidateTests(unittest.TestCase):
                 engine.request(QUERY, params)
                 self.assertEqual(params["method"], "GET")
                 self.assertEqual(params["url"], "https://" + target.format(quote_plus(QUERY)))
-                for key in ("headers", "cookies", "data", "json", "impersonate", "curl_options"):
+                self.assertEqual(params["headers"], {"X-Requested-With": "XMLHttpRequest"} if name == "littlelayer" else {})
+                if name == "searchzee":
+                    self.assertEqual(set(params["cookies"]), {"szs"})
+                    self.assertEqual(UUID(params["cookies"]["szs"]).version, 4)
+                else:
+                    expected = {"yioopbiscuit": "something-that-looks-random"} if name == "yioop" else {}
+                    self.assertEqual(params["cookies"], expected)
+                for key in ("data", "json", "impersonate", "curl_options"):
                     self.assertFalse(params.get(key), key)
                 if isinstance(fixture, str):
                     response = GuardedResponse(200, text=fixture.format(url=PAGE, title=QUERY))
                 else:
                     response = GuardedResponse(200, json=fixture)
                 rows = engine.response(response)
-                self.assertEqual([(r.url, r.title, r.content) if name == "fynd" else (r["url"], r["title"], r["content"]) for r in rows], [(PAGE, QUERY, "Text")])
+                actual = ([(r.url, r.title, r.content) for r in rows] if name in DEDICATED
+                          else [(r["url"], r["title"], r["content"]) for r in rows])
+                self.assertEqual(actual, [(PAGE, QUERY, "Text")])
 
 
 if __name__ == "__main__":

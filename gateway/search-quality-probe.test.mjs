@@ -398,6 +398,23 @@ test('ambiguous protection status stops the probe before another call', async ()
   assert.equal(batch.searches[0].error_kind, 'invalid_response');
 });
 
+test('pace serial calls only between successful responses and the next request', async () => {
+  const events = [];
+  const queries = ['a', 'b', 'c'].map(query => ({ query }));
+  const call = async ({ query }) => {
+    events.push(query);
+    const value = { query, results: [], http_status: query === 'b' ? 429 : 200 };
+    return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+  };
+  for (const intervalMs of [-1, 0.5, NaN, Infinity, 2 ** 31]) {
+    await assert.rejects(runSearchBatch(queries, call, { intervalMs }), /PROBE_INTERVAL_MS/);
+  }
+  const result = await runSearchBatch(queries, call, { intervalMs: 12000, wait: async ms => events.push(ms) });
+  assert.deepEqual(events, ['a', 12000, 'b']);
+  assert.equal(result.untested, 1);
+  assert.equal(result.stopped, true);
+});
+
 test('stop the batch on a refusal, partial result, rate limit, challenge or transport error', async () => {
   for (const extra of [
     { error: { kind: 'outbound_protection_refused' } },
@@ -428,18 +445,32 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
   }
 });
 
-test('access denied stops a supply batch after the current response', async () => {
-  for (const classification of ['access_denied', 'forbidden']) {
+test('denied or cooling sources stop the batch even when another source returned results', async () => {
+  for (const extra of [{ failure_classes: { access_denied: 1 } }, { failure_classes: { forbidden: 1 } },
+    { engine_pool: { source: 'config', engines: ['a'], cooling: ['b'] } }, { engine_pool: { cooling: 'b' } }]) {
     let calls = 0;
     const result = await runSearchBatch([{ query: 'first' }, { query: 'second' }], async () => {
       calls++;
-      return { query: 'first', results: [{ title: 'x', url: 'https://example.org/x' }],
-        failure_classes: { [classification]: 1 }, http_status: 200 };
+      const value = { query: 'first', results: [{ title: 'x', url: 'https://example.org/x' }],
+        ...extra, http_status: 200 };
+      return { content: [{ type: 'text', text: JSON.stringify(value) }] };
     });
     assert.equal(calls, 1);
     assert.equal(result.stopped, true);
     assert.equal(result.untested, 1);
+    assert.equal(result.searches[0].error_kind, null);
+    assert.equal(result.searches[0].results.length, 1);
   }
+});
+
+test('unrelated cooldowns leave a healthy selected pool eligible for evaluation', async () => {
+  const result = await runSearchBatch([{ query: 'first' }, { query: 'second' }], async ({ query }) => {
+    const value = { query, results: [], engine_pool: { source: 'config', engines: ['a'], cooling: [] },
+      cooldown_engines: [{ engine: 'b' }] };
+    return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+  });
+  assert.equal(result.stopped, false);
+  assert.equal(result.searches.length, 2);
 });
 
 test('cooldown audit uses the selected pool and native attempts, excluding new post-search failures', () => {

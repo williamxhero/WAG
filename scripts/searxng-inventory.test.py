@@ -88,6 +88,18 @@ class InventoryTests(unittest.TestCase):
         report = self.report([dict(name="site", engine="shared")], rows)
         self.assertEqual(report["engines"][0]["failure_reasons"], {"captcha": 1, "http": 1})
 
+    def test_categories_count_names_once_and_keep_denial_separate_from_empty(self):
+        rows = [dict(name="site", engine="shared", categories=["general", "news", "news"]),
+                dict(name="other", engine="shared"), dict(name="pending", engine="fallback")]
+        report = self.report(rows, [
+            dict(engine="site", status=200, results=0, unresponsive=[["site", "access denied"]]),
+            dict(engine="other", results=1, unresponsive=[]),
+            dict(engine="other", unresponsive=[["other", "Suspended: timeout"]])])
+        self.assertEqual(report["category_counts"], {
+            "news": {"failed_or_unknown": 1, "mixed": 1},
+            "general": {"failed_or_unknown": 1, "unobserved": 1}})
+        self.assertEqual(report["engines"][0]["failure_reasons"], {"denied": 1})
+
     def test_suspension_is_not_a_success_or_empty_result(self):
         report = self.report([dict(name="test", engine="shared")],
                              [dict(engine="test", results=0, unresponsive=[["test", "Suspended: CAPTCHA"]])])

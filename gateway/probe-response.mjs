@@ -53,7 +53,11 @@ export function searchBatchFailure(response) {
   const status = response?.http_status ?? response?.status;
   const classes = response?.failure_classes;
   const engines = response?.outbound_protection?.engines;
+  // Only the current pool records exclusions that affected this request.
+  // The global cooldown snapshot can also include unrelated categories.
+  const cooling = response?.engine_pool?.cooling;
   return stopSignal(response) || (status != null && (status < 200 || status >= 300)) ||
+    (cooling != null && (!Array.isArray(cooling) || cooling.length > 0)) ||
     (classes != null && (typeof classes !== 'object' || Array.isArray(classes) ||
       Object.values(classes).some(count => count !== 0))) ||
     (response?.unresponsive_engines != null && (!Array.isArray(response.unresponsive_engines) ||

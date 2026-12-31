@@ -1,4 +1,5 @@
 [
+  {"engine": "searchrockit", "status": 200, "elapsed": 0.643, "results": 0, "unresponsive": [["searchrockit", "access denied"]]},
   {"engine": "sina", "status": 200, "elapsed": 0.231, "results": 10, "unresponsive": [], "sources": ["sina"]},
   {"engine": "sina", "status": 200, "elapsed": 0.162, "results": 10, "unresponsive": [], "sources": ["sina"]},
   {"engine": "tonline", "status": 201, "elapsed": 1.692, "unresponsive": [["tonline", "CAPTCHA"]]},

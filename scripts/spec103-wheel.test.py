@@ -27,7 +27,10 @@ class ReceiptTests(unittest.TestCase):
             return json.loads((config / name).read_bytes())
 
         pin = read("image-ci-artifact.json")
-        review = read("news-engine-review.json")
+        previous = read("news-engine-review.json")
+        review = read("chinaso-utc-review.json")
+        self.assertEqual(review["sources"], dict(previous["sources"],
+                         chinaso="10883ab07a188195f1c9ff4057c2510e431af09b1df2d1bf8bce3196b180870d"))
         self.assertTrue(checks["settles_body_timeout"](pin))
         self.assertEqual(review["fork_commit"], pin["fork_commit"])
         modules = {row["module"] for row in read("protection-artifact.json")["registry"]}

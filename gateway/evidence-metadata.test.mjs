@@ -5,6 +5,18 @@ import { classifyLowQualityResult, extractPageEvidence, filterLowQualityResults,
 const TODAY_HEADER = { date: 'Fri, 09 Oct 2026 00:00:00 GMT' };
 const RETRIEVED_AT = '2026-10-09T01:00:00.000Z';
 
+test('ChinaSo Unix seconds survive JSON normalization only with an explicit offset', () => {
+  const now = '2024-01-01T01:00:00.000Z';
+  const row = { engine: 'chinaso news', url: 'https://example.org/news', title: 'News' };
+  const old = normalizeSearchResult({ ...row, publishedDate: '2024-01-01T08:00:00', pubdate: '2024-01-01 08:00:00' }, now);
+  const fixed = normalizeSearchResult({ ...row, publishedDate: '2024-01-01T00:00:00+00:00', pubdate: '2024-01-01 00:00:00+0000' }, now);
+  assert.equal(old.published_at, null);
+  assert.equal(strictTimeRangeCompliance(old, 'day', now), 'unverified');
+  assert.equal(fixed.published_at, new Date(1704067200 * 1000).toISOString());
+  assert.equal(strictTimeRangeCompliance(fixed, 'day', now), 'within');
+  assert.equal(fixed.temporal_evidence[0].source, 'searxng.result.publishedDate');
+});
+
 // Fixed page HTML fixtures for SPEC issue #73. They are embedded rather than read from disk: the
 // offline release rehearsal (scripts/deploy.test.py) stages only this module and its test file into a
 // temp tree with `gateway/fixtures` excluded, so the suite must stay self-contained. Each value is the

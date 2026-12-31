@@ -1,5 +1,6 @@
 """Explicit synthetic/offline acceptance, NOT live 91-source coverage."""
 import contextlib
+from datetime import datetime, timezone
 import http.server
 import importlib.util
 import socket
@@ -201,10 +202,14 @@ class ProbeTests(unittest.TestCase):
             reply(handler, b"<article><h1>Transit</h1><p>New public bus service today.</p></article>")
         server, client = self.tls_fixture_contexts()
         # A datetime round trip rounds this fractional timestamp up at the expiry boundary.
-        start = int(time.time()) + 0.1234567
+        start = datetime(2026, 12, 27, tzinfo=timezone.utc).timestamp() + 0.1234567
         def tick(offset):
             policy.write_bytes(probe.canonical(config))
-            return poll.tick(catalog, policy, origin, self.directory, database, clock=lambda: start + offset)
+            # Keep retrieval and ingestion on the same simulated clock even on slow filesystems.
+            now = start + offset
+            stamp = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="milliseconds")
+            with patch.object(probe, "iso_now", return_value=stamp.replace("+00:00", "Z")):
+                return poll.tick(catalog, policy, origin, self.directory, database, clock=lambda: now)
         with fixture(respond, server) as (port, requests), patch.object(poll.probe, "SafeHTTP",
                 lambda journal, _: self.http(journal, port, context=client)):
             for invalid in (0, True, 91, None):
@@ -227,6 +232,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual((first["due"], first["processed"], first["requests"]), (2, 2, 4))
             events = [json.loads(line)["event"] for line in (self.directory / first["artifact"]).read_bytes().splitlines()]
             page = next(event for event in events if event["type"] == "page")
+            self.assertEqual(page["retrieved_at"], "2026-12-27T00:00:10.123Z")
             self.assertEqual(page["classification"], "unknown")
             self.assertEqual(page["feed_dates"], [])
             self.assertEqual(tick(610)["processed"], 0)

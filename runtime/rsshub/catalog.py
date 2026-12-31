@@ -10,7 +10,7 @@ CATALOG = HERE.parents[1] / "docs/subscription-validation-20261013.json"
 IMAGE = "ghcr.io/diygod/rsshub@sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa"
 
 
-def inspect():
+def inspect(*, handlers=False):
     images = [line.strip() for line in (HERE / "compose.yaml").read_text().splitlines()
               if line.strip().startswith("image:")]
     if images != ["image: " + IMAGE]:
@@ -19,10 +19,23 @@ def inspect():
     data = subprocess.check_output([
         "docker", "run", "--rm", "-i", "--pull", "never", "--network", "none",
         "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", "65534:65534", "--memory", "768m", "--pids-limit", "128", "--log-driver", "none",
         "--entrypoint", "node", IMAGE, "--input-type=module", "-", json.dumps(paths),
-    ], input=(HERE / "catalog.mjs").read_bytes(), timeout=30)
+    ], input=(HERE / ("handler-preview.mjs" if handlers else "catalog.mjs")).read_bytes(), timeout=60)
     result = json.loads(data)
     rows = result["rows"]
+    if handlers:
+        registry = json.loads((HERE.parents[1] / "scripts/spec82-rsshub-registry.json").read_bytes())
+        if (registry["image"] != IMAGE or result["basis"] != "offline_handler_preview"
+                or [row["route"] for row in rows] != paths
+                or any(row.get("pattern") != registry["routes"][row["route"]]["pattern"]
+                       or row.get("incomplete") for row in rows)):
+            raise ValueError("Incomplete handler preview")
+        missing = {row["route"] for row in rows if not row.get("host")}
+        if missing != {"/nbd/daily", "/163/news/rank/whole/click/day"}:
+            raise ValueError("Review changed handler entry points")
+        result["image"] = IMAGE
+        return result
     if [row["path"] for row in rows] != paths or result["basis"] != "offline_route_patterns":
         raise ValueError("Incomplete catalog report")
     result["image"] = IMAGE
@@ -42,6 +55,9 @@ def preview_registry(report):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--handlers"]:
+        print(json.dumps(inspect(handlers=True), sort_keys=True))
+        sys.exit(0)
     report = inspect()
     if report["missing"]:
         raise SystemExit("Review unmatched candidate patterns")

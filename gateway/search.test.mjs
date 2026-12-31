@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { listenHttp } from './fixtures/safe-listen.mjs';
-import { buildSearchParams, publicationDateCoverage, searchSearxng } from './search.mjs';
+import { buildSearchParams, publicationDateCoverage, searchSearxng, selectEngineLayer } from './search.mjs';
 import { extractPageEvidence } from './evidence-metadata.mjs';
-import { createEngineHealth } from './engine-health.mjs';
+import { createEngineHealth, enginePoolConfig } from './engine-health.mjs';
 
 const nativeDescriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
   registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
@@ -54,6 +57,55 @@ test('native timeout cools only the failed engine and an admitted empty probe cl
   await assert.rejects(search(), { kind: 'outbound_protection_refused', retryable: false });
   assert.equal(engineHealth.snapshot(t).cooldown_engines[0].until_ms, 21);
   assert.deepEqual(selected, ['bing,yandex', 'yandex', 'bing,yandex', 'bing,yandex']);
+});
+
+test('a validated upstream HTTP failure cools the timed-out image engine before another explicit call', async () => {
+  const engineHealth = createEngineHealth();
+  let sends = 0;
+  const search = () => searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query: 'cat', categories: 'images', engines: 'wikicommons.images' },
+    enginePools: { images: ['wikicommons.images', 'artic'] }, engineHealth,
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async () => {
+      sends++;
+      return Response.json({ results: [], outbound_protection: nativeStatus('partial', [
+        { engine: 'wikicommons.images', category: 'images', status: 'admitted', outcome: 'timeout' },
+      ]) }, { status: 503 });
+    },
+  });
+  await assert.rejects(search(), { kind: 'outbound_protection_refused', blockedReason: 'timeout' });
+  await assert.rejects(search(), { kind: 'search_engine_pool_empty' });
+  assert.equal(sends, 1);
+  assert.equal(engineHealth.shouldSkip('artic'), false);
+});
+
+test('reviewed image timeouts survive TTL, late success and a gateway restart for explicit and default calls', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wag-exclusion-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic',
+    WAG_SEARCH_EXCLUSION_DIR: dir, WAG_SEARCH_ENGINE_COOLDOWN_MS: '10', WAG_SEARCH_ENGINE_STATE_TTL_MS: '20' });
+  const health = createEngineHealth(config);
+  let sends = 0;
+  const options = { baseUrl: 'http://searxng.test', enginePools: config.pools, engineHealth: health,
+    input: { query: 'private query', categories: 'images' }, now: () => 1,
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async () => {
+      sends++;
+      return Response.json({ results: [], outbound_protection: nativeStatus('partial', [
+        { engine: 'artic', category: 'images', status: 'admitted', outcome: 'timeout' },
+      ]) }, { status: 503 });
+    } };
+  await assert.rejects(searchSearxng(options), { blockedReason: 'timeout' });
+  health.recordSuccess('artic');
+  assert.deepEqual(readdirSync(dir), ['artic.disabled']);
+  assert.equal(readFileSync(join(dir, 'artic.disabled'), 'utf8'), 'timeout\n');
+  for (const engineHealth of [health, createEngineHealth(config)]) {
+    for (const engines of [undefined, 'ARTIC']) {
+      await assert.rejects(searchSearxng({ ...options, engineHealth, now: () => 10000,
+        input: { ...options.input, engines } }), { kind: 'search_engine_pool_empty' });
+    }
+  }
+  assert.equal(sends, 1);
 });
 
 test('protected partial results never trigger empty retry, provider completion or GDELT', async () => {
@@ -674,4 +726,49 @@ test('a relaxed retry that drops time_range is reported as not applied', async (
   assert.equal(result.time_range_enforced, false);
   assert.match(result.time_range_note, /empty-result retry dropped it/);
   assert.equal(result.results[0].time_range_status, 'within');
+});
+
+test('image category selects the separately configured image engine pool', () => {
+  assert.equal(selectEngineLayer({ categories: 'images' }), 'images');
+  assert.equal(selectEngineLayer({ categories: 'general,images' }), 'images');
+  assert.equal(selectEngineLayer({ categories: 'news' }), 'news');
+  assert.equal(selectEngineLayer({ categories: 'images', time_range: 'day' }), 'images');
+});
+
+test('image queries never fall back to local or paid providers or retry empty recalls', async () => {
+  let calls = 0;
+  const options = { baseUrl: 'http://searxng.test', input: { query: 'report', categories: 'images', time_range: 'day' },
+    evidencePolicy: 'spec82_page_only', enginePools: { images: ['artic'] },
+    localIndex: assert.fail, providerRouting: { active: true, search: assert.fail },
+    fetchImpl: async () => { calls++; return Response.json({ results: [] }); } };
+  const reply = await searchSearxng(options);
+  assert.deepEqual(reply.results, []);
+  await assert.rejects(searchSearxng({ ...options, enginePools: {} }), /no image engines/);
+  await assert.rejects(searchSearxng({ ...options, enginePools: {},
+    input: { ...options.input, engines: 'yandex' } }), /no image engines/);
+  await assert.rejects(searchSearxng({ ...options, input: { ...options.input, engines: 'artic' },
+    engineHealth: { shouldSkip: () => true } }), /no available engines/);
+  assert.equal(calls, 1);
+});
+
+test('reviewed text searches cannot re-enable cooling engines by pinning names or categories', async t => {
+  const previous = process.env.WAG_SEARCH_REVIEWED_ONLY;
+  process.env.WAG_SEARCH_REVIEWED_ONLY = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.WAG_SEARCH_REVIEWED_ONLY;
+    else process.env.WAG_SEARCH_REVIEWED_ONLY = previous;
+  });
+  const engineHealth = createEngineHealth();
+  engineHealth.recordFailure('yandex', 'timeout');
+  const options = { baseUrl: 'http://searxng.test', engineHealth,
+    input: { query: 'report', categories: 'news', engines: 'YANDEX' }, fetchImpl: assert.fail };
+  await assert.rejects(searchSearxng(options), /no available engines/);
+  const reply = await searchSearxng({ ...options, input: { ...options.input, engines: 'yandex,chinaso news' },
+    fetchImpl: async url => {
+      const params = new URL(url).searchParams;
+      assert.equal(params.has('categories'), false);
+      assert.equal(params.get('engines'), 'chinaso news');
+      return Response.json({ results: [{ url: 'https://example.org/', engine: 'chinaso news', title: 'Report' }] });
+    } });
+  assert.deepEqual(reply.engine_pool.cooling, ['yandex']);
 });

@@ -6,7 +6,7 @@ test('complete deterministic release traverses real gateway/proxy and retains sc
   const fixture = await releaseFixture(t);
   const first = await fixture.evaluate();
   assert.equal(first.report.status, 'passed');
-  assert.equal(first.report.cases.length, 15, 'no required release case is hidden or skip-passed');
+  assert.equal(first.report.cases.length, 14, 'no required release case is hidden or skip-passed');
   assert.ok(first.report.cases.every(item => item.status === 'passed'), JSON.stringify(first.report.cases));
   assert.ok(first.report.cases.some(item => item.id === 'gateway-public' && item.dimension === 'connectivity'), 'public readiness is graded as connectivity, not core');
   assert.ok(Object.values(first.report.gates).every(gate => gate.passed), JSON.stringify(first.report.gates));
@@ -17,7 +17,6 @@ test('complete deterministic release traverses real gateway/proxy and retains sc
   assert.ok(fixture.received.some(item => item.url === '/stall' && item.host === 'deadline.fixture.test'));
   assert.ok(fixture.received.filter(item => item.url === '/').length >= 3, 'subsequent concurrent valid reads recover');
   assert.ok(fixture.authorities.every(authority => authority.startsWith('93.184.216.34:')));
-  assert.ok(fixture.browserCalls.some(call => call.name === 'browser_click'));
   assert.ok(fixture.counts().crawlCalls >= 3, 'render/screenshot/PDF traverse the production crawler adapter');
   const cached = await (await fixture.request('/readyz')).json();
   assert.equal(cached.ok, true);

@@ -33,17 +33,20 @@ HELPER = SOURCE / "scripts" / "searxng-overlay.py"
 WRAPPER = SOURCE / "scripts" / "searxng-apply-overlay.sh"
 OVERLAY = SOURCE / "config" / "searxng" / "settings-overlay.yml"
 
-# Engines the reviewed overlay turns on for a default (general) or news query.
-ENABLED = {"yandex", "bing", "chinaso news"}
+IMAGE_ENGINES = {
+    "artic", "devicons", "findthatmeme", "flickr", "frinkiac", "iconify", "imgur",
+    "naver images", "openclipart", "pinterest", "selfhst icons", "uxwing", "wikicommons.images",
+}
+ENABLED = {"yandex", "bing", "chinaso news"} | IMAGE_ENGINES
 # Engines the reviewed overlay keeps off, with the measured failure mode that
 # justifies it.  google news is listed on purpose: it is not a workaround for
 # google in this SearXNG release, it answers 403 from the same retired endpoint.
 DISABLED = {
     "quark", "google", "google news", "brave", "mojeek", "duckduckgo", "qwant",
     "baidu", "sogou", "360search", "startpage", "crowdview", "mwmbl",
-    "naver", "privacywall",
+    "naver", "privacywall", "openverse", "artstation", "baidu images", "giphy", "pixiv", "quark images",
 }
-BUDGET = 3.0
+BUDGET = 5.0
 CURRENT_A_ARTIFACT = "ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c"
 
 # A fixture shaped like the live file: unrelated sections, a secret_key, an
@@ -132,7 +135,7 @@ class OverlayReviewTests(unittest.TestCase):
         for name in DISABLED:
             self.assertTrue(merged[name]["disabled"], name)
 
-    def test_shared_query_budget_is_pinned_to_three_seconds(self):
+    def test_shared_query_budget_allows_cancellation_grace(self):
         outgoing = self.merged["outgoing"]
         self.assertEqual(outgoing["request_timeout"], BUDGET)
         self.assertEqual(outgoing["max_request_timeout"], BUDGET)
@@ -150,6 +153,70 @@ class OverlayReviewTests(unittest.TestCase):
             protection["artifact_manifest"],
             f"/opt/wag-searxng/artifacts/{CURRENT_A_ARTIFACT}/review.json",
         )
+
+    def test_candidate_registry_matches_overlay_and_gateway_image_pool(self):
+        from release import CHINASO_ROUTE, IMAGE_TARGET, REVIEWED_IMAGE_ADDITIONS
+        review = json.loads((OVERLAY.parent / "image-additions.json").read_text())
+        self.assertEqual(review["config_digest"], IMAGE_TARGET[1])
+        names = tuple(row["engine"] for row in review["additions"])
+        self.assertEqual(names, REVIEWED_IMAGE_ADDITIONS[CHINASO_ROUTE[1], IMAGE_TARGET])
+        self.assertEqual(names, tuple(sorted(IMAGE_ENGINES)))
+        template = (SOURCE / "config/gateway.env.template").read_text(encoding="utf8")
+        # Candidate registration alone does not qualify a source for live use.
+        self.assertIn("iconify", names)
+        self.assertEqual([line for line in template.splitlines() if "WAG_SEARCH_ENGINE_POOL_IMAGES=" in line],
+                         ["# WAG_SEARCH_ENGINE_POOL_IMAGES=iconify"])
+        for row in review["additions"]:
+            self.assertEqual(row["profile"]["settings"]["categories"], ["images"])
+            self.assertIs(row["profile"]["live_hold"], False)
+            self.assertEqual(row["capability"], "online_one_send")
+            self.assertEqual(self.engines(self.merged)[row["engine"]]["categories"], ["images"])
+
+    def test_image_config_rollback_retains_registry_and_reverses_settings(self):
+        from release import IMAGE_TARGET, IMAGE_ROLLBACK, IMAGE_PINS, verify_artifact_registry_transition
+        images, text = [dict(registry_digest=key[0], config_digest=key[1], artifact_digest="a" * 64,
+                             manifest_sha256=IMAGE_PINS[key], manifest=path)
+                        for key, path in ((IMAGE_TARGET, "/review.json"), (IMAGE_ROLLBACK, "/text-only.json"))]
+        base = {"use_default_settings": {"engines": {"keep_only": ["quark"]}},
+                "outgoing": {"request_timeout": 3.0, "max_request_timeout": 3.0,
+                             "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": text["manifest"]}},
+                "engines": [{"name": "quark", "disabled": True, "inactive": True}]}
+        verify_artifact_registry_transition(text, images, SOURCE)
+        verify_artifact_registry_transition(images, text, SOURCE)
+        active = self.helper.switched_settings(base, text, images)
+        self.assertEqual(len(active["engines"]), 1 + len(IMAGE_ENGINES))
+        self.assertEqual(self.helper.switched_settings(active, images, text), base)
+        for changed in (dict(text, manifest_sha256="0" * 64), dict(text, artifact_digest="b" * 64)):
+            with self.assertRaises(self.helper.ReleaseError):
+                self.helper.switched_settings(active, images, changed)
+
+    def test_image_switch_is_directional_and_preserves_existing_holds(self):
+        from unittest.mock import patch
+        from release import REVIEWED_IMAGE_ADDITIONS
+        pair = (("prior", "before"), ("candidate", "after"))
+        old, new = [dict(registry_digest=r, config_digest=c, manifest=f"/{r}/review.json") for r, c in pair]
+        base = {"use_default_settings": {"engines": {"keep_only": ["quark"]}},
+                "outgoing": {"wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": old["manifest"]}},
+                "engines": [{"name": "quark", "disabled": True, "inactive": True}]}
+        original = copy.deepcopy(base)
+        with self.assertRaises(self.helper.ReleaseError):
+            self.helper.switched_settings(base, old, new)
+        with patch.dict(REVIEWED_IMAGE_ADDITIONS, {pair: ("demo images",)}):
+            result = self.helper.switched_settings(base, old, new)
+            self.assertEqual(result["outgoing"]["max_request_timeout"], BUDGET)
+            self.assertEqual(result["outgoing"]["request_timeout"], BUDGET)
+            self.assertEqual(base, original)
+            self.assertEqual(result["engines"][0], original["engines"][0])
+            self.assertEqual(result["engines"][1], {"name": "demo images", "categories": ["images"],
+                                                   "disabled": False, "inactive": False})
+            self.assertEqual(result["use_default_settings"]["engines"]["keep_only"], ["demo images", "quark"])
+            with self.assertRaises(self.helper.ReleaseError):
+                self.helper.switched_settings(result, new, old)
+            base["use_default_settings"]["engines"]["keep_only"].append("other")
+            with self.assertRaises(self.helper.ReleaseError):
+                self.helper.switched_settings(base, old, new)
 
     def test_reviewed_native_route_switch_is_narrow_and_immutable(self):
         from release import CHINASO_ROUTE
@@ -203,7 +270,7 @@ class OverlayReviewTests(unittest.TestCase):
     def test_enabled_engine_timeouts_cannot_raise_the_budget(self):
         merged = self.engines(self.merged)
         for name in ENABLED:
-            self.assertEqual(merged[name].get("timeout"), BUDGET, name)
+            self.assertLessEqual(merged[name].get("timeout", BUDGET), BUDGET, name)
 
     def test_chinaso_direct_route_is_explicit_when_no_operator_override_exists(self):
         merged = self.engines(self.merged)
@@ -236,7 +303,7 @@ class OverlayReviewTests(unittest.TestCase):
         self.assertEqual(set(engines), set(self.names))
         for name in ENABLED:
             self.assertEqual(engines[name]["disabled"], False, name)
-            self.assertEqual(engines[name]["timeout"], BUDGET, name)
+            self.assertLessEqual(engines[name].get("timeout", BUDGET), BUDGET, name)
             self.assertTrue(engines[name]["categories"], name)
         self.assertTrue(engines["quark"]["inactive"])
         self.assertEqual(engines["chinaso news"]["categories"], ["news"])
@@ -251,7 +318,7 @@ class OverlayReviewTests(unittest.TestCase):
             "ceiling": lambda s: s["outgoing"].__setitem__("max_request_timeout", 8.0),
             "engine state": lambda s: self.engines(s)["quark"].__setitem__("disabled", False),
             "engine activity": lambda s: self.engines(s)["quark"].__setitem__("inactive", False),
-            "engine timeout": lambda s: self.engines(s)["bing"].__setitem__("timeout", 5.0),
+            "engine timeout": lambda s: self.engines(s)["bing"].__setitem__("timeout", 4.0),
             "engine categories": lambda s: self.engines(s)["chinaso news"].__setitem__("categories", ["general"]),
         }
         for label, mutate in mutations.items():

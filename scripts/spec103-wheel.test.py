@@ -113,11 +113,18 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_candidate_checks_require_matching_claim_receipt(self):
+        self.check_candidate_receipt("claim")
+
+    def test_image_release_requires_its_own_matching_claim_receipt(self):
+        self.assertNotEqual(checks["ci_pin"]("image")["fork_commit"], checks["ci_pin"]("claim")["fork_commit"])
+        self.check_candidate_receipt("image")
+
+    def check_candidate_receipt(self, profile):
         with self.assertRaises(ValueError):
             checks["ci_pin"]("../native")
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
-            pin = self.stage_pin(stage, "claim")
+            pin = self.stage_pin(stage, profile)
             version = ".".join(checks["runtime_identity"]()["python"].split(".")[:2])
             cross = stage / f"wag-native-cross-uid.test/runtime/lib/python{version}/site-packages"
             common = {**checks["runtime_identity"](), "wag_commit": "a" * 40, "verified_wheel_files": 2,
@@ -129,7 +136,7 @@ class ReceiptTests(unittest.TestCase):
                          ledger_unchanged_on_inspection=True, absent_refused=True, claimed=True,
                          interrupted_before_ingress=True, interrupted_after_ingress=True,
                          fresh_complete=True, historical_claim_isolated=True)
-            args = stage, common["wag_commit"], stage, "claim"
+            args = stage, common["wag_commit"], stage, profile
             with self.assertRaises(FileNotFoundError):
                 checks["verify_receipts"](*args)
             path.write_text(json.dumps(claim))
@@ -142,7 +149,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_outcomes_require_actual_execution_and_no_repeat_dispatch(self):
         ready = dict(backend_searches=0, upstream_connections=0, upstream_headers=0, proxy_connections=0,
-                     config_reads=1, crawler_ready_reads=1, playwright_reads_including_shell=3,
+                     config_reads=1, crawler_ready_reads=1,
                      config_handlers=1, engine_initializations=0, network_helpers=0,
                      core_only_exit=0, full_exit=0, http_status=200, search_status="passed", egress_status="passed")
         expired = dict(ready, full_exit=1, http_status=503, search_status="not_checked", egress_status="not_checked")
@@ -250,6 +257,22 @@ class ReceiptTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     verify_pair()
         body = mcp["body_deadline_fixture"]
+        image = checks["ci_pin"]("image")
+        with self.assertRaises(RuntimeError):
+            checks["verify_deadlines"](mcp, image)
+        with patch.dict(body):
+            del body["reason"]
+            body.update(status="recorded", search_status="refused", egress_status="not_checked",
+                        ledger_state="complete", ledger_outcome="timeout", upstream_headers=2,
+                        charged_attempts=2, retained_ledger_attempts=6,
+                        active_repeat_reason="release_consumed", stopped_repeat_reason="release_consumed")
+            checks["verify_deadlines"](mcp, image)
+            with self.assertRaises(RuntimeError):
+                verify_pair()
+            for key in tuple(body):
+                with self.subTest(missing=key), patch.dict(body), self.assertRaises(RuntimeError):
+                    del body[key]
+                    checks["verify_deadlines"](mcp, image)
         with patch.dict(body):
             del body["ledger_outcome"]
             with self.assertRaises(RuntimeError):
@@ -319,7 +342,6 @@ class ReceiptTests(unittest.TestCase):
                 (native["release_lifecycle"]["second_worker"], "engine_initializations", 1),
                 (native["release_lifecycle"]["second_worker"], "network_helpers", 1),
                 (native["release_lifecycle"]["second_worker"], "crawler_ready_reads", 0),
-                (native["release_lifecycle"]["second_worker"], "playwright_reads_including_shell", 2),
                 (native["release_lifecycle"]["second_worker"], "proxy_connections", 1),
                 (expired, "http_status", 200), (ready, "backend_searches", 1),
                 (migration, "pause_preserved", 1), (migration, "verified_wheel_files", 9),

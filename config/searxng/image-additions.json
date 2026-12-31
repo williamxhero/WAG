@@ -1,0 +1,283 @@
+{
+  "additions": [
+    {
+      "engine": "artic",
+      "module": "artic",
+      "aliases": [
+        "artic"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "arc",
+          "timeout": 4.0,
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "d2fc1fea8c5161d54cee4c2b861311c2c3fb30d3b2216022ac4b1869ebd6457c"
+    },
+    {
+      "engine": "devicons",
+      "module": "devicons",
+      "aliases": [
+        "devicons"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "di",
+          "timeout": 3.0,
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "c334ca38707677521123038a0aa8787b1ca251ea3d3c94e927a49fb6210a0a48"
+    },
+    {
+      "engine": "findthatmeme",
+      "module": "findthatmeme",
+      "aliases": [
+        "findthatmeme"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "ftm",
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "9cc3881ae68a17727c2e968262885f2de7a2050200a594e960e035e7a73e6ebe"
+    },
+    {
+      "engine": "flickr",
+      "module": "flickr_noapi",
+      "aliases": [
+        "flickr"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "fl",
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "b8a73aaf4ecd9dd8239a58bcaa0901796afb5b5ef1c1a739b7b7c922831ee5a4"
+    },
+    {
+      "engine": "frinkiac",
+      "module": "frinkiac",
+      "aliases": [
+        "frinkiac"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "frk",
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "0265077bfacf202694de1ee152d95b67afe8e968538c1b4a039324decf815837"
+    },
+    {
+      "engine": "iconify",
+      "module": "iconify",
+      "aliases": [
+        "iconify"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "ico",
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "148238b04b40315a1cc721f7f0e38ad60a5135ef4840b8b34d377d091b3709d2"
+    },
+    {
+      "engine": "imgur",
+      "module": "imgur",
+      "aliases": [
+        "imgur"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "img",
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "cdb6c9fd9b9e3896ece465d83871d8d2e4ea226f0cb4ccbddf363ab2939604a3"
+    },
+    {
+      "engine": "naver images",
+      "module": "naver",
+      "aliases": [
+        "naver images"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "naver_category": "images",
+          "categories": [
+            "images"
+          ],
+          "shortcut": "nvri",
+          "disabled": false,
+          "inactive": false
+        }
+      },
+      "source_digest": "cd9c949783c6e8ccf4c1ebfb78eb15fe9d779a5e1718d9cbe5ba4bde77345f89"
+    },
+    {
+      "engine": "openclipart",
+      "module": "openclipart",
+      "aliases": [
+        "openclipart"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "ocl",
+          "inactive": false,
+          "disabled": false,
+          "timeout": 30,
+          "categories": [
+            "images"
+          ]
+        }
+      },
+      "source_digest": "16381e378fa7179d0e94710fe42d56b9a39f88b2697de359004236d517b45951"
+    },
+    {
+      "engine": "pinterest",
+      "module": "pinterest",
+      "aliases": [
+        "pinterest"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "pin",
+          "categories": [
+            "images"
+          ],
+          "disabled": false,
+          "inactive": false
+        }
+      },
+      "source_digest": "7a6294bab6198e6220e1627eab4e074c4c3ed8960fe98dc781b36bd64dbda0ab"
+    },
+    {
+      "engine": "selfhst icons",
+      "module": "selfhst",
+      "aliases": [
+        "selfhst icons"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "si",
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "eb11b2a5640cd0c911f88528c72751af24fcd6a0b9dce444f85a9f39a87d7998"
+    },
+    {
+      "engine": "uxwing",
+      "module": "uxwing",
+      "aliases": [
+        "uxwing"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "ux",
+          "disabled": false,
+          "categories": [
+            "images"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "d45ebd5b84a21ae687b1ccf0776317b5630901ecee8d5f02ee1532e6ee970692"
+    },
+    {
+      "engine": "wikicommons.images",
+      "module": "wikicommons",
+      "aliases": [
+        "wikicommons.images"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "wci",
+          "categories": [
+            "images"
+          ],
+          "wc_search_type": "image",
+          "disabled": false,
+          "inactive": false
+        }
+      },
+      "source_digest": "3667414ca073fc79d1efc326f1a7f3333ee8cadf46c29da67e68b4f7fe3e1a08"
+    }
+  ],
+  "config_digest": "12d71748c8ec61c62871375e484db1dd53631185c80800ea7fbafc9ca5632585"
+}

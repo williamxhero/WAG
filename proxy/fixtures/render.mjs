@@ -1,7 +1,7 @@
 // External Crawl4AI renderer stand-in: real Chromium consumes the owned app's proxy config.
 import { createRequire } from 'node:module';
 
-const requireBrowser = createRequire(new URL('../../runtime/playwright-mcp/package.json', import.meta.url));
+const requireBrowser = createRequire(new URL('./render-runtime/package.json', import.meta.url));
 const { chromium } = requireBrowser('playwright');
 let input = '';
 for await (const chunk of process.stdin) input += chunk;

@@ -55,7 +55,7 @@ def validate_readiness(data):
     expected = "failed" if not data["core_ok"] else "passed" if data["public_connectivity_ok"] else "degraded"
     if data.get("status") != expected:
         raise ValueError("inconsistent gateway readiness status")
-    remaining = {"searxng_config": "core", "crawl4ai": "core", "playwright": "core",
+    remaining = {"searxng_config": "core", "crawl4ai": "core",
                  "searxng_search": "public_connectivity", "egress_proxy": "public_connectivity"}
     by_scope = {"core": [], "public_connectivity": []}
     for item in data["dependencies"]:
@@ -169,8 +169,6 @@ def main():
             return finish(1, "invalid_http_status", "curl returned no HTTP status")
         http_status = int(status)
         report["http_status"] = http_status
-        if mode == "playwright":
-            return finish(0) if http_status in (200, 400, 405, 406) else finish(1, "dependency_http_status", f"Playwright returned HTTP {http_status}: {body}")
         if (mode == "search" and http_status != 200) or (mode not in ("ready", "ready-core") and not 200 <= http_status < 300):
             return finish(1, "dependency_http_status", f"HTTP {http_status}: {body}")
         if mode == "http":

@@ -20,7 +20,7 @@ class BootstrapTests(unittest.TestCase):
         self.bin = self.base / "bin"
         self.effects = self.base / "effects"
         self.bin.mkdir()
-        for name in ("scripts", "config", "gateway", "crawl4ai", "systemd", "proxy", "runtime/playwright-mcp"):
+        for name in ("scripts", "config", "gateway", "crawl4ai", "systemd", "proxy"):
             (self.source / name).mkdir(parents=True)
         for file in (SOURCE / "config").glob("*.template"):
             shutil.copy2(file, self.source / "config" / file.name)

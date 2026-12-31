@@ -48,7 +48,7 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
     const url = new URL(req.url, 'http://searxng.test');
     if (url.pathname !== '/search') { res.writeHead(404).end('unexpected fixture path'); return; }
     res.setHeader('content-type', 'application/json');
-    const fixture = getBody(++calls);
+    const fixture = getBody(++calls, url.searchParams);
     res.statusCode = fixture.status ?? 200;
     res.end(JSON.stringify(fixture.body ?? fixture));
   });
@@ -105,6 +105,24 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
   });
   return { ...await connect(), connect, health, calls: () => calls };
 }
+
+test('tool discovery preserves structured refusals and validates successful search results', async t => {
+  const fixture = await searchFixture(t, () => SEARCH_BODY, {
+    WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'iconify',
+  });
+  const { tools } = await fixture.client.listTools();
+  const schema = tools.find(tool => tool.name === 'web_search').outputSchema;
+  assert.ok(schema.oneOf[0].required.includes('results'));
+  const refused = await fixture.search({ query: 'home', categories: 'images', engines: 'artic' });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.error.kind, 'search_engine_not_allowed');
+  const read = await fixture.client.callTool({ name: 'web_read', arguments: { url: 'http://127.0.0.1/' } });
+  assert.equal(read.isError, true);
+  assert.equal(read.structuredContent.error.kind, 'ssrf_blocked');
+  assert.equal(fixture.calls(), 0);
+  const success = await fixture.search({ query: 'home' });
+  assert.ok(success.structuredContent.results.length);
+});
 
 test('health confirms the running manifest binding without exposing it or searching', async t => {
   const manifest = '/opt/fixture/manifest.json';
@@ -600,6 +618,55 @@ test('normal web_search stays compatible: no news keys and unchanged engine orde
   assert.deepEqual(payload.publication_date_coverage,
     { total: 2, published_at: 0, published_on: 1, any_date: 1 });
   assert.equal(typeof payload.trace_id, 'string');
+});
+
+test('reviewed MCP pools exclude a suspended engine across processes without suppressing healthy sources', { timeout: 60000 }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'wag-reviewed-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_EXCLUSION_DIR: dir,
+    WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic,iconify' };
+  const calls = [];
+  const first = await searchFixture(t, (_, params) => {
+    calls.push(params.get('engines'));
+    return { results: [], unresponsive_engines: [['artic', 'suspended: timeout']] };
+  }, env);
+  const input = { query: 'home', categories: 'images', engines: 'artic' };
+  await first.search(input);
+  const second = await searchFixture(t, (_, params) => {
+    calls.push(params.get('engines'));
+    return { results: [] };
+  }, env);
+  const refused = await second.search(input);
+  assert.equal(refused.isError, true);
+  assert.equal(JSON.parse(refused.content[0].text).error.kind, 'search_engine_pool_empty');
+  await second.search({ query: 'home', categories: 'images' });
+  assert.deepEqual(calls, ['artic', 'iconify']);
+});
+
+test('web_search returns safe structured image URLs for image-category results', { timeout: 30000 }, async t => {
+  const requests = [];
+  const item = { title: 'Fixture image', url: 'https://images.example/item/1',
+    content: '', engine: 'artic', category: 'images', img_src: '/full.jpg', thumbnail_src: 'https://cdn.example/thumb.jpg' };
+  const { search } = await searchFixture(t, (_, params) => {
+    requests.push(params);
+    return { results: [item, { ...item, title: '', img_src: '/second.jpg' },
+      { ...item, engine: 'other', img_src: '/unexpected.jpg' }, { ...item, img_src: 'javascript:bad' },
+      { ...item, category: 'news', img_src: '/news.jpg' }] };
+  }, { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic,openverse' });
+  for (const args of [{ categories: 'images', engines: 'yandex' }, { categories: 'news,images' }, { engines: 'artic' }]) {
+    const refused = await search({ query: 'OpenAI', ...args });
+    assert.equal(refused.isError, true);
+  }
+  const result = await search({ query: 'OpenAI', categories: 'images', engines: 'artic' });
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].get('engines'), 'artic');
+  assert.equal(requests[0].has('categories'), false);
+  assert.equal(result.structuredContent.results.length, 2);
+  assert.equal(result.structuredContent.results[1].title, 'second.jpg');
+  assert.equal(result.structuredContent.results[0].image_url, 'https://images.example/full.jpg');
+  assert.equal(result.structuredContent.results[0].thumbnail_url, 'https://cdn.example/thumb.jpg');
+  assert.equal(result.structuredContent.results[0].image_alt, 'Fixture image');
 });
 
 test('web_search preserves filtered-result, dropped-time-range and engine-failure diagnostics', { timeout: 30000 }, async t => {

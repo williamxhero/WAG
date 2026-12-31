@@ -634,7 +634,7 @@ def run_gate(fork, wheel, evidence, profile="native"):
         with tempfile.TemporaryDirectory(prefix="wag-probe-accounting-") as accounting_root:
             accounting = json.loads(run(sys.executable, "-I", "-B", __file__, "--accounting", fork, wheel,
                                         accounting_root, stdout=subprocess.PIPE).stdout)
-        for arm in (("proxy", "direct") if profile == "claim" else ("proxy",)):
+        for arm in (("proxy", "direct") if profile in ("claim", "image") else ("proxy",)):
             with tempfile.TemporaryDirectory(prefix="wag-probe-timeout-") as timeout_root:
                 accounting[arm] = json.loads(run(sys.executable, "-I", "-B", __file__, "--timeout", fork,
                                                  wheel, timeout_root, arm, stdout=subprocess.PIPE, timeout=18).stdout)
@@ -696,7 +696,7 @@ def main():
     parser.add_argument("--fork-source", type=Path, required=True)
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
-    parser.add_argument("--profile", choices=("native", "claim"), default="native")
+    parser.add_argument("--profile", choices=("native", "claim", "image"), default="native")
     args = parser.parse_args()
     run_gate(args.fork_source.resolve(strict=True), args.wheel.resolve(strict=True), args.evidence, args.profile)
 

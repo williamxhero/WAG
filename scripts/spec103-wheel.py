@@ -27,7 +27,12 @@ def require_fields(receipt, **expected):
             raise RuntimeError(f"unexpected native fixture evidence: {key}")
 
 
-def verify_deadlines(mcp):
+def settles_body_timeout(pin):
+    # This fork cancels each slow read before releasing the ledger lock.
+    return pin.get("fork_commit") == "734154c6dec1e7604f2ef658cc17b2e589cf9afa"
+
+
+def verify_deadlines(mcp, pin):
     # Mirror the installed fixture's scheduling tolerance and per-stage send counts.
     for stage, searches in (("claim_deadline_fixture", 0), ("deadline_fixture", 1),
                             ("report_deadline_fixture", 1)):
@@ -41,12 +46,19 @@ def verify_deadlines(mcp):
     require_fields(mcp["report_deadline_fixture"], ledger_state="unknown", ingress_used=1,
                    replay_reason="release_evidence_unavailable", retained_ledger_attempts=4)
     body = mcp.get("body_deadline_fixture")
+    elapsed = body.get("elapsed_ms") if isinstance(body, dict) else None
+    if type(elapsed) is not int or not 0 < elapsed <= 10500:
+        raise RuntimeError("invalid upstream body elapsed time")
+    if settles_body_timeout(pin):
+        require_fields(body, status="recorded", search_status="refused", egress_status="not_checked",
+                       ledger_state="complete", ingress_used=1, ledger_outcome="timeout",
+                       upstream_headers=2, charged_attempts=2, same_id_refusals=2, same_id_repeat_transactions=0,
+                       active_repeat_reason="release_consumed", stopped_repeat_reason="release_consumed",
+                       retained_ledger_attempts=6)
+        return
     require_fields(body, status="unknown", ledger_state="unknown", ingress_used=1, ledger_outcome=None,
                    upstream_headers=1, charged_attempts=1, same_id_refusals=2, same_id_repeat_transactions=0,
                    stopped_repeat_reason="unfinished_attempt", retained_ledger_attempts=5)
-    elapsed = body.get("elapsed_ms")
-    if type(elapsed) is not int or not 0 < elapsed <= 10500:
-        raise RuntimeError("invalid upstream body elapsed time")
     for key in ("reason", "active_repeat_reason"):
         if body.get(key) not in ("lock_busy", "unfinished_attempt"):
             raise RuntimeError(f"invalid pending upstream body refusal: {key}")
@@ -81,7 +93,7 @@ def verify_outcomes(native, migration, pin, wheel_files):
     require_fields(native["release_mcp"].get("unused_ingress_fixture"),
                    unknown_id="release_consumed", expired_id="release_consumed",
                    backend_searches=0, connection_attempts=0, ingress_used=0)
-    verify_deadlines(native["release_mcp"])
+    verify_deadlines(native["release_mcp"], pin)
     race = native["release_mcp"].get("fresh_claim_fixture")
     require_fields(race, processes=2, completed_claims=1, winner_transactions=1,
                    loser_transactions=0, same_id_refusals=2)
@@ -111,7 +123,7 @@ def verify_outcomes(native, migration, pin, wheel_files):
         expired = phase in ("expired", "after_restore")
         status = "not_checked" if expired else "passed"
         require_fields(lifecycle.get(phase), backend_searches=0, upstream_connections=0, upstream_headers=0,
-                       config_reads=1, crawler_ready_reads=1, playwright_reads_including_shell=3,
+                       config_reads=1, crawler_ready_reads=1,
                        config_handlers=1, engine_initializations=0, network_helpers=0,
                        proxy_connections=0, core_only_exit=0, full_exit=int(expired),
                        http_status=503 if expired else 200, search_status=status, egress_status=status)
@@ -173,7 +185,7 @@ def unique_fields(pairs):
 
 
 def ci_pin(profile):
-    if profile not in ("native", "claim"):
+    if profile not in ("native", "claim", "image"):
         raise ValueError("unknown native CI profile")
     path = Path(__file__).resolve().parents[1] / "config/searxng" / f"{profile}-ci-artifact.json"
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
@@ -226,7 +238,7 @@ def verify_receipts(stage, wag_commit, migration_base, profile="native"):
                     module_root.parts[-3:-1] != ("lib", f"python{version}") or not under_cross_uid_venv):
                 raise RuntimeError(
                     f"{name} install path is outside the pinned cross-UID Python {version} venv: module_root={module_root}")
-    if profile == "claim":
+    if profile in ("claim", "image"):
         claim = json.loads((stage / "claim-evidence.json").read_bytes(), object_pairs_hook=unique_fields)
         require_fields(claim, **expected, fork_tree=pin["fork_tree"], scope="offline-synthetic",
                        verified_wheel_files=receipts[0]["verified_wheel_files"],

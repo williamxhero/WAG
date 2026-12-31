@@ -23,8 +23,8 @@ jobs:
         run: npm --prefix gateway ci --ignore-scripts --no-audit --no-fund
       - name: Provision locked browser packages and isolated Chromium
         run: |
-          npm --prefix runtime/playwright-mcp ci --ignore-scripts --no-audit --no-fund
-          node runtime/playwright-mcp/node_modules/playwright/cli.js install --with-deps chromium
+          npm --prefix proxy/fixtures/render-runtime ci --ignore-scripts --no-audit --no-fund
+          node proxy/fixtures/render-runtime/node_modules/playwright/cli.js install --with-deps chromium
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -121,6 +121,9 @@ jobs:
           - profile: claim
             title: SPEC103 read-only claim candidate
             artifact: wag-spec103-claim-candidate
+          - profile: image
+            title: SPEC103 protected image release
+            artifact: wag-spec103-image-evidence
     name: ${{ matrix.title }}
     env:
       PROFILE: ${{ matrix.profile }}
@@ -242,7 +245,7 @@ jobs:
             ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" "$PATH" \
               "$stage/runtime/bin/python" -B "$@"
           }
-          if [[ "$PROFILE" == claim ]]; then
+          if [[ "$PROFILE" == claim || "$PROFILE" == image ]]; then
             run_isolated_python -I scripts/spec103-claim-acceptance.py \
               .native-fork "$stage"/wheels/*.whl "$stage/claim-evidence.json" "$FORK_COMMIT" "$WHEEL_SHA256"
           fi

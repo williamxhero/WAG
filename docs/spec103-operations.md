@@ -317,6 +317,30 @@ If interrupted, preserve the archive and pending marker for inspection.
 Commit the same activated transaction with native and gateway services running.
 The consumed claim stays unknown and public readiness stays degraded.
 
+If a reviewed image engine addition failed at `native_start` before any release
+claim, inspect the restored, held transaction with
+`release.py reconcile-rotation TRANSACTION --release-id ORIGINAL_ID --startup --inspect-only`.
+The coordinator checks the original release ID against the ledger in read-only
+mode. An existing claim or an unreadable ledger keeps senders held. Proceed only
+after `rotation=verified`. Repeat the command once without `--inspect-only`,
+keeping `--startup`. Verify core readiness before committing. This restores
+core services without sending a search or establishing public readiness.
+
+## Review disabled search engines
+
+With `WAG_SEARCH_REVIEWED_ONLY=1`, a failed engine stays out of both default
+and explicit requests after its cooldown expires. The gateway unit sets
+`WAG_SEARCH_EXCLUSION_DIR` to `/data/web-access-gateway/data/engine-exclusions`
+so exclusions survive restarts. Each marker uses the URL-encoded engine name
+and a `.disabled` suffix. It records only a failure category. A persistence
+error leaves the in-memory exclusion active and logs a warning. Repair storage
+and confirm the marker exists before restarting.
+
+After independent verification of recovery, archive only that engine's marker
+outside the directory and restart the gateway. Native holds and rate limits
+still apply. An empty search or a busy shared ledger alone does not disable
+an engine.
+
 ## Roll back a release
 
 Restore the WAG code and SearXNG configuration only after confirming compatibility with the current schema-v2 ledger, the same external identity, and the prior approved artifact. Confirm the WAG caller has zero-search readiness and a compatible protection adapter. If either side is incompatible or unverified, keep the affected search process and automated callers stopped. Report degraded readiness until a compatible configuration is verified.

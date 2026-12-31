@@ -45,8 +45,8 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-cer
 
 install -d -o "$APP_USER" -g "$APP_GROUP" -m 0750 \
   "$ROOT" "$ROOT/config" "$ROOT/secrets" "$ROOT/scripts" "$ROOT/runtime" \
-  "$ROOT/runtime/gateway" "$ROOT/runtime/crawl4ai-service" "$ROOT/runtime/playwright-mcp" "$ROOT/runtime/proxy" \
-  "$ROOT/data/crawl4ai" "$ROOT/data/playwright/output" "$ROOT/logs" "$ROOT/artifacts/crawl4ai" "$ROOT/systemd" "$ROOT/compose"
+  "$ROOT/runtime/gateway" "$ROOT/runtime/crawl4ai-service" "$ROOT/runtime/proxy" \
+  "$ROOT/data/crawl4ai" "$ROOT/logs" "$ROOT/artifacts/crawl4ai" "$ROOT/systemd" "$ROOT/compose"
 
 if [[ "$gateway_source" != "$ROOT/runtime/gateway" ]]; then
   cp -a "$gateway_source/." "$ROOT/runtime/gateway/"
@@ -62,9 +62,6 @@ if [[ "$SOURCE_ROOT/scripts" != "$ROOT/scripts" ]]; then
 fi
 if [[ "$SOURCE_ROOT/config" != "$ROOT/config" ]]; then
   cp -a "$SOURCE_ROOT/config/." "$ROOT/config/"
-fi
-if [[ "$SOURCE_ROOT/runtime/playwright-mcp" != "$ROOT/runtime/playwright-mcp" ]]; then
-  cp -a "$SOURCE_ROOT/runtime/playwright-mcp/." "$ROOT/runtime/playwright-mcp/"
 fi
 if [[ "$SOURCE_ROOT/proxy" != "$ROOT/runtime/proxy" ]]; then cp -a "$SOURCE_ROOT/proxy/." "$ROOT/runtime/proxy/"; fi
 chmod 0750 "$ROOT/scripts/"*.sh
@@ -101,11 +98,6 @@ if [[ ! -x "$ROOT/runtime/node/bin/node" ]] || [[ "$("$ROOT/runtime/node/bin/nod
 fi
 
 runuser -u "$APP_USER" -- env PATH="$ROOT/runtime/node/bin:$PATH" "$ROOT/runtime/node/bin/npm" ci --omit=dev --ignore-scripts --prefix "$ROOT/runtime/gateway"
-runuser -u "$APP_USER" -- env PATH="$ROOT/runtime/node/bin:$PATH" "$ROOT/runtime/node/bin/npm" ci --omit=dev --prefix "$ROOT/runtime/playwright-mcp"
-playwright_executable="$ROOT/runtime/playwright-browsers/chromium-1237/chrome-linux64/chrome"
-if [[ ! -x "$playwright_executable" ]]; then
-  runuser -u "$APP_USER" -- env PATH="$ROOT/runtime/node/bin:$PATH" PLAYWRIGHT_BROWSERS_PATH="$ROOT/runtime/playwright-browsers" "$ROOT/runtime/playwright-mcp/node_modules/.bin/playwright-mcp" install-browser chromium
-fi
 
 runuser -u "$APP_USER" -- python3 -m venv "$ROOT/runtime/crawl4ai-venv"
 runuser -u "$APP_USER" -- env HTTP_PROXY="$PROXY_URL" HTTPS_PROXY="$PROXY_URL" NO_PROXY="$INTERNAL_NO_PROXY" "$ROOT/runtime/crawl4ai-venv/bin/pip" install --upgrade pip wheel
@@ -115,17 +107,16 @@ runuser -u "$APP_USER" -- env HTTP_PROXY="$PROXY_URL" HTTPS_PROXY="$PROXY_URL" N
 runuser -u "$APP_USER" -- env HTTP_PROXY="$PROXY_URL" HTTPS_PROXY="$PROXY_URL" NO_PROXY="$INTERNAL_NO_PROXY" "$ROOT/runtime/crawl4ai-venv/bin/pip" freeze > "$ROOT/config/crawl4ai-requirements.lock"
 chown "$APP_USER:$APP_GROUP" "$ROOT/config/crawl4ai-requirements.lock" "$ROOT/logs/crawl4ai-doctor.log"
 
-for unit in web-access-egress-proxy.service web-access-crawl4ai.service web-access-playwright.service web-access-gateway.service web-access-healthcheck.service web-access-healthcheck.timer; do
+for unit in web-access-egress-proxy.service web-access-crawl4ai.service web-access-gateway.service web-access-healthcheck.service web-access-healthcheck.timer; do
   ln -sfn "$ROOT/systemd/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable web-access-egress-proxy.service web-access-crawl4ai.service web-access-playwright.service web-access-gateway.service web-access-healthcheck.timer
+systemctl enable web-access-egress-proxy.service web-access-crawl4ai.service web-access-gateway.service web-access-healthcheck.timer
 systemctl restart web-access-egress-proxy.service
 systemctl restart web-access-crawl4ai.service
-systemctl restart web-access-playwright.service
 systemctl restart web-access-gateway.service
 systemctl start web-access-healthcheck.timer
 WAG_ROOT="$ROOT" "$ROOT/scripts/install-artifact-cleanup.sh"
 
-echo "Installed native Crawl4AI, native Playwright MCP, and the authenticated gateway."
+echo "Installed native Crawl4AI, and the authenticated gateway."
 echo "Read the token locally with: ssh yosef-server 'sudo cat $ROOT/secrets/gateway.env'"

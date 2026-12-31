@@ -61,7 +61,8 @@ function parseHttpUrl(value, base) {
 
 function safeUrl(value, base) {
   const raw = text(value);
-  return raw ? parseHttpUrl(raw, base)?.href ?? null : null;
+  const parsed = raw && parseHttpUrl(raw, base);
+  return parsed && !parsed.username && !parsed.password ? parsed.href : null;
 }
 
 export function normalizeUrlForDedup(value) {
@@ -836,6 +837,8 @@ export function normalizeSearchResult(item, retrievedAt = new Date().toISOString
     host: parseHttpUrl(url)?.hostname.toLowerCase() ?? '',
     search_engine: text(item?.engine) || null,
   };
+  const imageUrl = safeUrl(item?.img_src ?? item?.image_url ?? item?.image, url);
+  const thumbnailUrl = safeUrl(item?.thumbnail_src ?? item?.thumbnail ?? item?.thumbnail_url, url);
   const temporalEvidence = [];
   if (published) temporalEvidence.push({ kind: 'published_at', value: published.value, on: published.on, precision: published.precision, source: published.source });
   else if (pathPublished) temporalEvidence.push({ kind: 'published_on', value: null, on: pathPublished.on, precision: pathPublished.precision, source: pathPublished.source });
@@ -849,6 +852,8 @@ export function normalizeSearchResult(item, retrievedAt = new Date().toISOString
     content: `${prefix}${text(item?.content)}`,
     engine: item?.engine,
     category: item?.category,
+    ...(imageUrl ? { image_url: imageUrl, image_alt: text(item?.img_alt ?? item?.image_alt ?? item?.title) } : {}),
+    ...(thumbnailUrl ? { thumbnail_url: thumbnailUrl } : {}),
     published_at: published?.value ?? null,
     published_on: published?.on ?? pathPublished?.on ?? null,
     precision: published?.precision ?? pathPublished?.precision ?? null,
@@ -867,11 +872,16 @@ function searchResultCompleteness(result) {
     (result.source?.host ? 20 : 0);
 }
 
-export function normalizeSearchResults(items, retrievedAt = new Date().toISOString(), limit = 20) {
+export function normalizeSearchResults(items, retrievedAt = new Date().toISOString(), limit = 20, { images = false } = {}) {
   const unique = new Map();
   for (const item of Array.isArray(items) ? items : []) {
     const result = normalizeSearchResult(item, retrievedAt);
-    const key = normalizeUrlForDedup(result.url);
+    if (images) {
+      if (!result.image_url || !safeUrl(result.url)) continue;
+      result.title = text(result.title) || result.image_alt || new URL(result.image_url).pathname.split('/').at(-1) || 'Image';
+      result.image_alt ||= result.title;
+    }
+    const key = normalizeUrlForDedup(images ? result.image_url : result.url);
     const previous = unique.get(key);
     if (!previous || searchResultCompleteness(result) > searchResultCompleteness(previous)) unique.set(key, result);
   }

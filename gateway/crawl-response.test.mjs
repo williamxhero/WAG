@@ -34,13 +34,14 @@ async function fixture(t, env = {}) {
     res.setHeader('content-type', 'application/json');
     if (response.falseLength) res.setHeader('x-fixture-content-length', response.falseLength);
     res.statusCode = response.status ?? 200;
-    const body = response.body;
+    // Fragment wire bytes, including splits within multibyte UTF-8 characters.
+    const body = Buffer.from(response.body, 'utf8');
     const chunkSize = response.chunkSize ?? 65536;
     res.on('close', () => { if (!res.writableEnded) aborted = true; });
     try {
       for (let offset = 0; offset < body.length; offset += chunkSize) {
         if (res.destroyed) break;
-        if (!res.write(body.slice(offset, offset + chunkSize))) await once(res, 'drain');
+        if (!res.write(body.subarray(offset, offset + chunkSize))) await once(res, 'drain');
         if (response.slow) await new Promise(resolve => setTimeout(resolve, 5));
       }
       if (!res.destroyed) res.end();

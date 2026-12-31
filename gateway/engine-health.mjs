@@ -12,11 +12,10 @@
 //      return zero results.
 //   3. Add a *bounded, in-memory* local cooldown for the failure classes that arrive *without* a
 //      SearXNG `suspended_time` (`timeout` / `upstream_error` / `crash`), so those are not retried on
-//      every single request. Nothing is persisted: a process restart forgets everything, which is
-//      intentional — WAG never fakes a durable supply state.
-//
-// Everything in this file is a pure function or a small state machine so it can be unit-tested
-// without a real CAPTCHA, a live SearXNG, or shared proxy access.
+//      every single request. Reviewed pools additionally retain exclusions until operator review.
+
+import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 export const FAILURE_CLASSES = ['captcha', 'timeout', 'rate_limited', 'upstream_error', 'crash', 'forbidden', 'unknown'];
 
@@ -121,9 +120,17 @@ function readPositiveInt(value, fallback) {
 // unconfigured deployment behaves exactly as before — this is the rollback guarantee.
 export function enginePoolConfig(env = process.env) {
   return {
-    pools: {
+    reviewedOnly: env.WAG_SEARCH_REVIEWED_ONLY === '1',
+    exclusionDir: env.WAG_SEARCH_EXCLUSION_DIR,
+    pools: env.WAG_SEARCH_REVIEWED_ONLY === '1' ? {
+      general: ['yandex'],
+      news: ['chinaso news'],
+      images: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES),
+      strict: ['chinaso news'],
+    } : {
       general: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_GENERAL),
       news: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_NEWS),
+      images: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES),
       strict: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_STRICT),
     },
     cooldownMs: readPositiveInt(env.WAG_SEARCH_ENGINE_COOLDOWN_MS, DEFAULT_ENGINE_COOLDOWN_MS),
@@ -135,8 +142,24 @@ export function enginePoolConfig(env = process.env) {
 // failure doubles it up to `stateTtlMs`, so a persistently broken engine backs off instead of being
 // retried on every request. Once the cooldown expires the engine is half-open: it is tried again, and
 // a success clears its state while another failure extends the cooldown (bounded by `stateTtlMs`).
-export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, stateTtlMs = DEFAULT_ENGINE_STATE_TTL_MS, now = () => Date.now() } = {}) {
+export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, stateTtlMs = DEFAULT_ENGINE_STATE_TTL_MS,
+  now = () => Date.now(), reviewedOnly = false, pools = {}, exclusionDir } = {}) {
   const entries = new Map();
+  const reviewed = new Set(reviewedOnly ? Object.values(pools).flat() : []);
+  const excluded = new Set();
+  const marker = engine => join(exclusionDir, encodeURIComponent(engine) + '.disabled');
+
+  function exclude(engine, reason) {
+    if (!reviewed.has(engine) || excluded.has(engine)) return;
+    excluded.add(engine);
+    if (!exclusionDir) return;
+    try {
+      mkdirSync(exclusionDir, { recursive: true, mode: 0o700 });
+      writeFileSync(marker(engine), reason + '\n', { flag: 'wx', mode: 0o600, flush: true });
+    } catch (error) {
+      if (error.code !== 'EEXIST') console.error('Unable to persist reviewed engine exclusion');
+    }
+  }
 
   function prune(t) {
     for (const [engine, entry] of entries) {
@@ -144,9 +167,17 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
     }
   }
 
-  // True while the engine is inside its cooldown. After the cooldown it is allowed back (half-open).
+  // Only ordinary pools reopen automatically after a cooldown.
   function shouldSkip(engine, t = now()) {
     prune(t);
+    if (excluded.has(engine)) return true;
+    if (exclusionDir && reviewed.has(engine)) {
+      try {
+        if (lstatSync(marker(engine), { throwIfNoEntry: false })) return true;
+      } catch {
+        return true;
+      }
+    }
     const entry = entries.get(engine);
     return Boolean(entry && (entry.until > t || entry.probing));
   }
@@ -155,6 +186,7 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
     if (!engine) return { engine, failureClass: 'unknown', cooled: false };
     prune(t);
     const failureClass = classifyFailureReason(rawReason);
+    if (failureClass !== 'unknown' || hasSearxngSuspension(rawReason)) exclude(engine, failureClass);
     // SearXNG's suspended responses already carry the engine's own backoff state.
     // Do not add a second WAG cooldown for a suspended timeout or upstream failure.
     if (!LOCALLY_COOLED_CLASSES.has(failureClass) || hasSearxngSuspension(rawReason)) {
@@ -204,8 +236,11 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
           const timedOut = new Set();
           const responsive = new Set();
           const unsuccessful = new Set();
-          for (const { engine, status, outcome } of protection.engines) {
+          for (const { engine, status, outcome, reason } of protection.engines) {
             if (status === 'skipped') continue;
+            if (reason === 'cooldown' || (status === 'admitted' &&
+                ['captcha', 'rate_limited', 'challenge_unknown', 'access_denied', 'error',
+                  'runtime_error', 'parser_error'].includes(outcome))) exclude(engine, reason ?? outcome);
             if (status === 'admitted' && (outcome === 'ok' || outcome === 'empty')) {
               responsive.add(engine);
             } else {

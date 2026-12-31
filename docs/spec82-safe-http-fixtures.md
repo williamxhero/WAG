@@ -86,7 +86,7 @@ Windows pinned Node：`C:/Users/will/AppData/Local/hermes/tools/node-26.7.0-win3
 
 ```sh
 npm --prefix gateway ci --ignore-scripts --no-audit --no-fund
-npm --prefix runtime/playwright-mcp ci --ignore-scripts --no-audit --no-fund
+npm --prefix proxy/fixtures/render-runtime ci --ignore-scripts --no-audit --no-fund
 ```
 
 仅Windows测试环境：`WAG_TEST_CHROMIUM_EXECUTABLE=C:/Program Files/Google/Chrome/Application/chrome.exe`、`PLAYWRIGHT_SKIP_BROWSER_GC=1`。真实isolated headless，不碰用户窗口/profile、不假浏览器，不启用真实API/live opt-in。

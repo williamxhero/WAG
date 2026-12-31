@@ -695,7 +695,7 @@ def report_timeout_check(command, env, tx, observations, ledger, replay_unavaila
             "replay_reason": replayed["reason"], "retained_ledger_attempts": len(attempts)}
 
 
-def body_timeout_check(command, env, tx, observations, ledger, wire, body):
+def body_timeout_check(command, env, tx, observations, ledger, wire, body, manifest):
     before = observations.read_bytes()
     initial_headers = wire.headers
     with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
@@ -726,24 +726,40 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
     result = json.loads(first.stdout)
     active, stopped = (json.loads(repeat.stdout) for repeat in (active_repeat, stopped_repeat))
     pending_reasons = {"lock_busy", "unfinished_attempt"}
-    for repeat, refused, reasons in ((active_repeat, active, pending_reasons), (stopped_repeat, stopped, {"unfinished_attempt"})):
-        if (repeat.returncode != 1 or refused.get("reason") not in reasons
-                or refused["backend_transactions"] != 0):
-            raise RuntimeError(f"release with an unfinished native read was not refused: {refused}")
     with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
-        attempts = db.execute("SELECT outcome,connection_attempted,http_attempted FROM attempts WHERE attempt_id>? "
+        attempts = db.execute("SELECT outcome,connection_attempted,http_attempted,engine FROM attempts WHERE attempt_id>? "
                               "ORDER BY attempt_id", (last_attempt,)).fetchall()
         claim = db.execute("SELECT state,ingress_used,evidence_json FROM release_checks WHERE release_id=?",
                            (BODY_RELEASE_ID,)).fetchone()
         retained = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
-    if (first.returncode != 1 or result.get("status") != "unknown" or result.get("reason") not in pending_reasons
+    checks = runpy.run_path(str(SOURCE / "scripts/spec103-wheel.py"))
+    settled = checks["settles_body_timeout"](manifest)
+    active_reasons = {"release_consumed"} if settled else pending_reasons
+    stopped_reasons = {"release_consumed"} if settled else {"unfinished_attempt"}
+    for repeat, refused, reasons in ((active_repeat, active, active_reasons), (stopped_repeat, stopped, stopped_reasons)):
+        if (repeat.returncode != 1 or refused.get("status") != "refused" or refused.get("reason") not in reasons
+                or refused["backend_transactions"] != 0):
+            raise RuntimeError(f"unexpected body deadline replay: {first.returncode}, {result}, {active}, {stopped}, "
+                               f"{attempts}, {claim[:2] if claim else None}, {bool(claim and claim[2])}, "
+                               f"{retained}, {wire.headers - initial_headers}, {(pending / 'search-evidence.json').exists()}")
+    if settled:
+        valid = (result.get("status") == "recorded" and result.get("search_status") == "refused"
+                 and result.get("egress_status") == "not_checked" and claim and claim[:2] == ("complete", 1)
+                 and claim[2] and json.loads(claim[2])["search"]["status"] == "refused"
+                 and sorted(attempts) == [("timeout", 1, 1, engine) for engine in ("bing", "quark")])
+    else:
+        valid = (result.get("status") == "unknown" and result.get("reason") in pending_reasons
+                 and [row[:3] for row in attempts] == [(None, 1, 1)] and claim == ("unknown", 1, None))
+    if (first.returncode != 1 or not valid
             or result.get("release_id") != BODY_RELEASE_ID or result["backend_transactions"] != 1
             or not 0 < result["elapsed_ms"] <= 10500 or not body.sent.is_set()
-            or wire.headers - initial_headers != 1 or attempts != [(None, 1, 1)] or claim != ("unknown", 1, None)
+            or wire.headers - initial_headers != len(attempts)
             or observations.read_bytes() != before + b"search\n" or (pending / "search-evidence.json").exists()):
         raise RuntimeError(f"upstream body deadline disagreed: {result}, {attempts}, "
                            f"{claim[:2] if claim else None}, {body.sent.is_set()}, {wire.headers - initial_headers}")
-    return {"status": result["status"], "reason": result["reason"], "elapsed_ms": result["elapsed_ms"],
+    detail = ({"search_status": result["search_status"], "egress_status": result["egress_status"]}
+              if settled else {"reason": result["reason"]})
+    return {"status": result["status"], **detail, "elapsed_ms": result["elapsed_ms"],
             "upstream_headers": wire.headers - initial_headers, "charged_attempts": len(attempts),
             "ledger_outcome": attempts[0][0], "ledger_state": claim[0], "ingress_used": claim[1],
             "same_id_refusals": 2, "same_id_repeat_transactions": 0,
@@ -794,7 +810,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
     exits = []
     with ExitStack() as stack:
         # The shell probes these fixed ports only in the isolated loopback namespace.
-        peers = [(11235, CorePeer), (8931, CorePeer)]
+        peers = [(11235, CorePeer)]
         if phase == "search_only":
             peers.append((7895, RejectProxy))
         for port, handler in peers:
@@ -834,10 +850,8 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
         raise RuntimeError("expected only the native config handler during readiness")
     polled = observed[len(prior_calls):]
     # Two shell invocations also contact /healthz and /mcp directly. Only the
-    # gateway checks /readyz and contributes the third Playwright request.
     crawler_reads = core_requests.count((11235, "/readyz"))
-    playwright_reads = core_requests.count((8931, "/mcp"))
-    if (crawler_reads, core_requests.count((11235, "/healthz")), playwright_reads) != (1, 2, 3):
+    if (crawler_reads, core_requests.count((11235, "/healthz"))) != (1, 2):
         raise RuntimeError(f"unexpected cold and cached core traffic: {core_requests}")
     searches = len(observations.read_text().splitlines()) - len(initial_searches)
     connections = wire.accepts - initial_connections
@@ -846,7 +860,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
             or (initial_accepts is not None and proxy_log.read_bytes() != initial_accepts)):
         raise RuntimeError("health polling attempted a search, upstream request, or public probe")
     return {"core_only_exit": exits[0], "full_exit": exits[1], "http_status": ready["http_status"],
-            "crawler_ready_reads": crawler_reads, "playwright_reads_including_shell": playwright_reads,
+            "crawler_ready_reads": crawler_reads,
             "config_handlers": polled.count("config"), "engine_initializations": polled.count("engine_init"),
             "network_helpers": polled.count("network_helper"),
             "config_reads": len(reads) - len(prior_configs), "backend_searches": searches, "upstream_headers": headers,
@@ -1059,7 +1073,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lif
         env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "HOME") if key in os.environ}
         env.update(GATEWAY_HOST="127.0.0.1", GATEWAY_BIND_HOST="127.0.0.1", GATEWAY_ALLOWED_HOSTS="127.0.0.1",
                    GATEWAY_PORT=str(port), GATEWAY_TOKEN="synthetic-native-mcp-acceptance-token",
-                   PLAYWRIGHT_MCP_URL="http://127.0.0.1:8931/mcp", CRAWL4AI_TOKEN="synthetic-crawler",
+                   CRAWL4AI_TOKEN="synthetic-crawler",
                    EGRESS_PROXY="http://127.0.0.1:7895",
                    GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp", ARTIFACT_DIR=str(root / "artifacts"),
                    WAG_PROTECTION_MANIFEST=str(manifest_path), WAG_PROTECTION_MANIFEST_SHA256=digest(manifest_path),
@@ -1143,7 +1157,7 @@ dns.lookup = (host, options) => {
             if not parked_expired.exists():
                 raise RuntimeError("the preceding parked search did not expire")
             resume_search.touch()
-            body_expired = body_timeout_check(command, env, tx, observations, ledger, fixture.tls_server, body)
+            body_expired = body_timeout_check(command, env, tx, observations, ledger, fixture.tls_server, body, manifest)
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
             "fresh_claim_fixture": {"processes": len(commands), "completed_claims": len(claims),

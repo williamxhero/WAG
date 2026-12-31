@@ -98,9 +98,7 @@ async function passingFixture(t, handler) {
     const { name, arguments: args } = message.params;
     let payload; let isError = false;
     if (name === 'web_search') payload = { results: [page('https://searxng.org/')] };
-    else if (name === 'web_browser') {
-      payload = args.actions[0].type === 'close' ? { closed: true } : { ...page('https://example.com/'), session_id: 'happy-browser', outputs: [{ content: [{ type: 'text', text: '- link "fixture" [ref=e1]' }] }] };
-    } else if (args.url.startsWith('http://127.0.0.1') || args.url.includes('redirect-to?url=')) {
+    else if (args.url.startsWith('http://127.0.0.1') || args.url.includes('redirect-to?url=')) {
       isError = true;
       payload = { blocked_reason: 'non_public_address', error: { kind: 'ssrf_blocked', message: 'non_public_address' } };
     } else if (['screenshot', 'pdf'].includes(args.output)) {
@@ -181,7 +179,7 @@ test('a recovered connectivity deadline still breaches the configured command ti
   assert.equal(report.summary.success_rate_pct, 100);
   assert.equal(report.summary.timeout_cases, 1);
   // One timeout across the nine availability cases (including the public readiness case).
-  assert.ok(Math.abs(report.gates.timeout_rate_pct.value - 100 / 9) < 1e-9);
+  assert.ok(Math.abs(report.gates.timeout_rate_pct.value - 100 / 8) < 1e-9);
   assert.deepEqual(report.failing_gates, ['timeout_rate_pct']);
 });
 
@@ -319,33 +317,6 @@ test('failed initialization terminates an MCP session allocated before validatio
   assert.ok(f.requests.some(request => request.method === 'DELETE'));
 });
 
-test('failed browser click closes the acquired browser and MCP sessions', async t => {
-  const f = await fixture(t, (_request, response, message) => {
-    if (message?.params?.name !== 'web_browser' || message.params.arguments.session_id) return false;
-    const payload = { session_id: 'owned-browser', outputs: [{ content: [{ type: 'text', text: '- link "fixture" [ref=e1]' }] }] };
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } }));
-    return true;
-  });
-  const { report } = await runEvaluator(t, f);
-  assert.equal(report?.cases.find(item => item.id === 'browser-snapshot-click')?.status, 'failed');
-  assert.ok(f.requests.some(request => request.message?.params?.arguments?.session_id === 'owned-browser' && request.message.params.arguments.actions?.[0]?.type === 'close'), 'browser session was not closed after click failed');
-  assert.ok(f.requests.some(request => request.method === 'DELETE'), 'MCP session was not terminated');
-});
-
-test('browser error payloads retain partially initialized sessions for cleanup', async t => {
-  const f = await fixture(t, (_request, response, message) => {
-    if (message?.params?.name !== 'web_browser') return false;
-    const args = message.params.arguments;
-    const closing = args.actions[0].type === 'close';
-    const payload = closing ? { closed: true } : { session_id: 'partial-browser', error: { kind: 'fixture', message: 'snapshot failed after session allocation' } };
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: !closing } }));
-    return true;
-  });
-  const { report } = await runEvaluator(t, f);
-  assert.equal(report?.cases.find(item => item.id === 'browser-snapshot-click')?.status, 'failed');
-  assert.ok(f.requests.some(request => request.message?.params?.arguments?.session_id === 'partial-browser' && request.message.params.arguments.actions?.[0]?.type === 'close'));
-});
-
 test('stalled HTTP response body is aborted within the lifecycle deadline', async t => {
   const f = await fixture(t, (request, response) => {
     if (request.url !== '/readyz') return false;
@@ -367,37 +338,6 @@ test('stalled MCP case stops execution instead of reporting a partial run as pas
   assert.equal(report?.lifecycle?.completed, false);
   assert.equal(report?.lifecycle?.error?.kind, 'lifecycle_timeout');
   assert.equal(f.requests.filter(request => request.message?.method === 'tools/call').length, 1);
-});
-
-test('browser deadline still closes its owned session during bounded cleanup', async t => {
-  const f = await fixture(t, (_request, response, message) => {
-    if (message?.params?.name !== 'web_browser') return false;
-    const args = message.params.arguments;
-    if (args.actions[0].type === 'click') return true;
-    const payload = args.actions[0].type === 'close' ? { closed: true } : { session_id: 'stalled-browser', outputs: [{ content: [{ type: 'text', text: '- link "fixture" [ref=e1]' }] }] };
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } }));
-    return true;
-  });
-  const { report } = await runEvaluator(t, f);
-  assert.equal(report?.status, 'failed');
-  assert.equal(report?.lifecycle?.completed, false);
-  assert.ok(f.requests.some(request => request.message?.params?.arguments?.session_id === 'stalled-browser' && request.message.params.arguments.actions?.[0]?.type === 'close'));
-  assert.deepEqual(report?.lifecycle?.cleanup_errors, []);
-});
-
-test('stalled browser close cannot prevent MCP session termination', async t => {
-  const f = await fixture(t, (_request, response, message) => {
-    if (message?.params?.name !== 'web_browser') return false;
-    const args = message.params.arguments;
-    if (args.actions[0].type === 'close') return true;
-    const payload = args.session_id ? { error: { kind: 'fixture', message: 'click failed' } } : { session_id: 'stalled-close', outputs: [{ content: [{ type: 'text', text: '- link "fixture" [ref=e1]' }] }] };
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: Boolean(args.session_id) } }));
-    return true;
-  });
-  const { report } = await runEvaluator(t, f);
-  assert.equal(report?.status, 'failed');
-  assert.ok(report?.lifecycle?.cleanup_errors.some(error => error.kind === 'lifecycle_timeout'));
-  assert.ok(f.requests.some(request => request.method === 'DELETE'));
 });
 
 test('stalled session termination reports cleanup failure without holding the process open', async t => {

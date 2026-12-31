@@ -89,7 +89,7 @@ async function probeJson(url, options, label) {
 }
 
 // Deadlines include DNS, connection establishment and response-body consumption.
-export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl, protectionState, secrets = [], cacheMs = 10000, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS, now = () => Math.floor(performance.now()), wallNow = Date.now }) {
+export function createReadiness({ searxUrl, crawlUrl, crawlToken, protectionState, secrets = [], cacheMs = 10000, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS, now = () => Math.floor(performance.now()), wallNow = Date.now }) {
   let cached;
   let cacheExpiresAt = 0;
   let inFlight;
@@ -129,18 +129,12 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
       }
       return { http_status, categories_count: body.categories.length, engines_count: body.engines.length, descriptor };
     });
-    const [config, crawler, playwright, snapshot] = await Promise.all([
+    const [config, crawler, snapshot] = await Promise.all([
       configProbe,
       probe('crawl4ai', 'core', async signal => {
         const { body, http_status } = await probeJson(`${crawlUrl.replace(/\/+$/, '')}/readyz`, { headers: { authorization: `Bearer ${crawlToken}` }, signal }, 'Crawl4AI');
         if (body?.ok !== true || body?.initialized !== true || body?.lifecycle !== 'ready') throw failure('crawler_uninitialized', 'Crawl4AI lifecycle is not ready', { httpStatus: http_status });
         return { http_status, initialized: true, lifecycle: 'ready' };
-      }),
-      probe('playwright', 'core', async signal => {
-        const response = await fetch(playwrightUrl, { signal, redirect: 'error' });
-        await response.body?.cancel();
-        if (![200, 400, 405, 406].includes(response.status)) throw failure('dependency_http_status', `Playwright returned HTTP ${response.status}`, { httpStatus: response.status });
-        return { http_status: response.status };
       }),
       probe('protection_snapshot', 'public_connectivity', async signal => {
         if (!protectionState) return {};
@@ -188,12 +182,12 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, playwrightUrl,
       searxng.ok = false;
       searxng.error = { kind: 'protection_unavailable', message: 'SearXNG protection runtime could not be verified' };
     }
-    const core_ok = searxng.ok && crawler.ok && playwright.ok;
+    const core_ok = searxng.ok && crawler.ok;
     const public_connectivity_ok = search.ok && egress.ok;
     cacheExpiresAt = finished + (remaining > 0 ? Math.min(cacheMs, remaining) : cacheMs);
     return { checked_at: new Date(wallNow()).toISOString(), ok: core_ok && public_connectivity_ok, core_ok, public_connectivity_ok,
       status: !core_ok ? 'failed' : public_connectivity_ok ? 'passed' : 'degraded',
-      dependencies: [searxng, crawler, playwright, search, egress] };
+      dependencies: [searxng, crawler, search, egress] };
   }
   return async function getReadiness() {
     if (inFlight) return inFlight;

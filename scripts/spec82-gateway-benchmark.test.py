@@ -54,6 +54,51 @@ def annotate(raw):
 
 
 class GatewayBenchmarkTests(unittest.TestCase):
+    def test_single_engine_review_survives_stop_without_leaking_results(self):
+        script = SCRIPT.with_name("searxng-result-review.py")
+        summary = protection()
+        entry = protection("partial")["engines"][1]
+        summary["engines"] = [entry]
+        source = entry["engine"]
+        result = dict(engine=source, engines=[source], url="https://private.example/a",
+                      title="Other words", content="Private evidence 北京大学")
+        body = dict(query="北京大学", results=[result], unresponsive_engines=[], outbound_protection=summary)
+        with tempfile.TemporaryDirectory() as folder:
+            def run(name, expected):
+                path = Path(folder) / name
+                proc = subprocess.run([sys.executable, "-B", script, source, path],
+                                      input=bench["encode"](body), capture_output=True, timeout=10)
+                self.assertEqual(proc.returncode, expected, proc.stderr)
+                for value in (body["query"], "private.example", "Private evidence", "Other words"):
+                    self.assertNotIn(value.encode(), proc.stdout + proc.stderr)
+                return path, proc.stdout
+
+            file, output = run("first", 2)
+            saved = file.read_bytes()
+            self.assertEqual(json.loads(output), dict(results=1, title_matches=0, snippet_matches=1,
+                                                      stop=True, review_sha256=hashlib.sha256(saved).hexdigest()))
+            if os.name == "posix":
+                self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            row = json.loads(saved)["results"][0]
+            self.assertEqual((row["content"], row["rank"], row["relevant"]), (result["content"], 1, None))
+            result["title"] = body["query"]
+            run("first", 2)
+            self.assertEqual(file.read_bytes(), saved)
+            self.assertFalse(json.loads(run("second", 0)[1])["stop"])
+            body["unresponsive_engines"] = [[source, "timeout"]]
+            self.assertTrue(json.loads(run("timeout", 2)[1])["stop"])
+            body["unresponsive_engines"] = []
+            entry["deadline_exceeded"] = True
+            self.assertTrue(json.loads(run("late", 2)[1])["stop"])
+            entry["deadline_exceeded"] = False
+            result["engines"].append("another")
+            self.assertFalse(run("mixed", 2)[0].exists())
+            body["results"] = []
+            entry.update(outcome="empty", result_count=0)
+            self.assertTrue(json.loads(run("empty", 2)[1])["stop"])
+            del body["outbound_protection"]
+            self.assertFalse(run("missing", 2)[0].exists())
+
     def test_replay_honors_present_protection_and_binds_identity(self):
         def replay(*items):
             return bench["score"](capture(items).replace(b'"synthetic"', b'"replay"'))
@@ -366,6 +411,40 @@ class GatewayBenchmarkTests(unittest.TestCase):
             self.assertEqual(report["review"]["two_publisher_rate"], 1 / 150)
             self.assertEqual(report["review"]["first_relevant_rate"], 2 / 150)
             self.assertFalse(report["capture_complete"])
+
+    def test_review_binds_private_snippets_without_granting_title_credit(self):
+        key = "general-zh-01"
+        snippet = "Private evidence " + queries[key]["arguments"]["query"]
+        results = [{"url": "https://example.org/a", "title": "Other words", "content": snippet,
+                    "engine": "private-source"}, {"url": "https://example.org/b"}]
+        raw = capture([attempt(key, results)])
+        blank = bench["score"](raw, template=True)
+        self.assertEqual(blank["schema"], "wag.spec82.gateway-review.v2")
+        first, second = blank["items"][0]["results"]
+        self.assertEqual((first["snippet"], first["engine"]), (snippet, "private-source"))
+        self.assertEqual((second["snippet"], second["engine"]), (None, None))
+        self.assertIsNone(blank["items"][0]["first_relevant"])
+        review = annotate(raw)
+        review["items"][0]["first_relevant"] = False
+        report = bench["score"](raw, review=bench["encode"](review))
+        self.assertEqual(report["review"]["first_relevant_rate"], 0)
+        for text in (b"Private evidence", b"private-source", b"Other words"):
+            self.assertNotIn(text, bench["encode"](report))
+        for field in ("snippet", "engine"):
+            changed = annotate(raw)
+            changed["items"][0]["results"][0][field] = "rewritten"
+            with self.assertRaises(ValueError):
+                bench["score"](raw, review=bench["encode"](changed))
+        review["schema"] = "wag.spec82.gateway-review.v1"
+        with self.assertRaises(ValueError):
+            bench["score"](raw, review=bench["encode"](review))
+        for slot in review["items"][0]["results"]:
+            del slot["snippet"], slot["engine"]
+        legacy = bench["score"](raw, review=bench["encode"](review))
+        self.assertEqual(legacy["review"]["by_query"], report["review"]["by_query"])
+        review["schema"] = "unknown"
+        with self.assertRaises(ValueError):
+            bench["score"](raw, review=bench["encode"](review))
 
     def test_review_excludes_incomplete_credit_but_counts_reprint_violations(self):
         items = []

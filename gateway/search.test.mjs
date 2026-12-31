@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { listenHttp } from './fixtures/safe-listen.mjs';
 import { buildSearchParams, publicationDateCoverage, searchSearxng, selectEngineLayer } from './search.mjs';
 import { extractPageEvidence } from './evidence-metadata.mjs';
-import { createEngineHealth } from './engine-health.mjs';
+import { createEngineHealth, enginePoolConfig } from './engine-health.mjs';
 
 const nativeDescriptor = { version: 2, contract: 'wag.outbound.v2', artifact_digest: 'a'.repeat(64),
   registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };
@@ -74,6 +77,35 @@ test('a validated upstream HTTP failure cools the timed-out image engine before 
   await assert.rejects(search(), { kind: 'search_engine_pool_empty' });
   assert.equal(sends, 1);
   assert.equal(engineHealth.shouldSkip('artic'), false);
+});
+
+test('reviewed image timeouts survive TTL, late success and a gateway restart for explicit and default calls', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wag-exclusion-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic',
+    WAG_SEARCH_EXCLUSION_DIR: dir, WAG_SEARCH_ENGINE_COOLDOWN_MS: '10', WAG_SEARCH_ENGINE_STATE_TTL_MS: '20' });
+  const health = createEngineHealth(config);
+  let sends = 0;
+  const options = { baseUrl: 'http://searxng.test', enginePools: config.pools, engineHealth: health,
+    input: { query: 'private query', categories: 'images' }, now: () => 1,
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async () => {
+      sends++;
+      return Response.json({ results: [], outbound_protection: nativeStatus('partial', [
+        { engine: 'artic', category: 'images', status: 'admitted', outcome: 'timeout' },
+      ]) }, { status: 503 });
+    } };
+  await assert.rejects(searchSearxng(options), { blockedReason: 'timeout' });
+  health.recordSuccess('artic');
+  assert.deepEqual(readdirSync(dir), ['artic.disabled']);
+  assert.equal(readFileSync(join(dir, 'artic.disabled'), 'utf8'), 'timeout\n');
+  for (const engineHealth of [health, createEngineHealth(config)]) {
+    for (const engines of [undefined, 'ARTIC']) {
+      await assert.rejects(searchSearxng({ ...options, engineHealth, now: () => 10000,
+        input: { ...options.input, engines } }), { kind: 'search_engine_pool_empty' });
+    }
+  }
+  assert.equal(sends, 1);
 });
 
 test('protected partial results never trigger empty retry, provider completion or GDELT', async () => {

@@ -11,6 +11,7 @@ WorkingDirectory=/data/web-access-gateway/runtime/gateway
 EnvironmentFile=/data/web-access-gateway/secrets/gateway.env
 Environment=NODE_ENV=production
 Environment=WAG_SEARCH_REVIEWED_ONLY=1
+Environment=WAG_SEARCH_EXCLUSION_DIR=/data/web-access-gateway/data/engine-exclusions
 Environment=EGRESS_PROXY=http://127.0.0.1:7895
 ExecStart=/data/web-access-gateway/runtime/node/bin/node server.mjs
 Restart=on-failure

@@ -602,6 +602,29 @@ test('normal web_search stays compatible: no news keys and unchanged engine orde
   assert.equal(typeof payload.trace_id, 'string');
 });
 
+test('reviewed MCP pools exclude a suspended engine across processes without suppressing healthy sources', { timeout: 60000 }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'wag-reviewed-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_EXCLUSION_DIR: dir,
+    WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic,iconify' };
+  const calls = [];
+  const first = await searchFixture(t, (_, params) => {
+    calls.push(params.get('engines'));
+    return { results: [], unresponsive_engines: [['artic', 'suspended: timeout']] };
+  }, env);
+  const input = { query: 'home', categories: 'images', engines: 'artic' };
+  await first.search(input);
+  const second = await searchFixture(t, (_, params) => {
+    calls.push(params.get('engines'));
+    return { results: [] };
+  }, env);
+  const refused = await second.search(input);
+  assert.equal(refused.isError, true);
+  assert.equal(JSON.parse(refused.content[0].text).error.kind, 'search_engine_pool_empty');
+  await second.search({ query: 'home', categories: 'images' });
+  assert.deepEqual(calls, ['artic', 'iconify']);
+});
+
 test('web_search returns safe structured image URLs for image-category results', { timeout: 30000 }, async t => {
   const requests = [];
   const item = { title: 'Fixture image', url: 'https://images.example/item/1',

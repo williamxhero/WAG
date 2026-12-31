@@ -1,0 +1,70 @@
+"""Verify discovery coverage without executing modules or exposing settings."""
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+import yaml
+
+
+inventory = runpy.run_path(str(Path(__file__).with_name("searxng-inventory.py")))["inventory"]
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.modules = self.root / "searx" / "engines"
+        self.modules.mkdir(parents=True)
+        (self.modules / "shared.py").write_text(
+            "categories: list[str] = ['news']\nabout = {'require_api_key': True}\nraise RuntimeError()\n")
+        (self.modules / "fallback.py").write_text("paging = True\n")
+        (self.modules / "computed.py").write_text("categories = get_categories()\n")
+
+    def report(self, rows, *observations):
+        (self.modules.parent / "settings.yml").write_text(yaml.safe_dump({"engines": rows}))
+        return inventory(self.root, observations)
+
+    def test_defaults_overrides_and_unknowns(self):
+        report = self.report([
+            dict(name="site news", engine="shared", disabled=True),
+            dict(name="site images", engine="shared", categories="images, general", inactive=True),
+            dict(name="fallback", engine="fallback", api_key="hidden-secret"),
+            dict(name="computed", engine="computed"), dict(name="missing", engine="missing"),
+        ])
+        self.assertEqual(report["unobserved"], dict(news=["site news"], images=["site images"],
+                                                    general=["fallback", "site images"]))
+        self.assertEqual(report["unresolved_categories"], ["computed", "missing"])
+        self.assertTrue(report["engines"][0]["disabled"])
+        self.assertTrue(report["engines"][1]["inactive"])
+        self.assertTrue(all(row["api_key_hint"] for row in report["engines"][:3]))
+        self.assertNotIn("hidden-secret", json.dumps(report))
+
+    def test_keep_failures_and_never_credit_another_engine(self):
+        sample = dict(engine="site", results=2, unresponsive=[])
+        report = self.report([dict(name="site", engine="shared")],
+                             [sample, dict(sample, sources=["other"]), dict(sample, results=0)],
+                             [dict(sample, status=403), dict(sample, unresponsive=[["site", "timeout"]]),
+                              dict(engine="site", error="private-body"), dict(sample, engine="unknown")])
+        self.assertEqual(report["observed"], 1)
+        self.assertEqual(report["unmatched_receipt_count"], 1)
+        self.assertEqual(report["engines"][0]["observations"],
+                         dict(nonempty=1, unattributed=1, empty=1, failed_or_unknown=3))
+        self.assertNotIn("private-body", json.dumps(report))
+
+    def test_duplicate_and_unsafe_module(self):
+        for rows in ([dict(name="a", engine="shared")] * 2, [dict(name="b", engine="../secret")]):
+            with self.assertRaises(ValueError):
+                self.report(rows)
+
+    def test_suspension_is_not_a_success_or_empty_result(self):
+        report = self.report([dict(name="test", engine="shared")],
+                             [dict(engine="test", results=0, unresponsive=[["test", "Suspended: CAPTCHA"]])])
+        self.assertEqual(report["suspended_only"], ["test"])
+        self.assertEqual(report["engines"][0]["observations"], {"suspended": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,17 @@
+# Local engine discovery
+
+Use these historical observations to locate untested candidates for #403. They do not determine which engines are enabled in production. Compare the current fork with this snapshot by running the following from the WAG root with PyYAML installed.
+
+```sh
+python3 -IB scripts/searxng-inventory.py /path/to/searxng-ex reports/spec403-local-discovery-20261231/*.json
+```
+
+The output groups unobserved engine names by category. Suspensions do not establish an upstream request. API key hints reflect declarations only. Inspect the adapter before treating a candidate as free. The report reads literal module defaults and settings without executing provider code or evaluating runtime setup.
+
+## Inputs
+
+- `free.json` contains 64 web and news discovery records. One exception was replaced with a generic error label.
+- `image.json` contains 50 image discovery records with result attribution.
+- `supplement.json` records one direct local request each for Yep and PrivacyWall using the fork's request builders. Both returned HTTP 403. No retries were sent.
+
+The original web and image files had SHA-256 digests `d8c94d55b06c4e2f8d3e95491a691cd63cad23f6b534919a6878c083ed073df7` and `7c7828efa2482d0f005579473641041f4b85407a1a7fe85813b2a81814198b1c`, respectively. Both were reformatted for review. Production ledger observations are separate and may cover names missing here.

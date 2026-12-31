@@ -46,7 +46,9 @@ def unpack(path, root):
 
 
 def install_scripts(contract, wheel, root, files, python):
-    payload = contract._wheel_payload(wheel)
+    # The indexed fork parses an immutable byte snapshot. Older pinned
+    # installations still take a Path when rebuilding their launchers.
+    payload = contract._wheel_payload(wheel.read_bytes() if hasattr(contract, "_verified_wheel") else wheel)
     records = [name for name in payload if name.endswith(".dist-info/RECORD")]
     record, = records
     dist = PathDistribution((root / record).parent)

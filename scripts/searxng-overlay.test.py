@@ -173,15 +173,28 @@ class OverlayReviewTests(unittest.TestCase):
             self.assertEqual(self.engines(self.merged)[row["engine"]]["categories"], ["images"])
 
     def test_image_config_rollback_retains_registry_and_reverses_settings(self):
-        from release import IMAGE_TARGET, IMAGE_ROLLBACK, IMAGE_PINS, verify_artifact_registry_transition
-        images, text = [dict(registry_digest=key[0], config_digest=key[1], artifact_digest="a" * 64,
-                             manifest_sha256=IMAGE_PINS[key], manifest=path)
+        from release import IMAGE_INSTALLATIONS
+        for artifact, pins in IMAGE_INSTALLATIONS.items():
+            with self.subTest(artifact=artifact):
+                self.check_image_rollback(artifact, pins)
+
+    def check_image_rollback(self, artifact, pins):
+        from release import (IMAGE_TARGET, IMAGE_ROLLBACK, IMAGE_INSTALLATIONS, manifest_filename,
+                             verify_artifact_registry_transition)
+        images, text = [dict(registry_digest=key[0], config_digest=key[1], artifact_digest=artifact,
+                             manifest_sha256=pins[key], manifest=path)
                         for key, path in ((IMAGE_TARGET, "/review.json"), (IMAGE_ROLLBACK, "/text-only.json"))]
         base = {"use_default_settings": {"engines": {"keep_only": ["quark"]}},
                 "outgoing": {"request_timeout": 3.0, "max_request_timeout": 3.0,
                              "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
                                                 "artifact_manifest": text["manifest"]}},
                 "engines": [{"name": "quark", "disabled": True, "inactive": True}]}
+        self.assertEqual(manifest_filename(text), "text-only.json")
+        for other in IMAGE_INSTALLATIONS.keys() - {artifact}:
+            mixed = dict(text, manifest_sha256=IMAGE_INSTALLATIONS[other][IMAGE_ROLLBACK])
+            self.assertEqual(manifest_filename(mixed), "review.json")
+            with self.assertRaises(self.helper.ReleaseError):
+                verify_artifact_registry_transition(images, mixed, SOURCE)
         verify_artifact_registry_transition(text, images, SOURCE)
         verify_artifact_registry_transition(images, text, SOURCE)
         active = self.helper.switched_settings(base, text, images)

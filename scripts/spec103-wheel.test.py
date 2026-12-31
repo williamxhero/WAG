@@ -21,6 +21,22 @@ verify = checks["verify_wheel"]
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_news_review_covers_the_registered_modules(self):
+        config = Path(__file__).resolve().parents[1] / "config" / "searxng"
+        def read(name):
+            return json.loads((config / name).read_bytes())
+
+        pin = read("image-ci-artifact.json")
+        review = read("news-engine-review.json")
+        self.assertTrue(checks["settles_body_timeout"](pin))
+        self.assertEqual(review["fork_commit"], pin["fork_commit"])
+        modules = {row["module"] for row in read("protection-artifact.json")["registry"]}
+        for group in ("image", "web", "so", "general"):
+            modules.update(row["module"] for row in read(group + "-additions.json")["additions"])
+        self.assertEqual(set(review["sources"]), modules)
+        self.assertEqual(review["sources"]["google_news"],
+                         "09d89f5a4becf534eb4c14fff10ce8a73a6ad73616254b2e740aa061bff613df")
+
     def test_quark_floor_matches_the_stored_deadline_without_subtractive_roundoff(self):
         gate = runpy.run_path(str(Path(__file__).with_name("spec103-native-acceptance.py")))["quark_floor_seconds"]
         db = sqlite3.connect(":memory:")

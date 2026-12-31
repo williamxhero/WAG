@@ -106,6 +106,24 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
   return { ...await connect(), connect, health, calls: () => calls };
 }
 
+test('tool discovery preserves structured refusals and validates successful search results', async t => {
+  const fixture = await searchFixture(t, () => SEARCH_BODY, {
+    WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'iconify',
+  });
+  const { tools } = await fixture.client.listTools();
+  const schema = tools.find(tool => tool.name === 'web_search').outputSchema;
+  assert.ok(schema.oneOf[0].required.includes('results'));
+  const refused = await fixture.search({ query: 'home', categories: 'images', engines: 'artic' });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.error.kind, 'search_engine_not_allowed');
+  const read = await fixture.client.callTool({ name: 'web_read', arguments: { url: 'http://127.0.0.1/' } });
+  assert.equal(read.isError, true);
+  assert.equal(read.structuredContent.error.kind, 'ssrf_blocked');
+  assert.equal(fixture.calls(), 0);
+  const success = await fixture.search({ query: 'home' });
+  assert.ok(success.structuredContent.results.length);
+});
+
 test('health confirms the running manifest binding without exposing it or searching', async t => {
   const manifest = '/opt/fixture/manifest.json';
   const pin = 'e'.repeat(64);

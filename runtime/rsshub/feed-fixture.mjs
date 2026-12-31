@@ -13,6 +13,8 @@ const { route, index, list, pages, preview = false } = JSON.parse(readFileSync(0
 const broadcast = route === '/cctv/tv/lm/xwlb';
 const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
 const fixed = new Map([
+  ['/thepaper/sidebar', 'https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar'],
+  ['/thepaper/featured', 'https://m.thepaper.cn/'],
   ['/zhihu/daily', 'https://daily.zhihu.com/api/4/stories/latest'],
   ['/bilibili/popular/all', 'https://api.bilibili.com/x/web-interface/popular'],
   ['/gelonghui/live', 'https://www.gelonghui.com/api/live-channels/all/lives/v4'],
@@ -23,7 +25,8 @@ const fixed = new Map([
 assert(fixed.has(route) || broadcast || cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
 if (fixed.has(route)) {
   assert.equal(index, fixed.get(route));
-  assert(Object.keys(pages).length <= (['/wallstreetcn/news', '/zhihu/daily'].includes(route) ? 3 : 0));
+  assert(Object.keys(pages).length <= (['/wallstreetcn/news', '/zhihu/daily', '/thepaper/sidebar',
+    '/thepaper/featured'].includes(route) ? 3 : 0));
 }
 assert(!preview || broadcast);
 if (broadcast) {
@@ -35,14 +38,20 @@ if (cctv) {
   assert.equal(index, 'https://news.cctv.com/2019/07/gaiban/cmsdatainterface/page/' + route.slice(6) + '_1.jsonp');
 }
 const calls = [];
+const direct = {
+  '/zhihu/daily': ['zhihu-daily-uZN5S0Kd'],
+  '/thepaper/sidebar': ['thepaper-sidebar-CLEn2QV7', 'thepaper-utils-CT640ybD'],
+  '/thepaper/featured': ['thepaper-featured-DqLGkmtI', 'thepaper-utils-CT640ybD'],
+};
 globalThis.fixtureRead = async (url, options) => {
+  if (route === '/thepaper/featured' && url === 'https://m.thepaper.cn') url += '/';
   calls.push(url);
   assert.equal(options?.method?.toUpperCase() ?? 'GET', 'GET');
   if (calls.length === 1) {
     assert.equal(url, index);
-    return route === '/zhihu/daily' ? list : { data: list, body: list };
+    return direct[route] ? list : { data: list, body: list };
   }
-  if (route === '/zhihu/daily') {
+  if (direct[route]) {
     assert(Object.hasOwn(pages, url));
     return pages[url];
   }
@@ -60,8 +69,8 @@ globalThis.fixtureRead = async (url, options) => {
 };
 registerHooks({
   resolve(specifier, context, next) {
-    if (route === '/zhihu/daily' && specifier === './ofetch-BqCpylTu.mjs'
-        && context.parentURL === 'file:///app/dist/zhihu-daily-uZN5S0Kd.mjs') {
+    if (specifier === './ofetch-BqCpylTu.mjs'
+        && direct[route]?.some(name => context.parentURL === 'file:///app/dist/' + name + '.mjs')) {
       return { shortCircuit: true, url: 'data:text/javascript,export%20const%20t%3DglobalThis.fixtureRead' };
     }
     if (specifier === './ofetch-BqCpylTu.mjs' && context.parentURL === 'file:///app/dist/got-BQQP4KR4.mjs') {

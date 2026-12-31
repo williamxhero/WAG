@@ -128,8 +128,17 @@ export function hasPublisherInstant(result) {
     return result.precision === 'instant' && instant(result.published_at)
       && result.published_on === result.published_at.slice(0, 10) && verifiedPublisherPage(result) !== null;
   }
-  return (result.temporal_evidence ?? []).some(item => item.kind === 'published_at'
-    && /^(?:html\.|searxng\.result\.)/.test(item.source) && instant(item.value));
+  return hasTimeSource(result, 'html.');
+}
+
+function hasTimeSource(result, prefix) {
+  return Array.isArray(result.temporal_evidence) && result.temporal_evidence.some(item =>
+    item?.kind === 'published_at' && typeof item.source === 'string' && item.source.startsWith(prefix)
+    && instant(item.value));
+}
+
+export function hasSearchInstant(result) {
+  return hasTimeSource(result, 'searxng.result.');
 }
 
 function nativeEngines(row) {
@@ -294,6 +303,8 @@ function supplyWindow(rows, identity) {
   return { ...identity, calls, successful: successful.length, native_outcomes: outcomes,
     cooldown_audit: cooldownAudit(rows),
     title_overlap: titleOverlap(successful),
+    partial_calls: rows.filter(row => row.outbound_protection?.status === 'partial').length,
+    search_metadata_instants: results.filter(hasSearchInstant).length,
     spec74_comparison: supplyTargets(rows, timed),
     without_native_results: missing, without_native_rate: missing / calls, multi_engine_rate: multi / calls,
     ...timed, results: results.length, published_at: published, publisher_instants: publisher,

@@ -108,7 +108,8 @@ test('summarizeProbe counts complete denominators and echo mismatches', () => {
   const summary = summarizeProbe(searches, []);
   assert.equal(summary.searches, 2);
   assert.equal(summary.results_total, 3);
-  assert.equal(summary.results_with_publisher_instant, 1);
+  assert.equal(summary.results_with_publisher_instant, 0);
+  assert.equal(summary.results_with_search_metadata_instant, 1);
   assert.equal(summary.results_with_published_on, 2);
   assert.equal(summary.results_time_range_within, 1);
   assert.equal(summary.results_time_range_outside, 1);
@@ -596,6 +597,22 @@ test('offline supply CLI validates saved JSON before comparing native deliveries
   assert.notEqual(ambiguous.status, 0);
   assert.match(ambiguous.stderr, /Duplicate JSON key/);
   assert.equal(ambiguous.stdout, '');
+});
+
+test('partial deliveries retain results and distinguish search timestamps from page evidence', () => {
+  const time = { kind: 'published_at', value: '2026-12-31T10:08:19.000Z' };
+  const metadata = { ...time, source: 'searxng.result.publishedDate' };
+  const report = summarizeProbe([{ params: { query: 'private' }, query_echo_ok: true,
+    outbound_protection: { status: 'partial', engines: [] }, results: [
+      { temporal_evidence: [metadata, metadata] },
+      { temporal_evidence: [{ ...time, source: 'html.meta' }] },
+      { temporal_evidence: [{ ...metadata, value: '2026-12-31' }] },
+    ] }]);
+  const [window] = report.supply.native_supply;
+  assert.equal(window.partial_calls, 1);
+  assert.equal(window.results, 3);
+  assert.equal(window.search_metadata_instants, 1);
+  assert.equal(window.publisher_instants, 1);
 });
 
 test('title overlap separates repeats within one engine from shared headlines per response', () => {

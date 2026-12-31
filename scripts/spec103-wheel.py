@@ -32,6 +32,7 @@ def settles_body_timeout(pin):
     return pin.get("fork_commit") in {
         "734154c6dec1e7604f2ef658cc17b2e589cf9afa",
         "d794f9101ee3b22ab6b6c5e40ee7f8db44f5c373",
+        "e388f3bdc51b03eb7ee66534c2b793670fdd7775",
     }
 
 

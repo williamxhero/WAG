@@ -16,6 +16,7 @@ API = "https://api-one-wscn.awtmt.com/apiv1/content/"
 DAILY = "https://daily.zhihu.com/api/4/story/"
 PAPER = "https://m.thepaper.cn/newsDetail_forward_"
 TARGETS = {
+    "/caixin/k": "https://k.caixin.com/app/v1/list?productIdList=8,28&uid&unit=1&name&code&deviceType&device&userTag&p=1&c=20",
     "/thepaper/sidebar": "https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar",
     "/thepaper/featured": "https://m.thepaper.cn/",
     "/zhihu/daily": "https://daily.zhihu.com/api/4/stories/latest",
@@ -30,7 +31,7 @@ INDEXES = {target.split("?")[0]: target for target in TARGETS.values()}
 
 class Reader(probe.SafeHTTP):
     def accept_header(self, parsed):
-        if parsed.hostname in {"api-one-wscn.awtmt.com", "www.gelonghui.com", "api.bilibili.com",
+        if parsed.hostname in {"k.caixin.com", "api-one-wscn.awtmt.com", "www.gelonghui.com", "api.bilibili.com",
                                "daily.zhihu.com", "cache.thepaper.cn"}:
             return "application/json"
         return super().accept_header(parsed)
@@ -207,6 +208,29 @@ def popular(body):
     return dict(code=0, data=dict(list=rows[:3])), stamps, len(rows)
 
 
+def caixin_wire(body):
+    data = parse_object(body).get("data")
+    rows = data.get("list") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("invalid_feed")
+    stamps = {}
+    for row in rows[:3]:
+        if not isinstance(row, dict):
+            raise ValueError("invalid_feed")
+        code, epoch = row.get("oneline_news_code"), row.get("ts")
+        if (not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(code)) or type(code) not in (int, str)
+                or not re.fullmatch(r"[1-9][0-9]{12}", str(epoch)) or type(epoch) not in (int, str)
+                or not isinstance(row.get("title"), str) or not row["title"].strip()
+                or not (row.get("audio_url") or isinstance(row.get("audios"), (dict, list)))):
+            raise ValueError("invalid_feed")
+        # Match the pinned handler's HTTP identifier only. Never fetch this link.
+        link = f"http://k.caixin.com/web/detail_{code}"
+        if link in stamps:
+            raise ValueError("invalid_feed")
+        stamps[link] = int(epoch) // 1000
+    return {"data": {"list": rows[:3]}}, stamps, len(rows)
+
+
 def gelonghui(body):
     rows = parse_object(body).get("result")
     if not isinstance(rows, list) or not rows:
@@ -270,6 +294,9 @@ def sample(route, read):
         body, pages, stamps, details["list_items"] = daily(body, read)
     elif route == "/bilibili/popular/all":
         body, stamps, details["list_items"] = popular(body)
+    elif route == "/caixin/k":
+        body, stamps, details["list_items"] = caixin_wire(body)
+        details["http_identifiers"] = len(stamps)
     elif route == "/gelonghui/live":
         body, stamps = gelonghui(body)
     elif route != "/baidu/top":
@@ -310,6 +337,9 @@ def smoke():
     board = [dict(word=f"Topic {i}", rawUrl=f"https://www.baidu.com/s?wd={i}") for i in range(3)]
     data = json.dumps(dict(data=dict(curBoardName="Board", cards=[dict(content=board)])))
     inputs = {TARGETS["/baidu/top"]: '<div id="sanRoot"><!--s-data:' + data + '--></div>'}
+    inputs[TARGETS["/caixin/k"]] = json.dumps(dict(data=dict(list=[
+        dict(oneline_news_code=str(i), title=f"Wire {i}", text="News", ts=1798646400123-i*1000, audios={})
+        for i in range(1, 6)])))
     inputs[TARGETS["/zhihu/daily"]] = json.dumps(dict(stories=[dict(id=i) for i in range(1, 6)]))
     stories = [dict(contId=str(i), pubTimeLong=1798646400123-i*1000) for i in range(1, 6)]
     inputs[TARGETS["/thepaper/sidebar"]] = json.dumps(dict(data=dict(hotNews=stories)))

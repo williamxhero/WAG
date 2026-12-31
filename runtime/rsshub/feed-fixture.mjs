@@ -13,6 +13,7 @@ const { route, index, list, pages, preview = false } = JSON.parse(readFileSync(0
 const broadcast = route === '/cctv/tv/lm/xwlb';
 const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
 const fixed = new Map([
+  ['/caixin/k', 'https://k.caixin.com/app/v1/list?productIdList=8,28&uid&unit=1&name&code&deviceType&device&userTag&p=1&c=20'],
   ['/thepaper/sidebar', 'https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar'],
   ['/thepaper/featured', 'https://m.thepaper.cn/'],
   ['/zhihu/daily', 'https://daily.zhihu.com/api/4/stories/latest'],

@@ -16,7 +16,11 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 `outcome_counts` counts each matched engine once. A name with different outcomes across receipts appears only under `mixed`. A single nonempty sample cannot establish consistent availability.
 
-The image CI job also runs `scripts/searxng-candidate-acceptance.py` inside an isolated network namespace. Synthetic responses test request construction and parsing for eight disabled general search adapters. These fixtures never count toward the live inventory.
+The image CI job also runs `scripts/searxng-candidate-acceptance.py` inside an isolated network namespace. Synthetic responses test request construction and parsing for 26 general search adapters. These fixtures never count toward the live inventory.
+
+T-Online returned HTTP 201 for 北京大学 at 21:29 UTC. The response contained a CAPTCHA form and no web result container. Testing stopped immediately. The inventory records a challenge for this engine.
+
+Purili web returned ten results from ten hosts for 北京大学 in 1.425 seconds at 21:26 UTC. The first result was a word game and the fifth was unrelated despite an exact title match. The separate Purili Images request for Mount Fuji at 21:27 UTC returned HTTP 200 with an empty image list. Neither source entered the production pool.
 
 Startpagina returned five web results for 北京大学 in 4.22 seconds at 20:40 UTC. Three used opaque Google redirect links. [Fork PR 44](https://github.com/williamxhero/searxng-ex/pull/44) retained two direct links in offline replay. Nine search suggestions were counted separately. The receipt reflects the original adapter and no second request was made.
 

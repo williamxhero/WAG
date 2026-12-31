@@ -720,7 +720,26 @@ test('default image pool preserves photos and SVG icons with distinct thumbnail 
     const row = rows.find(entry => entry.engine === item.engine);
     assert.equal(row.url, item.url);
     assert.equal(row.image_url, item.img_src);
+    assert.equal(row.source_page_url, item === photo ? photo.url : null);
     assert.equal(row.thumbnail_url, item.thumbnail_src);
+  }
+});
+
+test('image dedup prefers a distinct source page regardless of order or snippet length', async t => {
+  const direct = { title: 'Icon', engine: 'iconify', category: 'images', content: 'Extra detail'.repeat(40),
+    img_src: 'https://cdn.example/icon.svg', url: 'https://cdn.example/icon.svg?utm_source=demo#icon' };
+  const page = { ...direct, engine: 'naver images', url: 'https://example.org/collection', content: '' };
+  let results = [direct, page];
+  const { search } = await searchFixture(t, () => ({ results }),
+    { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'naver images,iconify' });
+  for (const pair of [[direct, page], [page, direct]]) {
+    results = pair;
+    const output = await search({ query: 'icon', categories: 'images' });
+    assert.equal(output.structuredContent.image_counts.duplicates, 1);
+    const [item] = output.structuredContent.results;
+    assert.equal(item.source_page_url, page.url);
+    assert.equal(item.image_url, direct.img_src);
+    assert.equal(item.engine, page.engine);
   }
 });
 

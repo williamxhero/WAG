@@ -894,9 +894,14 @@ export function normalizeSearchBatch(items, retrievedAt = new Date().toISOString
       result.image_alt ||= result.title;
     }
     const key = normalizeUrlForDedup(images ? result.image_url : result.url);
+    // Some icon engines return the asset itself as the only link.
+    if (images) result.source_page_url = [key, normalizeUrlForDedup(result.thumbnail_url)]
+      .includes(normalizeUrlForDedup(result.url)) ? null : safeUrl(result.url);
     const previous = unique.get(key);
     if (previous) duplicates++;
-    if (!previous || searchResultCompleteness(result) > searchResultCompleteness(previous)) unique.set(key, result);
+    if (images && previous && Boolean(result.source_page_url) !== Boolean(previous.source_page_url)) {
+      if (result.source_page_url) unique.set(key, result);
+    } else if (!previous || searchResultCompleteness(result) > searchResultCompleteness(previous)) unique.set(key, result);
   }
   const results = [...unique.values()].slice(0, limit);
   return { results, invalid, duplicates, over_limit: unique.size - results.length };

@@ -23,6 +23,26 @@ def payload(**data):
 
 
 class Samples(unittest.TestCase):
+    def test_daily_validates_ids_before_reads_and_checks_each_detail_before_continuing(self):
+        for keys in ([1, 1], [True], [0], [1, "2"], [], [10**15]):
+            read = Mock()
+            with self.assertRaises(ValueError):
+                news.daily(json.dumps(dict(stories=[dict(id=i) for i in keys])), read)
+            read.assert_not_called()
+        first = dict(id=1, title="Article", body="Text", publish_time=100, url="https://daily.zhihu.com/story/1")
+        for bad in (dict(id=2), dict(id=True), dict(url="https://other.example/1"), dict(publish_time=None),
+                    dict(title=" "), dict(body=[])):
+            read = Mock(return_value=json.dumps({**first, **bad}))
+            with self.assertRaises(news.DailyDetailError) as error:
+                news.daily('{"stories":[{"id":1},{"id":2}]}', read)
+            self.assertEqual(error.exception.fields, list(bad))
+            read.assert_called_once_with(news.DAILY + "1")
+        reader = object.__new__(news.Reader)
+        self.assertEqual(reader.page_target(urlsplit(news.DAILY + "1")), "/api/4/story/1")
+        for extra in ["1?more=1", "1/2", "0", "1#more"]:
+            with self.assertRaises(ValueError):
+                reader.page_target(urlsplit(news.DAILY + extra))
+
     def test_popular_samples_three_unique_modern_videos_without_fetching_video_pages(self):
         rows = [dict(title="Video", owner=dict(name="Owner"), bvid=f"BV{i:010}", pubdate=1798646400-i)
                 for i in range(5)]

@@ -44,20 +44,23 @@ def links(data):
     return urls
 
 
-def render(kind, data, pages):
+def render_fixture(request):
     source = (HERE / "yicai-fixture.mjs").read_text(encoding="utf-8")
     command = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none",
                "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                "--log-driver", "none", "--user", "65534:65534", "--pids-limit", "128", "--memory", "768m",
                "--env", "PORT=18081", "--env", "LISTEN_INADDR_ANY=false", "--env", "CACHE_TYPE=memory",
                "--entrypoint", "node", pipe.IMAGE, "--input-type=module", "-e", source]
-    request = {"route": "/yicai/" + kind, "index": BASE + TARGETS[kind], "list": data,
-               "pages": pages if kind == "latest" else {}}
     try:
         result = subprocess.run(command, input=probe.canonical(request), capture_output=True, timeout=30, check=True)
     except (OSError, subprocess.SubprocessError):
         raise ValueError("bridge_unavailable") from None
-    feed = probe.parse_feed(result.stdout)
+    return probe.parse_feed(result.stdout)
+
+
+def render(kind, data, pages):
+    feed = render_fixture({"route": "/yicai/" + kind, "index": BASE + TARGETS[kind], "list": data,
+                           "pages": pages if kind == "latest" else {}})
     if feed["format"] != "rss" or [item["page_url"] for item in feed["items"]] != links(data):
         raise ValueError("invalid_feed")
     return feed

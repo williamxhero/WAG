@@ -20,7 +20,7 @@ def reject_constant(_value):
     raise ValueError("invalid_feed")
 
 
-def inspect_list(category, body):
+def list_rows(category, body):
     text = body.decode("utf-8-sig").strip().removesuffix(";").rstrip()
     prefix = category + "("
     if not text.startswith(prefix) or not text.endswith(")"):
@@ -33,6 +33,14 @@ def inspect_list(category, body):
         raise ValueError("invalid_feed") from None
     if not isinstance(rows, list) or not rows:
         raise ValueError("invalid_feed")
+    return rows
+
+
+def inspect_list(category, body):
+    return inspect_rows(list_rows(category, body))
+
+
+def inspect_rows(rows):
     seen = set()
     dated = 0
     articles = []

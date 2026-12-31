@@ -1,5 +1,6 @@
 """Validate the reproducible SPEC132 P0 archive evaluation receipt."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 import math
@@ -11,11 +12,23 @@ DEFAULT_REPORT = Path(__file__).resolve().parents[1] / "docs/spec132-archive-202
 GOLDEN = DEFAULT_REPORT.parents[1] / "eval/spec82-golden-v2.json"
 
 
-def _check_baseline(report, summary):
+def _counts(actual, expected):
+    return (isinstance(actual, dict) and actual == expected
+            and all(type(value) is int for value in actual.values()))
+
+
+def _check_baseline(report, summary, queries):
     categories = ("general", "news", "strict_day", "long_tail", "platform")
     rows = report.get("by_category")
     if not isinstance(rows, dict) or set(rows) != set(categories):
         raise ValueError("missing P0 category")
+    if (len(queries) != 150 or len({q["id"] for q in queries}) != 150
+            or not _counts(summary.get("categories"), dict(Counter(q["category"] for q in queries)))
+            or summary["categories"] != {category: 30 for category in categories}
+            or not _counts(summary.get("languages"), dict(Counter(q["language"] for q in queries)))
+            or not _counts(summary.get("query_statuses"), {"completed": len(queries)})
+            or any(len(q["expected"]) != 1 for q in queries)):
+        raise ValueError("P0 population differs from golden v2")
     for row in rows.values():
         if (not isinstance(row, dict)
                 or any(type(row.get(k)) is not int for k in
@@ -25,6 +38,13 @@ def _check_baseline(report, summary):
                 or max(row["top10"], row["two_publishers"]) > 30 - row["empty"]
                 or row["two_publishers"] < 0):
             raise ValueError("invalid P0 category counts")
+    retained = sum(r["retained"] for r in rows.values())
+    hits = sum(r["top10"] for r in rows.values())
+    conditional = summary.get("mean_recall_at_10_when_retained")
+    if (not retained or any(type(summary.get(k)) is not int or summary[k] != retained
+                            for k in ("queries_with_retained_expected", "expected_retained_urls"))
+            or type(conditional) not in (int, float) or not math.isclose(conditional, hits / retained)):
+        raise ValueError("inconsistent P0 retained targets")
     for metric, column in (("mean_recall_at_10", "top10"), ("first_relevant_rate", "first")):
         value = summary.get(metric)
         if (type(value) not in (int, float) or not 0 <= value <= 1
@@ -35,6 +55,28 @@ def _check_baseline(report, summary):
     if (type(publishers) is not int or publishers != sum(r["two_publishers"] for r in rows.values())
             or type(latency) not in (int, float) or not 0 <= latency < math.inf):
         raise ValueError("invalid publisher count or latency")
+    target = math.ceil(len(queries) * .60)
+    return {"absent_from_index": len(queries) - retained, "retained_outside_top10": retained - hits,
+            "two_publisher_target": target, "two_publisher_shortfall": max(0, target - publishers)}
+
+
+def _check_date_subset(report, total):
+    subset = report.get("golden_page_subset")
+    coverage = subset.get("coverage") if isinstance(subset, dict) else None
+    if not isinstance(coverage, dict):
+        raise ValueError("missing date subset")
+    for source, fields, expected in (
+            (subset, ("page_count", "date_denominator", "dates_correct", "status_correct"), total),
+            (subset, ("dates_missing", "dates_mismatched", "dates_rejected", "unscored_publications",
+                      "verified_without_reference_date", "false_verified"), 0),
+            (coverage, ("unique_snapshots", "unique_dated_snapshots"), total),
+            (coverage, ("pages_short_of_200",), 200 - total)):
+        if any(type(source.get(key)) is not int or source[key] != expected for key in fields):
+            raise ValueError("inconsistent historical date subset")
+    if (coverage.get("duplicate_snapshots") != [] or type(subset.get("date_accuracy")) not in (int, float)
+            or subset["date_accuracy"] != 1 or subset.get("date_accuracy_at_least_95_percent") is not True):
+        raise ValueError("inconsistent historical date accuracy")
+    return {"verified_dates": total, "pages_short_of_200": coverage["pages_short_of_200"]}
 
 
 def _load(path):
@@ -72,8 +114,9 @@ def validate(raw, report):
     }
     if any(type(summary.get(key)) is not int or summary[key] != value for key, value in required.items()):
         raise ValueError("SPEC132 P0 summary does not cover the required golden set")
-    _check_baseline(report, summary)
-    golden = hashlib.sha256(GOLDEN.read_bytes()).hexdigest()
+    plan, labels = _load(GOLDEN)
+    gaps = _check_baseline(report, summary, labels["queries"])
+    golden = hashlib.sha256(plan).hexdigest()
     if local.get("plan_sha256") != golden or strict.get("golden_sha256") != golden:
         raise ValueError("wrong golden set")
     for key, other in (("index_snapshot_sha256", "index_sha256"), ("publishers_sha256", "publishers_sha256")):
@@ -81,7 +124,13 @@ def validate(raw, report):
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest) or strict.get(other) != digest:
             raise ValueError("inconsistent replay inputs")
     diagnostics = strict.get("diagnostics")
-    if (strict.get("capture_complete") is not True
+    if (strict.get("mode") != "local_index_replay" or strict.get("capture_complete") is not True
+            or strict.get("convert_chinese") is not False or local.get("convert_chinese") is not False
+            or strict.get("expansion_sha256", "") is not None or local.get("expansion_config_sha256", "") is not None
+            or type(strict.get("queries_with_verified_expected")) is not int
+            or strict["queries_with_verified_expected"] != 30
+            or any(type(strict.get(k)) not in (int, float) or strict[k] != 1
+                   for k in ("verified_expected_query_rate", "verified_query_rate"))
             or strict.get("thresholds_met") is not True
             or any(type(strict.get(k)) is not int for k in ("queries", "queries_with_verified", "nonverified_results"))
             or strict.get("queries") != 30
@@ -93,13 +142,24 @@ def validate(raw, report):
             or type(diagnostics.get("complete_rate")) not in (int, float)
             or diagnostics["complete_rate"] != 1 or diagnostics.get("issues") != {}):
         raise ValueError("SPEC132 strict-day acceptance failed")
+    day = report["by_category"]["strict_day"]
+    verified = day["two_publishers"]
+    if (day["top10"] != strict["queries_with_verified_expected"]
+            or not _counts(report.get("query_verdicts"), {"verified": verified, "partial": 30 - verified})):
+        raise ValueError("inconsistent strict query verdicts")
     return {
         "schema": REPORT_SCHEMA,
         "source_sha256": hashlib.sha256(raw).hexdigest(),
         "scope": "historical_offline_only",
         "golden_queries": summary["queries"],
         "completed_queries": summary["completed"],
+        "historical_gaps": gaps,
+        "historical_date_subset": _check_date_subset(report, strict["queries"]),
+        "live_acceptance": None,
+        "human_first_relevant_rate": None,
         "strict_day": {
+            "query_verdicts": report["query_verdicts"],
+            "threshold_scope": "verified_result_presence_and_purity",
             "queries": strict["queries"],
             "verified_queries": strict["queries_with_verified"],
             "verified_rate": strict["queries_with_verified"] / strict["queries"],

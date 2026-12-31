@@ -248,7 +248,7 @@ jobs:
               "$stage/runtime/bin/python" -B "$@"
           }
           if [[ "$PROFILE" == image ]]; then
-            run_isolated_python -I scripts/searxng-candidate.test.py
+            run_isolated_python -I scripts/searxng-candidate-acceptance.py
           fi
           if [[ "$PROFILE" == claim || "$PROFILE" == image ]]; then
             run_isolated_python -I scripts/spec103-claim-acceptance.py \

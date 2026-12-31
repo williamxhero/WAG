@@ -173,7 +173,7 @@ def unique_fields(pairs):
 
 
 def ci_pin(profile):
-    if profile not in ("native", "claim"):
+    if profile not in ("native", "claim", "image"):
         raise ValueError("unknown native CI profile")
     path = Path(__file__).resolve().parents[1] / "config/searxng" / f"{profile}-ci-artifact.json"
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
@@ -226,7 +226,7 @@ def verify_receipts(stage, wag_commit, migration_base, profile="native"):
                     module_root.parts[-3:-1] != ("lib", f"python{version}") or not under_cross_uid_venv):
                 raise RuntimeError(
                     f"{name} install path is outside the pinned cross-UID Python {version} venv: module_root={module_root}")
-    if profile == "claim":
+    if profile in ("claim", "image"):
         claim = json.loads((stage / "claim-evidence.json").read_bytes(), object_pairs_hook=unique_fields)
         require_fields(claim, **expected, fork_tree=pin["fork_tree"], scope="offline-synthetic",
                        verified_wheel_files=receipts[0]["verified_wheel_files"],

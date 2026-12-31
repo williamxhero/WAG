@@ -606,7 +606,7 @@ if __name__ == "__main__":
         parser.add_argument("--fork-source", type=Path, required=True)
         parser.add_argument("--wheel", type=Path, required=True)
         parser.add_argument("--evidence", type=Path, required=True)
-        parser.add_argument("--profile", choices=("native", "claim"), default="native")
+        parser.add_argument("--profile", choices=("native", "claim", "image"), default="native")
         parser.add_argument("--wait-for-expiry", action="store_true",
                             help="also wait for actual expiry on the disposable ledger (about an hour)")
         args = parser.parse_args()

@@ -113,11 +113,18 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_candidate_checks_require_matching_claim_receipt(self):
+        self.check_candidate_receipt("claim")
+
+    def test_image_release_requires_its_own_matching_claim_receipt(self):
+        self.assertNotEqual(checks["ci_pin"]("image")["fork_commit"], checks["ci_pin"]("claim")["fork_commit"])
+        self.check_candidate_receipt("image")
+
+    def check_candidate_receipt(self, profile):
         with self.assertRaises(ValueError):
             checks["ci_pin"]("../native")
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
-            pin = self.stage_pin(stage, "claim")
+            pin = self.stage_pin(stage, profile)
             version = ".".join(checks["runtime_identity"]()["python"].split(".")[:2])
             cross = stage / f"wag-native-cross-uid.test/runtime/lib/python{version}/site-packages"
             common = {**checks["runtime_identity"](), "wag_commit": "a" * 40, "verified_wheel_files": 2,
@@ -129,7 +136,7 @@ class ReceiptTests(unittest.TestCase):
                          ledger_unchanged_on_inspection=True, absent_refused=True, claimed=True,
                          interrupted_before_ingress=True, interrupted_after_ingress=True,
                          fresh_complete=True, historical_claim_isolated=True)
-            args = stage, common["wag_commit"], stage, "claim"
+            args = stage, common["wag_commit"], stage, profile
             with self.assertRaises(FileNotFoundError):
                 checks["verify_receipts"](*args)
             path.write_text(json.dumps(claim))

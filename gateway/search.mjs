@@ -433,7 +433,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // Engine-supply governance (SPEC #74): pick the layer, validate a strict pool, and never ask an
   // engine that is inside its local cooldown. With no pool configured for the layer this is a no-op
   // and the outgoing query stays byte-for-byte the caller's own request.
-  const pools = enginePools ?? enginePoolConfig().pools;
+  const config = enginePools == null ? enginePoolConfig() : { pools: enginePools, defaultImages: enginePools.images };
+  const pools = images && !input.engines ? { ...config.pools, images: config.defaultImages } : config.pools;
   // News replay also accepts a fixed ISO reference time. Keep it separate from
   // the process cooldown clock unless the caller supplied a clock function.
   const healthNow = typeof now === 'function' ? now : Date.now;

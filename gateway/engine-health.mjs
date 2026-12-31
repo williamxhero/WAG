@@ -124,19 +124,23 @@ export function enginePoolConfig(env = process.env) {
     parseEngineList(value?.toLowerCase()).filter(engine => candidates.includes(engine));
   const news = reviewedPool(env.WAG_SEARCH_ENGINE_POOL_NEWS ?? 'chinaso news',
     ['chinaso news', 'google news', 'naver news', 'yahoo news']);
+  const images = parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES);
+  const defaults = new Set(parseEngineList(env.WAG_SEARCH_DEFAULT_IMAGES));
   return {
+    // Keep the entire allowlist under health tracking, including explicit-only engines.
+    defaultImages: env.WAG_SEARCH_DEFAULT_IMAGES === undefined ? images : images.filter(name => defaults.has(name)),
     reviewedOnly: env.WAG_SEARCH_REVIEWED_ONLY === '1',
     exclusionDir: env.WAG_SEARCH_EXCLUSION_DIR,
     pools: env.WAG_SEARCH_REVIEWED_ONLY === '1' ? {
       general: reviewedPool(env.WAG_SEARCH_ENGINE_POOL_GENERAL ?? 'yandex',
         ['yandex', 'keenable', 'mwmbl', 's1search', 'seznam', '360search']),
       news,
-      images: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES),
+      images,
       strict: reviewedPool(env.WAG_SEARCH_ENGINE_POOL_STRICT ?? 'chinaso news', news.filter(supportsTimeRange)),
     } : {
       general: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_GENERAL),
       news: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_NEWS),
-      images: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES),
+      images,
       strict: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_STRICT),
     },
     cooldownMs: readPositiveInt(env.WAG_SEARCH_ENGINE_COOLDOWN_MS, DEFAULT_ENGINE_COOLDOWN_MS),

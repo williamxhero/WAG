@@ -128,8 +128,17 @@ export function hasPublisherInstant(result) {
     return result.precision === 'instant' && instant(result.published_at)
       && result.published_on === result.published_at.slice(0, 10) && verifiedPublisherPage(result) !== null;
   }
-  return (result.temporal_evidence ?? []).some(item => item.kind === 'published_at'
-    && /^(?:html\.|searxng\.result\.)/.test(item.source) && instant(item.value));
+  return hasTimeSource(result, 'html.');
+}
+
+function hasTimeSource(result, prefix) {
+  return Array.isArray(result.temporal_evidence) && result.temporal_evidence.some(item =>
+    item?.kind === 'published_at' && typeof item.source === 'string' && item.source.startsWith(prefix)
+    && instant(item.value));
+}
+
+export function hasSearchInstant(result) {
+  return hasTimeSource(result, 'searxng.result.');
 }
 
 function nativeEngines(row) {
@@ -253,6 +262,30 @@ function cooldownAudit(rows) {
   return audit;
 }
 
+// Compare titles within each response. Repeating a fixed query in a later
+// sample must not count as a duplicate. Equal titles do not prove syndication.
+function titleOverlap(rows) {
+  const totals = { attributed_titles: 0, distinct_titles: 0, cross_engine_titles: 0, within_engine_repeats: 0 };
+  for (const row of rows) {
+    const titles = new Map();
+    for (const item of row.results) {
+      if (item.provider && item.provider !== 'searxng') continue;
+      if (typeof item.engine !== 'string' || typeof item.title !== 'string') continue;
+      const engine = item.engine.trim();
+      const title = item.title.normalize('NFC').trim().replace(/\s+/gu, ' ');
+      if (!engine || !title) continue;
+      totals.attributed_titles++;
+      if (!titles.has(title)) titles.set(title, new Set());
+      const engines = titles.get(title);
+      if (engines.has(engine)) totals.within_engine_repeats++;
+      engines.add(engine);
+    }
+    totals.distinct_titles += titles.size;
+    for (const engines of titles.values()) if (engines.size > 1) totals.cross_engine_titles++;
+  }
+  return totals;
+}
+
 function supplyWindow(rows, identity) {
   const outcomes = {};
   const successful = rows.filter(successfulSearch);
@@ -269,6 +302,9 @@ function supplyWindow(rows, identity) {
   const publisher = results.filter(hasPublisherInstant).length;
   return { ...identity, calls, successful: successful.length, native_outcomes: outcomes,
     cooldown_audit: cooldownAudit(rows),
+    title_overlap: titleOverlap(successful),
+    partial_calls: rows.filter(row => row.outbound_protection?.status === 'partial').length,
+    search_metadata_instants: results.filter(hasSearchInstant).length,
     spec74_comparison: supplyTargets(rows, timed),
     without_native_results: missing, without_native_rate: missing / calls, multi_engine_rate: multi / calls,
     ...timed, results: results.length, published_at: published, publisher_instants: publisher,

@@ -108,7 +108,8 @@ test('summarizeProbe counts complete denominators and echo mismatches', () => {
   const summary = summarizeProbe(searches, []);
   assert.equal(summary.searches, 2);
   assert.equal(summary.results_total, 3);
-  assert.equal(summary.results_with_publisher_instant, 1);
+  assert.equal(summary.results_with_publisher_instant, 0);
+  assert.equal(summary.results_with_search_metadata_instant, 1);
   assert.equal(summary.results_with_published_on, 2);
   assert.equal(summary.results_time_range_within, 1);
   assert.equal(summary.results_time_range_outside, 1);
@@ -596,6 +597,36 @@ test('offline supply CLI validates saved JSON before comparing native deliveries
   assert.notEqual(ambiguous.status, 0);
   assert.match(ambiguous.stderr, /Duplicate JSON key/);
   assert.equal(ambiguous.stdout, '');
+});
+
+test('partial deliveries retain results and distinguish search timestamps from page evidence', () => {
+  const time = { kind: 'published_at', value: '2026-12-31T10:08:19.000Z' };
+  const metadata = { ...time, source: 'searxng.result.publishedDate' };
+  const report = summarizeProbe([{ params: { query: 'private' }, query_echo_ok: true,
+    outbound_protection: { status: 'partial', engines: [] }, results: [
+      { temporal_evidence: [metadata, metadata] },
+      { temporal_evidence: [{ ...time, source: 'html.meta' }] },
+      { temporal_evidence: [{ ...metadata, value: '2026-12-31' }] },
+    ] }]);
+  const [window] = report.supply.native_supply;
+  assert.equal(window.partial_calls, 1);
+  assert.equal(window.results, 3);
+  assert.equal(window.search_metadata_instants, 1);
+  assert.equal(window.publisher_instants, 1);
+});
+
+test('title overlap separates repeats within one engine from shared headlines per response', () => {
+  const row = { params: { query: 'private' }, query_echo_ok: true, results: [
+    { engine: 'a', title: ' Café   news ' }, { engine: 'a', title: 'Cafe\u0301 news' },
+    { engine: 'b', title: 'Café news' }, { engine: 'c', title: 'Café news' },
+    { engine: 'b', title: 'Other' }, { engine: 'a', title: 'Other', provider: 'baidu' },
+    { title: 'Other' }, { engine: 'b', title: ' ' },
+  ] };
+  const [window] = summarizeProbe([row, row, { ...row, error_kind: 'timeout' }]).supply.native_supply;
+  assert.deepEqual(window.title_overlap, {
+    attributed_titles: 10, distinct_titles: 4, cross_engine_titles: 2, within_engine_repeats: 2,
+  });
+  assert.ok(!JSON.stringify(window).includes('Café'));
 });
 
 test('SPEC74 counts proven HTTP delivery on reused connections at the 80% boundary', () => {

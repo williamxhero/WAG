@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { evaluateNewsQuality, hasPublisherInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
+import { evaluateNewsQuality, hasPublisherInstant, hasSearchInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
 import { invalidStatus, parseToolResult, probeFailureClasses, searchBatchFailure, stopSignal } from './probe-response.mjs';
 import { parseProtectionJson, parseSearchProtection } from './outbound-protection.mjs';
 
@@ -257,6 +257,7 @@ export function summarizeProbe(searches, reads = []) {
     supply: summarizeSupply(searches),
     results_total: results.length,
     results_with_publisher_instant: results.filter(hasPublisherInstant).length,
+    results_with_search_metadata_instant: results.filter(hasSearchInstant).length,
     results_with_published_on: results.filter(result => result.published_on).length,
     results_time_range_within: results.filter(result => result.time_range_status === 'within').length,
     results_time_range_outside: results.filter(result => result.time_range_status === 'outside').length,

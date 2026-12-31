@@ -49,6 +49,7 @@ class InventoryTests(unittest.TestCase):
                              [dict(sample, status=403), dict(sample, unresponsive=[["site", "timeout"]]),
                               dict(engine="site", error="private-body"), dict(sample, engine="unknown")])
         self.assertEqual(report["observed"], 1)
+        self.assertEqual(report["outcome_counts"], {"mixed": 1})
         self.assertEqual(report["unmatched_receipt_count"], 1)
         self.assertEqual(report["engines"][0]["observations"],
                          dict(nonempty=1, unattributed=1, empty=1, failed_or_unknown=3))
@@ -72,6 +73,15 @@ class InventoryTests(unittest.TestCase):
                          dict(denied=1, rate_limited=1, connect=1, connect_timeout=1, unknown=3, timeout=1))
         self.assertEqual(report["engines"][0]["suspension_reasons"], {"captcha": 1})
         self.assertNotIn("private detail", json.dumps(report))
+
+    def test_outcomes_count_names_once_and_retain_prior_suspensions(self):
+        rows = [dict(name=name, engine="shared") for name in ("a", "b", "c", "missing")]
+        ok = dict(engine="a", results=1, unresponsive=[])
+        report = self.report(rows, [ok, ok, dict(ok, engine="b"), dict(ok, engine="unknown")],
+                             [dict(engine="b", unresponsive=[["b", "Suspended: CAPTCHA"]]),
+                              dict(engine="c", status=403)])
+        self.assertEqual(report["outcome_counts"], dict(nonempty=1, mixed=1, failed_or_unknown=1))
+        self.assertEqual(sum(report["outcome_counts"].values()), report["observed"])
 
     def test_suspension_is_not_a_success_or_empty_result(self):
         report = self.report([dict(name="test", engine="shared")],

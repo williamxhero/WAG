@@ -12,7 +12,9 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 - `free.json` contains 64 web and news discovery records. One exception was replaced with a generic error label.
 - `image.json` contains 50 image discovery records with result attribution.
-- `supplement.json` records one local attempt each for Yep, PrivacyWall, Gabanza and Vuhuv using the fork's request builders. Yep and PrivacyWall returned HTTP 403. Gabanza failed to connect and Vuhuv timed out connecting. Neither returned an HTTP response. No retries were sent.
+- `supplement.json` records one local attempt per engine using the fork's request builders. Yep, PrivacyWall and Fastbot returned HTTP 403. Gabanza failed to connect and Vuhuv timed out connecting. Neither returned an HTTP response. No retries were sent.
+
+`outcome_counts` counts each matched engine once. A name with different outcomes across receipts appears only under `mixed`. A single nonempty sample cannot establish consistent availability.
 
 The image CI job also runs `scripts/searxng-candidate-acceptance.py` inside an isolated network namespace. Synthetic responses test request construction and parsing for eight disabled general search adapters. These fixtures never count toward the live inventory.
 

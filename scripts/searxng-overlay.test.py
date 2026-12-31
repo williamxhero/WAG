@@ -172,6 +172,40 @@ class OverlayReviewTests(unittest.TestCase):
             self.assertEqual(row["capability"], "online_one_send")
             self.assertEqual(self.engines(self.merged)[row["engine"]]["categories"], ["images"])
 
+    def test_web_candidates_require_pinned_installation_and_preserve_image_settings_on_rollback(self):
+        from release import (IMAGE_TARGET, WEB_TARGET, WEB_ROLLBACK, WEB_ARTIFACT, WEB_PINS,
+                             WEB_CATEGORIES, manifest_filename, reviewed_additions)
+        review = json.loads((OVERLAY.parent / "web-additions.json").read_text())
+        self.assertEqual(review["config_digest"], WEB_TARGET[1])
+        self.assertEqual({row["engine"]: row["profile"]["settings"]["categories"]
+                          for row in review["additions"]}, {k: [v] for k, v in WEB_CATEGORIES.items()})
+        original = dict(registry_digest=IMAGE_TARGET[0], config_digest=IMAGE_TARGET[1], manifest="/old/review.json")
+        candidate, prior = [dict(registry_digest=key[0], config_digest=key[1], artifact_digest=WEB_ARTIFACT,
+                                 manifest_sha256=WEB_PINS[key], manifest=path)
+                            for key, path in ((WEB_TARGET, "/new/review.json"), (WEB_ROLLBACK, "/new/prior-supply.json"))]
+        self.assertEqual(manifest_filename(prior), "prior-supply.json")
+        self.assertEqual(reviewed_additions(original, candidate), tuple(sorted(WEB_CATEGORIES)))
+        base = {"use_default_settings": {"engines": {"keep_only": ["iconify", "quark"]}},
+                "outgoing": {"request_timeout": 5.0, "max_request_timeout": 5.0,
+                             "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": original["manifest"]}},
+                "engines": [{"name": "iconify", "categories": ["images"]}, {"name": "quark", "disabled": True}]}
+        active = self.helper.switched_settings(base, original, candidate)
+        self.assertEqual(active["engines"][:2], base["engines"])
+        self.assertEqual(active["engines"][2:], [
+            {"name": name, "categories": [category], "disabled": False, "inactive": False}
+            for name, category in sorted(WEB_CATEGORIES.items())])
+        fallback = self.helper.switched_settings(active, candidate, prior)
+        expected = copy.deepcopy(base)
+        expected["outgoing"]["wag_protection"]["artifact_manifest"] = prior["manifest"]
+        self.assertEqual(fallback, expected)
+        self.assertEqual(self.helper.switched_settings(fallback, prior, candidate), active)
+        for field in ("manifest_sha256", "artifact_digest"):
+            with self.assertRaises(self.helper.ReleaseError):
+                self.helper.switched_settings(base, original, dict(candidate, **{field: "0" * 64}))
+            with self.assertRaises(self.helper.ReleaseError):
+                self.helper.switched_settings(active, candidate, dict(prior, **{field: "0" * 64}))
+
     def test_image_config_rollback_retains_registry_and_reverses_settings(self):
         from release import IMAGE_INSTALLATIONS
         for artifact, pins in IMAGE_INSTALLATIONS.items():

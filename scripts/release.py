@@ -704,17 +704,41 @@ IMAGE_INSTALLATIONS = {
 }
 
 
+WEB_TARGET = (
+    "1c151ff4b03a5dd310932eb9a0dd4994143ba259ed4663f1b01e9ee554f37af6",
+    "0489592dd964980269d6cec3c0b6a49a53fdd41ec120ebe02996cfc76d0f702d",
+)
+WEB_ROLLBACK = (WEB_TARGET[0], IMAGE_TARGET[1])
+WEB_ARTIFACT = "cae751263566cfdf2a45818e6369423b2451ea9f60cf1d2aa0e475f004a08777"
+WEB_PINS = {
+    WEB_TARGET: "b3d7cb874ff2a8a4dc409a7b59d75efda45c34e26fdedf9f6634ef98d43b5352",
+    WEB_ROLLBACK: "e83ec9c87cb86585ace497721e8554cb3b7b702e85f80357b5fd7861e3ba8ffe",
+}
+WEB_CATEGORIES = {
+    "google news": "news", "keenable": "general", "mwmbl": "general", "naver news": "news",
+    "s1search": "general", "seznam": "general", "yahoo news": "news",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == WEB_ROLLBACK and binding.get("artifact_digest") == WEB_ARTIFACT
+            and binding.get("manifest_sha256") == WEB_PINS[key]):
+        return "prior-supply.json"
     pins = IMAGE_INSTALLATIONS.get(binding.get("artifact_digest"))
     if pins and key == IMAGE_ROLLBACK and binding.get("manifest_sha256") == pins[key]:
         return "text-only.json"
     return "review.json"
 
 
-def image_config_switch(previous, replacement):
+def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {WEB_TARGET, WEB_ROLLBACK}:
+        if any(item.get("artifact_digest") != WEB_ARTIFACT or item.get("manifest_sha256") != WEB_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed web configuration switch")
+        return True
     if set(pair) != {IMAGE_TARGET, IMAGE_ROLLBACK}:
         return False
     pins = IMAGE_INSTALLATIONS.get(previous.get("artifact_digest"))
@@ -725,8 +749,13 @@ def image_config_switch(previous, replacement):
     return True
 
 
-def image_additions(previous, replacement):
+def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (IMAGE_TARGET, WEB_TARGET):
+        if (replacement.get("artifact_digest") != WEB_ARTIFACT
+                or replacement.get("manifest_sha256") != WEB_PINS[WEB_TARGET]):
+            raise ReleaseError("unreviewed web installation")
+        return tuple(sorted(WEB_CATEGORIES))
     return REVIEWED_IMAGE_ADDITIONS.get(pair, ())
 
 
@@ -741,9 +770,9 @@ def chinaso_route_transition(previous, replacement):
 
 def verify_artifact_registry_transition(previous, replacement, source):
     """Allow a registry change only when the replacement A artifact validates it."""
-    if image_config_switch(previous, replacement):
+    if reviewed_config_switch(previous, replacement):
         return
-    additions = image_additions(previous, replacement)
+    additions = reviewed_additions(previous, replacement)
     direct = not additions and chinaso_route_transition(previous, replacement)
     if previous["registry_digest"] == replacement["registry_digest"]:
         if additions:
@@ -1943,7 +1972,7 @@ def start_held(tx, state, root, unit_dir, recovery_id):
 
 def verify_unclaimed_startup(state, previous, binding, attempt):
     import sqlite3
-    if state.get("failure_stage") != "native_start" or not image_additions(previous, binding):
+    if state.get("failure_stage") != "native_start" or not reviewed_additions(previous, binding):
         raise ReleaseError("not a held image startup")
     try:
         with contextlib.closing(sqlite3.connect("file:/var/lib/wag-route-probe/ledger.sqlite?mode=ro", uri=True)) as db:
@@ -2068,7 +2097,7 @@ def main():
                 if args.switch_manifest_sha256 is not None:
                     target = rollback_target(state, root)
                     if not target or (target[0]["artifact_digest"] == state["protection"]["artifact_digest"]
-                                      and not image_config_switch(target[0], state["protection"])):
+                                      and not reviewed_config_switch(target[0], state["protection"])):
                         raise ReleaseError("artifact switch needs a verified distinct rollback target")
                     previous = target[0]
                     verify_artifact_registry_transition(previous, state["protection"], args.source)

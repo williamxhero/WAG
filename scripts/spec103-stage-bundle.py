@@ -190,7 +190,7 @@ def stage_additions(manifest, review, reviewed_pairs, json_digest, root, files):
 
 
 def text_only_config(manifest, reviewed_pairs):
-    """Keep the expanded ledger identity while restoring the previous text-only configuration."""
+    """Keep the expanded ledger identity while restoring the previous configuration."""
     target = manifest["registry_digest"], manifest["config_digest"]
     matches = [prior for prior, candidate in reviewed_pairs if candidate == target]
     if len(matches) != 1:
@@ -293,8 +293,8 @@ if __name__ == "__main__":
                         help="JSON with additions and config_digest pinned by the reviewed fork")
     review.add_argument("--chinaso-direct", action="store_true",
                         help="stage the pinned ChinaSo-only direct route on the reviewed baseline")
-    parser.add_argument("--text-only", action="store_true",
-                        help="stage a compatible rollback with the same registry and original text-only settings")
+    parser.add_argument("--prior-config", "--text-only", dest="text_only", action="store_true",
+                        help="stage a compatible rollback with the expanded registry and prior settings")
     args = parser.parse_args()
     if args.text_only and args.engine_additions is None:
         parser.error("--text-only requires --engine-additions")

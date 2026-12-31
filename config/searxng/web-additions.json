@@ -1,0 +1,153 @@
+{
+  "additions": [
+    {
+      "engine": "google news",
+      "module": "google_news",
+      "aliases": [
+        "google news"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "gon",
+          "categories": [
+            "news"
+          ],
+          "disabled": false,
+          "inactive": false
+        }
+      },
+      "source_digest": "5fd7445ee8429987a82ff59595094790a54bb199ee45ca9b1a66c379d0add2d2"
+    },
+    {
+      "engine": "keenable",
+      "module": "keenable",
+      "aliases": [
+        "keenable"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "keen",
+          "disabled": false,
+          "categories": [
+            "general"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "1d7328acec2d8e552ce11fc25351f31a8d21c3262a2f1d2a124a9097a84a506d"
+    },
+    {
+      "engine": "mwmbl",
+      "module": "mwmbl",
+      "aliases": [
+        "mwmbl"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "mwm",
+          "disabled": false,
+          "categories": [
+            "general"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "a66cf903c34bb45c1c8a5f6d6bc6b7540ceb085d932d71ab140339394a1bb2d1"
+    },
+    {
+      "engine": "naver news",
+      "module": "naver",
+      "aliases": [
+        "naver news"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "naver_category": "news",
+          "categories": [
+            "news"
+          ],
+          "shortcut": "nvrn",
+          "disabled": false,
+          "inactive": false
+        }
+      },
+      "source_digest": "cd9c949783c6e8ccf4c1ebfb78eb15fe9d779a5e1718d9cbe5ba4bde77345f89"
+    },
+    {
+      "engine": "s1search",
+      "module": "s1search_rampjs",
+      "aliases": [
+        "s1search"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "s1",
+          "disabled": false,
+          "inactive": false,
+          "categories": [
+            "general"
+          ]
+        }
+      },
+      "source_digest": "4bd221953c1f7520101eaaf88fc23a6d988f96e5e47fd34819119c6df270311c"
+    },
+    {
+      "engine": "seznam",
+      "module": "seznam",
+      "aliases": [
+        "seznam"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "szn",
+          "disabled": false,
+          "categories": [
+            "general"
+          ],
+          "inactive": false
+        }
+      },
+      "source_digest": "2ccf1a40b954f9b9c5fd1e8ff7d15c1ad8a006dbc1bf7ed94262455963f552ee"
+    },
+    {
+      "engine": "yahoo news",
+      "module": "yahoo_news",
+      "aliases": [
+        "yahoo news"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "yhn",
+          "inactive": false,
+          "categories": [
+            "news"
+          ],
+          "disabled": false
+        }
+      },
+      "source_digest": "4f1b1bed7ec8e85d8632c7e10bb26846dafd1d26f368f513cf67ca5baa08af70"
+    }
+  ],
+  "config_digest": "0489592dd964980269d6cec3c0b6a49a53fdd41ec120ebe02996cfc76d0f702d"
+}

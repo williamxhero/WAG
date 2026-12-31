@@ -1,0 +1,117 @@
+"""Compare upstream engine definitions with local probe receipts, without loading engine code.
+
+Run with the SearXNG checkout followed by zero or more JSON arrays of local
+observations. The report describes discovery coverage only. Configuration,
+admission, result quality and production availability are separate checks.
+"""
+import argparse
+import ast
+from collections import Counter
+import json
+from pathlib import Path
+import re
+
+import yaml
+
+
+def module_defaults(path):
+    """Only read literal declarations. Leave computed categories unresolved."""
+    if not path.is_file():
+        return {"categories": None}
+    defaults = {"categories": ["general"]}
+    for node in ast.parse(path.read_bytes()).body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets = [node.target]
+        elif isinstance(node, ast.ImportFrom):
+            for item in node.names:
+                if (item.asname or item.name) == "categories":
+                    defaults["categories"] = None
+            continue
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id in {"categories", "disabled", "inactive", "about"}:
+                try:
+                    if target.id == "about" and isinstance(node.value, ast.Dict):
+                        for key, value in zip(node.value.keys, node.value.values):
+                            if isinstance(key, ast.Constant) and key.value == "require_api_key":
+                                defaults["key"] = ast.literal_eval(value)
+                    elif target.id != "about":
+                        defaults[target.id] = ast.literal_eval(node.value)
+                except (ValueError, TypeError):
+                    defaults[target.id] = None
+    return defaults
+
+
+def observations(receipts):
+    evidence = {}
+    for batch in receipts:
+        if not isinstance(batch, list):
+            raise ValueError("expected a list of local observations")
+        for row in batch:
+            name = row.get("engine") if isinstance(row, dict) else None
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("invalid engine identity")
+            count = row.get("results")
+            failures = row.get("unresponsive")
+            if isinstance(failures, list) and any(
+                    isinstance(item, list) and len(item) == 2 and item[0] == name
+                    and str(item[1]).startswith("Suspended:") for item in failures):
+                outcome = "suspended"
+            elif ("error" in row or row.get("status", 200) != 200 or failures != []
+                    or type(count) is not int or count < 0):
+                outcome = "failed_or_unknown"
+            elif count == 0:
+                outcome = "empty"
+            elif row.get("sources", [name]) != [name]:
+                outcome = "unattributed"
+            else:
+                outcome = "nonempty"
+            evidence.setdefault(name, Counter())[outcome] += 1
+    return evidence
+
+
+def inventory(checkout, receipts):
+    searx = checkout / "searx"
+    configs = yaml.safe_load((searx / "settings.yml").read_bytes())["engines"]
+    evidence = observations(receipts)
+    modules = {}
+    seen = set()
+    rows = []
+    for entry in configs:
+        name, module = entry["name"], entry["engine"]
+        if not isinstance(name, str) or not name.strip() or name in seen or not re.fullmatch(r"\w+", module):
+            raise ValueError("invalid or duplicate engine definition")
+        seen.add(name)
+        if module not in modules:
+            modules[module] = module_defaults(searx / "engines" / (module + ".py"))
+        defaults = modules[module]
+        categories = entry.get("categories", defaults["categories"])
+        if isinstance(categories, str):
+            categories = [item.strip() for item in categories.split(",")]
+        if not isinstance(categories, (list, tuple)) or not all(isinstance(c, str) for c in categories):
+            categories = None
+        about = entry.get("about", {})
+        key_hint = "api_key" in entry or about.get("require_api_key", defaults.get("key")) is True
+        rows.append(dict(engine=name, module=module, categories=categories, api_key_hint=key_hint,
+                         disabled=entry.get("disabled", defaults.get("disabled", False)),
+                         inactive=entry.get("inactive", defaults.get("inactive", False)),
+                         observations=dict(evidence.get(name, {}))))
+    missing = [row for row in rows if not row["observations"]]
+    return dict(definitions=len(rows), observed=len(rows) - len(missing),
+                suspended_only=sorted(row["engine"] for row in rows if set(row["observations"]) == {"suspended"}),
+                unmatched_receipt_count=len(evidence.keys() - seen),
+                unresolved_categories=[row["engine"] for row in rows if row["categories"] is None],
+                unobserved={group: sorted(row["engine"] for row in missing if group in (row["categories"] or []))
+                            for group in ("general", "news", "images")}, engines=rows)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkout", type=Path)
+    parser.add_argument("receipts", nargs="*", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(inventory(args.checkout, [json.loads(p.read_bytes()) for p in args.receipts]),
+                     sort_keys=True, ensure_ascii=False))

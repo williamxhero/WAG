@@ -275,6 +275,13 @@ jobs:
           stage="$RUNNER_TEMP/wag-native"
           "$stage/runtime/bin/python" -I -B scripts/spec103-wheel.test.py
           "$stage/runtime/bin/python" -I -B scripts/spec103-wheel.py "$stage" "$(git rev-parse HEAD)" /tmp "$PROFILE"
+      - name: Inventory the pinned search engines without importing them
+        if: matrix.profile == 'image'
+        run: |
+          stage="$RUNNER_TEMP/wag-native"
+          "$stage/runtime/bin/python" -I -B scripts/searxng-inventory.test.py
+          "$stage/runtime/bin/python" -I -B scripts/searxng-inventory.py .native-fork \
+            reports/spec403-local-discovery-20261231/*.json > "$stage/engine-inventory.json"
       - name: Retain real native offline evidence
         uses: actions/upload-artifact@v4
         with:
@@ -283,6 +290,7 @@ jobs:
             ${{ runner.temp }}/wag-native/*-evidence.json
             ${{ runner.temp }}/wag-native/native-ledger-migration.json
             ${{ runner.temp }}/wag-native/held-recovery.json
+            ${{ runner.temp }}/wag-native/engine-inventory.json
             ${{ runner.temp }}/wag-native/wheels/*.whl
           if-no-files-found: error
           retention-days: 30

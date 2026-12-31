@@ -6,6 +6,12 @@ __pycache__/
 # Runtime state and generated evaluation output
 artifacts/
 reports/*
+!reports/spec403-local-discovery-20261231/
+reports/spec403-local-discovery-20261231/*
+!reports/spec403-local-discovery-20261231/README.md
+!reports/spec403-local-discovery-20261231/free.json
+!reports/spec403-local-discovery-20261231/image.json
+!reports/spec403-local-discovery-20261231/supplement.json
 !reports/spec82-upstream-20261225/
 reports/spec82-upstream-20261225/*
 !reports/spec82-upstream-20261225/verify.ps1

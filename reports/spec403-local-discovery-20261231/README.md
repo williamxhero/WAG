@@ -18,6 +18,8 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 The image CI job also runs `scripts/searxng-candidate-acceptance.py` inside an isolated network namespace. Synthetic responses test request construction and parsing for eight disabled general search adapters. These fixtures never count toward the live inventory.
 
+Startpagina returned five web results for 北京大学 in 4.22 seconds at 20:40 UTC. Three used opaque Google redirect links. [Fork PR 44](https://github.com/williamxhero/searxng-ex/pull/44) retained two direct links in offline replay. Nine search suggestions were counted separately. The receipt reflects the original adapter and no second request was made.
+
 Findborg returned HTTP 403 for 北京大学 at 20:34 UTC. Testing stopped after one request. The status alone does not establish why the service refused access.
 
 Reloado returned HTTP 200 for 北京大学 at 20:18 UTC. The XPath parser raised `Empty url resultset` before it could return a result count. The supplement classifies this as a parsing failure. [Fork PR 43](https://github.com/williamxhero/searxng-ex/pull/43) reproduced the exception with an unlinked card and fixed that case offline. The original response body was not retained. Live recovery remains unverified.

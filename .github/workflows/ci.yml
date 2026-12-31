@@ -24,6 +24,7 @@ jobs:
       - name: Provision locked browser packages and isolated Chromium
         run: |
           npm --prefix proxy/fixtures/render-runtime ci --ignore-scripts --no-audit --no-fund
+          node proxy/fixtures/render-runtime/node_modules/playwright/cli.js install --with-deps chromium
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

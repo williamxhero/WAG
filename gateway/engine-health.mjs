@@ -125,7 +125,7 @@ export function enginePoolConfig(env = process.env) {
   const news = reviewedPool(env.WAG_SEARCH_ENGINE_POOL_NEWS ?? 'chinaso news',
     ['chinaso news', 'google news', 'naver news', 'yahoo news']);
   const images = parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES);
-  const candidates = ['yandex', 'keenable', 'mwmbl', 's1search', 'seznam', '360search', 'yahoo', 'grokipedia'];
+  const candidates = ['yandex', 'keenable', 'mwmbl', 's1search', 'seznam', '360search', 'yahoo', 'fynd', 'grokipedia'];
   const defaultGeneral = env.WAG_SEARCH_REVIEWED_ONLY === '1'
     ? reviewedPool(env.WAG_SEARCH_ENGINE_POOL_GENERAL ?? 'yandex', candidates)
     : parseEngineList(env.WAG_SEARCH_ENGINE_POOL_GENERAL);

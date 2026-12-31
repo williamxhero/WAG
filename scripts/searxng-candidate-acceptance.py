@@ -38,7 +38,7 @@ class CandidateTests(unittest.TestCase):
         for name, (target, fixture) in CASES.items():
             with self.subTest(engine=name):
                 cfg = next(row for row in settings["engines"] if row["name"] == name)
-                self.assertEqual(cfg["engine"], "xpath" if isinstance(fixture, str) else "json_engine")
+                self.assertEqual(cfg["engine"], "fynd" if name == "fynd" else "xpath" if isinstance(fixture, str) else "json_engine")
                 engine = load_engine(dict(cfg, disabled=False, inactive=False))
                 self.assertFalse(engine.disabled)
                 self.assertIn("general", engine.categories)
@@ -54,7 +54,7 @@ class CandidateTests(unittest.TestCase):
                 else:
                     response = GuardedResponse(200, json=fixture)
                 rows = engine.response(response)
-                self.assertEqual([(r["url"], r["title"], r["content"]) for r in rows], [(PAGE, QUERY, "Text")])
+                self.assertEqual([(r.url, r.title, r.content) if name == "fynd" else (r["url"], r["title"], r["content"]) for r in rows], [(PAGE, QUERY, "Text")])
 
 
 if __name__ == "__main__":

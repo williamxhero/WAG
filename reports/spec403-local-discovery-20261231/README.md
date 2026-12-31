@@ -12,7 +12,7 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 - `free.json` contains 64 web and news discovery records. One exception was replaced with a generic error label.
 - `image.json` contains 50 image discovery records with result attribution.
-- `supplement.json` records one local attempt per engine using the fork's request builders. Yep, PrivacyWall and Fastbot returned HTTP 403. Gabanza failed to connect and Vuhuv timed out connecting. Neither returned an HTTP response. No retries were sent.
+- `supplement.json` records one local attempt per engine using the fork's request builders. Yep, PrivacyWall and Fastbot returned HTTP 403. Gabanza failed to connect and Vuhuv timed out connecting. Neither returned an HTTP response. Fynd returned ten matching titles from ten hosts in 2.103 seconds for 北京大学 using the original XPath adapter. No retries were sent.
 
 `outcome_counts` counts each matched engine once. A name with different outcomes across receipts appears only under `mixed`. A single nonempty sample cannot establish consistent availability.
 

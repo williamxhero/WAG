@@ -3,5 +3,6 @@
   {"engine": "privacywall", "status": 403},
   {"engine": "gabanza", "error": "ConnectError"},
   {"engine": "vuhuv", "error": "ConnectTimeout"},
-  {"engine": "fastbot", "status": 403}
+  {"engine": "fastbot", "status": 403},
+  {"engine": "fynd", "status": 200, "elapsed": 2.103, "results": 10, "unresponsive": [], "sources": ["fynd"]}
 ]

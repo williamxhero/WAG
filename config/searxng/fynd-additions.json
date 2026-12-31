@@ -1,0 +1,26 @@
+{
+  "additions": [
+    {
+      "engine": "fynd",
+      "module": "fynd",
+      "aliases": [
+        "fynd"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "fynd",
+          "disabled": false,
+          "inactive": false,
+          "categories": [
+            "general"
+          ]
+        }
+      },
+      "source_digest": "929021dd9b8b00970b985ba16c6e6120a8bee297d98db162e34ccd8540de6f1e"
+    }
+  ],
+  "config_digest": "78e46780655777168bd362a4a79cfd3216426bba67413796a58c04a7ee038181"
+}

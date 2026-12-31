@@ -2,5 +2,6 @@
   {"engine": "yep", "status": 403, "elapsed": 0.612},
   {"engine": "privacywall", "status": 403},
   {"engine": "gabanza", "error": "ConnectError"},
-  {"engine": "vuhuv", "error": "ConnectTimeout"}
+  {"engine": "vuhuv", "error": "ConnectTimeout"},
+  {"engine": "fastbot", "status": 403}
 ]

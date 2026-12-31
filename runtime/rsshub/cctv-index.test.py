@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 index = importlib.import_module("cctv-index")
@@ -17,6 +17,32 @@ def payload(category, rows):
 
 
 class IndexTests(unittest.TestCase):
+    def test_page_sample_is_bounded_and_never_trusts_the_list_date(self):
+        rows = [dict(ARTICLE, url="https://news.cctv.com.evil.org/2026/12/30/ARTI1.shtml")]
+        rows.extend(dict(ARTICLE, url=ARTICLE["url"].replace("123", str(i))) for i in range(5))
+        def fetch(url, *_args, **_kwargs):
+            return dict(final_url=url, body=payload("china", rows) if url == index.INDEXES["china"] else b"<html/>",
+                        sha256="a" * 64, retrieved_at="2026-12-31T00:00:00Z", content_type="text/html")
+
+        page = dict(classification="unknown", evidence=dict(reason="missing", published_at=None, published_on=None))
+        for stop in (False, True):
+            client = Mock()
+            client.fetch.side_effect = fetch
+            page["evidence"]["reason"] = "mismatched_evidence_url" if stop else "missing"
+            samples = []
+            with patch.object(index.probe, "evidence_bridge", return_value=page) as bridge:
+                if stop:
+                    with self.assertRaisesRegex(ValueError, "publisher_not_admitted"):
+                        index.observe("china", client, samples=samples)
+                else:
+                    index.observe("china", client, samples=samples)
+            self.assertEqual(len(samples), 1 if stop else 3)
+            self.assertEqual(client.fetch.call_count, len(samples) + 1)
+            for i, call in enumerate(bridge.call_args_list):
+                self.assertEqual(call.args[0]["page_url"], rows[i + 1]["url"])
+                self.assertNotIn("feed_dates", call.args[0])
+            self.assertNotIn("https://", json.dumps(samples))
+
     def test_counts_only_without_following_any_urls(self):
         for category, url in index.INDEXES.items():
             client = Mock()

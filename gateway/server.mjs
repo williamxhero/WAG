@@ -985,5 +985,6 @@ app.listen(cfg.port, cfg.bindHost, () => {
     const validated = layer === 'strict' ? validateStrictPool(engines) : { engines, rejected: [] };
     pools[layer] = { engines: validated.engines, ...(validated.rejected.length ? { rejected: validated.rejected } : {}) };
   }
-  console.log(JSON.stringify({ component: 'search-engine-pool', pools, cooldown_ms: poolConfig.cooldownMs, state_ttl_ms: poolConfig.stateTtlMs }));
+  console.log(JSON.stringify({ component: 'search-engine-pool', pools, default_images: poolConfig.defaultImages,
+    cooldown_ms: poolConfig.cooldownMs, state_ttl_ms: poolConfig.stateTtlMs }));
 });

@@ -624,7 +624,7 @@ test('reviewed MCP pools exclude a suspended engine across processes without sup
   const dir = await mkdtemp(path.join(tmpdir(), 'wag-reviewed-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_EXCLUSION_DIR: dir,
-    WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic,iconify' };
+    WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic,iconify', WAG_SEARCH_DEFAULT_IMAGES: 'iconify' };
   const calls = [];
   const first = await searchFixture(t, (_, params) => {
     calls.push(params.get('engines'));
@@ -641,6 +641,27 @@ test('reviewed MCP pools exclude a suspended engine across processes without sup
   assert.equal(JSON.parse(refused.content[0].text).error.kind, 'search_engine_pool_empty');
   await second.search({ query: 'home', categories: 'images' });
   assert.deepEqual(calls, ['artic', 'iconify']);
+});
+
+test('specialist image engines require explicit selection and never expand an empty default', { timeout: 60000 }, async t => {
+  const calls = [];
+  const backend = (_, params) => {
+    calls.push(params.get('engines'));
+    return { results: [] };
+  };
+  const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'naver images,selfhst icons',
+    WAG_SEARCH_DEFAULT_IMAGES: 'naver images,unlisted' };
+  const input = { query: 'docker', categories: 'images' };
+  const first = await searchFixture(t, backend, env);
+  await first.search(input);
+  await first.search({ ...input, engines: 'SELFHST ICONS' });
+  const denied = await first.search({ ...input, engines: 'unlisted' });
+  assert.equal(JSON.parse(denied.content[0].text).error.kind, 'search_engine_not_allowed');
+  const second = await searchFixture(t, backend, { ...env, WAG_SEARCH_DEFAULT_IMAGES: '' });
+  const empty = await second.search(input);
+  assert.equal(JSON.parse(empty.content[0].text).error.kind, 'search_engine_pool_empty');
+  await second.search({ ...input, engines: 'selfhst icons' });
+  assert.deepEqual(calls, ['naver images', 'selfhst icons', 'selfhst icons']);
 });
 
 test('default image pool preserves photos and SVG icons with distinct thumbnail availability', { timeout: 30000 }, async t => {

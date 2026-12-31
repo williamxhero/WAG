@@ -55,6 +55,8 @@ REASONS = {
 def failure_reason(row, name):
     """Keep only known categories, never raw messages, URLs or exception data."""
     if "error" in row:
+        if row["error"] == "ConnectTimeout":
+            return "connect_timeout"
         return "connect" if row["error"] == "ConnectError" else "unknown"
     status = row.get("status", 200)
     if type(status) is not int:

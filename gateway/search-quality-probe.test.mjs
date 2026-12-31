@@ -398,6 +398,23 @@ test('ambiguous protection status stops the probe before another call', async ()
   assert.equal(batch.searches[0].error_kind, 'invalid_response');
 });
 
+test('pace serial calls only between successful responses and the next request', async () => {
+  const events = [];
+  const queries = ['a', 'b', 'c'].map(query => ({ query }));
+  const call = async ({ query }) => {
+    events.push(query);
+    const value = { query, results: [], http_status: query === 'b' ? 429 : 200 };
+    return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+  };
+  for (const intervalMs of [-1, 0.5, NaN, Infinity, 2 ** 31]) {
+    await assert.rejects(runSearchBatch(queries, call, { intervalMs }), /PROBE_INTERVAL_MS/);
+  }
+  const result = await runSearchBatch(queries, call, { intervalMs: 12000, wait: async ms => events.push(ms) });
+  assert.deepEqual(events, ['a', 12000, 'b']);
+  assert.equal(result.untested, 1);
+  assert.equal(result.stopped, true);
+});
+
 test('stop the batch on a refusal, partial result, rate limit, challenge or transport error', async () => {
   for (const extra of [
     { error: { kind: 'outbound_protection_refused' } },

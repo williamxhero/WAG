@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -21,6 +22,7 @@ import { parseProtectionJson, parseSearchProtection } from './outbound-protectio
 // Required: GATEWAY_TOKEN (>= 32 chars) and a reachable gateway. Optional:
 //   GATEWAY_EVAL_URL      MCP endpoint   (default http://yosef-server:8930/mcp)
 //   PROBE_QUERIES         JSON array of fixed web_search args (search mode)
+//   PROBE_INTERVAL_MS     pause after each successful search before the next (default 0)
 //   PROBE_CANDIDATES      path to a fixed candidate fixture (candidate mode, see below)
 //   PROBE_MAX_READS       bounded read budget (default 0; serial; recommended 6)
 //   PROBE_READ_TIMEOUT_MS per-read timeout in ms (default 20000)
@@ -206,9 +208,14 @@ export function buildCandidateReadFromToolResult({ candidate, result }) {
   return buildCandidateReadRecord({ candidate, url, response: value, isError });
 }
 
-export async function runSearchBatch(queries, call) {
+export async function runSearchBatch(queries, call, { intervalMs = 0, wait = delay } = {}) {
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < 0 || intervalMs > 2_147_483_647) {
+    throw new RangeError('Invalid PROBE_INTERVAL_MS');
+  }
   const searches = [];
   for (const params of queries) {
+    // Keep pacing outside the request latency measurement.
+    if (searches.length && intervalMs) await wait(intervalMs);
     const started_at = new Date().toISOString();
     const start = performance.now();
     let response;
@@ -376,6 +383,7 @@ async function main() {
   const gatewayUrl = process.env.GATEWAY_EVAL_URL ?? `http://yosef-server:${process.env.GATEWAY_PORT ?? '8930'}/mcp`;
   const queries = process.env.PROBE_QUERIES ? JSON.parse(process.env.PROBE_QUERIES) : DEFAULT_QUERIES;
   const maxReads = Number(process.env.PROBE_MAX_READS ?? '0');
+  const intervalMs = Number(process.env.PROBE_INTERVAL_MS ?? '0');
   const readTimeoutMs = Number(process.env.PROBE_READ_TIMEOUT_MS ?? '20000');
   const candidateFixturePath = process.env.PROBE_CANDIDATES ?? '';
   const output = process.env.PROBE_OUTPUT ?? path.resolve('wag-search-quality-probe.json');
@@ -386,7 +394,7 @@ async function main() {
   await client.connect(transport);
   try {
     const { searches, stopped, untested } = await runSearchBatch(queries,
-      args => client.callTool({ name: 'web_search', arguments: args }));
+      args => client.callTool({ name: 'web_search', arguments: args }), { intervalMs });
     const readBudget = stopped ? 0 : maxReads;
     let readStopped = false;
     const readBatch = toRead => runCandidateReads({ toRead,

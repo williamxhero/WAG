@@ -120,6 +120,22 @@ function rankHanReferences(results, phrase, filtered) {
   return [...titles, ...mentions, ...other];
 }
 
+// Fynd snippets can quote an unrelated page containing the entire query.
+// For short Han phrases require at least half the distinct adjacent pairs
+// in the title. Preserve other engines and the order of surviving rows.
+function filterFyndTitles(rows, phrase, filtered) {
+  if (!/^\p{Script=Han}{2,8}$/u.test(phrase)) return rows;
+  const chars = [...phrase];
+  const pairs = [...new Set(chars.slice(1).map((char, index) => chars[index] + char))];
+  return rows.filter(row => {
+    if (row.engine !== 'fynd') return true;
+    const hits = pairs.filter(pair => row.title?.includes(pair)).length;
+    if (hits * 2 >= pairs.length) return true;
+    filtered.push({ url: row.url, reason: 'insufficient_title_overlap' });
+    return false;
+  });
+}
+
 function resultUrl(value) {
   try {
     const url = new URL(value);
@@ -602,7 +618,10 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const referenceOnly = filterEnabled && !newsEnabled && layer === 'general' && !strictWindow &&
     selected.size === 1 && selected.has('grokipedia') && /^\p{Script=Han}{2,}$/u.test(input.query.trim()) &&
     results.every(row => row.engine === 'grokipedia');
-  let verifiedResults = referenceOnly ? rankHanReferences(results, input.query.trim(), filtered) : ranked ?? results;
+  const checkFynd = filterEnabled && !newsEnabled && layer === 'general' && results.some(row => row.engine === 'fynd');
+  const reviewedResults = checkFynd ? filterFyndTitles(results, input.query.trim(), filtered) : results;
+  const fyndFiltered = reviewedResults.length !== results.length;
+  let verifiedResults = referenceOnly ? rankHanReferences(results, input.query.trim(), filtered) : ranked ?? reviewedResults;
   let newsVerification = null;
   if (verifiedParams && !pageOnly) {
     const verifiedNow = typeof now === 'function' ? now() : now;
@@ -693,7 +712,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     : null;
   const cooldownSnapshot = enginePoolField ? engineHealth.snapshot(healthNow()) : null;
 
-  let routeCandidates = referenceOnly ? verifiedResults : ranked ?? filteredResults;
+  let routeCandidates = referenceOnly || fyndFiltered ? verifiedResults : ranked ?? filteredResults;
   let routeReader = stopped ? undefined : verifyPage;
   let routeSourceFailures = [];
   if (pageOnly && verifiedParams) {
@@ -744,7 +763,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   }
   return {
     results: verifiedResults,
-    number_of_results: partial || images || referenceOnly ? verifiedResults.length : body.number_of_results ?? results.length,
+    number_of_results: partial || images || referenceOnly || fyndFiltered ? verifiedResults.length : body.number_of_results ?? results.length,
     ...(images ? { image_counts: {
       received: Array.isArray(body.results) ? body.results.length : 0,
       selected: candidates.length, ...counts, filtered: filtered.length, returned: verifiedResults.length,

@@ -1,0 +1,24 @@
+{
+  "config_digest": "d6de78e53670114f505bbaccb5d03d491a32802b97c8b2f79481777b7cc02081",
+  "additions": [
+    {
+      "engine": "360search",
+      "module": "360search",
+      "aliases": ["360search"],
+      "domestic": true,
+      "capability": "online_one_send",
+      "source_digest": "026240d3729c77c70ef4ac4221e1c3f66828f887fa8343872161c7b5284fb97c",
+      "profile": {
+        "live_hold": false,
+        "proxy_digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "settings": {
+          "shortcut": "360so",
+          "timeout": 3.0,
+          "disabled": false,
+          "categories": ["general"],
+          "inactive": false
+        }
+      }
+    }
+  ]
+}

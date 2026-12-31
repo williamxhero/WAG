@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 index = importlib.import_module("cctv-index")
-from yicai import render_fixture
+from feed_fixture import render_fixture
 
 probe = index.probe
 API = "https://api.cntv.cn"

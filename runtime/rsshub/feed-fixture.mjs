@@ -12,7 +12,16 @@ process.stdout.write = process.stderr.write = () => true;
 const { route, index, list, pages, preview = false } = JSON.parse(readFileSync(0, 'utf8'));
 const broadcast = route === '/cctv/tv/lm/xwlb';
 const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
-assert(broadcast || cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
+const fixed = new Map([
+  ['/baidu/top', 'https://top.baidu.com/board?tab=realtime'],
+  ['/wallstreetcn/live', 'https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&limit=3'],
+  ['/wallstreetcn/news', 'https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=global&accept=article&limit=3'],
+]);
+assert(fixed.has(route) || broadcast || cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
+if (fixed.has(route)) {
+  assert.equal(index, fixed.get(route));
+  assert(Object.keys(pages).length <= (route === '/wallstreetcn/news' ? 3 : 0));
+}
 assert(!preview || broadcast);
 if (broadcast) {
   assert.equal(index, 'https://tv.cctv.com/lm/xwlb/');
@@ -30,7 +39,7 @@ globalThis.fixtureRead = async (url, options) => {
     assert.equal(url, index);
     return { data: list, body: list };
   }
-  assert(broadcast || cctv || route === '/yicai/latest');
+  assert(broadcast || cctv || route === '/yicai/latest' || route === '/wallstreetcn/news');
   if (broadcast) {
     assert.match(url, /^https:\/\/tv\.cctv\.com\/lm\/xwlb\/day\/[0-9]{8}\.shtml$/);
     assert(calls.length <= 4);

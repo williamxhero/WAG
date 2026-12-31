@@ -9,7 +9,7 @@ import sys
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from yicai import pipe, probe, render_fixture
+from feed_fixture import pipe, probe, render_fixture
 
 ROUTE = "/cctv/tv/lm/xwlb"
 INDEX = "https://tv.cctv.com/lm/xwlb/"

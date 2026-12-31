@@ -872,20 +872,34 @@ function searchResultCompleteness(result) {
     (result.source?.host ? 20 : 0);
 }
 
-export function normalizeSearchResults(items, retrievedAt = new Date().toISOString(), limit = 20, { images = false } = {}) {
+export function normalizeSearchResults(...args) {
+  return normalizeSearchBatch(...args).results;
+}
+
+export function normalizeSearchBatch(items, retrievedAt = new Date().toISOString(), limit = 20, { images = false } = {}) {
   const unique = new Map();
+  let invalid = 0;
+  let duplicates = 0;
   for (const item of Array.isArray(items) ? items : []) {
     const result = normalizeSearchResult(item, retrievedAt);
     if (images) {
-      if (!result.image_url || !safeUrl(result.url)) continue;
+      // Openclipart concatenates its origin with the extracted src. A missing
+      // attribute can therefore look like a valid URL for the site's homepage.
+      if (!result.image_url || !safeUrl(result.url) ||
+          (item?.engine === 'openclipart' && normalizeUrlForDedup(result.image_url) === 'https://openclipart.org/')) {
+        invalid++;
+        continue;
+      }
       result.title = text(result.title) || result.image_alt || new URL(result.image_url).pathname.split('/').at(-1) || 'Image';
       result.image_alt ||= result.title;
     }
     const key = normalizeUrlForDedup(images ? result.image_url : result.url);
     const previous = unique.get(key);
+    if (previous) duplicates++;
     if (!previous || searchResultCompleteness(result) > searchResultCompleteness(previous)) unique.set(key, result);
   }
-  return [...unique.values()].slice(0, limit);
+  const results = [...unique.values()].slice(0, limit);
+  return { results, invalid, duplicates, over_limit: unique.size - results.length };
 }
 
 // Titles that are HTTP error banners rather than article titles. Both patterns are anchored to the

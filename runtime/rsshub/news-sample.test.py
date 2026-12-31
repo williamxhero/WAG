@@ -23,6 +23,19 @@ def payload(**data):
 
 
 class Samples(unittest.TestCase):
+    def test_wire_uses_milliseconds_and_never_opens_article_identifiers(self):
+        rows = [dict(oneline_news_code=str(i), ts="1798646400123", title="Wire", audios={}) for i in range(5)]
+        data, stamps, count = news.caixin_wire(payload(list=rows))
+        self.assertEqual(count, 5)
+        self.assertEqual(data["data"]["list"], rows[:3])
+        self.assertEqual(stamps, {f"http://k.caixin.com/web/detail_{i}": 1798646400 for i in range(3)})
+        with self.assertRaisesRegex(ValueError, "publisher_not_admitted"):
+            news.Reader.page_target(None, urlsplit(next(iter(stamps))))
+        for patch in (dict(ts=1798646400), dict(oneline_news_code="../"), dict(oneline_news_code="1"),
+                      dict(title=" "), dict(audios=None), dict(oneline_news_code=True)):
+            with self.assertRaisesRegex(ValueError, "invalid_feed"):
+                news.caixin_wire(payload(list=[dict(rows[0], **patch), rows[1]]))
+
     def test_detail_challenge_stops_before_the_next_article_and_preserves_only_digest_and_host(self):
         events = [{"binding": {}, "type": "start"}]
         reader = news.Reader(SimpleNamespace(events=events, append=events.append), news.pipe.ORIGIN,

@@ -73,6 +73,17 @@ test('reviewed pools retain source failures but do not quarantine shared admissi
   }
 });
 
+test('reviewed candidates require explicit selection in their own layer', () => {
+  const env = { WAG_SEARCH_REVIEWED_ONLY: '1' };
+  assert.deepEqual(enginePoolConfig(env).pools.general, ['yandex']);
+  const pools = enginePoolConfig({ ...env, WAG_SEARCH_ENGINE_POOL_GENERAL: 'MWMBL,mwmbl,google news,bing',
+    WAG_SEARCH_ENGINE_POOL_NEWS: 'naver news,yahoo news,seznam',
+    WAG_SEARCH_ENGINE_POOL_STRICT: 'chinaso news,naver news,yahoo news' }).pools;
+  assert.deepEqual(pools, { general: ['mwmbl'], news: ['naver news', 'yahoo news'], strict: ['naver news'], images: [] });
+  assert.deepEqual(enginePoolConfig({ ...env, WAG_SEARCH_ENGINE_POOL_GENERAL: '', WAG_SEARCH_ENGINE_POOL_NEWS: '' }).pools,
+    { general: [], news: [], strict: [], images: [] });
+});
+
 test('enginePoolConfig defaults every pool to empty with bounded cooldown defaults', () => {
   const config = enginePoolConfig({});
   assert.deepEqual(config.pools, { general: [], news: [], images: [], strict: [] });

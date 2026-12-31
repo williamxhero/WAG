@@ -598,6 +598,20 @@ test('offline supply CLI validates saved JSON before comparing native deliveries
   assert.equal(ambiguous.stdout, '');
 });
 
+test('title overlap separates repeats within one engine from shared headlines per response', () => {
+  const row = { params: { query: 'private' }, query_echo_ok: true, results: [
+    { engine: 'a', title: ' Café   news ' }, { engine: 'a', title: 'Cafe\u0301 news' },
+    { engine: 'b', title: 'Café news' }, { engine: 'c', title: 'Café news' },
+    { engine: 'b', title: 'Other' }, { engine: 'a', title: 'Other', provider: 'baidu' },
+    { title: 'Other' }, { engine: 'b', title: ' ' },
+  ] };
+  const [window] = summarizeProbe([row, row, { ...row, error_kind: 'timeout' }]).supply.native_supply;
+  assert.deepEqual(window.title_overlap, {
+    attributed_titles: 10, distinct_titles: 4, cross_engine_titles: 2, within_engine_repeats: 2,
+  });
+  assert.ok(!JSON.stringify(window).includes('Café'));
+});
+
 test('SPEC74 counts proven HTTP delivery on reused connections at the 80% boundary', () => {
   const rows = Array.from({ length: 20 }, (_, i) => ({
     params: { query: 'private', language: 'zh-CN' }, elapsed_ms: 100, query_echo_ok: true,

@@ -253,6 +253,30 @@ function cooldownAudit(rows) {
   return audit;
 }
 
+// Compare titles within each response. Repeating a fixed query in a later
+// sample must not count as a duplicate. Equal titles do not prove syndication.
+function titleOverlap(rows) {
+  const totals = { attributed_titles: 0, distinct_titles: 0, cross_engine_titles: 0, within_engine_repeats: 0 };
+  for (const row of rows) {
+    const titles = new Map();
+    for (const item of row.results) {
+      if (item.provider && item.provider !== 'searxng') continue;
+      if (typeof item.engine !== 'string' || typeof item.title !== 'string') continue;
+      const engine = item.engine.trim();
+      const title = item.title.normalize('NFC').trim().replace(/\s+/gu, ' ');
+      if (!engine || !title) continue;
+      totals.attributed_titles++;
+      if (!titles.has(title)) titles.set(title, new Set());
+      const engines = titles.get(title);
+      if (engines.has(engine)) totals.within_engine_repeats++;
+      engines.add(engine);
+    }
+    totals.distinct_titles += titles.size;
+    for (const engines of titles.values()) if (engines.size > 1) totals.cross_engine_titles++;
+  }
+  return totals;
+}
+
 function supplyWindow(rows, identity) {
   const outcomes = {};
   const successful = rows.filter(successfulSearch);
@@ -269,6 +293,7 @@ function supplyWindow(rows, identity) {
   const publisher = results.filter(hasPublisherInstant).length;
   return { ...identity, calls, successful: successful.length, native_outcomes: outcomes,
     cooldown_audit: cooldownAudit(rows),
+    title_overlap: titleOverlap(successful),
     spec74_comparison: supplyTargets(rows, timed),
     without_native_results: missing, without_native_rate: missing / calls, multi_engine_rate: multi / calls,
     ...timed, results: results.length, published_at: published, publisher_instants: publisher,

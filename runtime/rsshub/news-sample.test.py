@@ -23,6 +23,21 @@ def payload(**data):
 
 
 class Samples(unittest.TestCase):
+    def test_popular_samples_three_unique_modern_videos_without_fetching_video_pages(self):
+        rows = [dict(title="Video", owner=dict(name="Owner"), bvid=f"BV{i:010}", pubdate=1798646400-i)
+                for i in range(5)]
+        data, stamps, count = news.popular(json.dumps(dict(code=0, data=dict(list=rows))))
+        self.assertEqual(count, 5)
+        self.assertEqual(data["data"]["list"], rows[:3])
+        self.assertEqual(list(stamps.values()), [1798646400, 1798646399, 1798646398])
+        for code, items in [(-412, rows), (False, rows), (0, []), (0, [None]), (0, rows[:1] * 2),
+                            (0, [dict(rows[0], bvid="../bad")]), (0, [dict(rows[0], pubdate=True)]),
+                            (0, [dict(rows[0], owner=None)]), (0, [dict(rows[0], title=" ")])]:
+            read = Mock(return_value=json.dumps(dict(code=code, data=dict(list=items))))
+            with self.assertRaises(ValueError):
+                news.sample("/bilibili/popular/all", read)
+            read.assert_called_once_with(news.TARGETS["/bilibili/popular/all"])
+
     def test_json_negotiation_and_stop_on_406(self):
         events = [{"binding": {}, "type": "start"}]
         reader = news.Reader(SimpleNamespace(events=events, append=events.append), news.pipe.ORIGIN,

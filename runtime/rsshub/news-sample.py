@@ -13,6 +13,7 @@ from feed_fixture import pipe, probe, render_fixture
 
 API = "https://api-one-wscn.awtmt.com/apiv1/content/"
 TARGETS = {
+    "/bilibili/popular/all": "https://api.bilibili.com/x/web-interface/popular",
     "/gelonghui/live": "https://www.gelonghui.com/api/live-channels/all/lives/v4",
     "/baidu/top": "https://top.baidu.com/board?tab=realtime",
     "/wallstreetcn/live": API + "lives?channel=global-channel&limit=3",
@@ -23,7 +24,7 @@ INDEXES = {target.split("?")[0]: target for target in TARGETS.values()}
 
 class Reader(probe.SafeHTTP):
     def accept_header(self, parsed):
-        if parsed.hostname in {"api-one-wscn.awtmt.com", "www.gelonghui.com"}:
+        if parsed.hostname in {"api-one-wscn.awtmt.com", "www.gelonghui.com", "api.bilibili.com"}:
             return "application/json"
         return super().accept_header(parsed)
 
@@ -56,6 +57,30 @@ def decode(body):
     if data.get("code") != 20000 or not isinstance(data.get("data"), dict):
         raise ValueError("invalid_feed")
     return data
+
+
+def popular(body):
+    payload = parse_object(body)
+    data = payload.get("data")
+    rows = data.get("list") if isinstance(data, dict) else None
+    if type(payload.get("code")) is not int or payload["code"] != 0 or not isinstance(rows, list) or not rows:
+        raise ValueError("invalid_feed")
+    stamps = {}
+    for row in rows[:3]:
+        if not isinstance(row, dict):
+            raise ValueError("invalid_feed")
+        bvid, stamp = row.get("bvid"), row.get("pubdate")
+        owner, title = row.get("owner"), row.get("title")
+        if (not isinstance(bvid, str) or not re.fullmatch(r"BV[A-Za-z0-9]{10}", bvid)
+                or type(stamp) is not int or not 0x5EC55400 < stamp < 10**10
+                or not isinstance(owner, dict) or not isinstance(owner.get("name"), str)
+                or not isinstance(title, str) or not title.strip()):
+            raise ValueError("invalid_feed")
+        link = "https://www.bilibili.com/video/" + bvid
+        if link in stamps:
+            raise ValueError("invalid_feed")
+        stamps[link] = stamp
+    return dict(code=0, data=dict(list=rows[:3])), stamps, len(rows)
 
 
 def gelonghui(body):
@@ -114,7 +139,10 @@ def sample(route, read):
     target = TARGETS[route]
     body = read(target)
     pages, stamps = {}, {}
-    if route == "/gelonghui/live":
+    details = {}
+    if route == "/bilibili/popular/all":
+        body, stamps, details["list_items"] = popular(body)
+    elif route == "/gelonghui/live":
         body, stamps = gelonghui(body)
     elif route != "/baidu/top":
         body = decode(body)
@@ -145,7 +173,7 @@ def sample(route, read):
                 raise ValueError("invalid_feed")
     elif not all(link.startswith(("https://www.baidu.com/", "https://m.baidu.com/")) for link in links):
         raise ValueError("invalid_feed")
-    return dict(items=len(links), dated=feed["pubdate_items"], matched_epochs=len(stamps))
+    return dict(items=len(links), dated=feed["pubdate_items"], matched_epochs=len(stamps), **details)
 
 
 def smoke():
@@ -154,6 +182,9 @@ def smoke():
     board = [dict(word=f"Topic {i}", rawUrl=f"https://www.baidu.com/s?wd={i}") for i in range(3)]
     data = json.dumps(dict(data=dict(curBoardName="Board", cards=[dict(content=board)])))
     inputs = {TARGETS["/baidu/top"]: '<div id="sanRoot"><!--s-data:' + data + '--></div>'}
+    videos = [dict(title=f"Video {i}", owner=dict(name="Owner"), aid=i, bvid=f"BV{i:010}",
+                   pubdate=1798646400-i, pic="https://example.org/pic", desc="Sample") for i in range(1, 6)]
+    inputs[TARGETS["/bilibili/popular/all"]] = json.dumps(dict(code=0, data=dict(list=videos)))
     inputs[TARGETS["/gelonghui/live"]] = json.dumps(dict(result=[
         dict(route=f"https://www.gelonghui.com/live/{i}", createTimestamp=1798646400-i,
              content=f"Update {i}") for i in range(1, 6)]))

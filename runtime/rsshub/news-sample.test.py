@@ -23,6 +23,53 @@ def payload(**data):
 
 
 class Samples(unittest.TestCase):
+    def test_detail_challenge_stops_before_the_next_article_and_preserves_only_digest_and_host(self):
+        events = [{"binding": {}, "type": "start"}]
+        reader = news.Reader(SimpleNamespace(events=events, append=events.append), news.pipe.ORIGIN,
+                             resolve=lambda *_: ["1.1.1.1"], connect=Mock())
+        reader.context = Mock()
+        body = json.dumps(dict(data=dict(hotNews=[dict(contId=i, pubTimeLong=1798646400123) for i in (1, 2)])))
+        challenge = b"private captcha content"
+        with patch("http.client.HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.getheaders.return_value = []
+            response.getheader.side_effect = lambda name, default=None: default
+            response.status = 200
+            response.read.return_value = challenge
+            with self.assertRaisesRegex(ValueError, "captcha"):
+                news.paper("/thepaper/sidebar", body, lambda url: reader.fetch(
+                    url, "page", "sample", publisher={"host": "m.thepaper.cn"}))
+            connection.return_value.request.assert_called_once()
+        self.assertEqual(news.stop_details(events), dict(stopped_host="m.thepaper.cn",
+                                                         stopped_response_sha256=news.probe.digest(challenge)))
+        self.assertEqual(news.stop_details(events[:-1]), {})
+
+    def test_paper_bounds_selection_and_checks_article_identity(self):
+        rows = [dict(contId=str(i), pubTimeLong=1798646400123) for i in range(1, 6)]
+        index = [dict(rows[0], link="https://other.example/"), dict(rows[0], contId="../1"),
+                 dict(rows[0], cornerLabelDesc="短剧"), rows[0], *rows]
+        body = json.dumps(dict(data=dict(hotNews=index)))
+        pages = {news.PAPER + str(i): news.paper_html(dict(detailData=dict(
+            contentDetail=dict(contId=i, name="Title </script>")))) for i in range(1, 4)}
+        selected, actual, stamps, count = news.paper("/thepaper/sidebar", body, pages.__getitem__)
+        self.assertEqual(selected["data"]["hotNews"], rows[:3])
+        self.assertEqual(actual, pages)
+        self.assertEqual(count, len(index))
+        self.assertEqual(list(stamps.values()), [1798646400] * 3)
+        for page in ("", pages[news.PAPER+"1"] * 2, pages[news.PAPER+"2"], news.paper_html(dict(detailData={}))):
+            read = Mock(return_value=page)
+            with self.assertRaises(ValueError):
+                news.paper("/thepaper/sidebar", body, read)
+            read.assert_called_once_with(news.PAPER+"1")
+
+    def test_featured_uses_recommendations_after_main_list(self):
+        row = dict(contId=7, pubTimeLong=1798646400123)
+        body = news.paper_html(dict(data=dict(list=[]), topData=dict(recommendImg=[row])))
+        detail = news.paper_html(dict(detailData=dict(contentDetail=dict(row, shareName="Title"))))
+        index, _, stamps, _ = news.paper("/thepaper/featured", body, lambda _: detail)
+        self.assertEqual(news.paper_props(index)["data"]["list"], [row])
+        self.assertEqual(stamps, {news.PAPER + "7": 1798646400})
+
     def test_daily_validates_ids_before_reads_and_checks_each_detail_before_continuing(self):
         for keys in ([1, 1], [True], [0], [1, "2"], [], [10**15]):
             read = Mock()
@@ -33,7 +80,7 @@ class Samples(unittest.TestCase):
         for bad in (dict(id=2), dict(id=True), dict(url="https://other.example/1"), dict(publish_time=None),
                     dict(title=" "), dict(body=[])):
             read = Mock(return_value=json.dumps({**first, **bad}))
-            with self.assertRaises(news.DailyDetailError) as error:
+            with self.assertRaises(news.DetailError) as error:
                 news.daily('{"stories":[{"id":1},{"id":2}]}', read)
             self.assertEqual(error.exception.fields, list(bad))
             read.assert_called_once_with(news.DAILY + "1")

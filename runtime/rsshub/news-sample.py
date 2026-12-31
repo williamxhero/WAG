@@ -1,6 +1,7 @@
 """Run offline RSSHub fixtures or sample one fixed publisher route."""
 import argparse
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -13,7 +14,10 @@ from feed_fixture import pipe, probe, render_fixture
 
 API = "https://api-one-wscn.awtmt.com/apiv1/content/"
 DAILY = "https://daily.zhihu.com/api/4/story/"
+PAPER = "https://m.thepaper.cn/newsDetail_forward_"
 TARGETS = {
+    "/thepaper/sidebar": "https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar",
+    "/thepaper/featured": "https://m.thepaper.cn/",
     "/zhihu/daily": "https://daily.zhihu.com/api/4/stories/latest",
     "/bilibili/popular/all": "https://api.bilibili.com/x/web-interface/popular",
     "/gelonghui/live": "https://www.gelonghui.com/api/live-channels/all/lives/v4",
@@ -26,7 +30,8 @@ INDEXES = {target.split("?")[0]: target for target in TARGETS.values()}
 
 class Reader(probe.SafeHTTP):
     def accept_header(self, parsed):
-        if parsed.hostname in {"api-one-wscn.awtmt.com", "www.gelonghui.com", "api.bilibili.com", "daily.zhihu.com"}:
+        if parsed.hostname in {"api-one-wscn.awtmt.com", "www.gelonghui.com", "api.bilibili.com",
+                               "daily.zhihu.com", "cache.thepaper.cn"}:
             return "application/json"
         return super().accept_header(parsed)
 
@@ -35,7 +40,7 @@ class Reader(probe.SafeHTTP):
         if url in INDEXES:
             query = urlsplit(INDEXES[url]).query
             return parsed.path + ("?" + query if query else "")
-        if re.fullmatch(re.escape(DAILY) + r"[1-9][0-9]{0,14}", url):
+        if any(re.fullmatch(re.escape(prefix) + r"[1-9][0-9]{0,14}", url) for prefix in (DAILY, PAPER)):
             return parsed.path
         if re.fullmatch(re.escape(API) + r"(articles|lives)/[1-9][0-9]{0,15}", url):
             return parsed.path + ("?extract=0" if "/articles/" in parsed.path else "")
@@ -63,7 +68,91 @@ def decode(body):
     return data
 
 
-class DailyDetailError(ValueError):
+class NextData(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.active = False
+        self.blocks = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and ("id", "__NEXT_DATA__") in attrs:
+            self.active = True
+            self.blocks.append("")
+
+    def handle_data(self, data):
+        if self.active:
+            self.blocks[-1] += data
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.active = False
+
+
+def paper_props(html):
+    parser = NextData()
+    parser.feed(html)
+    parser.close()
+    if parser.active or len(parser.blocks) != 1:
+        raise ValueError("invalid_feed")
+    props = parse_object(parser.blocks[0]).get("props")
+    if not isinstance(props, dict) or not isinstance(props.get("pageProps"), dict):
+        raise ValueError("invalid_feed")
+    return props["pageProps"]
+
+
+def paper_html(props):
+    data = json.dumps(dict(props=dict(pageProps=props)), ensure_ascii=False).replace("<", r"\u003c")
+    return '<script id="__NEXT_DATA__" type="application/json">' + data + '</script>'
+
+
+def paper(route, body, read):
+    featured = route == "/thepaper/featured"
+    try:
+        if featured:
+            props = paper_props(body)
+            rows = props["data"]["list"]
+            extra = props["topData"]["recommendImg"]
+            if not isinstance(rows, list) or not isinstance(extra, list):
+                raise ValueError("invalid_feed")
+            rows = rows + extra
+        else:
+            rows = parse_object(body)["data"]["hotNews"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError("invalid_feed") from exc
+    if not isinstance(rows, list):
+        raise ValueError("invalid_feed")
+    selected, stamps, pages = [], {}, {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("link") or row.get("cornerLabelDesc") == "短剧":
+            continue
+        key, epoch = str(row.get("contId")), row.get("pubTimeLong")
+        if not re.fullmatch(r"[1-9][0-9]{0,14}", key) or PAPER + key in stamps:
+            continue
+        if type(epoch) is not int or not 10**12 <= epoch < 10**13:
+            raise ValueError("invalid_feed")
+        stamps[PAPER + key] = epoch // 1000
+        selected.append(row)
+        if len(selected) == 3:
+            break
+    if not selected:
+        raise ValueError("invalid_feed")
+    for url in stamps:
+        html = read(url)
+        data = paper_props(html).get("detailData")
+        detail = data.get("contentDetail") if isinstance(data, dict) else None
+        if not isinstance(detail, dict):
+            raise DetailError(["contentDetail"])
+        if str(detail.get("contId")) != url[len(PAPER):]:
+            raise DetailError(["contId"])
+        if not any(isinstance(detail.get(k), str) and detail[k].strip() for k in ("name", "shareName")):
+            raise DetailError(["name", "shareName"])
+        pages[url] = html
+    index = (paper_html(dict(data=dict(list=selected), topData=dict(recommendImg=[])))
+             if featured else dict(data=dict(hotNews=selected)))
+    return index, pages, stamps, len(rows)
+
+
+class DetailError(ValueError):
     def __init__(self, fields):
         super().__init__("invalid_feed")
         self.fields = fields
@@ -88,7 +177,7 @@ def daily(body, read):
         for field in ("title", "body"):
             checks[field] = isinstance(story.get(field), str) and bool(story[field].strip())
         if not all(checks.values()):
-            raise DailyDetailError([name for name, valid in checks.items() if not valid])
+            raise DetailError([name for name, valid in checks.items() if not valid])
         pages[target] = story
         stamps[link] = stamp
     return dict(stories=rows[:3]), pages, stamps, len(rows)
@@ -175,7 +264,9 @@ def sample(route, read):
     body = read(target)
     pages, stamps = {}, {}
     details = {}
-    if route == "/zhihu/daily":
+    if route in ("/thepaper/sidebar", "/thepaper/featured"):
+        body, pages, stamps, details["list_items"] = paper(route, body, read)
+    elif route == "/zhihu/daily":
         body, pages, stamps, details["list_items"] = daily(body, read)
     elif route == "/bilibili/popular/all":
         body, stamps, details["list_items"] = popular(body)
@@ -220,6 +311,12 @@ def smoke():
     data = json.dumps(dict(data=dict(curBoardName="Board", cards=[dict(content=board)])))
     inputs = {TARGETS["/baidu/top"]: '<div id="sanRoot"><!--s-data:' + data + '--></div>'}
     inputs[TARGETS["/zhihu/daily"]] = json.dumps(dict(stories=[dict(id=i) for i in range(1, 6)]))
+    stories = [dict(contId=str(i), pubTimeLong=1798646400123-i*1000) for i in range(1, 6)]
+    inputs[TARGETS["/thepaper/sidebar"]] = json.dumps(dict(data=dict(hotNews=stories)))
+    inputs[TARGETS["/thepaper/featured"]] = paper_html(dict(data=dict(list=stories), topData=dict(recommendImg=[])))
+    for story in stories[:3]:
+        detail = dict(story, name="Headline " + story["contId"], content="Article")
+        inputs[PAPER + story["contId"]] = paper_html(dict(detailData=dict(contentDetail=detail)))
     for i in range(1, 4):
         inputs[DAILY + str(i)] = json.dumps(dict(id=i, url=f"https://daily.zhihu.com/story/{i}",
             publish_time=1798646400-i, title=f"Story {i}", body='<div class="content-inner">Article</div>'))
@@ -241,6 +338,17 @@ def smoke():
         print(route, result)
 
 
+def stop_details(events):
+    """Keep the failed response digest separate from successfully read pages."""
+    if not events or events[-1].get("type") != "stop":
+        return {}
+    stop = events[-1]
+    details = {"stopped_host": stop["host"]}
+    if len(events) >= 2 and events[-2].get("type") == "response" and events[-2].get("cause") == stop["cause"]:
+        details["stopped_response_sha256"] = events[-2]["sha256"]
+    return details
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", choices=TARGETS)
@@ -249,8 +357,9 @@ if __name__ == "__main__":
         smoke()
         sys.exit(0)
     events = [{"binding": {}, "type": "start"}]
+    with_details = ("/wallstreetcn/news", "/zhihu/daily", "/thepaper/sidebar", "/thepaper/featured")
     reader = Reader(SimpleNamespace(events=events, append=events.append), pipe.ORIGIN,
-                    policy=dict(probe.POLICY, max_requests=4 if args.live in ("/wallstreetcn/news", "/zhihu/daily") else 1,
+                    policy=dict(probe.POLICY, max_requests=4 if args.live in with_details else 1,
                                 max_redirects=0))
     report = dict(route=args.live, image=pipe.IMAGE, started_at=probe.iso_now(), reads=[])
 
@@ -268,8 +377,9 @@ if __name__ == "__main__":
     try:
         report.update(sample(args.live, fetch), status="complete")
     except ValueError as exc:
-        report.update(status="stopped", reason=probe.safe_cause(exc), last_http_phase=reader.last_phase)
-        if isinstance(exc, DailyDetailError):
+        report.update(status="stopped", reason=probe.safe_cause(exc), last_http_phase=reader.last_phase,
+                      **stop_details(events))
+        if isinstance(exc, DetailError):
             report["invalid_detail_fields"] = exc.fields
     report["requests"] = sum(event["type"] == "request" for event in events)
     report["responses"] = [event.get("status") for event in events if event["type"] == "response"]

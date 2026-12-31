@@ -247,6 +247,9 @@ jobs:
             ' _ "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$HOME" "$PATH" \
               "$stage/runtime/bin/python" -B "$@"
           }
+          if [[ "$PROFILE" == image ]]; then
+            run_isolated_python -I scripts/searxng-candidate-acceptance.py
+          fi
           if [[ "$PROFILE" == claim || "$PROFILE" == image ]]; then
             run_isolated_python -I scripts/spec103-claim-acceptance.py \
               .native-fork "$stage"/wheels/*.whl "$stage/claim-evidence.json" "$FORK_COMMIT" "$WHEEL_SHA256"

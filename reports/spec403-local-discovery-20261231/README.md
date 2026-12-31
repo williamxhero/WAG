@@ -12,7 +12,9 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 - `free.json` contains 64 web and news discovery records. One exception was replaced with a generic error label.
 - `image.json` contains 50 image discovery records with result attribution.
-- `supplement.json` records one local attempt each for Yep, PrivacyWall and Gabanza using the fork's request builders. Yep and PrivacyWall returned HTTP 403. Gabanza failed to connect before an HTTP response. No retries were sent.
+- `supplement.json` records one local attempt each for Yep, PrivacyWall, Gabanza and Vuhuv using the fork's request builders. Yep and PrivacyWall returned HTTP 403. Gabanza failed to connect and Vuhuv timed out connecting. Neither returned an HTTP response. No retries were sent.
+
+The image CI job also runs `scripts/searxng-candidate-acceptance.py` inside an isolated network namespace. Synthetic responses test request construction and parsing for eight disabled general search adapters. These fixtures never count toward the live inventory.
 
 Each engine's `failure_reasons` and `suspension_reasons` count failures and suspensions separately. A connection failure alone cannot distinguish DNS, TLS and network problems.
 

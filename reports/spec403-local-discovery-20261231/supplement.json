@@ -4,5 +4,6 @@
   {"engine": "gabanza", "error": "ConnectError"},
   {"engine": "vuhuv", "error": "ConnectTimeout"},
   {"engine": "fastbot", "status": 403},
-  {"engine": "fynd", "status": 200, "elapsed": 2.103, "results": 10, "unresponsive": [], "sources": ["fynd"]}
+  {"engine": "fynd", "status": 200, "elapsed": 2.103, "results": 10, "unresponsive": [], "sources": ["fynd"]},
+  {"engine": "reloado", "status": 200, "elapsed": 1.665, "unresponsive": [["reloado", "parsing error"]]}
 ]

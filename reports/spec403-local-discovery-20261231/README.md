@@ -18,6 +18,8 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 The image CI job also runs `scripts/searxng-candidate-acceptance.py` inside an isolated network namespace. Synthetic responses test request construction and parsing for eight disabled general search adapters. These fixtures never count toward the live inventory.
 
+Reloado returned HTTP 200 for 北京大学 at 20:18 UTC. The XPath parser raised `Empty url resultset` before it could return a result count. The supplement classifies this as a parsing failure. [Fork PR 43](https://github.com/williamxhero/searxng-ex/pull/43) reproduced the exception with an unlinked card and fixed that case offline. The original response body was not retained. Live recovery remains unverified.
+
 Each engine's `failure_reasons` and `suspension_reasons` count failures and suspensions separately. A connection failure alone cannot distinguish DNS, TLS and network problems.
 
 The original web and image files had SHA-256 digests `d8c94d55b06c4e2f8d3e95491a691cd63cad23f6b534919a6878c083ed073df7` and `7c7828efa2482d0f005579473641041f4b85407a1a7fe85813b2a81814198b1c`, respectively. Both were reformatted for review. Production ledger observations are separate and may cover names missing here.

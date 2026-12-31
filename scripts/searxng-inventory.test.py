@@ -59,6 +59,20 @@ class InventoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.report(rows)
 
+    def test_failure_categories_are_bounded_and_engine_specific(self):
+        rows = [dict(engine="site", **fields) for fields in (
+            dict(status=403), dict(status=429), dict(error="ConnectError"),
+            dict(unresponsive=[["other", "timeout"]]),
+            dict(unresponsive=[["site", "Suspended: CAPTCHA"]]),
+            dict(unresponsive=[["site", "timeout"]]),
+            dict(unresponsive=[["site", "private detail"]]),
+            dict(status=["private detail"]), dict(unresponsive=[], results=0))]
+        report = self.report([dict(name="site", engine="shared")], rows)
+        self.assertEqual(report["engines"][0]["failure_reasons"],
+                         dict(denied=1, rate_limited=1, connect=1, unknown=3, timeout=1))
+        self.assertEqual(report["engines"][0]["suspension_reasons"], {"captcha": 1})
+        self.assertNotIn("private detail", json.dumps(report))
+
     def test_suspension_is_not_a_success_or_empty_result(self):
         report = self.report([dict(name="test", engine="shared")],
                              [dict(engine="test", results=0, unresponsive=[["test", "Suspended: CAPTCHA"]])])

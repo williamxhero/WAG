@@ -45,8 +45,33 @@ def module_defaults(path):
     return defaults
 
 
+REASONS = {
+    "access denied": "denied", "too many requests": "rate_limited", "CAPTCHA": "captcha",
+    "parsing error": "parse", "timeout": "timeout", "unexpected crash": "crash",
+    "HTTP error": "http", "server API error": "api",
+}
+
+
+def failure_reason(row, name):
+    """Keep only known categories, never raw messages, URLs or exception data."""
+    if "error" in row:
+        return "connect" if row["error"] == "ConnectError" else "unknown"
+    status = row.get("status", 200)
+    if type(status) is not int:
+        return "unknown"
+    if status != 200:
+        return {403: "denied", 429: "rate_limited"}.get(status, "http" if 100 <= status <= 599 else "unknown")
+    failures = row.get("unresponsive")
+    if isinstance(failures, list):
+        for item in failures:
+            if isinstance(item, list) and len(item) == 2 and item[0] == name and isinstance(item[1], str):
+                return REASONS.get(item[1].removeprefix("Suspended: "), "unknown")
+    return "unknown"
+
+
 def observations(receipts):
     evidence = {}
+    reasons = {}
     for batch in receipts:
         if not isinstance(batch, list):
             raise ValueError("expected a list of local observations")
@@ -70,13 +95,15 @@ def observations(receipts):
             else:
                 outcome = "nonempty"
             evidence.setdefault(name, Counter())[outcome] += 1
-    return evidence
+            if outcome in ("suspended", "failed_or_unknown"):
+                reasons.setdefault((name, outcome), Counter())[failure_reason(row, name)] += 1
+    return evidence, reasons
 
 
 def inventory(checkout, receipts):
     searx = checkout / "searx"
     configs = yaml.safe_load((searx / "settings.yml").read_bytes())["engines"]
-    evidence = observations(receipts)
+    evidence, reasons = observations(receipts)
     modules = {}
     seen = set()
     rows = []
@@ -98,7 +125,9 @@ def inventory(checkout, receipts):
         rows.append(dict(engine=name, module=module, categories=categories, api_key_hint=key_hint,
                          disabled=entry.get("disabled", defaults.get("disabled", False)),
                          inactive=entry.get("inactive", defaults.get("inactive", False)),
-                         observations=dict(evidence.get(name, {}))))
+                         observations=dict(evidence.get(name, {})),
+                         failure_reasons=dict(reasons.get((name, "failed_or_unknown"), {})),
+                         suspension_reasons=dict(reasons.get((name, "suspended"), {}))))
     missing = [row for row in rows if not row["observations"]]
     return dict(definitions=len(rows), observed=len(rows) - len(missing),
                 suspended_only=sorted(row["engine"] for row in rows if set(row["observations"]) == {"suspended"}),

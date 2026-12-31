@@ -12,6 +12,8 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 - `free.json` contains 64 web and news discovery records. One exception was replaced with a generic error label.
 - `image.json` contains 50 image discovery records with result attribution.
-- `supplement.json` records one direct local request each for Yep and PrivacyWall using the fork's request builders. Both returned HTTP 403. No retries were sent.
+- `supplement.json` records one local attempt each for Yep, PrivacyWall and Gabanza using the fork's request builders. Yep and PrivacyWall returned HTTP 403. Gabanza failed to connect before an HTTP response. No retries were sent.
+
+Each engine's `failure_reasons` and `suspension_reasons` count failures and suspensions separately. A connection failure alone cannot distinguish DNS, TLS and network problems.
 
 The original web and image files had SHA-256 digests `d8c94d55b06c4e2f8d3e95491a691cd63cad23f6b534919a6878c083ed073df7` and `7c7828efa2482d0f005579473641041f4b85407a1a7fe85813b2a81814198b1c`, respectively. Both were reformatted for review. Production ledger observations are separate and may cover names missing here.

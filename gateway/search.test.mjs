@@ -761,14 +761,21 @@ test('reviewed text searches cannot re-enable cooling engines by pinning names o
   const engineHealth = createEngineHealth();
   engineHealth.recordFailure('yandex', 'timeout');
   const options = { baseUrl: 'http://searxng.test', engineHealth,
-    input: { query: 'report', categories: 'news', engines: 'YANDEX' }, fetchImpl: assert.fail };
+    input: { query: 'report', engines: 'YANDEX' }, fetchImpl: assert.fail };
   await assert.rejects(searchSearxng(options), /no available engines/);
-  const reply = await searchSearxng({ ...options, input: { ...options.input, engines: 'yandex,chinaso news' },
+  for (const input of [{ categories: 'news' }, { time_range: 'day' }, { categories: 'news', engines: 'yandex,chinaso news' }]) {
+    await assert.rejects(searchSearxng({ ...options, input: { ...options.input, ...input } }), /outside reviewed/);
+  }
+  for (const input of [{}, { categories: 'news' }, { time_range: 'day' }]) {
+    await assert.rejects(searchSearxng({ ...options, enginePools: {}, input: { query: 'report', ...input } }),
+      /no reviewed engines/);
+  }
+  const reply = await searchSearxng({ ...options, input: { ...options.input, categories: 'news', engines: 'CHINASO NEWS' },
     fetchImpl: async url => {
       const params = new URL(url).searchParams;
       assert.equal(params.has('categories'), false);
       assert.equal(params.get('engines'), 'chinaso news');
       return Response.json({ results: [{ url: 'https://example.org/', engine: 'chinaso news', title: 'Report' }] });
     } });
-  assert.deepEqual(reply.engine_pool.cooling, ['yandex']);
+  assert.deepEqual(reply.engine_pool.engines, ['chinaso news']);
 });

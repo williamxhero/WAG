@@ -66,6 +66,7 @@ export function failureClasses(unresponsiveEngines) {
 const TIME_RANGE_SUPPORT = new Map([
   ['quark', true],
   ['chinaso news', true],
+  ['naver news', true],
   ['baidu images', true],
   ['quark images', true],
   ['naver', true],
@@ -119,14 +120,19 @@ function readPositiveInt(value, fallback) {
 // Read the opt-in pool configuration. Every value defaults to empty (or a bounded default), so an
 // unconfigured deployment behaves exactly as before — this is the rollback guarantee.
 export function enginePoolConfig(env = process.env) {
+  const reviewedPool = (value, candidates) =>
+    parseEngineList(value?.toLowerCase()).filter(engine => candidates.includes(engine));
+  const news = reviewedPool(env.WAG_SEARCH_ENGINE_POOL_NEWS ?? 'chinaso news',
+    ['chinaso news', 'google news', 'naver news', 'yahoo news']);
   return {
     reviewedOnly: env.WAG_SEARCH_REVIEWED_ONLY === '1',
     exclusionDir: env.WAG_SEARCH_EXCLUSION_DIR,
     pools: env.WAG_SEARCH_REVIEWED_ONLY === '1' ? {
-      general: ['yandex'],
-      news: ['chinaso news'],
+      general: reviewedPool(env.WAG_SEARCH_ENGINE_POOL_GENERAL ?? 'yandex',
+        ['yandex', 'keenable', 'mwmbl', 's1search', 'seznam']),
+      news,
       images: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES),
-      strict: ['chinaso news'],
+      strict: reviewedPool(env.WAG_SEARCH_ENGINE_POOL_STRICT ?? 'chinaso news', news.filter(supportsTimeRange)),
     } : {
       general: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_GENERAL),
       news: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_NEWS),

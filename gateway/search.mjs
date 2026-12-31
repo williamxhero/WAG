@@ -438,9 +438,10 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // the process cooldown clock unless the caller supplied a clock function.
   const healthNow = typeof now === 'function' ? now : Date.now;
   const reviewed = process.env.WAG_SEARCH_REVIEWED_ONLY === '1';
-  const allowed = images ? (pools.images ?? []) : [pools.general, pools.news, pools.strict].flat().filter(Boolean);
-  if (images && !allowed.length) {
-    throw searchError('no image engines configured', 'search_engine_pool_empty',
+  const layer = selectEngineLayer(input);
+  const allowed = pools[layer] ?? [];
+  if ((images || reviewed) && !allowed.length) {
+    throw searchError(images ? 'no image engines configured' : 'no reviewed engines configured', 'search_engine_pool_empty',
       { retryable: false, ...(release ? { unsentReleaseId: releaseId } : {}) });
   }
   if ((reviewed || images) && input.engines) {
@@ -452,7 +453,6 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     }
     input = { ...input, engines: requested.map(name => canonical.get(name)).join(',') };
   }
-  const layer = selectEngineLayer(input);
   let poolSelection = (images || reviewed) && input.engines
     ? applyEnginePool({ layer, pools: { [layer]: input.engines.split(',') }, health: engineHealth, now: healthNow })
     : input.engines ? null

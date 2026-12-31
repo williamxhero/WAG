@@ -186,8 +186,10 @@ function confirmedProducerCount(row) {
   catch { return 0; }
   if (summary?.status !== 'complete') return 0;
   const returned = nativeEngines(row);
+  // HTTP can reuse a socket. A new connection alone cannot prove delivery.
   return new Set(summary.engines.filter(entry => entry.status === 'admitted' && entry.outcome === 'ok'
-    && entry.connection_attempts > 0 && entry.result_count > 0 && returned.has(entry.engine))
+    && !entry.deadline_exceeded && entry.http_attempts > 0 && entry.reservations >= entry.http_attempts
+    && entry.result_count > 0 && returned.has(entry.engine))
     .map(entry => entry.engine)).size;
 }
 

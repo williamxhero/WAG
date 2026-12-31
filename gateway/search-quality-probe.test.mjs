@@ -567,6 +567,22 @@ test('offline supply CLI validates saved JSON before comparing native deliveries
   assert.equal(ambiguous.stdout, '');
 });
 
+test('SPEC74 counts proven HTTP delivery on reused connections at the 80% boundary', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    params: { query: 'private', language: 'zh-CN' }, elapsed_ms: 100, query_echo_ok: true,
+    results: i < 4 ? [{ engine: 'a' }] : [{ engine: 'a' }, { engine: 'b' }],
+    outbound_protection: protectedSupply(),
+  }));
+  const producer = rows[19].outbound_protection.engines[1];
+  producer.connection_attempts = 0;
+  const score = () => summarizeProbe(rows).supply.native_supply[0].spec74_comparison;
+  assert.equal(score().multi_engine_calls, 16);
+  assert.equal(score().multi_engine_at_target, true);
+  producer.http_attempts = 0;
+  assert.equal(score().multi_engine_calls, 15);
+  assert.equal(score().multi_engine_at_target, false);
+});
+
 test('SPEC74 comparisons require complete native delivery and matching producers without dropping observations', () => {
   const rows = Array.from({ length: 20 }, (_, i) => ({
     params: { query: 'private', language: 'zh-CN' }, elapsed_ms: 100,
@@ -588,7 +604,8 @@ test('SPEC74 comparisons require complete native delivery and matching producers
     assert.equal(group.spec74_comparison.multi_engine_at_target, false);
     assert.equal(group.spec74_comparison.latency_at_target, true);
   }
-  for (const patch of [{ outcome: 'empty', result_count: 0 }, { connection_attempts: 0 },
+  for (const patch of [{ outcome: 'empty', result_count: 0 }, { http_attempts: 0 }, { http_attempts: null },
+    { reservations: 0 }, { http_attempts: 2 }, { deadline_exceeded: true },
     { engine: 'a' }, { result_count: null }]) {
     rows[19] = { ...original, outbound_protection: protectedSupply() };
     Object.assign(rows[19].outbound_protection.engines[1], patch);

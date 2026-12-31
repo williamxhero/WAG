@@ -133,7 +133,7 @@ export function enginePoolConfig(env = process.env) {
     exclusionDir: env.WAG_SEARCH_EXCLUSION_DIR,
     pools: env.WAG_SEARCH_REVIEWED_ONLY === '1' ? {
       general: reviewedPool(env.WAG_SEARCH_ENGINE_POOL_GENERAL ?? 'yandex',
-        ['yandex', 'keenable', 'mwmbl', 's1search', 'seznam', '360search']),
+        ['yandex', 'keenable', 'mwmbl', 's1search', 'seznam', '360search', 'yahoo', 'grokipedia']),
       news,
       images,
       strict: reviewedPool(env.WAG_SEARCH_ENGINE_POOL_STRICT ?? 'chinaso news', news.filter(supportsTimeRange)),

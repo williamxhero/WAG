@@ -732,8 +732,24 @@ SO_PINS = {
 }
 
 
+GENERAL_TARGET = (
+    "f4f113fb4bad95c58da58794e9ef3b8cca7eb832519b269c9f3df4d3ca05b5e4",
+    "bc6461df76223df04232b4e7ee8d8d24818e95f20104bd44544dbacf4fd33d73",
+)
+GENERAL_ENGINES = ("grokipedia", "yahoo")
+GENERAL_ROLLBACK = (GENERAL_TARGET[0], SO_TARGET[1])
+GENERAL_ARTIFACT = "2471f6863f87f5c7089a17143371eb6602fe661686b315ed9ec22152725daca4"
+GENERAL_PINS = {
+    GENERAL_TARGET: "838f01158e08504978eee07d7c85f57f48bc53ef4c006753ad86be66f43c4775",
+    GENERAL_ROLLBACK: "55f27675f13b7b1df0d5beb6b30eb8aca14a536c22177a683402449618ba3c67",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == GENERAL_ROLLBACK and binding.get("artifact_digest") == GENERAL_ARTIFACT
+            and binding.get("manifest_sha256") == GENERAL_PINS[key]):
+        return "prior-supply.json"
     if (key == SO_ROLLBACK and binding.get("artifact_digest") == SO_ARTIFACT
             and binding.get("manifest_sha256") == SO_PINS[key]):
         return "prior-supply.json"
@@ -749,6 +765,11 @@ def manifest_filename(binding):
 def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {GENERAL_TARGET, GENERAL_ROLLBACK}:
+        if any(item.get("artifact_digest") != GENERAL_ARTIFACT or item.get("manifest_sha256") != GENERAL_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed general search configuration switch")
+        return True
     if set(pair) == {SO_TARGET, SO_ROLLBACK}:
         if any(item.get("artifact_digest") != SO_ARTIFACT or item.get("manifest_sha256") != SO_PINS[key]
                for item, key in zip((previous, replacement), pair)):
@@ -771,6 +792,11 @@ def reviewed_config_switch(previous, replacement):
 
 def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (SO_TARGET, GENERAL_TARGET):
+        if (replacement.get("artifact_digest") != GENERAL_ARTIFACT
+                or replacement.get("manifest_sha256") != GENERAL_PINS[GENERAL_TARGET]):
+            raise ReleaseError("unreviewed general search installation")
+        return GENERAL_ENGINES
     if pair == (WEB_TARGET, SO_TARGET):
         if (replacement.get("artifact_digest") != SO_ARTIFACT
                 or replacement.get("manifest_sha256") != SO_PINS[SO_TARGET]):

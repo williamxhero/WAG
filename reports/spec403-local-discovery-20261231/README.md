@@ -12,11 +12,13 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 - `free.json` contains 64 web and news discovery records. One exception was replaced with a generic error label.
 - `image.json` contains 50 image discovery records with result attribution.
-- `supplement.json` records one local attempt per engine using the fork's request builders. Yep, PrivacyWall and Fastbot returned HTTP 403. Gabanza failed to connect and Vuhuv timed out connecting. Neither returned an HTTP response. Fynd returned ten matching titles from ten hosts in 2.103 seconds for 北京大学 using the original XPath adapter. No retries were sent.
+- `supplement.json` records individual local attempts using the fork's request builders. Yep, PrivacyWall and Fastbot returned HTTP 403. Gabanza failed to connect and Vuhuv timed out connecting. Neither returned an HTTP response. Fynd returned ten matching titles from ten hosts in 2.103 seconds for 北京大学 using the original XPath adapter. No retries were sent.
 
 `outcome_counts` counts each matched engine once. A name with different outcomes across receipts appears only under `mixed`. A single nonempty sample cannot establish consistent availability.
 
 The image CI job also runs `scripts/searxng-candidate-acceptance.py` inside an isolated network namespace. Synthetic responses test request construction and parsing for 26 general search adapters. These fixtures never count toward the live inventory.
+
+Sina returned ten news results for 人工智能 at 21:52 UTC and ten for 新能源汽车 with the day filter at 21:55 UTC. The first request used the generic adapter and the second used [fork PR 45](https://github.com/williamxhero/searxng-ex/pull/45). One day result displayed a relative age. The final parser replayed both responses in UTC, Shanghai and New York and preserved all 20 numeric epochs. Nine unrestricted results and all ten day results were within 24 hours of retrieval. The two queries differ, so these observations cannot isolate the effect of filtering. The epochs are search metadata.
 
 T-Online returned HTTP 201 for 北京大学 at 21:29 UTC. The response contained a CAPTCHA form and no web result container. Testing stopped immediately. The inventory records a challenge for this engine.
 

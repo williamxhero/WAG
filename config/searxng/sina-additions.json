@@ -1,0 +1,28 @@
+{
+  "additions": [
+    {
+      "engine": "sina",
+      "module": "sina",
+      "aliases": [
+        "sina"
+      ],
+      "capability": "online_one_send",
+      "domestic": true,
+      "source_digest": "e23410a5e4e9958ba577dfdbc8685ccf4b2afb19543eb00658dac77a7d03f8fe",
+      "profile": {
+        "live_hold": false,
+        "proxy_digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "settings": {
+          "categories": [
+            "news"
+          ],
+          "disabled": false,
+          "inactive": false,
+          "shortcut": "sina",
+          "timeout": 3.0
+        }
+      }
+    }
+  ],
+  "config_digest": "47d39e224c92784876cfe34d957c462246a1647c708b55703a9b3116774a3930"
+}

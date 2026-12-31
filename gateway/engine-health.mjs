@@ -66,6 +66,7 @@ export function failureClasses(unresponsiveEngines) {
 const TIME_RANGE_SUPPORT = new Map([
   ['quark', true],
   ['chinaso news', true],
+  ['sina', true],
   ['naver news', true],
   ['baidu images', true],
   ['quark images', true],
@@ -123,7 +124,7 @@ export function enginePoolConfig(env = process.env) {
   const reviewedPool = (value, candidates) =>
     parseEngineList(value?.toLowerCase()).filter(engine => candidates.includes(engine));
   const news = reviewedPool(env.WAG_SEARCH_ENGINE_POOL_NEWS ?? 'chinaso news',
-    ['chinaso news', 'google news', 'naver news', 'yahoo news']);
+    ['chinaso news', 'google news', 'naver news', 'yahoo news', 'sina']);
   const images = parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES);
   const candidates = ['yandex', 'keenable', 'mwmbl', 's1search', 'seznam', '360search', 'yahoo', 'fynd', 'grokipedia'];
   const defaultGeneral = env.WAG_SEARCH_REVIEWED_ONLY === '1'

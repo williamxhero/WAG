@@ -692,15 +692,22 @@ REVIEWED_IMAGE_ADDITIONS = {
 
 
 IMAGE_ROLLBACK = (IMAGE_TARGET[0], CHINASO_ROUTE[1][1])
-IMAGE_PINS = {
-    IMAGE_TARGET: "7b643981f84ba0b805dda0fb22ef78d2bbfc82b5a508b0ed866f08fad792c3e5",
-    IMAGE_ROLLBACK: "e28f3fa2c3c766c4050fde98ad05340396567463c4fc004834a90e55921b59a1",
+IMAGE_INSTALLATIONS = {
+    "35c4ea5752bd3991f168d88e7d0c4b6067ed1d640736e6ec250642352b79a96d": {
+        IMAGE_TARGET: "2e03b574faf7faab391fd3ce82ee34ed3f5ad9d203c80ac4d2195299e35948f4",
+        IMAGE_ROLLBACK: "d6758a5ea0d8c5f0589b9c1c72ce345d3e83208c5017b268cdc98e8e29b6ef4e",
+    },
+    "65f7c38c29bdc3c735d5b5a430feec9c5041081dbf5615a975898d650e18a3f3": {
+        IMAGE_TARGET: "7b643981f84ba0b805dda0fb22ef78d2bbfc82b5a508b0ed866f08fad792c3e5",
+        IMAGE_ROLLBACK: "e28f3fa2c3c766c4050fde98ad05340396567463c4fc004834a90e55921b59a1",
+    },
 }
 
 
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
-    if key == IMAGE_ROLLBACK and binding.get("manifest_sha256") == IMAGE_PINS[key]:
+    pins = IMAGE_INSTALLATIONS.get(binding.get("artifact_digest"))
+    if pins and key == IMAGE_ROLLBACK and binding.get("manifest_sha256") == pins[key]:
         return "text-only.json"
     return "review.json"
 
@@ -708,10 +715,11 @@ def manifest_filename(binding):
 def image_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
-    if set(pair) != set(IMAGE_PINS):
+    if set(pair) != {IMAGE_TARGET, IMAGE_ROLLBACK}:
         return False
-    if (not previous.get("artifact_digest") or previous["artifact_digest"] != replacement.get("artifact_digest")
-            or any(item.get("manifest_sha256") != IMAGE_PINS[key]
+    pins = IMAGE_INSTALLATIONS.get(previous.get("artifact_digest"))
+    if (not pins or previous["artifact_digest"] != replacement.get("artifact_digest")
+            or any(item.get("manifest_sha256") != pins[key]
                    for item, key in zip((previous, replacement), pair))):
         raise ReleaseError("unreviewed image configuration switch")
     return True

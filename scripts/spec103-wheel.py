@@ -29,7 +29,10 @@ def require_fields(receipt, **expected):
 
 def settles_body_timeout(pin):
     # This fork cancels each slow read before releasing the ledger lock.
-    return pin.get("fork_commit") == "734154c6dec1e7604f2ef658cc17b2e589cf9afa"
+    return pin.get("fork_commit") in {
+        "734154c6dec1e7604f2ef658cc17b2e589cf9afa",
+        "0299cb8516665f29f7ffc55076d98a42126e82c4",
+    }
 
 
 def verify_deadlines(mcp, pin):

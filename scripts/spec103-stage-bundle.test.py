@@ -25,6 +25,26 @@ class StagingCLI(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", "-S", "-B", str(script), *args],
                               capture_output=True, text=True, cwd=self.root, timeout=20)
 
+    def test_launcher_payload_uses_the_pinned_fork_interface(self):
+        from types import SimpleNamespace
+        wheel = self.root / "fixture.whl"
+        wheel.write_bytes(b"fixture")
+        record = "fixture.dist-info/RECORD"
+        (self.root / record).parent.mkdir()
+        (self.root / record).write_bytes(b"record")
+        for indexed in (False, True):
+            seen = []
+            contract = SimpleNamespace(
+                _wheel_payload=lambda value: seen.append(value) or {record: ()},
+                _wheel_console_launchers=lambda *args: {},
+            )
+            if indexed:
+                contract._verified_wheel = True
+            inventory = {}
+            stage["install_scripts"](contract, wheel, self.root, inventory, Path(sys.executable))
+            self.assertEqual(seen, [b"fixture" if indexed else wheel])
+            self.assertEqual(inventory, {record: digest(b"record")})
+
     def test_both_entries_require_explicit_inputs(self):
         for entry in self.entries:
             with self.subTest(entry=entry):

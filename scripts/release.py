@@ -846,7 +846,8 @@ def prove_native(binding, command="prove-protection", tx=None, allow_operator_ho
             "--manifest-digest", binding["manifest_sha256"]]
     if allow_operator_hold:
         args.append("--allow-operator-hold")
-    run(args, "rollback protection proof", timeout=60)
+    # A cold load validates every installed engine before /config can respond.
+    run(args, "rollback protection proof", timeout=150 if command == "prove-protection" else 60)
 
 
 def prior_protection(root, state):
@@ -1932,8 +1933,20 @@ def start_held(tx, state, root, unit_dir, recovery_id):
         raise
 
 
-def reconcile_rotation(tx, state, root, unit_dir, attempt, *, inspect_only=False):
-    """Restore core service after a consumed, unknown check and held rollback."""
+def verify_unclaimed_startup(state, previous, binding, attempt):
+    import sqlite3
+    if state.get("failure_stage") != "native_start" or not image_additions(previous, binding):
+        raise ReleaseError("not a held image startup")
+    try:
+        with contextlib.closing(sqlite3.connect("file:/var/lib/wag-route-probe/ledger.sqlite?mode=ro", uri=True)) as db:
+            if db.execute("SELECT 1 FROM release_checks WHERE release_id=?", (attempt,)).fetchone():
+                raise ReleaseError("startup already has a release claim")
+    except sqlite3.Error:
+        raise ReleaseError("startup claim audit unavailable; sender holds retained") from None
+
+
+def reconcile_rotation(tx, state, root, unit_dir, attempt, *, inspect_only=False, startup=False):
+    """Restore core service after a held startup or a consumed unknown check."""
     previous, binding = state.get("switch_from"), state.get("protection")
     backup = tx / "searxng"
     archive = tx / "held-rollback"
@@ -1962,18 +1975,23 @@ def reconcile_rotation(tx, state, root, unit_dir, attempt, *, inspect_only=False
     verify_artifact_registry_transition(previous, binding, candidate)
     cli = candidate / "scripts/searxng-protection-state.py"
     verify_recovery_ready(binding, installed_cli=cli)
-    interpreter = load(Path(binding["manifest"]))["python_executable"]
-    output, _ = run([interpreter, "-I", "-S", "-B", cli, "reconcile-release-claim",
-                     "--root", "/var/lib/wag-route-probe", "--manifest", binding["manifest"],
-                     "--manifest-digest", binding["manifest_sha256"], "--release-id", attempt],
-                    "rotation claim audit", timeout=30)
-    expected = {"release_id": attempt, "state": "unknown", "ingress_used": True,
-                "evidence_state": "absent", "boot_matches": True, "age_s": None}
-    receipt = recovery_json(output)
-    descriptor = dict(version=2, contract="wag.outbound.v2",
-                      **{k: binding[k] for k in ("artifact_digest", "registry_digest", "config_digest")})
-    if canonical(receipt) != canonical(dict(enabled=True, descriptor=descriptor, release_claim=expected)):
-        raise ReleaseError("rotation claim mismatch")
+    if startup:
+        verify_unclaimed_startup(state, previous, binding, attempt)
+        expected = {"release_id": attempt, "state": "absent"}
+        receipt = {"startup": expected}
+    else:
+        interpreter = load(Path(binding["manifest"]))["python_executable"]
+        output, _ = run([interpreter, "-I", "-S", "-B", cli, "reconcile-release-claim",
+                         "--root", "/var/lib/wag-route-probe", "--manifest", binding["manifest"],
+                         "--manifest-digest", binding["manifest_sha256"], "--release-id", attempt],
+                        "rotation claim audit", timeout=30)
+        expected = {"release_id": attempt, "state": "unknown", "ingress_used": True,
+                    "evidence_state": "absent", "boot_matches": True, "age_s": None}
+        receipt = recovery_json(output)
+        descriptor = dict(version=2, contract="wag.outbound.v2",
+                          **{k: binding[k] for k in ("artifact_digest", "registry_digest", "config_digest")})
+        if canonical(receipt) != canonical(dict(enabled=True, descriptor=descriptor, release_claim=expected)):
+            raise ReleaseError("rotation claim mismatch")
     if inspect_only:
         return
     archive.mkdir(mode=0o700)
@@ -2007,6 +2025,7 @@ def main():
     reconcile.add_argument("transaction")
     reconcile.add_argument("--release-id", required=True)
     reconcile.add_argument("--inspect-only", action="store_true")
+    reconcile.add_argument("--startup", action="store_true", help="recover a held image startup before any claim")
     sub.add_parser("inspect-current-claim").add_argument("transaction")
     sub.add_parser("inspect-rollback").add_argument("transaction")
     for name in ("activate", "bootstrap", "commit", "abort", "restore", "status", "check-admission"):
@@ -2093,7 +2112,8 @@ def main():
                                   "public_readiness": state.get("public_readiness")}))
                 return
             if args.command == "reconcile-rotation":
-                reconcile_rotation(tx, state, root, unit_dir, args.release_id, inspect_only=args.inspect_only)
+                reconcile_rotation(tx, state, root, unit_dir, args.release_id, inspect_only=args.inspect_only,
+                                   startup=args.startup)
             elif args.command == "activate":
                 activation(tx, state, root, unit_dir)
             elif args.command == "activate-held":

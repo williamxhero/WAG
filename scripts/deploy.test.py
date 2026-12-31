@@ -239,6 +239,44 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         with self.assertRaisesRegex(release["ReleaseError"], "cannot change configuration"):
             release["verify_artifact_registry_transition"](previous, replacement, self.source)
 
+    def test_startup_recovery_rejects_existing_claims_and_other_failures(self):
+        import runpy
+        import sqlite3
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        verify = release["verify_unclaimed_startup"]
+        previous, replacement = [dict(registry_digest=r, config_digest=c)
+                                 for r, c in (release["CHINASO_ROUTE"][1], release["IMAGE_TARGET"])]
+        state = {"failure_stage": "native_start"}
+        for row in (None, "other", "attempt"):
+            db = sqlite3.connect(":memory:")
+            db.execute("CREATE TABLE release_checks (release_id TEXT)")
+            if row:
+                db.execute("INSERT INTO release_checks VALUES (?)", (row,))
+            with patch.object(sqlite3, "connect", return_value=db) as connect:
+                if row == "attempt":
+                    with self.assertRaises(release["ReleaseError"]):
+                        verify(state, previous, replacement, "attempt")
+                else:
+                    verify(state, previous, replacement, "attempt")
+                connect.assert_called_once_with("file:/var/lib/wag-route-probe/ledger.sqlite?mode=ro", uri=True)
+        with patch.object(sqlite3, "connect", side_effect=sqlite3.OperationalError("private path")):
+            with self.assertRaisesRegex(release["ReleaseError"], "^startup claim audit unavailable; sender holds retained$"):
+                verify(state, previous, replacement, "attempt")
+        with self.assertRaises(release["ReleaseError"]):
+            verify({}, previous, replacement, "attempt")
+        with self.assertRaises(release["ReleaseError"]):
+            verify(state, replacement, previous, "attempt")
+
+    def test_cold_start_timeout_only_applies_to_runtime_proof(self):
+        prove = runpy.run_path(str(SOURCE / "scripts/release.py"))["prove_native"]
+        binding = dict(manifest="/fixture/review.json", manifest_sha256="a" * 64)
+        runner = Mock()
+        with patch.dict(prove.__globals__, run=runner):
+            prove(binding)
+            self.assertEqual(runner.call_args.kwargs["timeout"], 150)
+            prove(binding, "prove-rollback-settings", self.base)
+            self.assertEqual(runner.call_args.kwargs["timeout"], 60)
+
     def test_image_revision_receipt_requires_exact_added_engines(self):
         import runpy
         release = runpy.run_path(str(SOURCE / "scripts/release.py"))

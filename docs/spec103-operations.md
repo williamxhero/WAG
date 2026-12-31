@@ -317,6 +317,15 @@ If interrupted, preserve the archive and pending marker for inspection.
 Commit the same activated transaction with native and gateway services running.
 The consumed claim stays unknown and public readiness stays degraded.
 
+If a reviewed image engine addition failed at `native_start` before any release
+claim, inspect the restored, held transaction with
+`release.py reconcile-rotation TRANSACTION --release-id ORIGINAL_ID --startup --inspect-only`.
+The coordinator checks the original release ID against the ledger in read-only
+mode. An existing claim or an unreadable ledger keeps senders held. Proceed only
+after `rotation=verified`. Repeat the command once without `--inspect-only`,
+keeping `--startup`. Verify core readiness before committing. This restores
+core services without sending a search or establishing public readiness.
+
 ## Roll back a release
 
 Restore the WAG code and SearXNG configuration only after confirming compatibility with the current schema-v2 ledger, the same external identity, and the prior approved artifact. Confirm the WAG caller has zero-search readiness and a compatible protection adapter. If either side is incompatible or unverified, keep the affected search process and automated callers stopped. Report degraded readiness until a compatible configuration is verified.

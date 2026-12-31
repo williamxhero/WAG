@@ -58,7 +58,7 @@ async function fixture(t) {
       GATEWAY_ALLOWED_HOSTS: '127.0.0.1', GATEWAY_PORT: String(port), GATEWAY_TOKEN: TOKEN,
       CRAWL4AI_TOKEN: 'offline-unused', EVAL_REPORT_DIR: reports, ARTIFACT_DIR: artifacts,
       SEARXNG_URL: 'http://127.0.0.1:1', CRAWL4AI_URL: 'http://127.0.0.1:1',
-      PLAYWRIGHT_MCP_URL: 'http://127.0.0.1:1/mcp', EGRESS_PROXY: 'http://127.0.0.1:1',
+      EGRESS_PROXY: 'http://127.0.0.1:1',
     }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let logs = '';

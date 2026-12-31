@@ -25,14 +25,16 @@ sys.dont_write_bytecode = True
 import yaml
 
 from release import (ReleaseError, Interrupted, canonical, digest, load, run,
-                     save, safe_root, interrupt, valid_release_id, protection_binding, chinaso_route_transition)
+                     save, safe_root, interrupt, valid_release_id, protection_binding, chinaso_route_transition,
+                     image_additions, image_config_switch, CHINASO_ROUTE, IMAGE_TARGET, IMAGE_ROLLBACK,
+                     REVIEWED_IMAGE_ADDITIONS)
 
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
             "retries", "retry_on_http_error", "using_tor", "enable_http2")
 NATIVE_ENGINE_FIELDS = frozenset((
     "name", "engine", "categories", "shortcut", "timeout", "disabled", "inactive", "weight",
-    "language_support", "quark_category", "chinaso_news_source", "search_type",
+    "language_support", "quark_category", "chinaso_news_source", "search_type", "naver_category", "wc_search_type",
 ))
 NATIVE_NETWORK_FIELDS = (
     "enable_http", "verify", "enable_http2", "pool_connections", "pool_maxsize", "keepalive_expiry",
@@ -308,7 +310,28 @@ def switched_settings(base, previous, candidate):
                    "artifact_manifest": previous["manifest"]} or native["enabled"] is not True):
         raise ReleaseError("unexpected native artifact binding")
     merged = copy.deepcopy(base)
-    if chinaso_route_transition(previous, candidate):
+    additions = image_additions(previous, candidate)
+    config_only = image_config_switch(previous, candidate)
+    if config_only:
+        additions = REVIEWED_IMAGE_ADDITIONS[CHINASO_ROUTE[1], IMAGE_TARGET]
+    if config_only and candidate["config_digest"] == IMAGE_ROLLBACK[1]:
+        names = sorted(entry["name"] for entry in merged["engines"])
+        if (merged.get("use_default_settings") != {"engines": {"keep_only": names}}
+                or not set(additions).issubset(names) or len(names) != len(set(names))):
+            raise ReleaseError("unexpected image rollback baseline")
+        merged["engines"] = [e for e in merged["engines"] if e["name"] not in additions]
+        merged["use_default_settings"]["engines"]["keep_only"] = sorted(set(names) - set(additions))
+        merged["outgoing"].update(request_timeout=3.0, max_request_timeout=3.0)
+    elif additions:
+        names = sorted(entry["name"] for entry in merged["engines"])
+        if (merged.get("use_default_settings") != {"engines": {"keep_only": names}}
+                or len(set(names + list(additions))) != len(names) + len(additions)):
+            raise ReleaseError("unexpected image engine baseline")
+        merged["outgoing"].update(request_timeout=5.0, max_request_timeout=5.0)
+        merged["use_default_settings"]["engines"]["keep_only"] = sorted(names + list(additions))
+        merged["engines"].extend({"name": name, "categories": ["images"], "disabled": False,
+                                  "inactive": False} for name in additions)
+    elif chinaso_route_transition(previous, candidate):
         engines = {entry["name"]: entry for entry in merged["engines"]}
         expected = {"bing", "yandex", "quark", "chinaso news"}
         proxy = merged["outgoing"].get("proxies")
@@ -396,6 +419,8 @@ def prepare(settings, overlay, backup, transaction=None):
         preserve_native = preserve_approved_native_config(base)
         merged = copy.deepcopy(base) if preserve_native else merge(base, addition)
     base_names = {e["name"] for e in base.get("engines", [])}
+    if switch:
+        base_names = {e["name"] for e in merged["engines"]}
     names = sorted(e["name"] for e in addition.get("engines", [])
                    if not preserve_native or e["name"] in base_names)
     if not names:

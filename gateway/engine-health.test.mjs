@@ -61,7 +61,7 @@ test('parseEngineList trims, drops empties, collapses duplicates and keeps order
 
 test('enginePoolConfig defaults every pool to empty with bounded cooldown defaults', () => {
   const config = enginePoolConfig({});
-  assert.deepEqual(config.pools, { general: [], news: [], strict: [] });
+  assert.deepEqual(config.pools, { general: [], news: [], images: [], strict: [] });
   assert.equal(config.cooldownMs, DEFAULT_ENGINE_COOLDOWN_MS);
   assert.equal(config.stateTtlMs, DEFAULT_ENGINE_STATE_TTL_MS);
 });
@@ -83,11 +83,13 @@ test('fractional and unsafe durations cannot disable cooldown or retain stale st
 test('enginePoolConfig reads and clamps the opt-in pools', () => {
   const config = enginePoolConfig({
     WAG_SEARCH_ENGINE_POOL_GENERAL: 'yandex,quark,naver',
+    WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic,naver images',
     WAG_SEARCH_ENGINE_POOL_STRICT: 'quark,naver',
     WAG_SEARCH_ENGINE_COOLDOWN_MS: '45000',
     WAG_SEARCH_ENGINE_STATE_TTL_MS: '-5',
   });
   assert.deepEqual(config.pools.general, ['yandex', 'quark', 'naver']);
+  assert.deepEqual(config.pools.images, ['artic', 'naver images']);
   assert.deepEqual(config.pools.strict, ['quark', 'naver']);
   assert.equal(config.cooldownMs, 45000);
   assert.equal(config.stateTtlMs, DEFAULT_ENGINE_STATE_TTL_MS, 'a non-positive TTL falls back to the bounded default');

@@ -1,6 +1,6 @@
 # Web Access Gateway
 
-为本机 LLM 提供统一、受认证保护的网页访问 MCP 服务。它将已有的 SearXNG、原生 Crawl4AI 和原生 Playwright MCP 组合为三个工具：`web_search`、`web_read`、`web_browser`。
+Provides authenticated web access to a local LLM through two MCP tools: `web_search` and `web_read`. SearXNG supplies search results. Crawl4AI renders and extracts pages when needed.
 
 当前部署在 `yosef-server`（小电脑）上；Docker 不参与本项目。
 
@@ -13,10 +13,9 @@ LLM MCP client
 Web Access Gateway — yosef-server:8930/mcp
     ├─ web_search  ──► SearXNG       yosef-server:8801
     ├─ web_read    ──► Crawl4AI      127.0.0.1:11235
-    └─ web_browser ──► Playwright MCP 127.0.0.1:8931
 ```
 
-唯一面向局域网客户端的入口是 `http://yosef-server:8930/mcp`。SearXNG 的人工偏好设置入口为 `http://yosef-server:8801`；Crawl4AI 与 Playwright MCP 只监听小电脑的回环地址，不能从局域网直连。
+唯一面向局域网客户端的入口是 `http://yosef-server:8930/mcp`。SearXNG 的人工偏好设置入口为 `http://yosef-server:8801`；Crawl4AI 只监听小电脑的回环地址，不能从局域网直连。
 
 ## 目录与边界
 
@@ -26,7 +25,6 @@ Web Access Gateway — yosef-server:8930/mcp
 D:\WILL\TOOLS\web_access_gateway_proj
 ├─ gateway/                 # Node.js MCP 网关源码
 ├─ crawl4ai/                # 原生 Crawl4AI HTTP 服务源码
-├─ runtime/playwright-mcp/  # Playwright MCP 的锁定 npm 依赖清单
 ├─ config/                  # 非机密模板与依赖锁定文件
 ├─ scripts/                 # 初始安装、升级、状态与清理脚本源码
 ├─ systemd/                 # systemd unit 源文件
@@ -37,7 +35,7 @@ D:\WILL\TOOLS\web_access_gateway_proj
 
 ```text
 runtime/     Node.js、npm 依赖、Python 虚拟环境和浏览器二进制
-config/      当前运行配置（仅保留 playwright.env）
+config/      Current runtime configuration
 secrets/     网关与 Crawl4AI 令牌，权限为 0600
 data/        Crawl4AI 数据
 logs/        运行与诊断日志
@@ -188,95 +186,13 @@ README 是本项目查询语法的规范参考；仓库外 `wag-search` skill �
 - 结果同时返回 `http_status`、`content_type`、`bytes`、`content_hash` 和字符集；403、429、5xx 和超限响应作为错误返回，不进入正文证据。
 - 截图和 PDF 保存到 `artifacts/`，返回的下载链接同样需要 Bearer Token；默认保留 7 天。
 
-### `web_browser`
+## Security and runtime boundaries
 
-用于复杂公开网页的有限交互。每个会话最长 15 分钟，最多两个会话/两个浏览器任务并发；不保存 Cookie 或登录状态。
-
-```json
-{
-  "actions": [
-    { "type": "navigate", "url": "https://example.com" },
-    { "type": "snapshot" },
-    { "type": "screenshot" }
-  ]
-}
-```
-
-可用动作：`navigate`、`click`、`wait`、`scroll`、`snapshot`、`screenshot`。后续调用传回的 `session_id` 可以复用同一会话。接口不提供填写字段、上传、下载或登录操作；只应用于公开网页，避免点击会提交外部表单的按钮。
-
-浏览器导航、点击后的最终 URL 和页面请求都经过公网出口；私网、回环、链路本地和保留地址由网关与出口代理共同拦截。快照结果带有当前 `url`、`retrieved_at`、`source` 和 `temporal_evidence`。
-
-## 安全与资源限制
-
-- 网关使用 Bearer Token，未启用跨域访问入口。
-- 所有 URL 仅允许 HTTP/HTTPS；初始 URL 和最多五次重定向都会进行 DNS 解析。
-- 回环、私网、链路本地、Docker 常用网段和多播/保留地址会被拒绝，避免 SSRF 访问小电脑或局域网内部服务。
-- 轻量读取最大响应 5 MiB、单次网络请求超时 30 秒；Crawl4AI 渲染超时 90 秒。
-- Crawl4AI 完整 JSON 响应在解析前按流累计字节，默认上限 80 MiB（`CRAWL4AI_RESPONSE_MAX_BYTES=83886080`，正整数）；不依赖 `Content-Length`，压缩响应按解压后的 JSON 字节计数，超限立即中止并返回 `response_too_large`。
-- 爬取 Markdown 按 UTF-8 字节计数，上限 5 MiB（`markdown_too_large`）；截图与 PDF 各自限制为 25 MiB（`ARTIFACT_MAX_BYTES`），在 base64 解码前校验编码长度、格式和精确解码大小（`artifact_too_large` / `artifact_invalid`）。所有这些预算在发布任一产物前校验，存储总配额仍为 1 GiB（`ARTIFACT_QUOTA_BYTES`）。无效 JSON 或结果结构返回 `render_invalid_response`，错误不会回显完整负载。
-- 离线回归：`npm --prefix gateway ci && npm --prefix gateway test`，包括 MCP 网关边界的受控分块流测试及产物下载/配额测试；无需公网网站、运行时服务或真实凭据。
-- Crawl4AI 渲染与浏览器任务的并发上限均为 2；浏览器 service 的内存上限为 6 GiB。
-- Crawl4AI 默认每渲染 1 个页面就回收一次浏览器上下文（`CRAWL4AI_MAX_PAGES_BEFORE_RECYCLE`，默认 1，`0` 表示不回收）。长时间存活的 Chromium 上下文会把已建立的 CONNECT 隧道池持续挂在出口代理上：实测连续 6 次渲染把隧道数推到 10，且批次结束后 >30s 不释放，一两个渲染批次就足以吃满 32 条全局预算、让同一时刻的轻量读取也被代理合成 429。默认 1 会在每页渲染结束时立即归还这些槽位；大于 1 不够——Crawl4AI 0.9.2 只在每页计数达到阈值后才排队关闭上下文，单次渲染（计数=1）在 N>1 时一次都不会回收，奇数尾批也会把末页上下文留在池里。
-- 轻量读取遇到**出口代理自己合成**的 403/429 时不再回退渲染：那是 WAG 自身的限流（`egress_proxy_blocked` / `egress_proxy_rate_limited`），经同一条代理再渲染只会加重拥塞；结果直接回报该状态与 `retry_after`。只有**源站**返回的 401/403/406/429 才触发回退渲染。
-- 出网沿用小电脑的 sing-box 代理；本机服务地址被加入 `NO_PROXY`。
-- 每次 CONNECT 连接尝试只解析一次目的域名，任一 DNS 答案非公网即拒绝；发给上游的 CONNECT authority 必须是已校验的 IPv4 或带方括号的 IPv6 地址，失败重试只遍历这组答案，不重新解析。整个过程共用一个连接配额和握手截止时间。`EGRESS_UPSTREAM` 仅支持无认证的 HTTP CONNECT 代理，其他传输启动即拒绝；隧道不终止 TLS，客户端原始 Host、SNI 和证书校验保持不变。这封闭了连接时再次解析 DNS 的设计风险，不代表已证明此前存在可利用的重绑定攻击。
-- 既有普通 absolute-form HTTP 代理请求仍不转发：公网目标返回 `501 CONNECT required`，非法目标返回 `403`。轻量读取可通过 CONNECT:80 使用 HTTP，但使用普通 HTTP 代理模式的浏览器/Crawl4AI 不能直接浏览明文 HTTP 页面；HTTPS 导航、重定向和渲染子请求通过受校验的 CONNECT 隧道。
-- 出口代理的全局 CONNECT 并发上限由 `EGRESS_MAX_CONNECTIONS` 配置，默认 32，必须为正整数；它独立于 `EGRESS_MAX_HOST_CONCURRENCY`（代码默认 8，当前 systemd unit 配置为 32）。systemd 部署可通过该代理 service 的 `Environment=` drop-in 覆盖这些值。
-- 从接受 CONNECT、DNS 校验及上游握手到隧道关闭均占用连接配额；超限立即返回 `429 Too Many Requests` 和 `Retry-After: 5`，不排队。`EGRESS_CONNECT_TIMEOUT_MS`（默认 10000 ms）同时约束 DNS 校验和上游握手；失败、超时、重置、客户端中止和正常关闭都释放配额，既有隧道不受其他请求失败影响。
-
-## 运维
-
-以下命令通过 `ssh yosef-server` 执行。运行中的服务由 systemd 管理，不需要也不应从本机直接运行 `scripts/` 中的 Linux 脚本。
-
-```bash
-# 状态
-sudo systemctl status web-access-crawl4ai web-access-playwright web-access-gateway
-
-# 启动 / 停止
-sudo systemctl start web-access-crawl4ai web-access-playwright web-access-gateway
-sudo systemctl stop web-access-gateway web-access-playwright web-access-crawl4ai
-
-# 日志
-journalctl -u web-access-gateway -n 200 --no-pager
-journalctl -u web-access-crawl4ai -n 200 --no-pager
-journalctl -u web-access-playwright -n 200 --no-pager
-
-# 立即执行依赖健康检查
-sudo systemctl start web-access-healthcheck.service
-systemctl show -p Result --value web-access-healthcheck.service
-
-# 已授权运维时手动运行同一产物保留策略（会删除过期的已完成产物）
-sudo systemctl start web-access-artifact-cleanup.service
-systemctl list-timers web-access-artifact-cleanup.timer
-```
-
-健康检查定时器：
-
-```bash
-systemctl status web-access-healthcheck.timer
-systemctl list-timers web-access-healthcheck.timer
-```
-
-### Browser output staging and retained artifacts
-
-Playwright MCP writes SDK output under
-`/data/web-access-gateway/data/playwright/output`, **outside** `ARTIFACT_DIR`.
-Both service units prepare that tree in a privileged (`+`) `ExecStartPre` step as
-root - creating it and re-asserting application ownership - before dropping to
-`User=yosef`; `scripts/upgrade.sh` also provisions it up front. This keeps the
-units startable even when a prior run left the tree (or its parent) root-owned,
-which otherwise fails `mkdir` with `EACCES` and loops on restart. `PLAYWRIGHT_OUTPUT_DIR` must
-match the SDK `--output-dir` if overridden. Do not point SDK output or eviction at
-retained artifacts. SDK output-size eviction bounds only staging, not the shared
-retained quota.
-
-Gateway screenshots use unique owned staging directories and an explicit SDK
-filename, read bounded original bytes, then publish through the same serialized,
-quota-admitted atomic artifact store as crawler artifacts. Owned screenshot
-staging is removed after success or rejection; failed sessions are closed first.
-Rejected admission never adds files to retained storage or removes existing
-evidence. Other SDK diagnostics/snapshots remain unretained staging output and
-are subject to the SDK's staging eviction policy.
+- Every MCP request requires a Bearer token. HTTP and HTTPS navigation and redirects are checked against public DNS results. Private, loopback, link-local and multicast destinations are rejected.
+- Lightweight reads limit response bodies to 5 MiB and have a 30-second request deadline. Crawl4AI rendering has a 90-second deadline and an 80 MiB JSON-response cap.
+- Markdown output is limited to 5 MiB. Screenshots and PDF artifacts are limited to 25 MiB and stored under `artifacts/` for seven days. Artifact downloads also require the Bearer token.
+- The gateway, SearXNG and crawler renderer have distinct service roles. The gateway is the LAN-facing MCP endpoint. SearXNG and Crawl4AI listen on loopback where configured.
+- Runtime updates use the staged deployment transaction below. Keep rollback and health-check evidence with each rollout.
 
 ### Runtime release transaction (offline preparation contract)
 
@@ -289,14 +205,14 @@ prepare requires a clean, committed production inventory in a Git source tree.
 Prepare installs with `npm ci --omit=dev --ignore-scripts` and the existing fully
 pinned Python requirements (`pip install --no-deps --requirement ...`), checks
 runtime/import/browser prerequisites, and captures runtime, unit, and service
-snapshots before mutation. Existing browser caches are read-only prerequisites:
+snapshots before mutation. Existing renderer runtime and Chromium caches are read-only prerequisites:
 this transaction does not download browsers or runtimes. Inventory discovery
 covers tracked production helpers/assets under the owned source roots, excluding
 tests, fixtures, caches and runtime data. Unknown operator configuration and
 existing runtime environment files are preserved; secret-bearing environment
 files are never hashed (safe-configuration digests use parsed non-secret fields).
 The gateway projection includes effective `SEARXNG_URL`, `CRAWL4AI_URL`,
-`EGRESS_PROXY`, and `PLAYWRIGHT_MCP_URL` scheme/host/port/path, with runtime
+`EGRESS_PROXY` scheme/host/port/path, with runtime
 fallbacks for absent values; userinfo, queries and fragments are excluded. Endpoint
 or route drift blocks commit, while token/credential rotation does not. Rollback
 preserves operator edits to those environment files.
@@ -345,7 +261,7 @@ Neither offline staging nor commit is #9/#26 acceptance or live-deploy permissio
 
 Offline implementation and rehearsal are authorized separately from live operations.
 Provision locked packages and an **isolated** Linux Chromium cache first (Node 22,
-gateway and Playwright MCP `npm ci --ignore-scripts`, pinned FastAPI/Pydantic/Uvicorn/
+gateway `npm ci --ignore-scripts`, pinned FastAPI/Pydantic/Uvicorn/
 PyYAML API fixture dependencies from `config/crawl4ai-requirements.lock`). Package
 provisioning is not acceptance execution. Set `PLAYWRIGHT_BROWSERS_PATH` to that
 isolated cache and `PLAYWRIGHT_SKIP_BROWSER_GC=1` only for this fixture environment;
@@ -434,7 +350,7 @@ for script in scripts/cleanup-artifacts.sh scripts/install-artifact-cleanup.sh s
 
 ## 版本与升级
 
-当前锁定版本：Node.js `v22.23.2`、Crawl4AI `0.9.2`、FastAPI `0.141.1`、Uvicorn `0.52.4`；网关 npm 依赖和 Playwright MCP 依赖由各自的 `package-lock.json` 锁定。
+当前锁定版本：Node.js `v22.23.2`、Crawl4AI `0.9.2`、FastAPI `0.141.1`、Uvicorn `0.52.4`；网关 npm 依赖由 `package-lock.json` 锁定。
 
 升级应当是显式、可审阅的操作：先在本机源码目录修改并验证，再把必要的运行时文件部署到小电脑，重启对应 service，并执行健康检查。不要使用自动滚动升级，也不要把本机源码目录整体常驻复制回 `/data/web-access-gateway`。
 
@@ -445,12 +361,11 @@ for script in scripts/cleanup-artifacts.sh scripts/install-artifact-cleanup.sh s
 ```bash
 # 应均为 active
 systemctl is-active web-access-crawl4ai.service
-systemctl is-active web-access-playwright.service
 systemctl is-active web-access-gateway.service
 systemctl is-active web-access-healthcheck.timer
 
 # 网关与 SearXNG 仅绑定直连网线接口；其余服务仅绑定回环接口。
-sudo ss -ltnp '( sport = :8930 or sport = :8931 or sport = :11235 )'
+sudo ss -ltnp '( sport = :8930 or sport = :11235 )'
 ```
 
 评测门禁默认值：smoke 成功率/质量通过率均至少 100%；release 均至少 95%，普通可用性案例的超时率至多 2%，并发退化至多 50%。边界相等通过；比较使用未取整的测量值。可在 `WAG_EVAL_SAMPLES` 指定的 JSON 样本文件中提供 `thresholds` 对象覆盖当前套件的门限（键为 `success_rate_pct`、`quality_rate_pct`、`timeout_rate_pct`、`concurrency_degradation_pct`）；无效门限或缺失必需测量不会通过。故意超时/安全拒绝案例不进入普通可用性超时分母。

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { createRequire } from 'node:module';
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -257,49 +256,6 @@ function renderingOrigin(identity) {
   });
   return { origin, received };
 }
-
-test('real Playwright MCP proxy routing pins navigation, redirects and rendered subrequests', { timeout: 30000 }, async t => {
-  const requireGateway = createRequire(new URL('../gateway/package.json', import.meta.url));
-  const { Client } = requireGateway('@modelcontextprotocol/sdk/client/index.js');
-  const { StdioClientTransport } = requireGateway('@modelcontextprotocol/sdk/client/stdio.js');
-  const requireBrowser = createRequire(new URL('../runtime/playwright-mcp/package.json', import.meta.url));
-  const { chromium } = requireBrowser('playwright');
-  const identity = await certificate(t);
-  const { origin, received } = renderingOrigin(identity);
-  const originPort = await listen(origin);
-  t.after(() => { origin.closeAllConnections(); origin.close(); });
-  const upstream = recordingUpstream(bridgeToOrigin(originPort));
-  const proxy = await startProxy(t, upstream.server);
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'wag-browser-pinning-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  const spki = new crypto.X509Certificate(identity.cert).publicKey.export({ type: 'spki', format: 'der' });
-  const fingerprint = crypto.createHash('sha256').update(spki).digest('base64');
-  const configFile = path.join(directory, 'browser.json');
-  // Chromium trusts only this generated fixture key, not arbitrary self-signed
-  // certificates. Production flags and TLS validation are not changed.
-  await fs.writeFile(configFile, JSON.stringify({ browser: { launchOptions: { args: [`--ignore-certificate-errors-spki-list=${fingerprint}`, '--disable-background-networking', '--disable-quic'] } } }));
-  const unit = await fs.readFile(new URL('../systemd/web-access-playwright.service', import.meta.url), 'utf8');
-  assert.match(unit, /--proxy-server http:\/\/127\.0\.0\.1:7895/);
-  assert.match(unit, /--block-service-workers/);
-  assert.doesNotMatch(unit, /--ignore-https-errors|ignore-certificate-errors/);
-  const cli = path.join(path.dirname(requireBrowser.resolve('@playwright/mcp')), 'cli.js');
-  const transport = new StdioClientTransport({ command: process.execPath, args: [cli, '--headless', '--isolated', '--block-service-workers', '--proxy-server', `http://127.0.0.1:${proxy.port}`, '--executable-path', process.env.WAG_TEST_CHROMIUM_EXECUTABLE || chromium.executablePath(), '--config', configFile, '--output-dir', directory, '--timeout-navigation', '5000'], cwd: fileURLToPath(new URL('../runtime/playwright-mcp/', import.meta.url)), stderr: 'pipe' });
-  const client = new Client({ name: 'pinning-fixture', version: '1.0.0' });
-  t.after(() => client.close());
-  await client.connect(transport);
-  const navigation = await client.callTool({ name: 'browser_navigate', arguments: { url: 'https://navigation.test/start' } });
-  assert.notEqual(navigation.isError, true, JSON.stringify(navigation));
-  const rendered = await client.callTool({ name: 'browser_evaluate', arguments: { function: '() => document.body.innerText' } });
-  assert.match(JSON.stringify(rendered), /Public asset loaded/);
-  assert.ok(received.includes('navigation.test'));
-  assert.ok(received.includes('redirect.test'));
-  assert.ok(received.includes('asset.test'));
-  assert.ok(proxy.lookups.some(value => value.name === 'blocked.test'));
-  assert.ok(upstream.requests.every(header => /^CONNECT (?:8\.8\.8\.8|1\.1\.1\.1|9\.9\.9\.9):443 HTTP\/1\.1\r\n/.test(header)));
-  const blocked = await client.callTool({ name: 'browser_navigate', arguments: { url: 'https://navigation.test/private-redirect' } });
-  assert.equal(blocked.isError, true, 'a browser redirect to private DNS cannot establish a tunnel');
-  assert.ok(!received.includes('blocked.test'));
-});
 
 test('owned crawler API proxy config enforces navigation, redirects and real rendered subrequests', { timeout: 30000 }, async t => {
   const identity = await certificate(t);

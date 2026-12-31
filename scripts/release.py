@@ -34,7 +34,7 @@ import uuid
 from urllib.parse import urlsplit
 
 RUNTIME = ("web-access-egress-proxy.service", "web-access-crawl4ai.service",
-           "web-access-playwright.service", "web-access-gateway.service")
+           "web-access-gateway.service")
 TIMERS = ("web-access-healthcheck.timer", "web-access-artifact-cleanup.timer")
 UNITS = RUNTIME + TIMERS + ("web-access-healthcheck.service", "web-access-artifact-cleanup.service")
 PROTECTED_SENDERS = ("web-access-healthcheck.timer", "web-access-healthcheck.service",
@@ -47,11 +47,10 @@ CLI_PIN_COMMANDS = ("snapshot", "consume-release-ingress")
 ARTIFACTS = Path("/opt/wag-searxng/artifacts")
 MAPPING = {"gateway": "runtime/gateway", "crawl4ai": "runtime/crawl4ai-service",
            "proxy": "runtime/proxy", "scripts": "scripts", "systemd": "systemd",
-           "eval": "eval", "tools": "tools", "runtime/playwright-mcp": "runtime/playwright-mcp"}
+           "eval": "eval", "tools": "tools"}
 CODE_SUFFIXES = {".mjs", ".js", ".py", ".sh", ".json", ".css", ".html", ".yml", ".yaml", ".service", ".timer"}
 PROTECTED = {"secrets", "artifacts", "reports", "logs", "data", "node_modules", "__pycache__"}
 MANIFESTS = ("runtime/gateway/package.json", "runtime/gateway/package-lock.json",
-             "runtime/playwright-mcp/package.json", "runtime/playwright-mcp/package-lock.json",
              "config/crawl4ai-requirements.lock")
 LOCAL_INDEX_RUNTIME = ("runtime/gateway/local-index.mjs", "runtime/gateway/spec82-index-search.mjs",
                        "runtime/gateway/spec82-index-evidence.mjs", "runtime/gateway/spec82-page-identity.mjs",
@@ -161,7 +160,7 @@ def protection_binding(value, mode=None):
 
 
 def record_diagnostics(out, error, records):
-    layers = {"healthcheck", "process", "gateway", "crawl4ai", "playwright", "gateway-ready",
+    layers = {"healthcheck", "process", "gateway", "crawl4ai", "gateway-ready",
               "egress-connect", "public-search", "proxy-restarts"}
     kinds = {"curl_dns", "curl_connect", "curl_timeout", "curl_tls", "curl_error", "command_error",
              "command_timeout", "invalid_http_status", "dependency_http_status", "dependency_invalid_data",
@@ -313,7 +312,7 @@ def inventory(source):
         raise ReleaseError("required release inventory missing")
     # A revision label cannot hide locally modified or staged production files.
     run(["git", "-C", source, "diff", "--exit-code", "HEAD", "--"] +
-        [item["source"] for item in result.values()] + ["config/playwright.env"], "reviewed inventory")
+        [item["source"] for item in result.values()], "reviewed inventory")
     return revision, dict(sorted(result.items()))
 
 
@@ -392,8 +391,7 @@ def safe_configuration(root, candidate, env):
     # Parse only these effective endpoints, without executing the secret file.
     endpoints = {"SEARXNG_URL": "http://yosef-server:8801",
                  "CRAWL4AI_URL": "http://127.0.0.1:11235",
-                 "EGRESS_PROXY": "http://127.0.0.1:7895",
-                 "PLAYWRIGHT_MCP_URL": "http://localhost:8931/mcp"}
+                 "EGRESS_PROXY": "http://127.0.0.1:7895"}
     provider_controls = {"WAG_SEARCH_EVIDENCE_POLICY": "spec78_legacy", "WAG_SEARCH_BAIDU_ENABLED": "0",
                          "WAG_SEARCH_ALIYUN_ENABLED": "0", "WAG_SEARCH_TENCENT_ENABLED": "0",
                          "WAG_SEARCH_PROVIDER_TARIFF_CONFIRMED": "0", "WAG_SEARCH_PAGE_MAX_CANDIDATES": "20",
@@ -486,20 +484,6 @@ def safe_configuration(root, candidate, env):
             raise ReleaseError("invalid gateway endpoint configuration") from None
     # Userinfo, query and fragment (often credential-bearing) never enter hashes.
     result["gateway_endpoints"] = projection
-    # Only a reviewed allowlist of parsed, non-secret fields. Never hash an env
-    # file, even if this particular fixture or shipped default contains no token.
-    file = root / "config/playwright.env"
-    if not file.exists():
-        file = candidate / "config/playwright.env"
-    if file.exists():
-        values = dict(line.split("=", 1) for line in file.read_text().splitlines() if "=" in line)
-        for key in ("HTTP_PROXY", "HTTPS_PROXY"):
-            value = urlsplit(values.get(key, ""))
-            if value.scheme in {"http", "https"} and value.hostname:
-                result[key] = {"scheme": value.scheme, "hostname": value.hostname, "port": value.port}
-        value = values.get("PLAYWRIGHT_MCP_PING_TIMEOUT_MS", "")
-        if re.fullmatch(r"[0-9]{1,8}", value):
-            result["PLAYWRIGHT_MCP_PING_TIMEOUT_MS"] = value
     return result
 
 
@@ -552,7 +536,7 @@ def prerequisites(root, candidate, entries):
         elif file.suffix == ".py":
             compile(file.read_bytes(), str(file), "exec")
     node_versions = {}
-    for name in ("runtime/gateway", "runtime/playwright-mcp"):
+    for name in ("runtime/gateway",):
         folder = candidate / name
         run([npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", folder],
             "locked Node install", env=env, timeout=600)
@@ -568,12 +552,7 @@ def prerequisites(root, candidate, entries):
     browsers, _ = run([venv / "bin/python", "-c", BROWSER_PROBE],
         "crawler/browser imports", env=env)
     paths = json.loads(browsers)
-    unit = (candidate / "systemd/web-access-playwright.service").read_text()
-    match = re.search(r"--executable-path\s+(\S+)", unit)
-    if not match:
-        raise ReleaseError("authoritative Playwright unit has no executable")
     # Existing browser caches are read-only prerequisites, never installed or GC'd.
-    paths.append(match[1].replace("/data/web-access-gateway", str(root), 1))
     browser_versions = {}
     for path in paths:
         file = Path(path)
@@ -648,7 +627,7 @@ def prepare(args):
     switch = getattr(args, "switch_manifest_sha256", None)
     if switch is not None:
         if (not protection or not args.searxng_settings or protection["manifest_sha256"] != switch
-                or Path(protection["manifest"]) != ARTIFACTS / protection["artifact_digest"] / "review.json"):
+                or Path(protection["manifest"]) != ARTIFACTS / protection["artifact_digest"] / manifest_filename(protection)):
             raise ReleaseError("artifact switch requires a pinned coordinated production manifest")
     elif protection is not None:
         verify_gateway_binding(root, protection)
@@ -663,11 +642,6 @@ def prepare(args):
             copy(source / item["source"], candidate / name)
             (candidate / name).chmod(0o750 if item["executable"] else 0o640)
         # A default is installed only if absent; an operator's env is never replaced.
-        default = source / "config/playwright.env"
-        if not default.is_file() or default.is_symlink():
-            raise ReleaseError("reviewed Playwright default missing or symbolic")
-        copy(default, candidate / "config/playwright.env")
-        (candidate / "config/playwright.env").chmod(0o640)
         versions, safe_config = prerequisites(root, candidate, entries)
         verify(candidate, entries)
         owner = root.stat()
@@ -703,6 +677,51 @@ CHINASO_ROUTE = (
 )
 
 
+# Directional (registry, config) pairs pinned independently of the candidate
+# wheel. Values are sorted tuples of image engines added by that transition.
+IMAGE_TARGET = (
+    "053e89e6153a8615ed969d1a119194e13581ba497caec0147ef3dd5bd951485c",
+    "12d71748c8ec61c62871375e484db1dd53631185c80800ea7fbafc9ca5632585",
+)
+REVIEWED_IMAGE_ADDITIONS = {
+    (CHINASO_ROUTE[1], IMAGE_TARGET): (
+        "artic", "devicons", "findthatmeme", "flickr", "frinkiac", "iconify", "imgur",
+        "naver images", "openclipart", "pinterest", "selfhst icons", "uxwing", "wikicommons.images",
+    )
+}
+
+
+IMAGE_ROLLBACK = (IMAGE_TARGET[0], CHINASO_ROUTE[1][1])
+IMAGE_PINS = {
+    IMAGE_TARGET: "d9c52849a616d26070b68385226c6de65d98e7faacabf559b311194b06a0a4f2",
+    IMAGE_ROLLBACK: "51c598aca1c777f73c7bfe75192325215056a05d8ab28b39f7fc7ae084946314",
+}
+
+
+def manifest_filename(binding):
+    key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if key == IMAGE_ROLLBACK and binding.get("manifest_sha256") == IMAGE_PINS[key]:
+        return "text-only.json"
+    return "review.json"
+
+
+def image_config_switch(previous, replacement):
+    """Two pinned manifests share one installation and one immutable registry."""
+    pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) != set(IMAGE_PINS):
+        return False
+    if (not previous.get("artifact_digest") or previous["artifact_digest"] != replacement.get("artifact_digest")
+            or any(item.get("manifest_sha256") != IMAGE_PINS[key]
+                   for item, key in zip((previous, replacement), pair))):
+        raise ReleaseError("unreviewed image configuration switch")
+    return True
+
+
+def image_additions(previous, replacement):
+    pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    return REVIEWED_IMAGE_ADDITIONS.get(pair, ())
+
+
 def chinaso_route_transition(previous, replacement):
     if previous["config_digest"] == replacement["config_digest"]:
         return False
@@ -714,8 +733,13 @@ def chinaso_route_transition(previous, replacement):
 
 def verify_artifact_registry_transition(previous, replacement, source):
     """Allow a registry change only when the replacement A artifact validates it."""
-    direct = chinaso_route_transition(previous, replacement)
+    if image_config_switch(previous, replacement):
+        return
+    additions = image_additions(previous, replacement)
+    direct = not additions and chinaso_route_transition(previous, replacement)
     if previous["registry_digest"] == replacement["registry_digest"]:
+        if additions:
+            raise ReleaseError("image additions require a new registry")
         return
     manifest = load(Path(replacement["manifest"]))
     interpreter = manifest.get("python_executable")
@@ -739,6 +763,7 @@ def verify_artifact_registry_transition(previous, replacement, source):
                 or not isinstance(engines, list) or not engines
                 or any(type(engine) is not str for engine in engines)
                 or len(set(engines)) != len(engines)
+                or (additions and tuple(engines) != additions)
                 or (direct and engines != ["chinaso news"])):
             raise ValueError("invalid native source revision receipt")
     except (ValueError, TypeError, KeyError):
@@ -762,7 +787,6 @@ def obsolete(root, entries):
             # isn't: only a previous committed inventory authorizes its removal.
             owned = file.suffix in {".mjs", ".js", ".py", ".sh"}
             owned |= prefix == "systemd" and file.name.startswith("web-access-")
-            owned |= name == "scripts/web-access-playwright.service"
             if owned and name not in entries:
                 names.add(name)
     previous = root / ".release-current"
@@ -772,23 +796,20 @@ def obsolete(root, entries):
     return sorted(names)
 
 
-DEPENDENCY_DIRS = ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules",
-                   "runtime/crawl4ai-venv")
+DEPENDENCY_DIRS = ("runtime/gateway/node_modules", "runtime/crawl4ai-venv")
 
 
-def snapshot_paths(state, include_env):
+def snapshot_paths(state):
     root, unit_dir = Path(state["root"]), Path(state["unit_dir"])
     paths = [(root / name, "root") for name in sorted(set(state["inventory"]) | set(state["obsolete"]))]
     paths += [(root / name, "root") for name in (*DEPENDENCY_DIRS, ".release-current")]
-    if include_env:
-        paths.append((root / "config/playwright.env", "root"))
     paths += [(unit_dir / name, "units") for name in UNITS]
     return paths
 
 
 def snapshot(tx, state):
     root, unit_dir = Path(state["root"]), Path(state["unit_dir"])
-    paths = snapshot_paths(state, not exists(root / "config/playwright.env"))
+    paths = snapshot_paths(state)
     entries, absent_parents = [], set()
     for index, (file, scope) in enumerate(paths):
         base = root if scope == "root" else unit_dir
@@ -1324,7 +1345,7 @@ def validate_candidate(tx, state, root):
     provenance = load(tx / "provenance.json")
     if state["inventory"] != provenance["inventory"]:
         raise ReleaseError("transaction inventory differs from provenance")
-    for name in ("runtime/gateway", "runtime/playwright-mcp"):
+    for name in ("runtime/gateway",):
         if node_packages(candidate / name) != provenance["versions"]["node_packages"][name]:
             raise ReleaseError("staged Node dependency drift")
     env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(root / "runtime/crawl4ai-browsers"),
@@ -1405,9 +1426,7 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
             check_parents(file, root)
             remove(file)
             copy(candidate / name, file)
-        if not exists(root / "config/playwright.env"):
-            copy(candidate / "config/playwright.env", root / "config/playwright.env")
-        for name in ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv"):
+        for name in ("runtime/gateway/node_modules", "runtime/crawl4ai-venv"):
             stage = "dependency_link"
             file = root / name
             check_parents(file, root)
@@ -1523,9 +1542,7 @@ def held_activation(tx, state, root, unit_dir, *, rotating=False):
             check_parents(file, root)
             remove(file)
             copy(candidate / name, file)
-        if not exists(root / "config/playwright.env"):
-            copy(candidate / "config/playwright.env", root / "config/playwright.env")
-        for name in ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv"):
+        for name in ("runtime/gateway/node_modules", "runtime/crawl4ai-venv"):
             stage = "dependency_link"
             file = root / name
             check_parents(file, root)
@@ -1580,11 +1597,9 @@ def inspect_rollback(tx, state, root, unit_dir):
     _, inventory = target
     folder = safe_root(tx / "snapshot")
     entries = state.get("snapshot")
-    paths = snapshot_paths(state, False)
+    paths = snapshot_paths(state)
     if not isinstance(entries, list):
         raise ReleaseError("missing rollback snapshot")
-    if len(entries) == len(paths) + 1:
-        paths = snapshot_paths(state, True)
     if len(entries) != len(paths) or len(set(paths)) != len(paths):
         raise ReleaseError("invalid rollback snapshot size")
     verified = 0
@@ -2025,7 +2040,8 @@ def main():
                 prior_protection(root, state)
                 if args.switch_manifest_sha256 is not None:
                     target = rollback_target(state, root)
-                    if not target or target[0]["artifact_digest"] == state["protection"]["artifact_digest"]:
+                    if not target or (target[0]["artifact_digest"] == state["protection"]["artifact_digest"]
+                                      and not image_config_switch(target[0], state["protection"])):
                         raise ReleaseError("artifact switch needs a verified distinct rollback target")
                     previous = target[0]
                     verify_artifact_registry_transition(previous, state["protection"], args.source)
@@ -2110,7 +2126,7 @@ def main():
                         # committed after activation.
                         prove_native(state["protection"])
                     verify(root, state["inventory"])
-                    for name in ("runtime/gateway/node_modules", "runtime/playwright-mcp/node_modules", "runtime/crawl4ai-venv"):
+                    for name in ("runtime/gateway/node_modules", "runtime/crawl4ai-venv"):
                         file = root / name
                         if not file.is_symlink() or os.readlink(file) != str(tx / "candidate" / name):
                             raise ReleaseError("active dependency location drift")

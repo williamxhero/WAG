@@ -121,9 +121,15 @@ function readPositiveInt(value, fallback) {
 // unconfigured deployment behaves exactly as before — this is the rollback guarantee.
 export function enginePoolConfig(env = process.env) {
   return {
-    pools: {
+    pools: env.WAG_SEARCH_REVIEWED_ONLY === '1' ? {
+      general: ['yandex'],
+      news: ['chinaso news'],
+      images: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES),
+      strict: ['chinaso news'],
+    } : {
       general: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_GENERAL),
       news: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_NEWS),
+      images: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_IMAGES),
       strict: parseEngineList(env.WAG_SEARCH_ENGINE_POOL_STRICT),
     },
     cooldownMs: readPositiveInt(env.WAG_SEARCH_ENGINE_COOLDOWN_MS, DEFAULT_ENGINE_COOLDOWN_MS),

@@ -117,7 +117,7 @@ PY
   # systemd can report active before the local listeners bind. Only repeat
   # failed connects to these startup probes, never HTTP responses or /readyz.
   case "$layer:$validation" in
-    gateway:http|crawl4ai:http|playwright:playwright) startup_connect_retry=1 ;;
+    gateway:http|crawl4ai:http) startup_connect_retry=1 ;;
   esac
   while :; do
     status=0
@@ -155,10 +155,9 @@ check_command process bash -c '
       exit "$status"
     }
   done
-' healthcheck web-access-egress-proxy.service web-access-crawl4ai.service web-access-playwright.service web-access-gateway.service
+' healthcheck web-access-egress-proxy.service web-access-crawl4ai.service web-access-gateway.service
 check_http gateway http --noproxy '*' -H "$gateway_host_header" -H "Authorization: Bearer $GATEWAY_TOKEN" "$gateway_url/healthz"
 check_http crawl4ai http --noproxy '*' http://127.0.0.1:11235/healthz
-check_http playwright playwright --noproxy '*' -H 'Host: localhost:8931' http://127.0.0.1:8931/mcp
 if [[ "$mode" == --core-only ]]; then
   # Public search/egress degradation must not trigger deployment rollback.
   check_http gateway-ready ready-core --noproxy '*' -H "$gateway_host_header" -H "Authorization: Bearer $GATEWAY_TOKEN" "$gateway_url/readyz"

@@ -59,7 +59,7 @@ export async function releaseFixture(t) {
     sockets.add(socket); socket.on('error', () => {});
     socket.once('close', () => sockets.delete(socket));
   };
-  const received = []; const authorities = []; const browserCalls = []; const browserSessions = new Set();
+  const received = []; const authorities = [];
   let stalls = 0; let crawlCalls = 0; let readyCalls = 0;
   const failure = { search: false, crawler: false };
   const originHandler = (req, res) => {
@@ -172,31 +172,12 @@ OutboundProtectionState.prototype.snapshot = function (options) {
       assert.equal(new URL(args.urls[0]).hostname, 'deadline.fixture.test');
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ results: [{ markdown: 'Offline release fixture rendered by the controlled crawler API stand-in.', screenshot: Buffer.alloc(256, 1).toString('base64'), pdf: Buffer.alloc(256, 2).toString('base64') }] })); return;
     }
-    if (req.method === 'GET') {
-      const session = req.headers['mcp-session-id'];
-      if (!browserSessions.has(session)) { res.writeHead(405).end(); return; }
-      res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(': fixture stream\n\n');
-      res.once('close', () => browserSessions.delete(session)); return;
-    }
-    if (req.method === 'DELETE') { browserSessions.delete(req.headers['mcp-session-id']); res.writeHead(200).end(); return; }
     let body = ''; for await (const chunk of req) body += chunk;
     const message = body ? JSON.parse(body) : null;
     if (message?.id === undefined) { res.writeHead(202).end(); return; }
     let result;
-    if (message.method === 'initialize') {
-      const session = `fixture-browser-${browserSessions.size + 1}`;
-      browserSessions.add(session); res.setHeader('mcp-session-id', session);
-      result = { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'offline-browser', version: '1' } };
-    } else {
-      assert.equal(message.method, 'tools/call');
-      const { name, arguments: args } = message.params; browserCalls.push({ name, args });
-      let text = 'fixture browser complete';
-      if (name === 'browser_navigate') location = args.url;
-      if (name === 'browser_click') location = `${publicUrl}clicked`;
-      if (name === 'browser_snapshot') text = '- link "fixture link" [ref=e1]';
-      if (name === 'browser_evaluate') text = JSON.stringify(args.function.includes('querySelectorAll') ? [`${publicUrl}clicked`] : location);
-      result = { content: [{ type: 'text', text }] };
-    }
+    res.writeHead(404).end();
+    return;
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
   });
   for (const server of [origin, secureOrigin, upstream, backend]) server.on('connection', track);
@@ -220,10 +201,10 @@ OutboundProtectionState.prototype.snapshot = function (options) {
     WAG_PROTECTION_MANIFEST: manifestPath, WAG_PROTECTION_MANIFEST_SHA256: manifestDigest,
     SEARXNG_PYTHON: interpreter, SEARXNG_PROTECTION_STORE: storeRoot,
     WAG_FIXTURE_DNS: JSON.stringify({ 'example.com': [['93.184.216.34']] }),
-    SEARXNG_URL: `http://127.0.0.1:${backendPort}`, CRAWL4AI_URL: `http://127.0.0.1:${backendPort}`, PLAYWRIGHT_MCP_URL: `http://127.0.0.1:${backendPort}/mcp`,
+    SEARXNG_URL: `http://127.0.0.1:${backendPort}`, CRAWL4AI_URL: `http://127.0.0.1:${backendPort}`,
   }, 'web-access-gateway listening', pathToFileURL(protectionPreload).href);
   const samplesFile = path.join(temporary, 'samples.json');
-  const samples = { search: { query: 'offline fixture', expected_domain: 'deadline.fixture.test' }, static: { url: publicUrl, expected_text: 'Offline release fixture' }, render: { url: publicUrl, expected_text: 'Offline release fixture' }, browser: { url: publicUrl }, security: { loopback_url: 'http://127.0.0.1/', redirect_to_loopback_url: `${publicUrl}redirect-private` }, timeout: { url: `${publicUrl}stall` }, thresholds: { concurrency_degradation_pct: 100 } };
+  const samples = { search: { query: 'offline fixture', expected_domain: 'deadline.fixture.test' }, static: { url: publicUrl, expected_text: 'Offline release fixture' }, render: { url: publicUrl, expected_text: 'Offline release fixture' }, security: { loopback_url: 'http://127.0.0.1/', redirect_to_loopback_url: `${publicUrl}redirect-private` }, timeout: { url: `${publicUrl}stall` }, thresholds: { concurrency_degradation_pct: 100 } };
   const clockFile = path.join(temporary, 'evaluation-clock.mjs');
   // Only measurement is controlled: every tools/call completion advances 10ms.
   // Concurrent pair measures 20ms vs 10ms baseline; clock reads have no effect.
@@ -260,11 +241,10 @@ OutboundProtectionState.prototype.snapshot = function (options) {
     assert.equal(report.lifecycle.completed, true);
     assert.deepEqual(report.lifecycle.cleanup_errors, []);
     assert.ok(!JSON.stringify(report).includes(credential), 'report must not retain credentials');
-    assert.equal(browserSessions.size, 0, 'evaluator/gateway must terminate browser MCP sessions');
     const until = performance.now() + 1000;
     while (stalls && performance.now() < until) await delay(20);
     assert.equal(stalls, 0, 'deadline must tear down the stalling origin');
     return { report, reportFile };
   }
-  return { evaluate, request, failure, received, authorities, browserCalls, counts: () => ({ crawlCalls, readyCalls }), root };
+  return { evaluate, request, failure, received, authorities, counts: () => ({ crawlCalls, readyCalls }), root };
 }

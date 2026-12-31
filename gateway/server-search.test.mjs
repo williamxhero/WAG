@@ -48,7 +48,7 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
     const url = new URL(req.url, 'http://searxng.test');
     if (url.pathname !== '/search') { res.writeHead(404).end('unexpected fixture path'); return; }
     res.setHeader('content-type', 'application/json');
-    const fixture = getBody(++calls);
+    const fixture = getBody(++calls, url.searchParams);
     res.statusCode = fixture.status ?? 200;
     res.end(JSON.stringify(fixture.body ?? fixture));
   });
@@ -600,6 +600,32 @@ test('normal web_search stays compatible: no news keys and unchanged engine orde
   assert.deepEqual(payload.publication_date_coverage,
     { total: 2, published_at: 0, published_on: 1, any_date: 1 });
   assert.equal(typeof payload.trace_id, 'string');
+});
+
+test('web_search returns safe structured image URLs for image-category results', { timeout: 30000 }, async t => {
+  const requests = [];
+  const item = { title: 'Fixture image', url: 'https://images.example/item/1',
+    content: '', engine: 'artic', category: 'images', img_src: '/full.jpg', thumbnail_src: 'https://cdn.example/thumb.jpg' };
+  const { search } = await searchFixture(t, (_, params) => {
+    requests.push(params);
+    return { results: [item, { ...item, title: '', img_src: '/second.jpg' },
+      { ...item, engine: 'other', img_src: '/unexpected.jpg' }, { ...item, img_src: 'javascript:bad' },
+      { ...item, category: 'news', img_src: '/news.jpg' }] };
+  }, { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'artic,openverse' });
+  for (const args of [{ categories: 'images', engines: 'yandex' }, { categories: 'news,images' }, { engines: 'artic' }]) {
+    const refused = await search({ query: 'OpenAI', ...args });
+    assert.equal(refused.isError, true);
+  }
+  const result = await search({ query: 'OpenAI', categories: 'images', engines: 'artic' });
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].get('engines'), 'artic');
+  assert.equal(requests[0].has('categories'), false);
+  assert.equal(result.structuredContent.results.length, 2);
+  assert.equal(result.structuredContent.results[1].title, 'second.jpg');
+  assert.equal(result.structuredContent.results[0].image_url, 'https://images.example/full.jpg');
+  assert.equal(result.structuredContent.results[0].thumbnail_url, 'https://cdn.example/thumb.jpg');
+  assert.equal(result.structuredContent.results[0].image_alt, 'Fixture image');
 });
 
 test('web_search preserves filtered-result, dropped-time-range and engine-failure diagnostics', { timeout: 30000 }, async t => {

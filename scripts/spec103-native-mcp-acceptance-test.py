@@ -794,7 +794,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
     exits = []
     with ExitStack() as stack:
         # The shell probes these fixed ports only in the isolated loopback namespace.
-        peers = [(11235, CorePeer), (8931, CorePeer)]
+        peers = [(11235, CorePeer)]
         if phase == "search_only":
             peers.append((7895, RejectProxy))
         for port, handler in peers:
@@ -834,10 +834,8 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
         raise RuntimeError("expected only the native config handler during readiness")
     polled = observed[len(prior_calls):]
     # Two shell invocations also contact /healthz and /mcp directly. Only the
-    # gateway checks /readyz and contributes the third Playwright request.
     crawler_reads = core_requests.count((11235, "/readyz"))
-    playwright_reads = core_requests.count((8931, "/mcp"))
-    if (crawler_reads, core_requests.count((11235, "/healthz")), playwright_reads) != (1, 2, 3):
+    if (crawler_reads, core_requests.count((11235, "/healthz"))) != (1, 2):
         raise RuntimeError(f"unexpected cold and cached core traffic: {core_requests}")
     searches = len(observations.read_text().splitlines()) - len(initial_searches)
     connections = wire.accepts - initial_connections
@@ -846,7 +844,7 @@ def check_native_readiness(root, env, observations, wire, *, phase="search_only"
             or (initial_accepts is not None and proxy_log.read_bytes() != initial_accepts)):
         raise RuntimeError("health polling attempted a search, upstream request, or public probe")
     return {"core_only_exit": exits[0], "full_exit": exits[1], "http_status": ready["http_status"],
-            "crawler_ready_reads": crawler_reads, "playwright_reads_including_shell": playwright_reads,
+            "crawler_ready_reads": crawler_reads,
             "config_handlers": polled.count("config"), "engine_initializations": polled.count("engine_init"),
             "network_helpers": polled.count("network_helper"),
             "config_reads": len(reads) - len(prior_configs), "backend_searches": searches, "upstream_headers": headers,
@@ -1059,7 +1057,7 @@ def exercise(fixture, scratch, settings_file, manifest_path, manifest, body, lif
         env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "HOME") if key in os.environ}
         env.update(GATEWAY_HOST="127.0.0.1", GATEWAY_BIND_HOST="127.0.0.1", GATEWAY_ALLOWED_HOSTS="127.0.0.1",
                    GATEWAY_PORT=str(port), GATEWAY_TOKEN="synthetic-native-mcp-acceptance-token",
-                   PLAYWRIGHT_MCP_URL="http://127.0.0.1:8931/mcp", CRAWL4AI_TOKEN="synthetic-crawler",
+                   CRAWL4AI_TOKEN="synthetic-crawler",
                    EGRESS_PROXY="http://127.0.0.1:7895",
                    GATEWAY_EVAL_URL=f"http://127.0.0.1:{port}/mcp", ARTIFACT_DIR=str(root / "artifacts"),
                    WAG_PROTECTION_MANIFEST=str(manifest_path), WAG_PROTECTION_MANIFEST_SHA256=digest(manifest_path),

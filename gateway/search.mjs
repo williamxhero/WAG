@@ -18,6 +18,10 @@ const defaultEngineHealth = createEngineHealth(enginePoolConfig());
 export function buildSearchParams(input, { relaxed = false } = {}) {
   const params = new URLSearchParams({ q: input.query, format: 'json' });
   for (const key of searchParameters) if (input[key]) params.set(key, input[key]);
+  // SearXNG unions categories with explicit engines, including engines in cooldown.
+  if (input.engines && (isImageCategory(input.categories) || process.env.WAG_SEARCH_REVIEWED_ONLY === '1')) {
+    params.delete('categories');
+  }
   if (!relaxed && input.time_range) params.set('time_range', input.time_range);
   if (input.page) params.set('pageno', String(input.page));
   return params;
@@ -69,16 +73,22 @@ function countReasons(filtered) {
 // ---------------------------------------------------------------------------------------------
 
 const NEWS_CATEGORY = /(?:^|[\s,])(?:news)(?:$|[\s,])/i;
+const IMAGE_CATEGORY = /(?:^|[\s,])(?:images?)(?:$|[\s,])/i;
 
 // Auto opt-in: a caller that already asked SearXNG for the `news` category gets the news ranking.
 export function isNewsCategory(categories) {
   return typeof categories === 'string' && NEWS_CATEGORY.test(categories);
 }
 
+export function isImageCategory(categories) {
+  return typeof categories === 'string' && IMAGE_CATEGORY.test(categories);
+}
+
 // Engine-pool layer for a request (SPEC #74 §2.1). A pinned `time_range` needs the strict layer, whose
 // engines are the only ones that honour a window; otherwise a `news` category uses the news layer, and
 // everything else the general layer. The layer only *takes effect* when its pool is configured.
 export function selectEngineLayer(input = {}) {
+  if (isImageCategory(input.categories)) return 'images';
   if (input.time_range) return 'strict';
   if (isNewsCategory(input.categories)) return 'news';
   return 'general';
@@ -394,7 +404,12 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const release = releaseId !== undefined;
   // An explicitly local route has no outbound transaction, even on failure.
   // Release requests always need the protected backend and its receipt.
-  if (!release && localIndex && evidencePolicy === 'spec82_page_only' && localDayRequest(input)) {
+  const images = isImageCategory(input.categories);
+  if (images && (!/^images?$/i.test(input.categories.trim()) || (input.news_mode && input.news_mode !== 'off') || input.wechat_intent !== undefined)) {
+    throw searchError('images require a standalone image request', 'search_engine_not_allowed',
+      { retryable: false, ...(release ? { unsentReleaseId: releaseId } : {}) });
+  }
+  if (!images && !release && localIndex && evidencePolicy === 'spec82_page_only' && localDayRequest(input)) {
     return localIndex({ input, now, signal: deadlineSignal });
   }
   const refuseBeforeSearch = reason => {
@@ -423,10 +438,26 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   // News replay also accepts a fixed ISO reference time. Keep it separate from
   // the process cooldown clock unless the caller supplied a clock function.
   const healthNow = typeof now === 'function' ? now : Date.now;
-  // An explicit caller `engines` list is authoritative; a configured pool never overrides it.
-  let poolSelection = input.engines
-    ? null
-    : applyEnginePool({ layer: selectEngineLayer(input), pools, health: engineHealth, now: healthNow });
+  const reviewed = process.env.WAG_SEARCH_REVIEWED_ONLY === '1';
+  const allowed = images ? (pools.images ?? []) : [pools.general, pools.news, pools.strict].flat().filter(Boolean);
+  if (images && !allowed.length) {
+    throw searchError('no image engines configured', 'search_engine_pool_empty',
+      { retryable: false, ...(release ? { unsentReleaseId: releaseId } : {}) });
+  }
+  if ((reviewed || images) && input.engines) {
+    const canonical = new Map(allowed.map(engine => [engine.toLowerCase(), engine]));
+    const requested = [...new Set(input.engines.split(',').map(name => name.trim().toLowerCase()))];
+    if (!requested.length || requested.some(name => !canonical.has(name))) {
+      throw searchError('engine outside reviewed supply', 'search_engine_not_allowed',
+        { retryable: false, ...(release ? { unsentReleaseId: releaseId } : {}) });
+    }
+    input = { ...input, engines: requested.map(name => canonical.get(name)).join(',') };
+  }
+  const layer = selectEngineLayer(input);
+  let poolSelection = (images || reviewed) && input.engines
+    ? applyEnginePool({ layer, pools: { [layer]: input.engines.split(',') }, health: engineHealth, now: healthNow })
+    : input.engines ? null
+    : applyEnginePool({ layer, pools, health: engineHealth, now: healthNow });
   if (poolSelection && poolSelection.engines.length === 0) {
     const error = searchError('configured engine pool has no available engines', 'search_engine_pool_empty', {
       retryable: false,
@@ -470,7 +501,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const emptyFirst = !Array.isArray(body.results) || body.results.length === 0;
   // Strict opt-in: when a caller pins a time window and asks for strict handling, an empty first
   // response is a real answer about that window — the filter is never silently dropped to retry.
-  const mayRelax = !release && !(strictWindow && requestedTimeRange);
+  const mayRelax = !images && !release && !(strictWindow && requestedTimeRange);
   // Legacy replies can report an engine challenge inside an HTTP 200. Never
   // hide that signal behind an empty-result retry or a provider fallback.
   function stopLegacyRecall() {
@@ -495,7 +526,10 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
 
   signal = deadlineSignal;
   const retrievedAt = new Date().toISOString();
-  const normalized = normalizeSearchResults(body.results, retrievedAt, 20);
+  const selected = new Set(poolSelection?.engines.map(name => name.toLowerCase()));
+  const candidates = images ? (Array.isArray(body.results) ? body.results : []).filter(item =>
+    selected.has(String(item?.engine).toLowerCase()) && (!item.category || isImageCategory(item.category))) : body.results;
+  const normalized = normalizeSearchResults(candidates, retrievedAt, 20, { images });
   const filterEnabled = qualityFilter === undefined ? qualityFilterDefault() : Boolean(qualityFilter);
   const { results: filteredResults, filtered } = filterLowQualityResults(normalized, { enabled: filterEnabled });
   const partial = protection?.status === 'partial';
@@ -542,9 +576,9 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const requestedNewsMode = newsMode === undefined
     ? (input.news_mode ?? (isNewsCategory(input.categories) ? 'ranked' : 'off'))
     : newsMode;
-  const normalizedNewsMode = normalizeNewsMode(requestedNewsMode);
+  const normalizedNewsMode = images ? 'off' : normalizeNewsMode(requestedNewsMode);
   const verifiedParams = normalizedNewsMode === 'verified' ? normalizeVerifiedParams(input) : null;
-  const pageOnly = evidencePolicy === 'spec82_page_only';
+  const pageOnly = !images && evidencePolicy === 'spec82_page_only';
   const strictPageEvidence = pageOnly && (strictWindow || verifiedParams !== null);
   const newsEnabled = normalizedNewsMode !== 'off';
   const ranked = newsEnabled ? rankNewsResults(results, input.query) : null;
@@ -656,7 +690,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     }
   }
   // A protected partial may verify pages from the original recall without dispatching providers.
-  const routed = strictPageEvidence || !candidateOnly && (pageOnly || !release && providerRouting?.active)
+  const routed = !images && (strictPageEvidence || !candidateOnly && (pageOnly || !release && providerRouting?.active))
     ? await ((candidateOnly || release ? null : providerRouting) ?? createProviderRouting({ now })).search({ input: verifiedParams ? { ...input, ...verifiedParams, news_mode: 'verified' } : input,
         results: pageOnly ? routeCandidates : verifiedResults,
         signal, deadlineAt, verifyPage: routeReader, sourceFailures: routeSourceFailures, evidencePolicy, strict: strictPageEvidence, candidateOnly })
@@ -690,7 +724,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   }
   return {
     results: verifiedResults,
-    number_of_results: partial ? verifiedResults.length : body.number_of_results ?? results.length,
+    number_of_results: partial || images ? verifiedResults.length : body.number_of_results ?? results.length,
     stages_ms,
     attempts,
     filtered_out: filtered.length,

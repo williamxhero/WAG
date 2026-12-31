@@ -142,7 +142,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_outcomes_require_actual_execution_and_no_repeat_dispatch(self):
         ready = dict(backend_searches=0, upstream_connections=0, upstream_headers=0, proxy_connections=0,
-                     config_reads=1, crawler_ready_reads=1, playwright_reads_including_shell=3,
+                     config_reads=1, crawler_ready_reads=1,
                      config_handlers=1, engine_initializations=0, network_helpers=0,
                      core_only_exit=0, full_exit=0, http_status=200, search_status="passed", egress_status="passed")
         expired = dict(ready, full_exit=1, http_status=503, search_status="not_checked", egress_status="not_checked")
@@ -319,7 +319,6 @@ class ReceiptTests(unittest.TestCase):
                 (native["release_lifecycle"]["second_worker"], "engine_initializations", 1),
                 (native["release_lifecycle"]["second_worker"], "network_helpers", 1),
                 (native["release_lifecycle"]["second_worker"], "crawler_ready_reads", 0),
-                (native["release_lifecycle"]["second_worker"], "playwright_reads_including_shell", 2),
                 (native["release_lifecycle"]["second_worker"], "proxy_connections", 1),
                 (expired, "http_status", 200), (ready, "backend_searches", 1),
                 (migration, "pause_preserved", 1), (migration, "verified_wheel_files", 9),

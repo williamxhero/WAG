@@ -202,7 +202,7 @@ test('existing MCP web_search applies explicit page-only policy, rejects E4 and 
   assert.deepEqual(JSON.parse(result.content[0].text), payload);
   assert.equal(queries.length, 1);
   assert.equal(queries[0].searchParams.has('evidence_policy'), false);
-  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['web_browser', 'web_read', 'web_search']);
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['web_read', 'web_search']);
 });
 
 test('explicitly enabled provider with missing scratch ledger fails closed without sends while free search works', { timeout: 20000 }, async t => {
@@ -338,7 +338,7 @@ test('Fetch-safe provider fixture filters both allocations before real MCP searc
   await probe.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${reservation.ports.at(-1)}/mcp`), {
     requestInit: { headers: { authorization: 'Bearer dummy-offline-provider-routing-token-00000000' } },
   }));
-  assert.deepEqual((await probe.listTools()).tools.map(tool => tool.name).sort(), ['web_browser', 'web_read', 'web_search']);
+  assert.deepEqual((await probe.listTools()).tools.map(tool => tool.name).sort(), ['web_read', 'web_search']);
   await probe.close();
   const result = await search({ query: 'report', news_mode: 'ranked' });
   assert.notEqual(result.isError, true, JSON.stringify(result));

@@ -38,7 +38,7 @@ class ReleaseTests(unittest.TestCase):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(file, dest)
         for folder, package, version in (("gateway", "express", "5.1.0"),
-                                          ("runtime/playwright-mcp", "@playwright/mcp", "0.0.79")):
+):
             manifest = {"name": "fixture", "version": "1.0.0", "dependencies": {package: version}}
             (self.source / folder / "package.json").write_text(json.dumps(manifest))
             lock = {"lockfileVersion": 3, "packages": {"": manifest,
@@ -238,6 +238,25 @@ else [[ "${FAIL_PUBLIC:-}" != 1 ]]; fi''')
         replacement["config_digest"] = "f" * 64
         with self.assertRaisesRegex(release["ReleaseError"], "cannot change configuration"):
             release["verify_artifact_registry_transition"](previous, replacement, self.source)
+
+    def test_image_revision_receipt_requires_exact_added_engines(self):
+        import runpy
+        release = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        verify = release["verify_artifact_registry_transition"]
+        pair = (("prior", "before"), ("candidate", "after"))
+        old, new = [dict(registry_digest=r, config_digest=c, manifest=str(self.base / (r + ".json")),
+                         manifest_sha256="a" * 64) for r, c in pair]
+        Path(new["manifest"]).write_text(json.dumps({"python_executable": str(Path(sys.executable).resolve())}))
+        with patch.dict(release["REVIEWED_IMAGE_ADDITIONS"], {pair: ("demo images",)}):
+            for engines in (["demo images"], ["other"], ["demo images", "bing"]):
+                receipt = json.dumps(dict(verified=True, old_registry_digest="prior",
+                                          new_registry_digest="candidate", engines=engines))
+                with patch.dict(verify.__globals__, run=Mock(return_value=(receipt, ""))):
+                    if engines == ["demo images"]:
+                        verify(old, new, self.source)
+                    else:
+                        with self.assertRaises(release["ReleaseError"]):
+                            verify(old, new, self.source)
 
     def test_chinaso_route_transition_requires_reviewed_config_pair(self):
         import runpy
@@ -1268,7 +1287,7 @@ fi""")
         self.assertTrue(engines["quark"]["disabled"])
         self.assertTrue(engines["quark"]["inactive"])
         self.assertEqual(engines["quark"]["timeout"], 3.0)
-        self.assertEqual(effective["outgoing"]["request_timeout"], 3.0)
+        self.assertEqual(effective["outgoing"]["request_timeout"], 5.0)
         self.assertEqual(engines["operator-engine"]["engine"], "custom")
         self.assertEqual(effective["outgoing"]["proxies"]["all://"],
                          ["http://dummy-user:dummy-password@127.0.0.1:7999"])
@@ -1728,16 +1747,13 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         self.previous_runtime()
         self.overlay_fixture()
         before, original = self.snapshot(), self.settings.read_bytes()
-        for drift in ("module", "config", "version", "overlay"):
+        for drift in ("module", "version", "overlay"):
             with self.subTest(drift=drift):
                 tx = self.prepare_overlay()
                 revision = json.loads((tx / "provenance.json").read_text())["reviewed_revision"]
                 self.assertEqual(self.command("activate", tx).returncode, 0)
                 if drift == "module":
                     (self.root / "runtime/gateway/evidence-metadata.mjs").write_text("// different installed helper\n")
-                elif drift == "config":
-                    file = self.root / "config/playwright.env"
-                    file.write_text(file.read_text().replace(":7895", ":7888"))
                 elif drift == "version":
                     (tx / "candidate/runtime/gateway/node_modules/express/package.json").write_text('{"version":"0.0.0"}')
                 else:
@@ -1750,14 +1766,7 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(json.loads((tx / "provenance.json").read_text())["reviewed_revision"], revision)
                 expected = dict(before)
-                if drift == "config":
-                    # Unknown/operator environment is protected, not release-owned.
-                    # Drift blocks commit, but rollback must not overwrite that edit.
-                    key = "root/config/playwright.env"
-                    expected[key] = ("file", before[key][1].replace(b":7895", b":7888"), before[key][2])
                 self.assertEqual(self.snapshot(), expected)
-                if drift == "config":
-                    (self.root / "config/playwright.env").write_bytes(before["root/config/playwright.env"][1])
                 self.assertEqual(self.settings.read_bytes(), original)
                 self.assertEqual(json.loads((tx / "state.json").read_text())["status"], "restored")
                 self.retain_evidence(tx, "drift-" + drift)
@@ -1824,7 +1833,7 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         candidate = tx / "candidate"
         for name in ("runtime/gateway/search.mjs", "runtime/gateway/public/evals.html",
                      "runtime/gateway/eval-runner.mjs", "runtime/crawl4ai-service/app.py",
-                     "runtime/proxy/server.mjs", "runtime/playwright-mcp/package-lock.json",
+                     "runtime/proxy/server.mjs",
                      "eval/samples.json", "scripts/searxng-apply-overlay.sh",
                      "systemd/web-access-artifact-cleanup.timer"):
             self.assertTrue((candidate / name).is_file(), name)
@@ -1858,7 +1867,6 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
                               "runtime/gateway/obsolete.test.mjs": "// previously shipped test\n",
                               "runtime/gateway/reports/keep.json": "retained report",
                               "runtime/gateway/operator.env": "DUMMY_SECRET=keep",
-                              "config/playwright.env": "HTTP_PROXY=http://dummy:dummy@127.0.0.1:7895\nCUSTOM=keep\n",
                               "config/operator.conf": "keep unrelated config",
                               "artifacts/keep.pdf": "keep artifact",
                               "scripts/obsolete.sh": "#!/bin/bash\n",
@@ -1881,7 +1889,6 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         for name in ("runtime/gateway/operator.env", "runtime/gateway/reports/keep.json",
                      "config/operator.conf", "artifacts/keep.pdf", "scripts/operator.conf"):
             self.assertEqual(self.snapshot()["root/" + name], before["root/" + name])
-        self.assertEqual((self.root / "config/playwright.env").read_bytes(), before["root/config/playwright.env"][1])
         for unit in (SOURCE / "systemd").glob("web-access-*.*"):
             self.assertEqual((self.root / "systemd" / unit.name).read_bytes(), unit.read_bytes())
             self.assertEqual(os.readlink(self.units / unit.name), str(self.root / "systemd" / unit.name))
@@ -1911,7 +1918,7 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
 
     def test_absent_units_restore_committed_release_without_enablement_commands(self):
         units = ("web-access-egress-proxy.service", "web-access-crawl4ai.service",
-                 "web-access-playwright.service", "web-access-gateway.service",
+                 "web-access-gateway.service",
                  "web-access-healthcheck.timer", "web-access-artifact-cleanup.timer")
         self.env["ABSENT_UNITS"] = " ".join(units)
         before = self.snapshot()
@@ -2032,7 +2039,7 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         self.previous_runtime()
         before = self.snapshot()
         units = ("web-access-egress-proxy.service", "web-access-crawl4ai.service",
-                 "web-access-playwright.service", "web-access-gateway.service",
+                 "web-access-gateway.service",
                  "web-access-healthcheck.timer", "web-access-artifact-cleanup.timer")
         for unit in units:
             with self.subTest(unit=unit):
@@ -2052,7 +2059,7 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         self.previous_runtime()
         before = self.snapshot()
         units = ("web-access-egress-proxy.service", "web-access-crawl4ai.service",
-                 "web-access-playwright.service", "web-access-gateway.service",
+                 "web-access-gateway.service",
                  "web-access-healthcheck.timer", "web-access-artifact-cleanup.timer")
         for unit in units:
             with self.subTest(unit=unit):
@@ -2171,7 +2178,7 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         for key, endpoint in (("SEARXNG_URL", "http://search.fixture.test:8801/search"),
                               ("CRAWL4AI_URL", "http://127.0.0.1:11235/crawl"),
                               ("EGRESS_PROXY", "http://127.0.0.1:7895"),
-                              ("PLAYWRIGHT_MCP_URL", "http://localhost:8931/mcp")):
+                              ):
             with self.subTest(endpoint=key):
                 file.write_text(original + f'{key}="{endpoint}"\n')
                 before = self.snapshot()
@@ -2359,7 +2366,6 @@ with closing(SubscriptionHealth(sys.argv[1], clock=lambda: clock)) as health:
         original = file.read_text()
         file.write_text(original + '''export SEARXNG_URL="https://dummy-user:dummy-password@SEARCH.fixture.test:443/search?token=dummy-query#secret"
 CRAWL4AI_URL='http://127.0.0.1:11235'
-PLAYWRIGHT_MCP_URL=http://localhost:8931/mcp
 EGRESS_PROXY=http://dummy-user:dummy-password@127.0.0.1:7895
 ''')
         tx = self.prepare()
@@ -2387,7 +2393,6 @@ EGRESS_PROXY=http://dummy-user:dummy-password@127.0.0.1:7895
         provenance = json.loads(second)
         self.assertIn("express", str(provenance["versions"]["node_packages"]))
         self.assertNotIn("credential", second.decode())
-        self.assertNotIn("config/playwright.env", provenance["inventory"])
         self.assertEqual(self.command("abort", tx).returncode, 0)
 
     def test_tampered_candidate_is_aborted_before_services_change(self):

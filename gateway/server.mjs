@@ -1,8 +1,8 @@
+import { fromMarkdown } from 'mdast-util-from-markdown';
 import { createLocalIndex } from './local-index.mjs';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs/promises';
-import { constants as fsConstants } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -16,8 +16,6 @@ import TurndownService from 'turndown';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createMcpExpressApp } from '@modelcontextprotocol/sdk/server/express.js';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as z from 'zod/v4';
 import { extractPageEvidence, prependPublishedEvidence, normalizeUrlForDedup } from './evidence-metadata.mjs';
 import { searchSearxng } from './search.mjs';
@@ -47,9 +45,7 @@ const cfg = Object.freeze({
   crawlToken: process.env.CRAWL4AI_TOKEN ?? '',
   searxUrl: process.env.SEARXNG_URL ?? 'http://yosef-server:8801',
   probeTimeoutMs: Number(process.env.GATEWAY_PROBE_TIMEOUT_MS ?? DEFAULT_PROBE_TIMEOUT_MS),
-  playwrightUrl: process.env.PLAYWRIGHT_MCP_URL ?? 'http://localhost:8931/mcp',
   artifactDir: process.env.ARTIFACT_DIR ?? '/data/web-access-gateway/artifacts',
-  browserOutputDir: process.env.PLAYWRIGHT_OUTPUT_DIR ?? '/data/web-access-gateway/data/playwright/output',
   artifactBase: process.env.ARTIFACT_BASE_URL ?? process.env.ARTIFACT_BASE ?? 'http://yosef-server:8930',
   reportDir: process.env.EVAL_REPORT_DIR ?? '/data/web-access-gateway/reports',
   egressProxy: process.env.EGRESS_PROXY ?? 'http://127.0.0.1:7895',
@@ -84,9 +80,7 @@ if (!Number.isSafeInteger(cfg.crawlResponseMaxBytes) || cfg.crawlResponseMaxByte
 if (!Number.isSafeInteger(cfg.artifactMaxBytes) || cfg.artifactMaxBytes <= 0) throw new Error('ARTIFACT_MAX_BYTES must be a positive safe integer');
 if (!Number.isSafeInteger(cfg.probeTimeoutMs) || cfg.probeTimeoutMs <= 0) throw new Error('GATEWAY_PROBE_TIMEOUT_MS must be a positive safe integer');
 
-const browserSessions = new Map();
 const renderSlots = { active: 0, limit: 2 };
-const browserSlots = { active: 0, limit: 2 };
 const requestSlots = { active: 0, limit: Number(process.env.GATEWAY_REQUEST_CONCURRENCY ?? 16) };
 const hostSlots = new Map();
 const tokenRequests = new Map();
@@ -101,7 +95,7 @@ const protectionState = (protectionManifest || manifestDigest) ? createOutboundP
   pythonPath: process.env.SEARXNG_PYTHON,
 }) : undefined;
 const getReadiness = createReadiness({
-  searxUrl: cfg.searxUrl, crawlUrl: cfg.crawlUrl, crawlToken: cfg.crawlToken, playwrightUrl: cfg.playwrightUrl,
+  searxUrl: cfg.searxUrl, crawlUrl: cfg.crawlUrl, crawlToken: cfg.crawlToken,
   probeTimeoutMs: cfg.probeTimeoutMs,
   protectionState,
   secrets: Object.entries(process.env).filter(([key]) => /token|secret|password|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key/i.test(key)).map(([, value]) => value),
@@ -441,13 +435,55 @@ function decodePageBody(body, contentType) {
   }
   return { text: new TextDecoder('utf-8').decode(body).replace(/^\uFEFF/, ''), charset: 'utf-8' };
 }
+function imageAddress(value, baseUrl) {
+  if (!value?.trim()) return null;
+  try {
+    const url = new URL(value, baseUrl);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch { /* Malformed image address. */ }
+  return null;
+}
+
+function markdownOutput(text, evidence, baseUrl) {
+  const markdown = trimText(prependPublishedEvidence(text, evidence));
+  const images = [];
+  // Parse the returned text so prefixes and truncation are reflected in the offsets.
+  if (markdown.includes('![')) {
+    const pending = [fromMarkdown(markdown)];
+    const definitions = new Map();
+    const occurrences = [];
+    while (pending.length) {
+      const node = pending.pop();
+      if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
+      if (node.type === 'image' || node.type === 'imageReference') occurrences.push(node);
+      if (node.children) {
+        for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]);
+      }
+    }
+    // A definition may follow its uses. CommonMark resolves duplicate labels to the first definition.
+    for (const node of occurrences) {
+      const target = node.type === 'image' ? node : definitions.get(node.identifier);
+      const url = imageAddress(target?.url, baseUrl);
+      if (url) images.push({ url, alt: node.alt?.trim() || target.title?.trim() || '', position: node.position.start.offset });
+    }
+  }
+  return { markdown, images };
+}
+
 function lightExtract(html, finalUrl) {
   const dom = new JSDOM(html, { url: finalUrl });
   const document = dom.window.document;
   for (const node of document.querySelectorAll('script,style,noscript,svg,nav,footer,aside,iframe')) node.remove();
   const main = document.querySelector('article, main, [role="main"]') ?? document.body;
+  for (const image of main?.querySelectorAll('img') ?? []) {
+    const src = ['data-src', 'data-original', 'src']
+      .map(key => imageAddress(image.getAttribute(key), finalUrl)).find(Boolean);
+    if (src) image.setAttribute('src', src);
+    else image.remove();
+  }
   const markdown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' }).turndown(main?.innerHTML ?? '');
-  return { title: document.title?.trim() ?? '', markdown: markdown.replace(/\n{3,}/g, '\n\n').trim() };
+  const cleanMarkdown = markdown.replace(/\n{3,}/g, '\n\n').trim();
+  return { title: document.title?.trim() ?? '', markdown: cleanMarkdown };
 }
 function fetchedMetadata(fetched) {
   return {
@@ -676,145 +712,13 @@ async function saveArtifact(value, extension) {
   if (encoded == null) return null;
   return publishArtifact(Buffer.from(encoded, 'base64'), extension);
 }
-async function browserScreenshot(session) {
-  // The SDK always writes screenshots to disk. Its eviction is neither atomic
-  // nor shared with crawler artifacts, so it must never write in retained storage.
-  const overlaps = (left, right) => left === right || left.startsWith(right + path.sep) || right.startsWith(left + path.sep);
-  const configured = path.resolve(cfg.browserOutputDir);
-  const retained = path.resolve(cfg.artifactDir);
-  if (overlaps(configured, retained)) throw rejectError('browser staging must be outside retained artifacts', 'artifact_invalid');
-  await fs.mkdir(configured, { recursive: true, mode: 0o700 });
-  const stagingRoot = await fs.realpath(configured);
-  const artifactRoot = await fs.realpath(retained).catch(error => { if (error.code === 'ENOENT') return retained; throw error; });
-  if (overlaps(stagingRoot, artifactRoot)) throw rejectError('browser staging must be outside retained artifacts', 'artifact_invalid');
-  const staging = await fs.mkdtemp(path.join(stagingRoot, 'gateway-screenshot-'));
-  const filename = path.join(staging, 'screenshot.png');
-  try {
-    // An explicit filename suppresses the SDK inline image. Read the original
-    // staged bytes rather than relying on a potentially resized image response.
-    const output = await playwrightCall(session, 'browser_take_screenshot', { fullPage: true, filename });
-    if (output.isError) throw rejectError('browser screenshot failed', 'artifact_missing');
-    await browserLocation(session);
-    const handle = await fs.open(filename, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
-    let content;
-    try {
-      const info = await handle.stat();
-      if (!info.isFile()) throw rejectError('invalid staged browser artifact', 'artifact_invalid');
-      if (info.size > cfg.artifactMaxBytes) throw rejectError('artifact exceeds decoded size limit', 'artifact_too_large');
-      content = Buffer.alloc(info.size);
-      let offset = 0;
-      while (offset < content.length) {
-        const { bytesRead } = await handle.read(content, offset, content.length - offset, offset);
-        if (!bytesRead) throw rejectError('incomplete staged browser artifact', 'artifact_invalid');
-        offset += bytesRead;
-      }
-      if ((await handle.read(Buffer.alloc(1), 0, 1, offset)).bytesRead) throw rejectError('staged browser artifact changed', 'artifact_invalid');
-    } finally { await handle.close(); }
-    const artifact = await publishArtifact(content, 'png');
-    return { content: [{ type: 'text', text: 'Screenshot captured' }], artifact };
-  } catch (error) {
-    // Stop the SDK before removing our owned staging directory on failure.
-    await session.client.close().catch(() => {});
-    throw error;
-  } finally { await fs.rm(staging, { recursive: true, force: true }); }
-}
-async function createBrowserSession() {
-  const transport = new StreamableHTTPClientTransport(new URL(cfg.playwrightUrl));
-  const client = new Client({ name: 'web-access-gateway', version: '1.0.0' });
-  await client.connect(transport);
-  return { client, transport, created: Date.now(), expires: Date.now() + 15 * 60 * 1000, snapshot: '', url: null };
-}
-async function playwrightCall(session, name, args) {
-  return session.client.callTool({ name, arguments: args });
-}
-async function browserLocation(session) {
-  const result = await playwrightCall(session, 'browser_evaluate', { function: '() => window.location.href' });
-  const raw = (result.content ?? []).filter(item => item.type === 'text').map(item => item.text).join('').trim();
-  const candidates = [];
-  const collect = value => {
-    if (typeof value === 'string') candidates.push(value);
-    else if (Array.isArray(value)) value.forEach(collect);
-    else if (value && typeof value === 'object') Object.values(value).forEach(collect);
-  };
-  collect(raw);
-  try { collect(JSON.parse(raw)); } catch { /* Playwright may return plain text rather than JSON. */ }
-  for (const candidate of candidates) {
-    const match = /https?:\/\/[^\s"'<>`]+/i.exec(candidate);
-    if (!match) continue;
-    const value = match[0].replace(/[),.;]+$/, '');
-    await resolvePublicUrl(value).catch(() => { throw rejectError('browser navigated to a blocked target', 'ssrf_blocked', { blockedReason: 'browser_private_target', host: new URL(value).hostname }); });
-    session.url = value;
-    return value;
-  }
-  if (session.url) return session.url;
-  throw rejectError('browser location is unavailable', 'browser_location_unavailable');
-}
-function browserEvidence(session, retrievedAt = new Date().toISOString()) {
-  if (!session.url) return {};
-  const source = { url: session.url, host: new URL(session.url).hostname.toLowerCase() };
-  return { url: session.url, retrieved_at: retrievedAt, source, temporal_evidence: [{ kind: 'retrieved_at', value: retrievedAt, source: 'gateway.clock' }],
-    ...(evidencePolicy === 'spec82_page_only' ? { policy: evidencePolicy, state: 'unknown', date_level: 'E5', published_at: null, published_on: null, precision: null } : {}) };
-}
-async function browserAction(session, action) {
-  const type = action.type;
-  if (type === 'navigate') {
-    const fetched = await fetchPublic(action.url);
-    const output = await playwrightCall(session, 'browser_navigate', { url: fetched.finalUrl });
-    session.url = fetched.finalUrl;
-    await browserLocation(session);
-    return output;
-  }
-  if (type === 'click') {
-    if (!action.ref) throw rejectError('click requires a snapshot link reference', 'browser_target_unverified', { blockedReason: 'missing_link_reference' });
-    const text = session.snapshot;
-    const escaped = action.ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const line = text.split('\n').find(value => new RegExp(`\\[ref=${escaped}\\]`).test(value));
-    if (!line || !/\blink\b/i.test(line)) throw new Error('click is limited to a link in the latest accessibility snapshot');
-    const label = /\blink\s+"([^"]+)"/i.exec(line)?.[1];
-    if (!label) throw rejectError('click target has no verifiable link label', 'browser_target_unverified', { blockedReason: 'missing_link_label' });
-    const linkProbe = await playwrightCall(session, 'browser_evaluate', { function: `() => [...document.querySelectorAll('a[href]')].filter(node => (node.innerText || node.textContent || '').trim() === ${JSON.stringify(label)}).map(node => node.href)` });
-    const rawTargets = (linkProbe.content ?? []).filter(item => item.type === 'text').map(item => item.text).join('').trim();
-    let targets;
-    try {
-      const start = rawTargets.indexOf('[');
-      const end = rawTargets.lastIndexOf(']');
-      targets = JSON.parse(start >= 0 && end > start ? rawTargets.slice(start, end + 1) : rawTargets);
-    } catch {
-      targets = [...rawTargets.matchAll(/https?:\/\/[^\s"'<>`\],]+/gi)].map(match => match[0]);
-    }
-    if (!targets?.length) {
-      throw rejectError('click target could not be resolved before navigation', 'browser_target_unverified', { blockedReason: 'link_target_unresolved' });
-    }
-    if (!Array.isArray(targets) || targets.length !== 1) throw rejectError('click target is ambiguous or unavailable', 'browser_target_unverified', { blockedReason: 'link_target_ambiguous' });
-    const target = await resolvePublicUrl(targets[0]);
-    if (action.url && new URL(action.url).href !== target.url.href) throw rejectError('declared click target does not match page link', 'browser_target_mismatch', { blockedReason: 'browser_target_mismatch', host: target.url.hostname });
-    const output = await playwrightCall(session, 'browser_click', { ref: action.ref, element: action.element ?? 'link' });
-    await browserLocation(session);
-    if (action.url && session.url !== action.url) throw rejectError('clicked link did not match the declared target', 'browser_target_mismatch', { blockedReason: 'browser_target_mismatch', host: new URL(session.url).hostname });
-    return output;
-  }
-  if (type === 'wait') {
-    const seconds = (action.ms ?? 1000) / 1000;
-    // Playwright MCP 0.0.79 expects seconds but rejects zero via a truthiness guard.
-    const output = seconds === 0
-      ? { content: [{ type: 'text', text: 'Waited for 0 seconds' }] }
-      : await playwrightCall(session, 'browser_wait_for', { time: seconds });
-    await browserLocation(session);
-    return output;
-  }
-  if (type === 'scroll') { const output = await playwrightCall(session, 'browser_evaluate', { function: `() => window.scrollBy(0, ${Math.max(-3000, Math.min(3000, Number(action.pixels ?? 600)))})` }); await browserLocation(session); return output; }
-  if (type === 'snapshot') { const output = await playwrightCall(session, 'browser_snapshot', {}); await browserLocation(session); return output; }
-  if (type === 'screenshot') return browserScreenshot(session);
-  throw new Error(`unsupported browser action: ${type}`);
-}
 const temporalEvidenceSchema = z.object({ kind: z.string(), value: z.string().nullable().optional(), on: z.string().nullable().optional(), precision: z.string().nullable().optional(), source: z.string() });
 const sourceSchema = z.object({ url: z.string(), host: z.string(), canonical_url: z.string().nullable().optional(), site_name: z.string().nullable().optional(), author: z.string().nullable().optional(), search_engine: z.string().nullable().optional() });
 const newsEvidenceSchema = z.object({ status: z.enum(['verified', 'stale', 'unknown', 'read_failure', 'unread', 'irrelevant']), source_kind: z.string(), source: z.string().nullable(), verified_eligible: z.boolean(), published_at: z.string().nullable(), published_on: z.string().nullable(), precision: z.string().nullable(), evidence_url: z.string().nullable(), checked_at: z.string().nullable(), conflict_count: z.number().int() }).passthrough();
 const newsVerificationSchema = z.object({ mode: z.literal('verified'), source: z.string(), window: z.string(), window_timezone: z.string(), evaluated_at: z.string(), time_range_is_discovery_hint: z.literal(true), render: z.enum(['never', 'auto']), status: z.enum(['verified', 'partial', 'no_verified_result']), candidate_count: z.number().int(), read_attempts: z.number().int(), verified_count: z.number().int(), distinct_publishers: z.number().int(), min_sources: z.number().int(), stale_count: z.number().int(), unknown_count: z.number().int(), read_failure_count: z.number().int(), unread_count: z.number().int(), irrelevant_count: z.number().int(), read_failures: z.array(z.object({ url: z.string().nullable(), error_kind: z.string(), error_code: z.string().nullable() }).passthrough()), source_failures: z.array(z.object({ source: z.string(), code: z.string(), retryable: z.boolean() }).passthrough()) }).passthrough();
 const telemetrySchema = z.object({ first_valid_result_ms: z.number().optional(), stages_ms: z.record(z.string(), z.number()).optional() }).passthrough();
-const searchOutputSchema = z.object({ trace_id: z.string(), query: z.string(), number_of_results: z.number(), results: z.array(z.object({ title: z.string().nullable().optional(), url: z.string(), content: z.string(), engine: z.string().nullable().optional(), category: z.string().nullable().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string(), time_range_status: z.string().optional(), source: sourceSchema, temporal_evidence: z.array(temporalEvidenceSchema), news_evidence: newsEvidenceSchema.optional(), provider: z.string().optional(), providers: z.array(z.string()).optional(), cluster_representative: z.boolean().optional(), requested_urls: z.array(z.string()).optional(), final_url: z.string().optional(), date_level: z.enum(['E1', 'E2', 'E3', 'E4', 'E5']).optional(), state: z.string().optional(), policy: z.string().optional(), spec82_evidence: z.record(z.string(), z.unknown()).optional() })), time_range: z.string().nullable().optional(), time_range_applied: z.boolean().optional(), time_range_enforced: z.boolean().optional(), time_range_note: z.string().nullable().optional(), time_window_strict: z.boolean().optional(), filtered_out: z.number().optional(), filtered_reasons: z.record(z.string(), z.number()).optional(), publication_date_coverage: z.object({ total: z.number().int().nonnegative(), published_at: z.number().int().nonnegative(), published_on: z.number().int().nonnegative(), any_date: z.number().int().nonnegative() }).optional(), unresponsive_engines: z.unknown().optional(), engine_pool: z.object({ layer: z.string(), engines: z.array(z.string()), source: z.string() }).passthrough().optional(), failure_classes: z.record(z.string(), z.number()).optional(), cooldown_engines: z.array(z.object({ engine: z.string(), reason: z.string(), failure_class: z.string(), until_ms: z.number() }).passthrough()).optional(), news_mode: z.boolean().optional(), news_ranking: z.object({ applied: z.boolean(), total: z.number(), moved: z.number(), demoted: z.number(), promoted: z.number(), reasons: z.record(z.string(), z.number()) }).passthrough().optional(), news_verification: newsVerificationSchema.optional(), dedup: z.object({ raw_results: z.number(), unique_urls: z.number(), merged: z.number(), multi_source: z.number(), sources: z.array(z.object({ url: z.string(), engines: z.array(z.string()) })) }).passthrough().optional(), telemetry: telemetrySchema }).passthrough();
-const readOutputSchema = z.object({ trace_id: z.string(), url: z.string().optional(), renderer: z.string().optional(), title: z.string().optional(), markdown: z.string().optional(), http_status: z.number().optional(), content_type: z.string().nullable().optional(), bytes: z.number().optional(), content_hash: z.string().optional(), charset: z.string().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), artifact: z.record(z.string(), z.unknown()).optional(), expires_after_days: z.number().optional(), blocked_reason: z.string().nullable().optional(), telemetry: telemetrySchema.optional() }).passthrough();
-const browserOutputSchema = z.object({ trace_id: z.string(), session_id: z.string().optional(), expires_in_seconds: z.number().optional(), url: z.string().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), outputs: z.array(z.record(z.string(), z.unknown())).optional(), closed: z.boolean().optional(), telemetry: telemetrySchema }).passthrough();
+const searchOutputSchema = z.object({ trace_id: z.string(), query: z.string(), number_of_results: z.number(), results: z.array(z.object({ title: z.string().nullable().optional(), url: z.string(), content: z.string(), engine: z.string().nullable().optional(), category: z.string().nullable().optional(), image_url: z.string().url().optional(), image_alt: z.string().optional(), thumbnail_url: z.string().url().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string(), time_range_status: z.string().optional(), source: sourceSchema, temporal_evidence: z.array(temporalEvidenceSchema), news_evidence: newsEvidenceSchema.optional(), provider: z.string().optional(), providers: z.array(z.string()).optional(), cluster_representative: z.boolean().optional(), requested_urls: z.array(z.string()).optional(), final_url: z.string().optional(), date_level: z.enum(['E1', 'E2', 'E3', 'E4', 'E5']).optional(), state: z.string().optional(), policy: z.string().optional(), spec82_evidence: z.record(z.string(), z.unknown()).optional() })), time_range: z.string().nullable().optional(), time_range_applied: z.boolean().optional(), time_range_enforced: z.boolean().optional(), time_range_note: z.string().nullable().optional(), time_window_strict: z.boolean().optional(), filtered_out: z.number().optional(), filtered_reasons: z.record(z.string(), z.number()).optional(), publication_date_coverage: z.object({ total: z.number().int().nonnegative(), published_at: z.number().int().nonnegative(), published_on: z.number().int().nonnegative(), any_date: z.number().int().nonnegative() }).optional(), unresponsive_engines: z.unknown().optional(), engine_pool: z.object({ layer: z.string(), engines: z.array(z.string()), source: z.string() }).passthrough().optional(), failure_classes: z.record(z.string(), z.number()).optional(), cooldown_engines: z.array(z.object({ engine: z.string(), reason: z.string(), failure_class: z.string(), until_ms: z.number() }).passthrough()).optional(), news_mode: z.boolean().optional(), news_ranking: z.object({ applied: z.boolean(), total: z.number(), moved: z.number(), demoted: z.number(), promoted: z.number(), reasons: z.record(z.string(), z.number()) }).passthrough().optional(), news_verification: newsVerificationSchema.optional(), dedup: z.object({ raw_results: z.number(), unique_urls: z.number(), merged: z.number(), multi_source: z.number(), sources: z.array(z.object({ url: z.string(), engines: z.array(z.string()) })) }).passthrough().optional(), telemetry: telemetrySchema }).passthrough();
+const readOutputSchema = z.object({ trace_id: z.string(), url: z.string().optional(), renderer: z.string().optional(), title: z.string().optional(), markdown: z.string().optional(), http_status: z.number().optional(), content_type: z.string().nullable().optional(), bytes: z.number().optional(), content_hash: z.string().optional(), charset: z.string().optional(), images: z.array(z.object({ url: z.string().url(), alt: z.string(), position: z.number().int().nonnegative().describe('Zero-based UTF-16 offset of the image in markdown') })).optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), artifact: z.record(z.string(), z.unknown()).optional(), expires_after_days: z.number().optional(), blocked_reason: z.string().nullable().optional(), telemetry: telemetrySchema.optional() }).passthrough();
 function getServer(releaseContext) {
   const server = new McpServer({ name: 'web-access-gateway', version: '1.0.0' });
   server.registerTool('web_search', { description: 'Search public web pages through the local SearXNG instance.', inputSchema: { query: z.string().min(1).max(500), categories: z.string().optional(), engines: z.string().optional(), language: z.string().optional(), time_range: z.enum(['day', 'week', 'month', 'year']).optional(), time_window_strict: z.boolean().optional(), wechat_intent: z.boolean().optional().describe('Also request WeChat official account results where enabled. Keywords still apply when false or omitted.'), news_mode: z.union([z.boolean(), z.literal('ranked'), z.literal('verified')]).optional(), news_source: z.enum(['searxng', 'feeds', 'gdelt', 'hybrid']).optional(), news_window: z.enum(['rolling_24h', 'calendar_today']).optional(), news_min_sources: z.number().int().min(1).max(4).optional(), news_max_reads: z.number().int().min(0).max(8).optional(), news_render: z.enum(['never', 'auto']).optional(), page: z.number().int().min(1).max(10).optional() }, outputSchema: searchOutputSchema }, async input => {
@@ -899,7 +803,7 @@ function getServer(releaseContext) {
           stages_ms.extract_ms = Date.now() - extractStarted;
           if (input.render === 'never' || (light.markdown.length >= 700 && input.output === 'markdown')) {
             const evidence = publisherEvidence(decoded.text, fetched.finalUrl, fetched.headers);
-            return textResult({ trace_id, telemetry: { first_valid_result_ms: Date.now() - started, stages_ms }, url: fetched.finalUrl, renderer: 'lightweight', title: light.title, markdown: trimText(prependPublishedEvidence(light.markdown, evidence)), ...fetchedMetadata(fetched), charset: decoded.charset, ...evidence });
+            return textResult({ trace_id, telemetry: { first_valid_result_ms: Date.now() - started, stages_ms }, url: fetched.finalUrl, renderer: 'lightweight', title: light.title, ...markdownOutput(light.markdown, evidence, fetched.finalUrl), ...fetchedMetadata(fetched), charset: decoded.charset, ...evidence });
           }
         }
       }
@@ -949,56 +853,20 @@ function getServer(releaseContext) {
         throw error;
       }
       const base = { trace_id, telemetry: { first_valid_result_ms: Date.now() - started, stages_ms }, url: renderUrl, renderer: 'crawl4ai', ...metadata, charset, ...evidence, ...(renderFallback ? { render_fallback: renderFallback } : {}) };
-      if (input.output === 'markdown') return textResult({ ...base, markdown: trimText(prependPublishedEvidence(rendered.markdown, evidence)) });
+      if (input.output === 'markdown') {
+        // Legacy evidence describes the initial fetch. Relative images belong to
+        // the renderer's final document even if it followed another redirect.
+        const imageBase = evidencePolicy !== 'spec82_page_only' && rendered.markdown.includes('![')
+          ? await validatedRenderedUrl(rendered, renderUrl)
+          : renderUrl;
+        return textResult({ ...base, ...markdownOutput(rendered.markdown, evidence, imageBase) });
+      }
       const saveStarted = Date.now();
       const artifact = await saveArtifact(input.output === 'screenshot' ? rendered.result.screenshot : rendered.result.pdf, input.output === 'screenshot' ? 'png' : 'pdf');
       stages_ms.artifact_save_ms = Date.now() - saveStarted;
       if (!artifact) throw rejectError(`Crawl4AI did not return a ${input.output} artifact`, 'artifact_missing');
       return textResult({ ...base, artifact, expires_after_days: 7 });
     }, new URL(input.url).hostname);
-  });
-  server.registerTool('web_browser', { description: 'Interact with a public page through the isolated Playwright MCP browser. Sessions expire after 15 minutes and never preserve login state.', inputSchema: { session_id: z.string().uuid().optional(), actions: z.array(z.object({ type: z.enum(['navigate', 'click', 'wait', 'scroll', 'snapshot', 'screenshot', 'close']), url: z.string().url().optional(), ref: z.string().optional(), element: z.string().optional(), ms: z.number().int().min(0).max(10000).optional(), pixels: z.number().int().min(-3000).max(3000).optional() })).min(1).max(8) }, outputSchema: browserOutputSchema }, async input => {
-    const trace_id = crypto.randomUUID(); const started = Date.now(); const stages_ms = {};
-    return executeTool('web_browser', trace_id, () => withSlot(browserSlots, async () => {
-    const now = Date.now();
-    for (const [expiredId, value] of browserSessions) {
-      if (value.expires < now) { browserSessions.delete(expiredId); await value.client.close().catch(() => {}); }
-    }
-    const id = input.session_id ?? crypto.randomUUID();
-    let session = browserSessions.get(id);
-    if (input.actions.some(action => action.type === 'close')) {
-      if (!session) throw new Error('browser session is absent or expired');
-      browserSessions.delete(id); await session.client.close();
-      return textResult({ trace_id, telemetry: { first_valid_result_ms: Date.now() - started, stages_ms: { close_ms: Date.now() - started } }, session_id: id, closed: true });
-    }
-    if (input.session_id && !session) throw new Error('browser session is absent or expired');
-    if (!session) {
-      if (browserSessions.size >= 2) throw new Error('browser session limit reached; retry after an existing session expires');
-      session = await createBrowserSession();
-      browserSessions.set(id, session);
-    }
-    try {
-      const outputs = [];
-      for (const action of input.actions) {
-        if (action.type === 'navigate' || action.type === 'wait' || action.type === 'scroll') session.snapshot = '';
-        const actionStarted = Date.now();
-        const output = await browserAction(session, action);
-        stages_ms[`browser_${action.type}_ms`] = (stages_ms[`browser_${action.type}_ms`] ?? 0) + Date.now() - actionStarted;
-        if (action.type === 'snapshot') session.snapshot = (output.content ?? []).filter(item => item.type === 'text').map(item => item.text).join('\n');
-        if (action.type === 'snapshot') {
-          outputs.push({ ...output, ...browserEvidence(session) });
-        } else {
-          outputs.push(output);
-        }
-      }
-      const evidence = browserEvidence(session);
-      return textResult({ trace_id, telemetry: { first_valid_result_ms: Date.now() - started, stages_ms }, session_id: id, expires_in_seconds: Math.max(0, Math.floor((session.expires - Date.now()) / 1000)), outputs, ...evidence });
-    } catch (error) {
-      browserSessions.delete(id);
-      await session.client.close().catch(() => {});
-      throw error;
-    }
-    }), input.actions.find(action => action.url)?.url ? new URL(input.actions.find(action => action.url).url).hostname : null);
   });
   return server;
 }
@@ -1055,11 +923,11 @@ app.get('/healthz', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.set('X-WAG-Manifest-Proof', proof);
   }
-  res.json({ ok: true, render_active: renderSlots.active, browser_active: browserSlots.active, request_active: requestSlots.active, artifact_usage_bytes: artifactStore.usageBytes });
+  res.json({ ok: true, render_active: renderSlots.active, request_active: requestSlots.active, artifact_usage_bytes: artifactStore.usageBytes });
 });
 app.get('/readyz', async (_req, res) => {
   const value = await getReadiness();
-  res.status(value.ok ? 200 : 503).json({ ok: value.ok, ...value, render_active: renderSlots.active, browser_active: browserSlots.active });
+  res.status(value.ok ? 200 : 503).json({ ok: value.ok, ...value, render_active: renderSlots.active });
 });
 app.get('/artifacts/*path', async (req, res) => {
   const relative = req.params.path.join('/');

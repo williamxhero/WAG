@@ -122,6 +122,17 @@ test('response date and search retrieval time are never presented as publication
   assert.deepEqual(result.temporal_evidence.map(item => item.kind), ['retrieved_at']);
 });
 
+test('image metadata is retained only for safe absolute image and thumbnail URLs', () => {
+  const result = normalizeSearchResult({ title: 'Portrait', url: 'https://images.example/search/1', content: '',
+    engine: 'artic', img_src: '/media/full.jpg', thumbnail_src: 'https://cdn.example/thumb.jpg' });
+  assert.equal(result.image_url, 'https://images.example/media/full.jpg');
+  assert.equal(result.thumbnail_url, 'https://cdn.example/thumb.jpg');
+  assert.equal(result.image_alt, 'Portrait');
+  const unsafe = normalizeSearchResult({ title: 'Unsafe', url: 'https://images.example/1', img_src: 'javascript:alert(1)', thumbnail: 'data:image/png;base64,AA' });
+  assert.equal(unsafe.image_url, undefined);
+  assert.equal(unsafe.thumbnail_url, undefined);
+});
+
 test('date-only publisher metadata is retained with day precision', () => {
   const html = '<html><head><meta name="datePublished" content="2026-09-28"></head><body>公告</body></html>';
   const evidence = extractPageEvidence(html, 'https://example.gov.cn/notice', {}, '2026-09-28T02:00:00.000Z');

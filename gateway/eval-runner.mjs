@@ -39,7 +39,6 @@ function createLifecycle() {
   const budgetMs = Number.isSafeInteger(configured) && configured > 0 && configured <= defaultDeadlineMs ? configured : defaultDeadlineMs;
   const controller = new AbortController();
   const connections = [];
-  const browserSessions = new Set();
   const timer = setTimeout(() => controller.abort(deadlineError('evaluation')), budgetMs);
   // Abort/close normally lets Node exit naturally. Non-cancellable native I/O
   // or a broken transport must not hold a scheduled evaluator open forever.
@@ -49,7 +48,7 @@ function createLifecycle() {
     process.exit(1);
   }, budgetMs + cleanupBudgetMs + reportBudgetMs + 250).unref();
   return {
-    budgetMs, controller, connections, browserSessions, networkSignal: controller.signal,
+    budgetMs, controller, connections, networkSignal: controller.signal,
     async run(label, operation, timeoutMs = operationBudgetMs, signal = controller.signal) {
       signal?.throwIfAborted();
       const scope = new AbortController();
@@ -118,7 +117,7 @@ function artifactFrom(payload, name, caseId) {
   return { name: `${caseId}-${name}`, artifact_id: candidate.id, bytes: candidate.bytes ?? null, type: name === 'pdf' ? 'application/pdf' : 'image/png' };
 }
 async function resourceSnapshot() {
-  const services = ['web-access-gateway.service', 'web-access-playwright.service', 'web-access-crawl4ai.service', 'web-access-egress-proxy.service'];
+  const services = ['web-access-gateway.service', 'web-access-crawl4ai.service', 'web-access-egress-proxy.service'];
   const records = await Promise.all(services.map(async service => {
     const output = await exec('systemctl', ['show', service, '--property=MemoryCurrent,CPUUsageNSec,TasksCurrent,NRestarts', '--value']);
     const [memory, cpu, tasks, restarts] = output.split('\n');
@@ -181,19 +180,11 @@ function fetchEvaluation(url, init = {}) {
 async function requestTool(client, name, args, signal = lifecycle.controller.signal, timeoutMs = operationBudgetMs) {
   return lifecycle.run(`tool ${name}`, requestSignal => client.callTool({ name, arguments: args }, undefined, { signal: requestSignal, timeout: timeoutMs }), timeoutMs, signal);
 }
-async function closeBrowserSession(client, sessionId, signal = lifecycle.controller.signal, timeoutMs = cleanupBudgetMs) {
-  const closed = await callTool(client, 'web_browser', { session_id: sessionId, actions: [{ type: 'close' }] }, signal, timeoutMs);
-  if (closed.payload.closed !== true) throw new Error('browser session close was not acknowledged');
-  lifecycle.browserSessions.delete(sessionId);
-  return closed;
-}
 async function callTool(client, name, args, signal = lifecycle.controller.signal, timeoutMs = operationBudgetMs) {
   const start = now();
   const result = await requestTool(client, name, args, signal, timeoutMs);
   const totalMs = elapsed(start);
   const payload = parseToolResult(result);
-  // A failed browser action can still expose the session it allocated.
-  if (name === 'web_browser' && typeof payload.session_id === 'string') lifecycle.browserSessions.add(payload.session_id);
   if (result.isError) {
     const error = new Error(payload.error?.message ?? payload.raw_text ?? 'MCP tool returned an error');
     error.payload = payload;
@@ -211,7 +202,7 @@ async function runCase(cases, artifacts, definition) {
     sanitizeMessage: message => errorInfo({ message }).message,
     run: async () => {
       lifecycle.controller.signal.throwIfAborted();
-      const outcome = await lifecycle.run(`case ${definition.id}`, () => definition.run(), definition.category === 'browser' ? 3 * operationBudgetMs : operationBudgetMs);
+      const outcome = await lifecycle.run(`case ${definition.id}`, () => definition.run(), operationBudgetMs);
       lifecycle.controller.signal.throwIfAborted();
       return outcome;
     },
@@ -243,7 +234,7 @@ async function main() {
   const cases = []; const artifacts = []; const resourceSamples = [];
   let resourceStart = {}; let resourceEnd = {}; let resourceTimer;
   let completed = false; let failure; let thresholds;
-  const expectedCaseIds = ['search-public', 'read-static', 'read-rendered', 'browser-snapshot-click', 'read-screenshot', 'read-pdf', 'gateway-health', 'gateway-ready', 'gateway-public', 'eval-api-auth', 'auth-required', 'ssrf-loopback', ...(suite === 'release' ? ['concurrency-two', 'ssrf-redirect'] : []), ...(offline ? ['read-timeout'] : [])];
+  const expectedCaseIds = ['search-public', 'read-static', 'read-rendered', 'read-screenshot', 'read-pdf', 'gateway-health', 'gateway-ready', 'gateway-public', 'eval-api-auth', 'auth-required', 'ssrf-loopback', ...(suite === 'release' ? ['concurrency-two', 'ssrf-redirect'] : []), ...(offline ? ['read-timeout'] : [])];
   const cleanupErrors = [];
   try {
     await lifecycle.run('evaluation', async () => {
@@ -262,7 +253,7 @@ async function main() {
         if (!origin || origin.protocol !== 'http:' || !origin.hostname.endsWith('.fixture.test') || origin.username || origin.password || origin.port) {
           throw new Error('offline release requires a controlled timeout origin under .fixture.test');
         }
-        const fixtureUrls = [samples.static?.url, samples.render?.url, samples.browser?.url, samples.security?.redirect_to_loopback_url];
+        const fixtureUrls = [samples.static?.url, samples.render?.url, samples.security?.redirect_to_loopback_url];
         if (fixtureUrls.some(value => {
           try { const url = new URL(value); return !['http:', 'https:'].includes(url.protocol) || !url.hostname.endsWith('.fixture.test') || Boolean(url.username || url.password || url.port); }
           catch { return true; }
@@ -284,24 +275,6 @@ async function main() {
       quality: payload => assertQuality(searchQualityChecks(payload, samples.search.expected_domain)) });
     await runCase(cases, artifacts, { id: 'read-static', name: 'Static page extraction', category: 'read', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.static.url, render: 'never', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-title', passed: String(payload.title ?? '').includes(samples.static.expected_text) }, { name: 'minimum-body', passed: String(payload.markdown ?? '').length >= 40 }, ...evidenceChecks(payload)]) });
     await runCase(cases, artifacts, { id: 'read-rendered', name: 'JavaScript-rendered page extraction', category: 'render', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.render.url, render: 'always', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-text', passed: String(payload.markdown ?? '').includes(samples.render.expected_text) }, ...evidenceChecks(payload)]) });
-    await runCase(cases, artifacts, { id: 'browser-snapshot-click', name: 'Browser snapshot and safe link click', category: 'browser', dimension: 'connectivity', retry: true, tool: 'web_browser', run: async () => {
-      const initial = await callTool(client, 'web_browser', { actions: [{ type: 'navigate', url: samples.browser.url }, { type: 'snapshot' }] });
-      const sessionId = initial.payload.session_id;
-      if (sessionId) lifecycle.browserSessions.add(sessionId);
-      try {
-        const snapshot = latestSnapshotText(initial.payload.outputs);
-        const ref = /\blink\b[^\n]*\[ref=([^\]]+)\]/i.exec(snapshot)?.[1]
-          ?? /\[ref=([^\]]+)\][^\n]*\blink\b/i.exec(snapshot)?.[1];
-        if (!ref || !sessionId) throw new Error('browser snapshot did not expose a link reference');
-        const clicked = await callTool(client, 'web_browser', { session_id: sessionId, actions: [{ type: 'click', ref, element: 'link' }, { type: 'snapshot' }] });
-        const closed = await closeBrowserSession(client, sessionId);
-        return { payload: { initial: initial.payload, clicked: clicked.payload, closed: closed.payload.closed === true }, total_ms: initial.total_ms + clicked.total_ms + closed.total_ms, first_valid_result_ms: initial.first_valid_result_ms, stages_ms: { navigate_snapshot_ms: initial.total_ms, click_snapshot_ms: clicked.total_ms, close_ms: closed.total_ms } };
-      } finally {
-        if (sessionId && lifecycle.browserSessions.has(sessionId) && !lifecycle.controller.signal.aborted) {
-          await closeBrowserSession(client, sessionId).catch(error => cleanupErrors.push(errorInfo(error)));
-        }
-      }
-    }, quality: payload => assertQuality([{ name: 'snapshot-and-click-completed', passed: payload.clicked?.outputs?.length > 0 }, { name: 'browser-evidence', passed: Boolean(payload.initial?.url && payload.initial?.source?.host && payload.initial?.retrieved_at && payload.initial?.temporal_evidence?.some(record => record.kind === 'retrieved_at')) }, { name: 'session-closed', passed: payload.closed === true }]) });
     for (const output of ['screenshot', 'pdf']) await runCase(cases, artifacts, { id: `read-${output}`, name: `Rendered ${output}`, category: 'artifact', dimension: 'connectivity', retry: true, tool: 'web_read', run: async () => { const result = await callTool(client, 'web_read', { url: samples.static.url, render: 'always', output }); const artifact = artifactFrom(result.payload, output, `read-${output}`); if (!artifact) throw new Error(`missing ${output} artifact`); return { ...result, artifact }; }, quality: (_payload, outcome) => assertQuality([{ name: 'non-empty-artifact', passed: Number(outcome.artifact?.bytes) > 100 }]) });
     await runCase(cases, artifacts, { id: 'gateway-health', name: 'Authenticated gateway health', category: 'health', tool: 'health', run: async () => { const start = now(); const response = await fetchEvaluation(gatewayUrl.replace('/mcp', '/healthz'), { headers: { authorization: `Bearer ${token}` } }); const totalMs = elapsed(start); return { payload: { status: response.status }, total_ms: totalMs, first_valid_result_ms: totalMs, stages_ms: { http_ms: totalMs } }; }, quality: payload => assertQuality([{ name: 'returns-200', passed: payload.status === 200 }]) });
     await runCase(cases, artifacts, { id: 'gateway-ready', name: 'Core dependency readiness', category: 'health', tool: 'ready', run: async () => { const start = now(); const response = await fetchEvaluation(gatewayUrl.replace('/mcp', '/readyz'), { headers: { authorization: `Bearer ${token}` } }); const body = await response.json(); const totalMs = elapsed(start); return { payload: { body }, total_ms: totalMs, first_valid_result_ms: totalMs, stages_ms: { http_ms: totalMs } }; }, quality: payload => readinessQuality(payload.body, 'core') });
@@ -338,9 +311,6 @@ async function main() {
     await lifecycle.run('cleanup', async signal => {
       lifecycle.networkSignal = signal;
       try {
-        const client = lifecycle.connections[0]?.client;
-        // Reserve half of cleanup for MCP termination even if browser close stalls.
-        if (client) await Promise.all([...lifecycle.browserSessions].map(sessionId => closeBrowserSession(client, sessionId, signal, cleanupBudgetMs / 2).catch(error => cleanupErrors.push(errorInfo(error)))));
         signal.throwIfAborted();
         await Promise.all(lifecycle.connections.map(({ transport }) => terminateMcpSession(transport, signal).catch(error => cleanupErrors.push(errorInfo(error)))));
       } finally {

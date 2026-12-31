@@ -91,7 +91,7 @@ async function gatewayFixture(t, { config = validConfig, configDelayMs = 0, craw
   // Release immediately before spawn; this handoff is not an atomic port lock.
   await reservation.release();
   child = spawn(process.execPath, ['--import', pathToFileURL(preload).href, path.join(import.meta.dirname, 'server.mjs')], {
-    env: { ...process.env, GATEWAY_HOST: '127.0.0.1', GATEWAY_BIND_HOST: '127.0.0.1', GATEWAY_ALLOWED_HOSTS: '127.0.0.1', GATEWAY_PORT: String(port), GATEWAY_TOKEN: token, GATEWAY_ALLOW_ANONYMOUS: undefined, CRAWL4AI_TOKEN: crawlToken, CRAWL4AI_URL: backendUrl, SEARXNG_URL: backendUrl, PLAYWRIGHT_MCP_URL: `${backendUrl}/mcp`, EGRESS_PROXY: proxyUrl, GATEWAY_PROBE_TIMEOUT_MS: undefined, ...env },
+    env: { ...process.env, GATEWAY_HOST: '127.0.0.1', GATEWAY_BIND_HOST: '127.0.0.1', GATEWAY_ALLOWED_HOSTS: '127.0.0.1', GATEWAY_PORT: String(port), GATEWAY_TOKEN: token, GATEWAY_ALLOW_ANONYMOUS: undefined, CRAWL4AI_TOKEN: crawlToken, CRAWL4AI_URL: backendUrl, SEARXNG_URL: backendUrl, EGRESS_PROXY: proxyUrl, GATEWAY_PROBE_TIMEOUT_MS: undefined, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', chunk => { logs += chunk; });
@@ -282,16 +282,16 @@ test('gateway rejects live but uninitialized crawling', async t => {
 
 async function readinessFixture(t, options = {}) {
   let state = { config: validConfig, crawler: { ok: true, initialized: true, lifecycle: 'ready' }, ...options.state };
-  const counts = { config: 0, crawler: 0, playwright: 0, snapshot: 0, search: 0 };
+  const counts = { config: 0, crawler: 0, snapshot: 0, search: 0 };
   const sockets = new Set();
   const backend = http.createServer((req, res) => {
     const name = req.url === '/config' ? 'config' : req.url === '/readyz' ? 'crawler'
-      : req.url === '/search' ? 'search' : 'playwright';
+      : req.url === '/search' ? 'search' : 'unexpected';
     counts[name]++;
     if (name === 'config') options.onConfig?.(counts.snapshot);
     if (state[`${name}Hang`]) return;
     if (name === 'crawler') assert.equal(req.headers.authorization, `Bearer ${crawlToken}`);
-    res.statusCode = state[`${name}Status`] ?? (name === 'playwright' ? 405 : 200);
+    res.statusCode = state[`${name}Status`] ?? (name === 'unexpected' ? 405 : 200);
     if (state[`${name}Location`]) res.setHeader('location', state[`${name}Location`]);
     res.setHeader('content-type', 'application/json');
     if (name === 'config' && state.configTiming !== undefined) res.setHeader('server-timing', state.configTiming);
@@ -302,7 +302,7 @@ async function readinessFixture(t, options = {}) {
   t.after(async () => { for (const socket of sockets) socket.destroy(); await new Promise(resolve => backend.close(resolve)); });
   const url = await listen(backend, options.listenOptions);
   const read = createReadiness({
-    searxUrl: url, crawlUrl: url, crawlToken, playwrightUrl: `${url}/mcp`, secrets: [token, 'offline-extra-secret'],
+    searxUrl: url, crawlUrl: url, crawlToken, secrets: [token, 'offline-extra-secret'],
     protectionState: { configured: options.protectionConfigured, snapshot: async () => {
       counts.snapshot++;
       if (state.snapshotError) throw state.snapshotError;
@@ -352,7 +352,7 @@ test('a withheld native snapshot does not establish expiry or a failed search', 
   const { read, counts } = await readinessFixture(t, { protectionConfigured: true, state: { config: protectedConfig } });
   const result = await read();
   assert.equal(result.core_ok, true);
-  for (const item of result.dependencies.slice(3)) {
+  for (const item of result.dependencies.slice(2)) {
     assert.equal(item.lookup_reason, 'evidence_unknown');
     assert.equal(item.status, 'not_checked');
     assert.equal(item.public_unknown, true);
@@ -381,7 +381,7 @@ test('readiness maps existing evidence and drops cached passes at evidence expir
   assert.equal(matched.ok, true);
   assert.equal(matched.status, 'passed');
   assert.ok(!JSON.stringify(matched).includes(identity.artifact_digest));
-  assert.deepEqual(matched.dependencies.slice(3).map(({ status }) => status), ['passed', 'passed']);
+  assert.deepEqual(matched.dependencies.slice(2).map(({ status }) => status), ['passed', 'passed']);
   clock = 1999;
   assert.equal(await read(), matched);
   clock = 2000;
@@ -391,9 +391,9 @@ test('readiness maps existing evidence and drops cached passes at evidence expir
   assert.equal(expired.checked_at, new Date(wall).toISOString());
   assert.equal(expired.core_ok, true);
   assert.equal(expired.ok, false);
-  assert.deepEqual(expired.dependencies.slice(3).map(({ status }) => status), ['unknown', 'unknown']);
-  assert.ok(expired.dependencies.slice(3).every(item => item.lookup_reason === 'evidence_expired'));
-  assert.ok(matched.dependencies.slice(3).every(item => !('lookup_reason' in item)));
+  assert.deepEqual(expired.dependencies.slice(2).map(({ status }) => status), ['unknown', 'unknown']);
+  assert.ok(expired.dependencies.slice(2).every(item => item.lookup_reason === 'evidence_expired'));
+  assert.ok(matched.dependencies.slice(2).every(item => !('lookup_reason' in item)));
   assert.equal(counts.snapshot, 2);
 });
 
@@ -403,13 +403,13 @@ test('readiness retains known zero hits and drops counts once evidence expires',
   const { read, set } = await readinessFixture(t, { config: { cacheMs: 0 }, state: { config: protectedConfig, evidence } });
   const result = await read();
   assert.equal(result.ok, false);
-  const [, , , search, egress] = result.dependencies;
+  const [, , search, egress] = result.dependencies;
   assert.equal(search.reason, 'empty');
   assert.equal(search.result_count, 0);
   assert.equal(search.responsive_engine_count, 1);
   assert.equal(egress.reason, 'connect_failed');
   set({ evidence: { ...evidence, age_s: 60 } });
-  for (const dependency of (await read()).dependencies.slice(3)) {
+  for (const dependency of (await read()).dependencies.slice(2)) {
     assert.equal(dependency.public_unknown, true);
     for (const key of ['result_count', 'responsive_engine_count', 'reason']) assert.ok(!(key in dependency));
   }
@@ -422,8 +422,8 @@ test('readiness preserves the difference between refusal and unobserved egress',
   const readiness = await read();
   assert.equal(readiness.core_ok, true);
   assert.equal(readiness.status, 'degraded');
-  assert.equal(readiness.dependencies[3].status, 'refused');
-  assert.equal(readiness.dependencies[4].public_unknown, true);
+  assert.equal(readiness.dependencies[2].status, 'refused');
+  assert.equal(readiness.dependencies[3].public_unknown, true);
 });
 
 test('core readiness fails on absent, disabled or mismatched native protection identity', async t => {
@@ -481,7 +481,7 @@ test('readiness rejects otherwise matching public evidence while admission is bl
   const readiness = await read();
   assert.equal(readiness.core_ok, true);
   assert.equal(readiness.public_connectivity_ok, false);
-  assert.ok(readiness.dependencies.slice(3).every(item => item.public_unknown));
+  assert.ok(readiness.dependencies.slice(2).every(item => item.public_unknown));
 });
 
 test('a protected config needs a working adapter but a locked ledger leaves core healthy', async t => {
@@ -495,8 +495,8 @@ test('a protected config needs a working adapter but a locked ledger leaves core
   const busy = await read();
   assert.equal(busy.core_ok, true);
   assert.equal(busy.status, 'degraded');
-  assert.ok(busy.dependencies.slice(3).every(item => item.public_unknown));
-  assert.ok(busy.dependencies.slice(3).every(item => item.lookup_reason === 'lock_busy' && !('reason' in item)));
+  assert.ok(busy.dependencies.slice(2).every(item => item.public_unknown));
+  assert.ok(busy.dependencies.slice(2).every(item => item.lookup_reason === 'lock_busy' && !('reason' in item)));
 });
 
 test('readiness reports a disconnected SearXNG as unhealthy within the configurable deadline', async t => {
@@ -523,23 +523,23 @@ test('readiness preserves sanitized backend diagnostics', async t => {
 
 test('readiness coalesces stalled probes, caches bounded failures and recovers after expiry', async t => {
   let clock = 1000;
-  const { read, counts, set } = await readinessFixture(t, { state: { configHang: true, crawlerHang: true, playwrightHang: true, snapshotHang: true }, config: { now: () => clock, probeTimeoutMs: 80 } });
+  const { read, counts, set } = await readinessFixture(t, { state: { configHang: true, crawlerHang: true, snapshotHang: true }, config: { now: () => clock, probeTimeoutMs: 80 } });
   const started = performance.now();
   const results = await Promise.all(Array.from({ length: 8 }, () => read()));
   assert.ok(performance.now() - started < 1000, 'parallel probes have one bounded deadline');
   assert.equal(results[0].status, 'failed');
-  for (const dependency of results[0].dependencies.slice(0, 3)) assert.equal(dependency.error.kind, 'dependency_timeout');
+  for (const dependency of results[0].dependencies.slice(0, 2)) assert.equal(dependency.error.kind, 'dependency_timeout');
   assert.equal(results[0].dependencies[3].public_unknown, true);
   assert.ok(results.every(result => result === results[0]));
-  assert.deepEqual(counts, { config: 1, crawler: 1, playwright: 1, snapshot: 1, search: 0 });
-  set({ configHang: false, crawlerHang: false, playwrightHang: false, snapshotHang: false });
+  assert.deepEqual(counts, { config: 1, crawler: 1, snapshot: 1, search: 0 });
+  set({ configHang: false, crawlerHang: false, snapshotHang: false });
   clock = 10999;
   assert.equal(await read(), results[0]);
   clock = 11000;
   const recovered = await read();
   assert.equal(recovered.core_ok, true);
   assert.equal(recovered.status, 'degraded');
-  assert.deepEqual(counts, { config: 2, crawler: 2, playwright: 2, snapshot: 2, search: 0 });
+  assert.deepEqual(counts, { config: 2, crawler: 2, snapshot: 2, search: 0 });
 });
 
 test('readiness never echoes quoted authorization or credential fields from backend errors', async t => {
@@ -556,6 +556,6 @@ test('readiness bounds oversized dependency responses and reports lookup failure
   const network = await readinessFixture(t, { state: { snapshotError: new Error('unavailable sensitive detail') } });
   const readiness = await network.read();
   assert.equal(readiness.status, 'degraded');
-  assert.ok(readiness.dependencies.slice(3).every(item => item.status === 'unknown' && item.public_unknown));
+  assert.ok(readiness.dependencies.slice(2).every(item => item.status === 'unknown' && item.public_unknown));
   assert.ok(!JSON.stringify(readiness).includes('sensitive detail'));
 });

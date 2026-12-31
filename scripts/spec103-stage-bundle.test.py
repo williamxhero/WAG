@@ -65,6 +65,42 @@ class StagingCLI(unittest.TestCase):
 
 
 class RouteBundle(unittest.TestCase):
+    def test_engine_additions_pin_direction_config_and_installed_sources(self):
+        def sha(value):
+            return digest(json.dumps(value, sort_keys=True).encode())
+
+        held = dict(engine="quark", module="quark", profile={"live_hold": True}, source_digest=digest(b"held"))
+        image = dict(engine="demo images", module="demo", source_digest=digest(b"image"))
+        doc = dict(registry=[held], registry_digest=sha([held]), config_digest="old")
+        review = dict(additions=[image], config_digest="new")
+        prior, target = (sha([held]), "old"), (sha([image, held]), "new")
+        pairs = {(prior, target): ("demo images",)}
+        files = {}
+        apply = stage["stage_additions"]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            engines = root / "searx/engines"
+            engines.mkdir(parents=True)
+            (engines / "quark.py").write_bytes(b"held")
+            (engines / "demo.py").write_bytes(b"changed")
+            for candidate, approved in ((review, pairs), (dict(review, config_digest="old"), pairs),
+                                        (review, {(target, prior): ("demo images",)}),
+                                        (review, {(prior, target): ("other",)})):
+                with self.assertRaises(ValueError):
+                    apply(doc, candidate, approved, sha, root, files)
+                self.assertEqual(files, {})
+                self.assertEqual(doc["registry"], [held])
+            (engines / "demo.py").write_bytes(b"image")
+            apply(doc, review, pairs, sha, root, files)
+            self.assertEqual(doc, dict(registry=[image, held], registry_digest=target[0], config_digest="new"))
+            self.assertEqual(files["searx/engines/demo.py"], image["source_digest"])
+            with self.assertRaises(ValueError):
+                apply(doc, review, pairs, sha, root, files)
+            with self.assertRaises(ValueError):
+                stage["text_only_config"](doc, {})
+            stage["text_only_config"](doc, pairs)
+            self.assertEqual(doc, dict(registry=[image, held], registry_digest=target[0], config_digest="old"))
+
     def test_local_version(self):
         check = stage["check_version"]
         check("2026.12.28+249239", "0249239" + "a" * 33)

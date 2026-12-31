@@ -162,6 +162,40 @@ def direct_route(manifest, pair, json_digest):
     manifest.update(registry=rows, registry_digest=replacement[0], config_digest=replacement[1])
 
 
+def stage_additions(manifest, review, reviewed_pairs, json_digest, root, files):
+    """Extend a pinned registry without changing existing profiles or holds."""
+    prior = (manifest["registry_digest"], manifest["config_digest"])
+    additions = review["additions"]
+    rows = sorted(manifest["registry"] + additions, key=lambda row: row["engine"])
+    replacement = (json_digest(rows), review["config_digest"])
+    names = tuple(sorted(row["engine"] for row in additions))
+    if (not names or json_digest(manifest["registry"]) != prior[0]
+            or reviewed_pairs.get((prior, replacement)) != names
+            or len({row["engine"] for row in rows}) != len(rows)):
+        raise ValueError("unreviewed engine addition")
+    inventory = {}
+    for row in rows:
+        module = row["module"]
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", module):
+            raise ValueError("invalid engine module")
+        relative = f"searx/engines/{module}.py"
+        actual = digest((root / relative).read_bytes())
+        if actual != row["source_digest"] or files.get(relative, actual) != actual:
+            raise ValueError(f"engine source mismatch for {module}")
+        inventory[relative] = actual
+    files.update(inventory)
+    manifest.update(registry=rows, registry_digest=replacement[0], config_digest=replacement[1])
+
+
+def text_only_config(manifest, reviewed_pairs):
+    """Keep the expanded ledger identity while restoring the previous text-only configuration."""
+    target = manifest["registry_digest"], manifest["config_digest"]
+    matches = [prior for prior, candidate in reviewed_pairs if candidate == target]
+    if len(matches) != 1:
+        raise ValueError("no unique reviewed text-only configuration")
+    manifest["config_digest"] = matches[0][1]
+
+
 def build(args):
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
         raise RuntimeError("use isolated Python with -I -S -B")
@@ -212,6 +246,12 @@ def build(args):
     for wheel in wheels:
         install_scripts(contract, wheel, root, files, python)
     files.update(source_inventory(manifest["files"], root / "review_wheels" / name, root))
+    if args.engine_additions is not None:
+        from wag_protection.source_revision import REVIEWED_ADDITIONS
+        stage_additions(manifest, json.loads(args.engine_additions.read_bytes()), REVIEWED_ADDITIONS,
+                        contract.json_digest, root, files)
+        if args.text_only:
+            text_only_config(manifest, REVIEWED_ADDITIONS)
     if args.engine_review is not None:
         if args.dependency_lock is None:
             raise ValueError("engine upgrade requires locked dependencies")
@@ -247,6 +287,13 @@ if __name__ == "__main__":
     parser.add_argument("--dependency-dir", type=Path)
     review = parser.add_mutually_exclusive_group()
     review.add_argument("--engine-review", type=Path)
+    review.add_argument("--engine-additions", type=Path,
+                        help="JSON with additions and config_digest pinned by the reviewed fork")
     review.add_argument("--chinaso-direct", action="store_true",
                         help="stage the pinned ChinaSo-only direct route on the reviewed baseline")
-    build(parser.parse_args())
+    parser.add_argument("--text-only", action="store_true",
+                        help="stage a compatible rollback with the same registry and original text-only settings")
+    args = parser.parse_args()
+    if args.text_only and args.engine_additions is None:
+        parser.error("--text-only requires --engine-additions")
+    build(args)

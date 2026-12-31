@@ -26,7 +26,10 @@ const origin = http.createServer((req, res) => {
         return;
       }
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ results: [{ markdown: { raw_markdown: 'Rendered fixture article.' } }] }));
+      res.end(JSON.stringify({ results: [{ redirected_url: 'http://final.example.test/rendered/pages/article', markdown: { raw_markdown: 'Rendered fixture article.\n\n![Rendered example](../assets/rendered.png)\n\n`![code](skip.png)` ![bad](https://user@example.com/a) ![Again](../assets/a(1).png "Again")'
+        + '\n\n\u{1f4c8} ![Graph][CHART] ![][chart] ![chart][] ![bad][unsafe] ![lost][late]\n\n'
+        + '[chart]: ../assets/ref.png "Chart"\n[chart]: /ignored.png\n[unsafe]: javascript:alert(1)\n\n'
+        + 'x'.repeat(40100) + '![After](gone.png)\n\n[late]: /lost.png' } }] }));
     });
     return;
   }
@@ -41,7 +44,7 @@ const origin = http.createServer((req, res) => {
   }
   res.setHeader('content-type', 'text/html; charset=utf-8');
   res.setHeader('date', 'Mon, 28 Sep 2026 00:00:00 GMT');
-  res.end(`<!doctype html><html><head><title>Fixture article</title>${canonicalLinks[slug]}</head><body><article>Static fixture article.</article></body></html>`);
+  res.end(`<!doctype html><html><head><title>Fixture article</title>${canonicalLinks[slug]}</head><body><article>Static fixture article.<img src="../assets/cover.png" alt="Cover image"><img src="data:image/png,placeholder" data-src="/assets/lazy.png" title="Lazy image"><img src="javascript:alert(1)"><img><img src="../assets/cover.png" alt="Again"><img src="https://user@example.com/a"></article></body></html>`);
 });
 // The same local origin accepts CONNECT and parses the following tunneled request.
 origin.on('connect', (_req, socket, head) => {

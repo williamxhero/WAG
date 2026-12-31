@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { listenHttp } from './fixtures/safe-listen.mjs';
-import { buildSearchParams, publicationDateCoverage, searchSearxng } from './search.mjs';
+import { buildSearchParams, publicationDateCoverage, searchSearxng, selectEngineLayer } from './search.mjs';
 import { extractPageEvidence } from './evidence-metadata.mjs';
 import { createEngineHealth } from './engine-health.mjs';
 
@@ -674,4 +674,49 @@ test('a relaxed retry that drops time_range is reported as not applied', async (
   assert.equal(result.time_range_enforced, false);
   assert.match(result.time_range_note, /empty-result retry dropped it/);
   assert.equal(result.results[0].time_range_status, 'within');
+});
+
+test('image category selects the separately configured image engine pool', () => {
+  assert.equal(selectEngineLayer({ categories: 'images' }), 'images');
+  assert.equal(selectEngineLayer({ categories: 'general,images' }), 'images');
+  assert.equal(selectEngineLayer({ categories: 'news' }), 'news');
+  assert.equal(selectEngineLayer({ categories: 'images', time_range: 'day' }), 'images');
+});
+
+test('image queries never fall back to local or paid providers or retry empty recalls', async () => {
+  let calls = 0;
+  const options = { baseUrl: 'http://searxng.test', input: { query: 'report', categories: 'images', time_range: 'day' },
+    evidencePolicy: 'spec82_page_only', enginePools: { images: ['artic'] },
+    localIndex: assert.fail, providerRouting: { active: true, search: assert.fail },
+    fetchImpl: async () => { calls++; return Response.json({ results: [] }); } };
+  const reply = await searchSearxng(options);
+  assert.deepEqual(reply.results, []);
+  await assert.rejects(searchSearxng({ ...options, enginePools: {} }), /no image engines/);
+  await assert.rejects(searchSearxng({ ...options, enginePools: {},
+    input: { ...options.input, engines: 'yandex' } }), /no image engines/);
+  await assert.rejects(searchSearxng({ ...options, input: { ...options.input, engines: 'artic' },
+    engineHealth: { shouldSkip: () => true } }), /no available engines/);
+  assert.equal(calls, 1);
+});
+
+test('reviewed text searches cannot re-enable cooling engines by pinning names or categories', async t => {
+  const previous = process.env.WAG_SEARCH_REVIEWED_ONLY;
+  process.env.WAG_SEARCH_REVIEWED_ONLY = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.WAG_SEARCH_REVIEWED_ONLY;
+    else process.env.WAG_SEARCH_REVIEWED_ONLY = previous;
+  });
+  const engineHealth = createEngineHealth();
+  engineHealth.recordFailure('yandex', 'timeout');
+  const options = { baseUrl: 'http://searxng.test', engineHealth,
+    input: { query: 'report', categories: 'news', engines: 'YANDEX' }, fetchImpl: assert.fail };
+  await assert.rejects(searchSearxng(options), /no available engines/);
+  const reply = await searchSearxng({ ...options, input: { ...options.input, engines: 'yandex,chinaso news' },
+    fetchImpl: async url => {
+      const params = new URL(url).searchParams;
+      assert.equal(params.has('categories'), false);
+      assert.equal(params.get('engines'), 'chinaso news');
+      return Response.json({ results: [{ url: 'https://example.org/', engine: 'chinaso news', title: 'Report' }] });
+    } });
+  assert.deepEqual(reply.engine_pool.cooling, ['yandex']);
 });

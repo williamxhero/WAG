@@ -56,7 +56,7 @@ test('web_search preserves the selected SearXNG contract through HTTP/MCP', { ti
       SEARXNG_URL: localBackend,
       CRAWL4AI_URL: localBackend,
       CRAWL4AI_TOKEN: '',
-      PLAYWRIGHT_MCP_URL: `${localBackend}/mcp`,
+
       EGRESS_PROXY: localBackend,
       ARTIFACT_BASE_URL: `http://127.0.0.1:${gatewayPort}`,
     },

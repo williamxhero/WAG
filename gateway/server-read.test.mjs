@@ -77,6 +77,26 @@ test('web_read preserves canonical evidence and final URLs through offline redir
         assert.equal(payload.temporal_evidence.find(item => item.kind === 'retrieved_at').value, payload.retrieved_at);
         assert.equal(JSON.parse(result.content[0].text).source.canonical_url, canonicalUrl ?? undefined);
         assert.match(payload.markdown, /fixture article/);
+        if (render === 'never') {
+          assert.deepEqual(payload.images.map(image => image.url), [
+            'http://final.example.test/assets/cover.png', 'http://final.example.test/assets/lazy.png', 'http://final.example.test/assets/cover.png',
+          ]);
+          assert.equal(payload.images[0].alt, 'Cover image');
+          assert.equal(payload.images[1].alt, 'Lazy image');
+        } else {
+          assert.deepEqual(payload.images, [{ url: 'http://final.example.test/rendered/assets/rendered.png', alt: 'Rendered example', position: 27 },
+            { url: 'http://final.example.test/rendered/assets/a(1).png', alt: 'Again', position: payload.markdown.indexOf('![Again]') },
+            { url: 'http://final.example.test/rendered/assets/ref.png', alt: 'Graph', position: payload.markdown.indexOf('![Graph]') },
+            { url: 'http://final.example.test/rendered/assets/ref.png', alt: 'Chart', position: payload.markdown.indexOf('![][chart]') },
+            { url: 'http://final.example.test/rendered/assets/ref.png', alt: 'chart', position: payload.markdown.indexOf('![chart][]') }]);
+          assert.match(payload.markdown, /\[truncated\]$/);
+        }
+        assert.deepEqual(JSON.parse(result.content[0].text).images, payload.images);
+        for (const [i, image] of payload.images.entries()) {
+          assert.ok(Number.isInteger(image.position));
+          assert.equal(payload.markdown.slice(image.position, image.position + 2), '![');
+          if (i) assert.ok(image.position > payload.images[i - 1].position);
+        }
         assert.doesNotMatch(payload.markdown, /WAG publisher/);
       });
     }

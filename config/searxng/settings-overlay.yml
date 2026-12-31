@@ -29,15 +29,13 @@ outgoing:
   # engines) and the deadline becomes min(default_timeout, max_request_timeout);
   # every engine thread then only joins with the remaining time.  A per-engine
   # `timeout:` is therefore not a cap of its own, it raises the shared budget.
-  # 3.0 is SearXNG's own upstream default and was the value already carried by
-  # the locally tuned engine entries.  Measured against the pool enabled below:
-  # a 2.0s budget kills Yandex (1/3 probes returned results), 3.0s returns
-  # results on 3/3 probes (0.97-1.90s, 25 results), and the whole query is now
-  # bounded by 3.0s instead of the previous 8.0s.  max_request_timeout repeats
-  # the same ceiling so a larger engine timeout (e.g. 360search's 20.0) or a
-  # caller supplied ?timeout_limit= can no longer stretch a single query to 8s.
-  request_timeout: 3.0
-  max_request_timeout: 3.0
+  # The protected-request deadline needs a short cancellation grace before the
+  # shared query deadline, otherwise a slow socket seals an unfinished attempt.
+  # Five seconds leaves room for cooperative HTTP cancellation and accounting.
+  # The shared ceiling ensures a larger engine timeout or caller supplied ?timeout_limit=
+  # cannot stretch one query beyond the protected cancellation window.
+  request_timeout: 5.0
+  max_request_timeout: 5.0
   pool_connections: 100
   pool_maxsize: 20
   # A single transport retry handles short proxy/upstream blips without
@@ -134,4 +132,58 @@ engines:
   - name: naver
     disabled: true
   - name: privacywall
+    disabled: true
+
+  # Image candidates compatible with one protected send per engine.
+  - name: artic
+    categories: [images]
+    disabled: false
+  - name: devicons
+    categories: [images]
+    disabled: false
+  - name: findthatmeme
+    categories: [images]
+    disabled: false
+  - name: flickr
+    categories: [images]
+    disabled: false
+  - name: frinkiac
+    categories: [images]
+    disabled: false
+  - name: iconify
+    categories: [images]
+    disabled: false
+  - name: imgur
+    categories: [images]
+    disabled: false
+  - name: naver images
+    categories: [images]
+    disabled: false
+  - name: openclipart
+    categories: [images]
+    disabled: false
+  - name: pinterest
+    categories: [images]
+    disabled: false
+  - name: selfhst icons
+    categories: [images]
+    disabled: false
+  - name: uxwing
+    categories: [images]
+    disabled: false
+  - name: wikicommons.images
+    categories: [images]
+    disabled: false
+  # Extra helper requests, placeholder proxy, existing hold or failed probe.
+  - name: artstation
+    disabled: true
+  - name: baidu images
+    disabled: true
+  - name: giphy
+    disabled: true
+  - name: pixiv
+    disabled: true
+  - name: quark images
+    disabled: true
+  - name: openverse
     disabled: true

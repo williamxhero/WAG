@@ -18,7 +18,7 @@ function readinessBody(mode = 'healthy') {
   const search = { name: 'searxng_search', scope: 'public_connectivity', ok: true, status: 'passed',
     result_count: 3, responsive_engine_count: 2 };
   const body = { ok: true, core_ok: true, public_connectivity_ok: true, status: 'passed', dependencies: [
-    { name: 'searxng_config', scope: 'core', ok: true }, crawler, { name: 'playwright', scope: 'core', ok: true },
+    { name: 'searxng_config', scope: 'core', ok: true }, crawler,
     search, { name: 'egress_proxy', scope: 'public_connectivity', ok: true, status: 'passed' },
   ] };
   if (mode === 'core') {
@@ -32,7 +32,7 @@ function readinessBody(mode = 'healthy') {
       : { ok: false, status: 'unknown', public_unknown: true });
   }
   if (mode.startsWith('expired')) {
-    for (const dependency of body.dependencies.slice(3)) {
+    for (const dependency of body.dependencies.slice(2)) {
       Object.assign(dependency, { ok: false, public_unknown: true, status: 'unknown', lookup_reason: 'evidence_expired' });
     }
     if (mode !== 'expired-counts') {
@@ -42,11 +42,11 @@ function readinessBody(mode = 'healthy') {
     if (mode === 'expired-reason') search.reason = 'empty';
   }
   if (mode === 'passed-lookup') search.lookup_reason = 'lock_busy';
-  if (mode === 'egress-counts') body.dependencies[4].result_count = 3;
+  if (mode === 'egress-counts') body.dependencies[3].result_count = 3;
   if (mode === 'bad-status') body.status = 'failed';
   if (mode === 'missing-status') delete body.status;
   if (mode === 'missing-egress') body.dependencies.pop();
-  if (mode === 'duplicate') body.dependencies[4] = search;
+  if (mode === 'duplicate') body.dependencies[3] = search;
   if (mode === 'no-evidence') body.dependencies = [];
   if (mode === 'bad-core') crawler.ok = false;
   if (mode === 'bad-public') Object.assign(search, { ok: false, status: 'unknown', public_unknown: true });
@@ -89,7 +89,7 @@ done
 printf '%s %s\\n' "$max_time" "$url" >> "$WAG_ROOT/request-deadlines"
 if [[ "$FIXTURE_MODE" == dependencies-late ]]; then
   case "$url" in
-    *:11235/healthz|*:8931/mcp)
+    *:11235/healthz)
       if mkdir "$WAG_ROOT/seen-\${url##*/}"; then exit 7; fi ;;
   esac
 fi
@@ -250,7 +250,7 @@ test('shell readiness beyond its client budget or never answering remains a curl
 });
 
 test('shell rejects each inactive service even when all peers are active', async t => {
-  for (const service of ['egress-proxy', 'crawl4ai', 'playwright', 'gateway']) {
+  for (const service of ['egress-proxy', 'crawl4ai', 'gateway']) {
     const unit = 'web-access-' + service + '.service';
     const run = await fixture(t);
     const result = await run(unit, service === 'gateway' ? [] : ['--core-only']);
@@ -269,8 +269,8 @@ test('shell core-only still gates promptly without additional public checks or w
   const started = performance.now();
   const result = await run('healthy', ['--core-only']);
   assert.equal(result.code, 0, JSON.stringify(result));
-  assert.deepEqual(result.lines.map(line => line.layer), ['process', 'gateway', 'crawl4ai', 'playwright', 'gateway-ready']);
-  assert.equal(result.requests.length, 4);
+  assert.deepEqual(result.lines.map(line => line.layer), ['process', 'gateway', 'crawl4ai', 'gateway-ready']);
+  assert.equal(result.requests.length, 3);
   assert.equal(result.requests.find(request => request.url.endsWith('/readyz')).seconds, Math.ceil(DEFAULT_PROBE_TIMEOUT_MS / 1000) + 2);
   assert.ok(performance.now() - started < 5000, 'core-only must return as soon as readiness answers');
 });
@@ -280,16 +280,16 @@ test('shell retries only a local gateway connection while the listener starts', 
   const result = await run('gateway-connect-late', ['--core-only']);
   assert.equal(result.code, 0, JSON.stringify(result));
   assert.equal(result.gatewayAttempts, 3);
-  assert.deepEqual(result.lines.map(line => line.layer), ['process', 'gateway', 'crawl4ai', 'playwright', 'gateway-ready']);
+  assert.deepEqual(result.lines.map(line => line.layer), ['process', 'gateway', 'crawl4ai', 'gateway-ready']);
   assert.equal(result.requests.filter(({ url }) => url.includes('/readyz')).length, 1);
   assert.ok(!result.requests.some(({ url }) => url.includes('/search') || url.includes('example.com')));
 });
 
-test('core startup tolerates late crawler and Playwright listeners without repeating readiness', async t => {
+test('core startup tolerates late crawler listeners without repeating readiness', async t => {
   const run = await fixture(t);
   const result = await run('dependencies-late', ['--core-only']);
   assert.equal(result.code, 0, JSON.stringify(result));
-  assert.deepEqual(result.requests.map(({ url }) => new URL(url).port), ['8930', '11235', '11235', '8931', '8931', '8930']);
+  assert.deepEqual(result.requests.map(({ url }) => new URL(url).port), ['8930', '11235', '11235', '8930']);
   assert.equal(result.requests.filter(({ url }) => url.endsWith('/readyz')).length, 1);
 });
 
@@ -393,7 +393,7 @@ test('shell rejects contradictory readiness and retains real zero-hit diagnostic
     const ready = expired.lines.find(line => line.layer === 'gateway-ready');
     assert.equal(ready.core_ok, true);
     assert.equal(ready.public_connectivity_ok, false);
-    assert.deepEqual(ready.dependencies.slice(3).map(item => item.lookup_reason), ['evidence_expired', 'evidence_expired']);
+    assert.deepEqual(ready.dependencies.slice(2).map(item => item.lookup_reason), ['evidence_expired', 'evidence_expired']);
   }
 });
 

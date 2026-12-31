@@ -163,9 +163,9 @@ class OverlayReviewTests(unittest.TestCase):
         self.assertEqual(names, tuple(sorted(IMAGE_ENGINES)))
         template = (SOURCE / "config/gateway.env.template").read_text(encoding="utf8")
         # Candidate registration alone does not qualify a source for live use.
-        self.assertIn("iconify", names)
+        self.assertTrue({"naver images", "iconify"}.issubset(names))
         self.assertEqual([line for line in template.splitlines() if "WAG_SEARCH_ENGINE_POOL_IMAGES=" in line],
-                         ["# WAG_SEARCH_ENGINE_POOL_IMAGES=iconify"])
+                         ['# WAG_SEARCH_ENGINE_POOL_IMAGES="naver images,iconify"'])
         for row in review["additions"]:
             self.assertEqual(row["profile"]["settings"]["categories"], ["images"])
             self.assertIs(row["profile"]["live_hold"], False)

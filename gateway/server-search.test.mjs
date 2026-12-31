@@ -643,6 +643,32 @@ test('reviewed MCP pools exclude a suspended engine across processes without sup
   assert.deepEqual(calls, ['artic', 'iconify']);
 });
 
+test('default image pool preserves photos and SVG icons with distinct thumbnail availability', { timeout: 30000 }, async t => {
+  const requests = [];
+  const photo = { title: 'Mountain photo', category: 'images', engine: 'naver images',
+    url: 'https://photos.example/item/1', img_src: 'https://cdn.example/photo.jpg',
+    thumbnail_src: 'https://cdn.example/small.jpg' };
+  const icon = { title: 'Mountain icon', category: 'images', engine: 'iconify',
+    url: 'https://icons.example/mountain.svg', img_src: 'https://icons.example/mountain.svg' };
+  const { search } = await searchFixture(t, (_, params) => {
+    requests.push(params);
+    return { results: [icon, photo] };
+  }, { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'naver images,iconify' });
+  const result = await search({ query: 'mountain', categories: 'images' });
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].get('engines'), 'naver images,iconify');
+  assert.equal(requests[0].has('categories'), false);
+  const rows = result.structuredContent.results;
+  assert.equal(rows.length, 2);
+  for (const item of [photo, icon]) {
+    const row = rows.find(entry => entry.engine === item.engine);
+    assert.equal(row.url, item.url);
+    assert.equal(row.image_url, item.img_src);
+    assert.equal(row.thumbnail_url, item.thumbnail_src);
+  }
+});
+
 test('web_search returns safe structured image URLs for image-category results', { timeout: 30000 }, async t => {
   const requests = [];
   const item = { title: 'Fixture image', url: 'https://images.example/item/1',

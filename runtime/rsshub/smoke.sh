@@ -29,6 +29,8 @@ python3 -I -B catalog.py --handlers
 python3 -I -B yicai.py
 python3 -I -B yicai.test.py
 python3 -I -B cctv-index.test.py
+python3 -I -B cctv-feed.test.py
+python3 -I -B cctv-feed.py
 python3 -I -B government-smoke.py
 docker run --rm -i --pull never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --entrypoint node "$ref" --input-type=module - < policy-route.test.mjs

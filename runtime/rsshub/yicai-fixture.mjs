@@ -10,7 +10,12 @@ assert(Object.values(networkInterfaces()).flat().every(item => item.internal));
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write = () => true;
 const { route, index, list, pages } = JSON.parse(readFileSync(0, 'utf8'));
-assert(['/yicai/brief', '/yicai/latest'].includes(route));
+const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
+assert(cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
+if (cctv) {
+  assert(Object.keys(pages).length >= 1 && Object.keys(pages).length <= 3);
+  assert.equal(index, 'https://news.cctv.com/2019/07/gaiban/cmsdatainterface/page/' + route.slice(6) + '_1.jsonp');
+}
 const calls = [];
 globalThis.fixtureRead = async (url, options) => {
   calls.push(url);
@@ -19,7 +24,7 @@ globalThis.fixtureRead = async (url, options) => {
     assert.equal(url, index);
     return { data: list, body: list };
   }
-  assert.equal(route, '/yicai/latest');
+  assert(cctv || route === '/yicai/latest');
   assert(Object.hasOwn(pages, url));
   return { data: pages[url], body: pages[url] };
 };
@@ -37,7 +42,7 @@ const response = await fetch('http://127.0.0.1:18081' + route + '?sorted=false&l
   { redirect: 'error', signal: AbortSignal.timeout(10000) });
 assert.equal(response.status, 200);
 assert.equal(calls[0], index);
-assert.deepEqual(calls.slice(1).sort(), route === '/yicai/latest' ? Object.keys(pages).sort() : []);
+assert.deepEqual(calls.slice(1).sort(), Object.keys(pages).sort());
 const bytes = Buffer.from(await response.arrayBuffer());
 assert(bytes.length <= 1048576);
 write(bytes, () => process.exit(0));

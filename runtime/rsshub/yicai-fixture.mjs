@@ -9,9 +9,15 @@ import { readFileSync } from 'node:fs';
 assert(Object.values(networkInterfaces()).flat().every(item => item.internal));
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write = () => true;
-const { route, index, list, pages } = JSON.parse(readFileSync(0, 'utf8'));
+const { route, index, list, pages, preview = false } = JSON.parse(readFileSync(0, 'utf8'));
+const broadcast = route === '/cctv/tv/lm/xwlb';
 const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
-assert(cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
+assert(broadcast || cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
+assert(!preview || broadcast);
+if (broadcast) {
+  assert.equal(index, 'https://tv.cctv.com/lm/xwlb/');
+  assert.equal(Object.keys(pages).length, preview ? 0 : 3);
+}
 if (cctv) {
   assert(Object.keys(pages).length >= 1 && Object.keys(pages).length <= 3);
   assert.equal(index, 'https://news.cctv.com/2019/07/gaiban/cmsdatainterface/page/' + route.slice(6) + '_1.jsonp');
@@ -24,7 +30,15 @@ globalThis.fixtureRead = async (url, options) => {
     assert.equal(url, index);
     return { data: list, body: list };
   }
-  assert(cctv || route === '/yicai/latest');
+  assert(broadcast || cctv || route === '/yicai/latest');
+  if (broadcast) {
+    assert.match(url, /^https:\/\/tv\.cctv\.com\/lm\/xwlb\/day\/[0-9]{8}\.shtml$/);
+    assert(calls.length <= 4);
+    if (preview) return { data: '<html></html>', body: '<html></html>' };
+    const { load } = await import('cheerio');
+    const $ = load(pages[url]);
+    assert($('body li a[href][title]').toArray().some(a => $(a).attr('title').trim() && $(a).attr('href').trim()));
+  }
   assert(Object.hasOwn(pages, url));
   return { data: pages[url], body: pages[url] };
 };
@@ -42,7 +56,8 @@ const response = await fetch('http://127.0.0.1:18081' + route + '?sorted=false&l
   { redirect: 'error', signal: AbortSignal.timeout(10000) });
 assert.equal(response.status, 200);
 assert.equal(calls[0], index);
-assert.deepEqual(calls.slice(1).sort(), Object.keys(pages).sort());
+if (preview) assert.equal(new Set(calls.slice(1)).size, 3);
+else assert.deepEqual(calls.slice(1).sort(), Object.keys(pages).sort());
 const bytes = Buffer.from(await response.arrayBuffer());
 assert(bytes.length <= 1048576);
 write(bytes, () => process.exit(0));

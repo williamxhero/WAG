@@ -246,7 +246,8 @@ export function createEngineHealth({ cooldownMs = DEFAULT_ENGINE_COOLDOWN_MS, st
             if (status === 'skipped') continue;
             if (reason === 'cooldown' || (status === 'admitted' &&
                 ['captcha', 'rate_limited', 'challenge_unknown', 'access_denied', 'error',
-                  'runtime_error', 'parser_error'].includes(outcome))) exclude(engine, reason ?? outcome);
+                  'runtime_error', 'parser_error', 'redirect_refused', 'response_limit',
+                  'protocol_retry_refused'].includes(outcome))) exclude(engine, reason ?? outcome);
             if (status === 'admitted' && (outcome === 'ok' || outcome === 'empty')) {
               responsive.add(engine);
             } else {

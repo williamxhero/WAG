@@ -1,6 +1,6 @@
 import { localDayRequest } from './local-index.mjs';
 import { createProviderRouting } from './provider-routing.mjs';
-import { filterLowQualityResults, normalizeSearchResults, normalizeUrlForDedup, strictTimeRangeCompliance, timeRangeCompliance } from './evidence-metadata.mjs';
+import { filterLowQualityResults, normalizeSearchBatch, normalizeUrlForDedup, strictTimeRangeCompliance, timeRangeCompliance } from './evidence-metadata.mjs';
 import { applyEnginePool, createEngineHealth, enginePoolConfig, failureClasses } from './engine-health.mjs';
 import { evaluateResultEvidence, evaluateVerifiedStatus, normalizeNewsMode, normalizeVerifiedParams, resolveNewsWindow, aggregatePublisherEvidence } from './news-verified.mjs';
 import { parseProtectionJson, parseSearchProtection, protectionReason, protectionRefusal } from './outbound-protection.mjs';
@@ -530,7 +530,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const selected = new Set(poolSelection?.engines.map(name => name.toLowerCase()));
   const candidates = images ? (Array.isArray(body.results) ? body.results : []).filter(item =>
     selected.has(String(item?.engine).toLowerCase()) && (!item.category || isImageCategory(item.category))) : body.results;
-  const normalized = normalizeSearchResults(candidates, retrievedAt, 20, { images });
+  const { results: normalized, ...counts } = normalizeSearchBatch(candidates, retrievedAt, 20, { images });
   const filterEnabled = qualityFilter === undefined ? qualityFilterDefault() : Boolean(qualityFilter);
   const { results: filteredResults, filtered } = filterLowQualityResults(normalized, { enabled: filterEnabled });
   const partial = protection?.status === 'partial';
@@ -726,6 +726,10 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   return {
     results: verifiedResults,
     number_of_results: partial || images ? verifiedResults.length : body.number_of_results ?? results.length,
+    ...(images ? { image_counts: {
+      received: Array.isArray(body.results) ? body.results.length : 0,
+      selected: candidates.length, ...counts, filtered: filtered.length, returned: verifiedResults.length,
+    } } : {}),
     stages_ms,
     attempts,
     filtered_out: filtered.length,

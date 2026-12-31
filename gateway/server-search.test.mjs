@@ -610,6 +610,7 @@ test('normal web_search stays compatible: no news keys and unchanged engine orde
   const payload = result.structuredContent;
 
   assert.equal(Object.hasOwn(payload, 'news_mode'), false);
+  assert.equal(Object.hasOwn(payload, 'image_counts'), false);
   assert.equal(Object.hasOwn(payload, 'news_ranking'), false);
   assert.equal(Object.hasOwn(payload, 'dedup'), false);
   assert.equal(payload.results[0].url, 'https://home.example/', 'normal mode keeps engine order');
@@ -714,6 +715,24 @@ test('web_search returns safe structured image URLs for image-category results',
   assert.equal(result.structuredContent.results[0].image_url, 'https://images.example/full.jpg');
   assert.equal(result.structuredContent.results[0].thumbnail_url, 'https://cdn.example/thumb.jpg');
   assert.equal(result.structuredContent.results[0].image_alt, 'Fixture image');
+  assert.deepEqual(result.structuredContent.image_counts, {
+    received: 5, selected: 3, invalid: 1, duplicates: 0, over_limit: 0, filtered: 0, returned: 2,
+  });
+});
+
+test('image accounting distinguishes origin placeholders, duplicates and the result limit', { timeout: 30000 }, async t => {
+  const item = { title: 'Tree', engine: 'openclipart', category: 'images', url: 'https://openclipart.org/detail/1' };
+  const photos = Array.from({ length: 21 }, (_, i) => ({ ...item, img_src: '/image/' + i + '.svg' }));
+  const { search } = await searchFixture(t, () => ({
+    results: [{ ...item, img_src: 'https://openclipart.org' }, ...photos, ...photos.slice(0, 10)],
+  }), { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'openclipart' });
+  const response = await search({ query: 'tree', categories: 'images' });
+  assert.notEqual(response.isError, true, JSON.stringify(response));
+  assert.deepEqual(response.structuredContent.image_counts, {
+    received: 32, selected: 32, invalid: 1, duplicates: 10, over_limit: 1, filtered: 0, returned: 20,
+  });
+  assert.equal(response.structuredContent.results.length, 20);
+  assert.ok(response.structuredContent.results.every(row => row.image_url.startsWith('https://openclipart.org/image/')));
 });
 
 test('web_search preserves filtered-result, dropped-time-range and engine-failure diagnostics', { timeout: 30000 }, async t => {

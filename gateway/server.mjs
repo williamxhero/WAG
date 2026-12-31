@@ -762,7 +762,7 @@ function getServer(releaseContext) {
       // only when the module actually produced them so compatibility responses keep their previous
       // shape (a normal search never grows a `news_mode`/`news_ranking`/`dedup` key).
       const diagnostics = {};
-      for (const key of ['time_range', 'time_range_applied', 'time_range_enforced', 'time_range_note', 'time_window_strict', 'filtered_out', 'filtered_reasons', 'publication_date_coverage', 'engine_pool', 'failure_classes', 'cooldown_engines', 'news_mode', 'news_ranking', 'news_verification', 'dedup', 'evidence_policy', 'provider_attempts', 'provider_budget', 'page_verification', 'outbound_protection', 'degraded', 'retryable']) {
+      for (const key of ['time_range', 'time_range_applied', 'time_range_enforced', 'time_range_note', 'time_window_strict', 'filtered_out', 'filtered_reasons', 'image_counts', 'publication_date_coverage', 'engine_pool', 'failure_classes', 'cooldown_engines', 'news_mode', 'news_ranking', 'news_verification', 'dedup', 'evidence_policy', 'provider_attempts', 'provider_budget', 'page_verification', 'outbound_protection', 'degraded', 'retryable']) {
         if (Object.prototype.hasOwnProperty.call(search, key)) diagnostics[key] = search[key];
       }
       return textResult({

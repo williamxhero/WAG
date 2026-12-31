@@ -32,7 +32,11 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(review["sources"], dict(previous["sources"],
                          chinaso="10883ab07a188195f1c9ff4057c2510e431af09b1df2d1bf8bce3196b180870d"))
         self.assertTrue(checks["settles_body_timeout"](pin))
-        self.assertEqual(review["fork_commit"], pin["fork_commit"])
+        transport = read("pre-send-review.json")
+        self.assertEqual(transport["fork_commit"], pin["fork_commit"])
+        self.assertEqual(transport["sources"], review["sources"])
+        self.assertEqual(transport["baseline_registry_digest"],
+                         "b1044adafe0fa9e848bb717e29911c19e390917506b29ecd85926deb04ff1fbc")
         modules = {row["module"] for row in read("protection-artifact.json")["registry"]}
         for group in ("image", "web", "so", "general"):
             modules.update(row["module"] for row in read(group + "-additions.json")["additions"])

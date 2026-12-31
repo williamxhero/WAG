@@ -37,6 +37,7 @@ def settles_body_timeout(pin):
         "1659bb44e65105709f2cabf713304517562893be",
         "8f1a5f4917a3b4fa8e6e69384ea7ebd6f28f0843",
         "9feb692c0f85a0ed972312a23a5faeb0aadbe22a",
+        "42ecc7b4686bccc4d6d6d00fc27635e9d6a3c2e6",
         "3126eb112f5a3d25f9e61b59ec9e1ae23161db1c",
     }
 

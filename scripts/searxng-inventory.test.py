@@ -83,6 +83,11 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(report["outcome_counts"], dict(nonempty=1, mixed=1, failed_or_unknown=1))
         self.assertEqual(sum(report["outcome_counts"].values()), report["observed"])
 
+    def test_challenge_on_201_is_attributed_only_to_the_matching_engine(self):
+        rows = [dict(engine="site", status=201, unresponsive=[[name, "CAPTCHA"]]) for name in ("site", "other")]
+        report = self.report([dict(name="site", engine="shared")], rows)
+        self.assertEqual(report["engines"][0]["failure_reasons"], {"captcha": 1, "http": 1})
+
     def test_suspension_is_not_a_success_or_empty_result(self):
         report = self.report([dict(name="test", engine="shared")],
                              [dict(engine="test", results=0, unresponsive=[["test", "Suspended: CAPTCHA"]])])

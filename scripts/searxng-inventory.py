@@ -61,9 +61,11 @@ def failure_reason(row, name):
     status = row.get("status", 200)
     if type(status) is not int:
         return "unknown"
+    failures = row.get("unresponsive")
+    if isinstance(failures, list) and [name, "CAPTCHA"] in failures:
+        return "captcha"
     if status != 200:
         return {403: "denied", 429: "rate_limited"}.get(status, "http" if 100 <= status <= 599 else "unknown")
-    failures = row.get("unresponsive")
     if isinstance(failures, list):
         for item in failures:
             if isinstance(item, list) and len(item) == 2 and item[0] == name and isinstance(item[1], str):

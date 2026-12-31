@@ -362,6 +362,7 @@ export function summarizeSupply(searches) {
       const id = JSON.stringify(identity);
       if (!hourly.has(id)) hourly.set(id, { ...identity, attempted: 0, nonempty: 0, empty: 0,
         captcha: 0, refused: 0, refusal_reasons: {}, skipped: 0, unfinished: 0,
+        timeouts: { before_http: 0, http_attempted: 0, unknown: 0 },
         http_without_new_connection: 0, not_sent: 0, attempt_unknown: 0, times: [] });
       const bucket = hourly.get(id);
       if (entry.status !== 'admitted') {
@@ -375,6 +376,14 @@ export function summarizeSupply(searches) {
       }
       const state = dispatchState(entry);
       bucket[state]++;
+      // A connection reservation alone cannot distinguish TCP from TLS.
+      // Legacy captures without HTTP accounting must stay unclassified.
+      if (entry.outcome === 'timeout') {
+        const http = entry.http_attempts;
+        if (http === 0) bucket.timeouts.before_http++;
+        else if (Number.isSafeInteger(http) && http > 0) bucket.timeouts.http_attempted++;
+        else bucket.timeouts.unknown++;
+      }
       if (state !== 'attempted') continue;
       if (entry.connection_attempts === 0) bucket.http_without_new_connection++;
       if (entry.outcome === 'ok' && entry.result_count > 0) bucket.nonempty++;

@@ -748,6 +748,28 @@ test('zero new connections alone cannot establish whether HTTP was attempted', (
   assert.deepEqual(supply.native_supply[0].native_outcomes, { empty: 1, unknown: 2, not_sent: 1 });
 });
 
+test('hourly timeouts distinguish HTTP attempts from connection activity and missing evidence', () => {
+  const sample = (overrides, engine = 'sina') => ({
+    started_at: '2026-12-31T22:27:25.969Z', params: { query: 'private' },
+    outbound_protection: { status: 'partial', engines: [
+      { engine, category: 'news', status: 'admitted', outcome: 'timeout', connection_attempts: 1, ...overrides },
+    ] },
+  });
+  const { hourly } = summarizeProbe([
+    sample({ http_attempts: 0 }), sample({ http_attempts: 1, connection_attempts: 0 }),
+    sample({}), sample({ http_attempts: null }), sample({ http_attempts: -1 }),
+    sample({ http_attempts: '0' }), sample({ http_attempts: false }),
+    sample({ status: 'unfinished', http_attempts: 0 }), sample({ status: 'refused', http_attempts: 0 }),
+    sample({ outcome: 'ok', result_count: 10, http_attempts: 1 }, 'chinaso news'),
+  ]).supply;
+  const sina = hourly.find(row => row.engine === 'sina');
+  assert.deepEqual(sina.timeouts, { before_http: 1, http_attempted: 1, unknown: 5 });
+  assert.equal(sina.attempted, 7);
+  assert.equal(sina.http_without_new_connection, 1);
+  assert.deepEqual(hourly.find(row => row.engine === 'chinaso news').timeouts,
+    { before_http: 0, http_attempted: 0, unknown: 0 });
+});
+
 test('hourly native refusals separate throttling from cooldown without counting outbound attempts', () => {
   const searches = ['engine_rate', 'cooldown', 'engine_rate', 'private detail', undefined, '__proto__',
     'operator_hold', 'domestic_rate'].map((reason, index) => ({

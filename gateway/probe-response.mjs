@@ -45,3 +45,20 @@ export function probeFailureClasses(response) {
   }
   return failures;
 }
+
+// Evaluation is stricter than routing a single user request. Preserve the
+// current observation and stop even when another provider returned results.
+export function searchBatchFailure(response) {
+  const attempts = response?.provider_attempts;
+  const status = response?.http_status ?? response?.status;
+  const classes = response?.failure_classes;
+  const engines = response?.outbound_protection?.engines;
+  return stopSignal(response) || (status != null && (status < 200 || status >= 300)) ||
+    (classes != null && (typeof classes !== 'object' || Array.isArray(classes) ||
+      Object.values(classes).some(count => count !== 0))) ||
+    (response?.unresponsive_engines != null && (!Array.isArray(response.unresponsive_engines) ||
+      response.unresponsive_engines.length > 0)) ||
+    (Array.isArray(engines) && engines.some(entry => entry?.deadline_exceeded === true)) ||
+    (attempts != null && (!Array.isArray(attempts) ||
+      attempts.some(attempt => !['success', 'empty'].includes(attempt?.status))));
+}

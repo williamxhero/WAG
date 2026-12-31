@@ -40,6 +40,7 @@ function fixture(t, status = 200) {
       reservations: 1, connection_attempts: 1, http_attempts: 1, result_count: 15, elapsed_s: 0.2,
       deadline_exceeded: false };
     const yandexError = { ...yandexSuccess, outcome: 'runtime_error', result_count: 0 };
+    if (status === 'late') protection.engines = [{ ...yandexSuccess, deadline_exceeded: true }];
     const partialProtection = status => ({ ...protection, status: 'partial', retryable: false,
       engines: status === 'bing-cooldown' ? [yandexSuccess, bingCooldown]
         : status === 'bing-cooldown-and-error' ? [yandexError, bingCooldown] : [] });
@@ -157,40 +158,28 @@ for (const status of [302, 429, 503, 'partial', 'degraded']) test('stops batch o
   assert.ok(f.calls.every(c => c[0] === 'http://127.0.0.1:8930/mcp' && c[1] === 'manual'));
 });
 
-test('Bing-only cooldown stays partial but does not stop later planned queries', async t => {
+for (const strict of [false, true]) test('Bing cooldown locks the batch, strict=' + strict, async t => {
   const f = fixture(t, 'bing-cooldown');
-  const ids = queries.filter(q => !q.reference_clock).slice(0, 2).map(q => q.id);
-  await f.run(ids[0]);
-  await f.run(ids[1]);
-  assert.equal(f.calls.filter(c => c[2] === 'POST').length, 6);
-  for (const id of ids) {
-    const attempt = JSON.parse(readFileSync(f.record(id), 'utf8')).attempts[0];
-    assert.equal(attempt.response.structuredContent.outbound_protection.status, 'partial');
-    assert.equal(attempt.response.structuredContent.results.length, 1);
-  }
-  const report = JSON.parse(execFileSync(python, ['-B', script, '--captures', ...ids.map(f.record)]));
-  assert.equal(report.nonhistorical.partial_responses, 2);
-  assert.equal(report.nonhistorical.nonpartial_success_rate, 0);
+  if (strict) writeFileSync(f.plan, readFileSync(currentPlan));
+  const ids = strict ? ['current-zh-01', 'current-zh-02'] : queries.slice(0, 2).map(item => item.id);
+  const run = strict ? f.strict : f.run;
+  await assert.rejects(run(ids[0]));
+  const count = f.calls.length;
+  await assert.rejects(run(ids[1]));
+  assert.equal(f.calls.length, count);
+  const attempt = JSON.parse(readFileSync(f.record(ids[0]), 'utf8')).attempts[0];
+  const payload = attempt.response.structuredContent;
+  assert.equal(payload.outbound_protection.status, 'partial');
+  assert.equal(payload.results.length, strict ? 0 : 1);
+  assert.equal(JSON.parse(readFileSync(join(f.dir, 'pending-or-stopped.json'))).id, ids[0]);
 });
 
-test('Bing cooldown plus another failing engine still stops the batch', async t => {
-  const f = fixture(t, 'bing-cooldown-and-error');
+for (const status of ['bing-cooldown-and-error', 'late']) test('batch stays locked after ' + status, async t => {
+  const f = fixture(t, status);
   await assert.rejects(f.run(queries[0].id));
   const count = f.calls.length;
   await assert.rejects(f.run(queries[1].id));
   assert.equal(f.calls.length, count);
-});
-
-test('strict-day Bing cooldown stays unverified and allows the next planned query', async t => {
-  const f = fixture(t, 'bing-cooldown');
-  writeFileSync(f.plan, readFileSync(currentPlan));
-  const ids = ['current-zh-01', 'current-zh-02'];
-  await f.strict(ids[0]);
-  await f.strict(ids[1]);
-  const report = JSON.parse(execFileSync(python, ['-B', fileURLToPath(new URL('../scripts/spec82-date-benchmark.py', import.meta.url)),
-    '--strict-plan', f.plan, '--strict-captures', f.record(ids[0]), '--strict-captures', f.record(ids[1])]));
-  assert.deepEqual(report.strict_day.statuses, { invalid_response: 2, not_run: 28 });
-  assert.equal(f.calls.filter(c => c[2] === 'POST').length, 6);
 });
 
 for (const status of ['rate_limited', 'budget_storage_error', 'budget_clock_invalid',
@@ -206,8 +195,17 @@ for (const status of ['rate_limited', 'budget_storage_error', 'budget_clock_inva
   assert.deepEqual(report.provider_statuses, { baidu: status });
 });
 
-test('local quota and timeout permit an otherwise complete batch', async t => {
+test('quota and timeout lock an otherwise complete batch', async t => {
   for (const status of ['budget_exhausted', 'timeout']) {
+    const f = fixture(t, { provider: 'baidu', status });
+    await assert.rejects(f.run(queries[0].id));
+    await assert.rejects(f.run(queries[1].id));
+    assert.equal(f.calls.filter(call => call[2] === 'POST').length, 3);
+  }
+});
+
+test('successful and empty provider attempts allow subsequent queries', async t => {
+  for (const status of ['success', 'empty']) {
     const f = fixture(t, { provider: 'baidu', status });
     await f.run(queries[0].id);
     await f.run(queries[1].id);

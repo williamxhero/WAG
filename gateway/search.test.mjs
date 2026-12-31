@@ -79,6 +79,30 @@ test('a validated upstream HTTP failure cools the timed-out image engine before 
   assert.equal(engineHealth.shouldSkip('artic'), false);
 });
 
+test('a partial result retains the healthy engine and excludes a refused redirect across restarts', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wag-redirect-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_EXCLUSION_DIR: dir,
+    WAG_SEARCH_ENGINE_POOL_GENERAL: '360search,s1search' });
+  const selected = [];
+  const hit = { url: 'https://example.org/museum', title: 'Museum', engine: 's1search' };
+  const ok = { category: 'general', engine: 's1search', status: 'admitted', outcome: 'ok', result_count: 1 };
+  const refused = { category: 'general', engine: '360search', status: 'admitted', outcome: 'redirect_refused' };
+  const search = () => searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query: 'museum' },
+    enginePools: config.pools, engineHealth: createEngineHealth(config),
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async url => {
+      selected.push(new URL(url).searchParams.get('engines'));
+      return Response.json({ results: [hit], outbound_protection: selected.length === 1
+        ? nativeStatus('partial', [refused, ok]) : nativeStatus('complete', [ok]) });
+    },
+  });
+  assert.equal((await search()).results[0].url, hit.url);
+  assert.equal((await search()).results[0].url, hit.url);
+  assert.deepEqual(selected, ['360search,s1search', 's1search']);
+});
+
 test('reviewed image timeouts survive TTL, late success and a gateway restart for explicit and default calls', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'wag-exclusion-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

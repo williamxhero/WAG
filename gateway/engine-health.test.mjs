@@ -65,6 +65,9 @@ test('reviewed pools retain source failures but do not quarantine shared admissi
     ['refused', 'cooldown', null, true], ['refused', 'lock_busy', null, false],
     ['refused', 'domestic_rate', null, false], ['admitted', null, 'empty', false],
     ['admitted', null, 'captcha', true], ['admitted', null, 'rate_limited', true],
+    ['admitted', null, 'redirect_refused', true], ['admitted', null, 'response_limit', true],
+    ['admitted', null, 'protocol_retry_refused', true], ['admitted', null, 'cancelled', false],
+    ['admitted', null, 'not_sent', false],
   ]) {
     const health = createEngineHealth(config);
     health.beginAttempt(['yandex']).observe(null, 1, { engines: [{ engine: 'yandex', status, reason, outcome }] });

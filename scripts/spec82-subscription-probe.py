@@ -446,6 +446,7 @@ class SafeHTTP:
         if not self.context.check_hostname or self.context.verify_mode != ssl.CERT_REQUIRED:
             raise ValueError("unsafe_tls_context")
         self.clock, self.monotonic, self.sleep = clock, monotonic, sleep
+        self.last_phase = None
 
     def stopped(self):
         requests = {event["id"]: event for event in self.journal.events if event["type"] == "request"}
@@ -474,7 +475,11 @@ class SafeHTTP:
                 return now
             self.sleep(max(waits) + 0.001)
 
+    def page_target(self, parsed):
+        return parsed.path or "/"
+
     def fetch(self, value, kind, attempt_id, *, publisher=None):
+        self.last_phase = "validation"
         if kind not in {"feed", "publisher_feed", "page"} or any(event.get("id") == attempt_id and event["type"] == "attempt" for event in self.journal.events):
             raise ValueError("already_attempted")
         if kind == "feed":
@@ -501,6 +506,9 @@ class SafeHTTP:
                 raise ValueError("host_stopped")
             if kind != "feed" and url in visited:
                 raise ValueError("page_already_requested")
+            target = self.page_target(parsed) if kind == "page" else parsed.path or "/"
+            if kind == "feed" and parsed.query:
+                target += "?" + COVERAGE_QUERIES[unquote(parsed.path)]
             # Rate waits occur before the per-fetch network deadline begins.
             self.reserve(host)
             deadline = self.monotonic() + self.policy["timeout"] if hops == 0 else deadline
@@ -509,6 +517,7 @@ class SafeHTTP:
             if kind == "feed":
                 addresses = ["127.0.0.1"]
             else:
+                self.last_phase = "dns"
                 addresses = self.resolve(host, deadline - self.monotonic())
                 if not isinstance(addresses, list) or not addresses or len(addresses) > 32 or any(not public_address(address) for address in addresses):
                     raise ValueError("non_public_address")
@@ -524,6 +533,7 @@ class SafeHTTP:
                 remaining = deadline - self.monotonic()
                 if remaining <= 0:
                     raise TimeoutError()
+                self.last_phase = "connect"
                 sock = self.connect(addresses[0], port, remaining)
                 def expire():
                     try:
@@ -535,15 +545,15 @@ class SafeHTTP:
                 timer.daemon = True
                 timer.start()
                 if parsed.scheme == "https":
+                    self.last_phase = "tls"
                     sock = self.context.wrap_socket(sock, server_hostname=host)
                 connection = http.client.HTTPConnection(host, port, timeout=remaining)
                 connection.sock = sock
                 connection.response_class = BoundedResponse
-                target = parsed.path or "/"
-                if kind == "feed" and parsed.query:
-                    target += "?" + COVERAGE_QUERIES[unquote(parsed.path)]
+                self.last_phase = "request"
                 connection.request("GET", target, headers={"Host": parsed.netloc, "User-Agent": "WAG-SPEC82-Isolated-Probe/1",
                     "Accept-Encoding": "identity", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html", "Connection": "close"})
+                self.last_phase = "headers"
                 response = connection.getresponse()
                 headers = response.getheaders()
                 if sum(len(key) + len(item) for key, item in headers) > 16384:
@@ -559,6 +569,7 @@ class SafeHTTP:
                     length = response.getheader("Content-Length")
                     if length is not None and (not length.isdecimal() or int(length) > self.policy["max_bytes"]):
                         raise ValueError("byte_cap")
+                    self.last_phase = "body"
                     body = response.read(int(self.policy["max_bytes"]) + 1)
                     if len(body) > self.policy["max_bytes"]:
                         raise ValueError("byte_cap")
@@ -589,6 +600,7 @@ class SafeHTTP:
                     continue
                 if status != 200:
                     raise ValueError("http_error")
+                self.last_phase = "complete"
                 return {"body": body, "final_url": url, "sha256": digest(body),
                         "content_type": response.getheader("Content-Type"),
                         "retrieved_at": self.journal.events[-1]["retrieved_at"]}

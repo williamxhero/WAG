@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { stopsProviderBatch } from './provider-contract.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { evaluateNewsQuality, hasPublisherInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
-import { invalidStatus, parseToolResult, probeFailureClasses, stopSignal } from './probe-response.mjs';
+import { invalidStatus, parseToolResult, probeFailureClasses, searchBatchFailure, stopSignal } from './probe-response.mjs';
 import { parseProtectionJson, parseSearchProtection } from './outbound-protection.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
@@ -237,10 +236,7 @@ export async function runSearchBatch(queries, call) {
       }
     }
     searches.push({ ...row, started_at, finished_at, elapsed_ms });
-    if (response.error || row.error_kind || !row.query_echo_ok || row.degraded || stopSignal(response) ||
-        row.failure_classes.captcha || row.failure_classes.access_denied || row.failure_classes.forbidden ||
-        row.failure_classes.rate_limited ||
-        stopsProviderBatch(row.provider_attempts)) {
+    if (response.error || row.error_kind || !row.query_echo_ok || row.degraded || searchBatchFailure(response)) {
       return { searches, stopped: true, untested: queries.length - searches.length };
     }
   }

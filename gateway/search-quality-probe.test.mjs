@@ -406,7 +406,10 @@ test('stop the batch on a refusal, partial result, rate limit, challenge or tran
     { unresponsive_engines: [['bing', '暂停服务: 验证码']], failure_classes: { captcha: 0 } },
     { http_status: 200, status: 429 }, { status: 429 }, { blocked_reason: 'captcha' },
     { provider_attempts: [null] }, { provider_attempts: {} },
-    ...['rate_limited', 'budget_clock_invalid', 'budget_clock_regression', 'budget_period_changed', 'budget_storage_error']
+    { http_status: 503 }, { failure_classes: { timeout: 1 } }, { unresponsive_engines: [['bing', 'timeout']] },
+    { failure_classes: [] }, { unresponsive_engines: [[]] }, { unresponsive_engines: {} },
+    ...['timeout', 'budget_exhausted', 'invalid_response', 'rate_limited', 'budget_clock_invalid',
+      'budget_clock_regression', 'budget_period_changed', 'budget_storage_error']
       .map(status => ({ provider_attempts: [{ provider: 'baidu', status, secret: 'private' }] })),
     { http_status: 429 }, { retryable: false }, { degraded: true }, null,
   ]) {

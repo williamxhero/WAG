@@ -13,6 +13,8 @@ const { route, index, list, pages, preview = false } = JSON.parse(readFileSync(0
 const broadcast = route === '/cctv/tv/lm/xwlb';
 const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
 const fixed = new Map([
+  ['/zhihu/daily', 'https://daily.zhihu.com/api/4/stories/latest'],
+  ['/bilibili/popular/all', 'https://api.bilibili.com/x/web-interface/popular'],
   ['/gelonghui/live', 'https://www.gelonghui.com/api/live-channels/all/lives/v4'],
   ['/baidu/top', 'https://top.baidu.com/board?tab=realtime'],
   ['/wallstreetcn/live', 'https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&limit=3'],
@@ -21,7 +23,7 @@ const fixed = new Map([
 assert(fixed.has(route) || broadcast || cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
 if (fixed.has(route)) {
   assert.equal(index, fixed.get(route));
-  assert(Object.keys(pages).length <= (route === '/wallstreetcn/news' ? 3 : 0));
+  assert(Object.keys(pages).length <= (['/wallstreetcn/news', '/zhihu/daily'].includes(route) ? 3 : 0));
 }
 assert(!preview || broadcast);
 if (broadcast) {
@@ -38,7 +40,11 @@ globalThis.fixtureRead = async (url, options) => {
   assert.equal(options?.method?.toUpperCase() ?? 'GET', 'GET');
   if (calls.length === 1) {
     assert.equal(url, index);
-    return { data: list, body: list };
+    return route === '/zhihu/daily' ? list : { data: list, body: list };
+  }
+  if (route === '/zhihu/daily') {
+    assert(Object.hasOwn(pages, url));
+    return pages[url];
   }
   assert(broadcast || cctv || route === '/yicai/latest' || route === '/wallstreetcn/news');
   if (broadcast) {
@@ -54,6 +60,10 @@ globalThis.fixtureRead = async (url, options) => {
 };
 registerHooks({
   resolve(specifier, context, next) {
+    if (route === '/zhihu/daily' && specifier === './ofetch-BqCpylTu.mjs'
+        && context.parentURL === 'file:///app/dist/zhihu-daily-uZN5S0Kd.mjs') {
+      return { shortCircuit: true, url: 'data:text/javascript,export%20const%20t%3DglobalThis.fixtureRead' };
+    }
     if (specifier === './ofetch-BqCpylTu.mjs' && context.parentURL === 'file:///app/dist/got-BQQP4KR4.mjs') {
       return { shortCircuit: true, url: 'data:text/javascript,export%20const%20t%3DglobalThis.fixtureRead' };
     }

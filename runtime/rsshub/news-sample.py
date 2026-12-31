@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from feed_fixture import pipe, probe, render_fixture
 
 API = "https://api-one-wscn.awtmt.com/apiv1/content/"
+DAILY = "https://daily.zhihu.com/api/4/story/"
 TARGETS = {
+    "/zhihu/daily": "https://daily.zhihu.com/api/4/stories/latest",
+    "/bilibili/popular/all": "https://api.bilibili.com/x/web-interface/popular",
     "/gelonghui/live": "https://www.gelonghui.com/api/live-channels/all/lives/v4",
     "/baidu/top": "https://top.baidu.com/board?tab=realtime",
     "/wallstreetcn/live": API + "lives?channel=global-channel&limit=3",
@@ -23,7 +26,7 @@ INDEXES = {target.split("?")[0]: target for target in TARGETS.values()}
 
 class Reader(probe.SafeHTTP):
     def accept_header(self, parsed):
-        if parsed.hostname in {"api-one-wscn.awtmt.com", "www.gelonghui.com"}:
+        if parsed.hostname in {"api-one-wscn.awtmt.com", "www.gelonghui.com", "api.bilibili.com", "daily.zhihu.com"}:
             return "application/json"
         return super().accept_header(parsed)
 
@@ -32,6 +35,8 @@ class Reader(probe.SafeHTTP):
         if url in INDEXES:
             query = urlsplit(INDEXES[url]).query
             return parsed.path + ("?" + query if query else "")
+        if re.fullmatch(re.escape(DAILY) + r"[1-9][0-9]{0,14}", url):
+            return parsed.path
         if re.fullmatch(re.escape(API) + r"(articles|lives)/[1-9][0-9]{0,15}", url):
             return parsed.path + ("?extract=0" if "/articles/" in parsed.path else "")
         raise ValueError("publisher_not_admitted")
@@ -56,6 +61,61 @@ def decode(body):
     if data.get("code") != 20000 or not isinstance(data.get("data"), dict):
         raise ValueError("invalid_feed")
     return data
+
+
+class DailyDetailError(ValueError):
+    def __init__(self, fields):
+        super().__init__("invalid_feed")
+        self.fields = fields
+
+
+def daily(body, read):
+    rows = parse_object(body).get("stories")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("invalid_feed")
+    ids = [row.get("id") if isinstance(row, dict) else None for row in rows[:3]]
+    if any(type(key) is not int or not 0 < key < 10**15 for key in ids) or len(ids) != len(set(ids)):
+        raise ValueError("invalid_feed")
+    pages, stamps = {}, {}
+    for key in ids:
+        target = DAILY + str(key)
+        story = parse_object(read(target))
+        link = f"https://daily.zhihu.com/story/{key}"
+        stamp = story.get("publish_time")
+        checks = {"id": type(story.get("id")) is int and story["id"] == key,
+                  "url": story.get("url") == link,
+                  "publish_time": type(stamp) is int and 0 < stamp < 10**10}
+        for field in ("title", "body"):
+            checks[field] = isinstance(story.get(field), str) and bool(story[field].strip())
+        if not all(checks.values()):
+            raise DailyDetailError([name for name, valid in checks.items() if not valid])
+        pages[target] = story
+        stamps[link] = stamp
+    return dict(stories=rows[:3]), pages, stamps, len(rows)
+
+
+def popular(body):
+    payload = parse_object(body)
+    data = payload.get("data")
+    rows = data.get("list") if isinstance(data, dict) else None
+    if type(payload.get("code")) is not int or payload["code"] != 0 or not isinstance(rows, list) or not rows:
+        raise ValueError("invalid_feed")
+    stamps = {}
+    for row in rows[:3]:
+        if not isinstance(row, dict):
+            raise ValueError("invalid_feed")
+        bvid, stamp = row.get("bvid"), row.get("pubdate")
+        owner, title = row.get("owner"), row.get("title")
+        if (not isinstance(bvid, str) or not re.fullmatch(r"BV[A-Za-z0-9]{10}", bvid)
+                or type(stamp) is not int or not 0x5EC55400 < stamp < 10**10
+                or not isinstance(owner, dict) or not isinstance(owner.get("name"), str)
+                or not isinstance(title, str) or not title.strip()):
+            raise ValueError("invalid_feed")
+        link = "https://www.bilibili.com/video/" + bvid
+        if link in stamps:
+            raise ValueError("invalid_feed")
+        stamps[link] = stamp
+    return dict(code=0, data=dict(list=rows[:3])), stamps, len(rows)
 
 
 def gelonghui(body):
@@ -114,7 +174,12 @@ def sample(route, read):
     target = TARGETS[route]
     body = read(target)
     pages, stamps = {}, {}
-    if route == "/gelonghui/live":
+    details = {}
+    if route == "/zhihu/daily":
+        body, pages, stamps, details["list_items"] = daily(body, read)
+    elif route == "/bilibili/popular/all":
+        body, stamps, details["list_items"] = popular(body)
+    elif route == "/gelonghui/live":
         body, stamps = gelonghui(body)
     elif route != "/baidu/top":
         body = decode(body)
@@ -145,7 +210,7 @@ def sample(route, read):
                 raise ValueError("invalid_feed")
     elif not all(link.startswith(("https://www.baidu.com/", "https://m.baidu.com/")) for link in links):
         raise ValueError("invalid_feed")
-    return dict(items=len(links), dated=feed["pubdate_items"], matched_epochs=len(stamps))
+    return dict(items=len(links), dated=feed["pubdate_items"], matched_epochs=len(stamps), **details)
 
 
 def smoke():
@@ -154,6 +219,13 @@ def smoke():
     board = [dict(word=f"Topic {i}", rawUrl=f"https://www.baidu.com/s?wd={i}") for i in range(3)]
     data = json.dumps(dict(data=dict(curBoardName="Board", cards=[dict(content=board)])))
     inputs = {TARGETS["/baidu/top"]: '<div id="sanRoot"><!--s-data:' + data + '--></div>'}
+    inputs[TARGETS["/zhihu/daily"]] = json.dumps(dict(stories=[dict(id=i) for i in range(1, 6)]))
+    for i in range(1, 4):
+        inputs[DAILY + str(i)] = json.dumps(dict(id=i, url=f"https://daily.zhihu.com/story/{i}",
+            publish_time=1798646400-i, title=f"Story {i}", body='<div class="content-inner">Article</div>'))
+    videos = [dict(title=f"Video {i}", owner=dict(name="Owner"), aid=i, bvid=f"BV{i:010}",
+                   pubdate=1798646400-i, pic="https://example.org/pic", desc="Sample") for i in range(1, 6)]
+    inputs[TARGETS["/bilibili/popular/all"]] = json.dumps(dict(code=0, data=dict(list=videos)))
     inputs[TARGETS["/gelonghui/live"]] = json.dumps(dict(result=[
         dict(route=f"https://www.gelonghui.com/live/{i}", createTimestamp=1798646400-i,
              content=f"Update {i}") for i in range(1, 6)]))
@@ -178,7 +250,7 @@ if __name__ == "__main__":
         sys.exit(0)
     events = [{"binding": {}, "type": "start"}]
     reader = Reader(SimpleNamespace(events=events, append=events.append), pipe.ORIGIN,
-                    policy=dict(probe.POLICY, max_requests=4 if args.live == "/wallstreetcn/news" else 1,
+                    policy=dict(probe.POLICY, max_requests=4 if args.live in ("/wallstreetcn/news", "/zhihu/daily") else 1,
                                 max_redirects=0))
     report = dict(route=args.live, image=pipe.IMAGE, started_at=probe.iso_now(), reads=[])
 
@@ -197,6 +269,8 @@ if __name__ == "__main__":
         report.update(sample(args.live, fetch), status="complete")
     except ValueError as exc:
         report.update(status="stopped", reason=probe.safe_cause(exc), last_http_phase=reader.last_phase)
+        if isinstance(exc, DailyDetailError):
+            report["invalid_detail_fields"] = exc.fields
     report["requests"] = sum(event["type"] == "request" for event in events)
     report["responses"] = [event.get("status") for event in events if event["type"] == "response"]
     print(json.dumps(report, sort_keys=True))

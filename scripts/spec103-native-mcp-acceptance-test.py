@@ -695,7 +695,7 @@ def report_timeout_check(command, env, tx, observations, ledger, replay_unavaila
             "replay_reason": replayed["reason"], "retained_ledger_attempts": len(attempts)}
 
 
-def body_timeout_check(command, env, tx, observations, ledger, wire, body):
+def body_timeout_check(command, env, tx, observations, ledger, wire, body, manifest):
     before = observations.read_bytes()
     initial_headers = wire.headers
     with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
@@ -727,25 +727,39 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body):
     active, stopped = (json.loads(repeat.stdout) for repeat in (active_repeat, stopped_repeat))
     pending_reasons = {"lock_busy", "unfinished_attempt"}
     with sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True) as db:
-        attempts = db.execute("SELECT outcome,connection_attempted,http_attempted FROM attempts WHERE attempt_id>? "
+        attempts = db.execute("SELECT outcome,connection_attempted,http_attempted,engine FROM attempts WHERE attempt_id>? "
                               "ORDER BY attempt_id", (last_attempt,)).fetchall()
         claim = db.execute("SELECT state,ingress_used,evidence_json FROM release_checks WHERE release_id=?",
                            (BODY_RELEASE_ID,)).fetchone()
         retained = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
-    for repeat, refused, reasons in ((active_repeat, active, pending_reasons), (stopped_repeat, stopped, {"unfinished_attempt"})):
-        if (repeat.returncode != 1 or refused.get("reason") not in reasons
+    checks = runpy.run_path(str(SOURCE / "scripts/spec103-wheel.py"))
+    settled = checks["settles_body_timeout"](manifest)
+    active_reasons = {"release_consumed"} if settled else pending_reasons
+    stopped_reasons = {"release_consumed"} if settled else {"unfinished_attempt"}
+    for repeat, refused, reasons in ((active_repeat, active, active_reasons), (stopped_repeat, stopped, stopped_reasons)):
+        if (repeat.returncode != 1 or refused.get("status") != "refused" or refused.get("reason") not in reasons
                 or refused["backend_transactions"] != 0):
             raise RuntimeError(f"unexpected body deadline replay: {first.returncode}, {result}, {active}, {stopped}, "
                                f"{attempts}, {claim[:2] if claim else None}, {bool(claim and claim[2])}, "
                                f"{retained}, {wire.headers - initial_headers}, {(pending / 'search-evidence.json').exists()}")
-    if (first.returncode != 1 or result.get("status") != "unknown" or result.get("reason") not in pending_reasons
+    if settled:
+        valid = (result.get("status") == "recorded" and result.get("search_status") == "refused"
+                 and result.get("egress_status") == "not_checked" and claim and claim[:2] == ("complete", 1)
+                 and claim[2] and json.loads(claim[2])["search"]["status"] == "refused"
+                 and sorted(attempts) == [("timeout", 1, 1, engine) for engine in ("bing", "quark")])
+    else:
+        valid = (result.get("status") == "unknown" and result.get("reason") in pending_reasons
+                 and [row[:3] for row in attempts] == [(None, 1, 1)] and claim == ("unknown", 1, None))
+    if (first.returncode != 1 or not valid
             or result.get("release_id") != BODY_RELEASE_ID or result["backend_transactions"] != 1
             or not 0 < result["elapsed_ms"] <= 10500 or not body.sent.is_set()
-            or wire.headers - initial_headers != 1 or attempts != [(None, 1, 1)] or claim != ("unknown", 1, None)
+            or wire.headers - initial_headers != len(attempts)
             or observations.read_bytes() != before + b"search\n" or (pending / "search-evidence.json").exists()):
         raise RuntimeError(f"upstream body deadline disagreed: {result}, {attempts}, "
                            f"{claim[:2] if claim else None}, {body.sent.is_set()}, {wire.headers - initial_headers}")
-    return {"status": result["status"], "reason": result["reason"], "elapsed_ms": result["elapsed_ms"],
+    detail = ({"search_status": result["search_status"], "egress_status": result["egress_status"]}
+              if settled else {"reason": result["reason"]})
+    return {"status": result["status"], **detail, "elapsed_ms": result["elapsed_ms"],
             "upstream_headers": wire.headers - initial_headers, "charged_attempts": len(attempts),
             "ledger_outcome": attempts[0][0], "ledger_state": claim[0], "ingress_used": claim[1],
             "same_id_refusals": 2, "same_id_repeat_transactions": 0,
@@ -1143,7 +1157,7 @@ dns.lookup = (host, options) => {
             if not parked_expired.exists():
                 raise RuntimeError("the preceding parked search did not expire")
             resume_search.touch()
-            body_expired = body_timeout_check(command, env, tx, observations, ledger, fixture.tls_server, body)
+            body_expired = body_timeout_check(command, env, tx, observations, ledger, fixture.tls_server, body, manifest)
     return {"status": "passed", "backend_searches": 1, "upstream_headers": 2, "ledger_rows": len(rows),
             "same_id_repeat_transactions": 0, "concurrent_transactions": 0, "replay_transactions": 0,
             "fresh_claim_fixture": {"processes": len(commands), "completed_claims": len(claims),

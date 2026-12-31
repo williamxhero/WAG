@@ -257,6 +257,22 @@ class ReceiptTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     verify_pair()
         body = mcp["body_deadline_fixture"]
+        image = checks["ci_pin"]("image")
+        with self.assertRaises(RuntimeError):
+            checks["verify_deadlines"](mcp, image)
+        with patch.dict(body):
+            del body["reason"]
+            body.update(status="recorded", search_status="refused", egress_status="not_checked",
+                        ledger_state="complete", ledger_outcome="timeout", upstream_headers=2,
+                        charged_attempts=2, retained_ledger_attempts=6,
+                        active_repeat_reason="release_consumed", stopped_repeat_reason="release_consumed")
+            checks["verify_deadlines"](mcp, image)
+            with self.assertRaises(RuntimeError):
+                verify_pair()
+            for key in tuple(body):
+                with self.subTest(missing=key), patch.dict(body), self.assertRaises(RuntimeError):
+                    del body[key]
+                    checks["verify_deadlines"](mcp, image)
         with patch.dict(body):
             del body["ledger_outcome"]
             with self.assertRaises(RuntimeError):

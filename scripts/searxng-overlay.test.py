@@ -162,7 +162,10 @@ class OverlayReviewTests(unittest.TestCase):
         self.assertEqual(names, REVIEWED_IMAGE_ADDITIONS[CHINASO_ROUTE[1], IMAGE_TARGET])
         self.assertEqual(names, tuple(sorted(IMAGE_ENGINES)))
         template = (SOURCE / "config/gateway.env.template").read_text(encoding="utf8")
-        self.assertIn("# WAG_SEARCH_ENGINE_POOL_IMAGES=" + ",".join(names), template.splitlines())
+        # Candidate registration alone does not qualify a source for live use.
+        self.assertIn("iconify", names)
+        self.assertEqual([line for line in template.splitlines() if "WAG_SEARCH_ENGINE_POOL_IMAGES=" in line],
+                         ["# WAG_SEARCH_ENGINE_POOL_IMAGES=iconify"])
         for row in review["additions"]:
             self.assertEqual(row["profile"]["settings"]["categories"], ["images"])
             self.assertIs(row["profile"]["live_hold"], False)

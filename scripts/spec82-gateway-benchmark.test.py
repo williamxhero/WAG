@@ -85,6 +85,19 @@ class GatewayBenchmarkTests(unittest.TestCase):
             run("first", 2)
             self.assertEqual(file.read_bytes(), saved)
             self.assertFalse(json.loads(run("second", 0)[1])["stop"])
+            original = result["url"]
+            for i, url in enumerate(("https://www.google.com/url?url=opaque", "https://google.com/url?q=x",
+                                     "https://[", "/relative", "file:///local")):
+                result["url"] = url
+                receipt, output = run(f"link-{i}", 2)
+                self.assertTrue(json.loads(output)["stop"])
+                self.assertEqual(json.loads(receipt.read_bytes())["results"][0]["url"], url)
+            result["url"] = original
+            entry["connection_attempts"] = 0
+            self.assertFalse(json.loads(run("reuse", 0)[1])["stop"])
+            entry["reservations"] = 0
+            self.assertTrue(json.loads(run("unreserved", 2)[1])["stop"])
+            entry["reservations"] = 1
             body["unresponsive_engines"] = [[source, "timeout"]]
             self.assertTrue(json.loads(run("timeout", 2)[1])["stop"])
             body["unresponsive_engines"] = []

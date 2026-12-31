@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from urllib.parse import urlsplit
 
 from spec82_protection import protection_status
 
@@ -19,6 +20,15 @@ def unique(pairs):
     if len(obj) != len(pairs):
         raise ValueError("ambiguous response")
     return obj
+
+
+def needs_link_review(url):
+    try:
+        link = urlsplit(url)
+        return (link.scheme not in ("http", "https") or not link.hostname
+                or (link.hostname in ("google.com", "www.google.com") and link.path == "/url"))
+    except ValueError:
+        return True
 
 
 def record(raw, engine, path):
@@ -51,7 +61,8 @@ def record(raw, engine, path):
     entry = entries[0]
     stop = (status != "complete" or entry["outcome"] != "ok" or entry["deadline_exceeded"]
             or body.get("unresponsive_engines") != [] or not titles
-            or not entry["http_attempts"] or not entry["result_count"])
+            or not entry["http_attempts"] or entry["http_attempts"] > entry["reservations"]
+            or not entry["result_count"] or any(needs_link_review(row["url"]) for row in rows))
     return dict(results=len(rows), title_matches=titles, snippet_matches=snippets, stop=stop,
                 review_sha256=hashlib.sha256(data).hexdigest())
 

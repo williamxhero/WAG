@@ -759,8 +759,23 @@ FYND_PINS = {
 }
 
 
+SINA_TARGET = (
+    "54eec8142f377d404d69e184a1a35d44234a3726a8077dcbb52f7c420a7f9f7b",
+    "47d39e224c92784876cfe34d957c462246a1647c708b55703a9b3116774a3930",
+)
+SINA_ROLLBACK = (SINA_TARGET[0], FYND_TARGET[1])
+SINA_ARTIFACT = "3ecaeb51d3d7ae966c6a9f7efd3acdf5e86fcc05b874203b40fd3c07fe62cbcc"
+SINA_PINS = {
+    SINA_TARGET: "d5b59f819bce582e49e2cea0be60e9c1e5f9e3bdc031dd67e7a394474e05164a",
+    SINA_ROLLBACK: "e423bbbef9cbe6630514f551a55f95062f7b29bb18429244f0834bc51db302c1",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == SINA_ROLLBACK and binding.get("artifact_digest") == SINA_ARTIFACT
+            and binding.get("manifest_sha256") == SINA_PINS[key]):
+        return "prior-supply.json"
     if (key == FYND_ROLLBACK and binding.get("artifact_digest") == FYND_ARTIFACT
             and binding.get("manifest_sha256") == FYND_PINS[key]):
         return "prior-supply.json"
@@ -782,6 +797,11 @@ def manifest_filename(binding):
 def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {SINA_TARGET, SINA_ROLLBACK}:
+        if any(item.get("artifact_digest") != SINA_ARTIFACT or item.get("manifest_sha256") != SINA_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed Sina configuration switch")
+        return True
     if set(pair) == {FYND_TARGET, FYND_ROLLBACK}:
         if any(item.get("artifact_digest") != FYND_ARTIFACT or item.get("manifest_sha256") != FYND_PINS[key]
                for item, key in zip((previous, replacement), pair)):
@@ -814,6 +834,11 @@ def reviewed_config_switch(previous, replacement):
 
 def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (FYND_TARGET, SINA_TARGET):
+        if (replacement.get("artifact_digest") != SINA_ARTIFACT
+                or replacement.get("manifest_sha256") != SINA_PINS[SINA_TARGET]):
+            raise ReleaseError("unreviewed Sina installation")
+        return ("sina",)
     if pair == (FYND_BASE, FYND_TARGET):
         if (replacement.get("artifact_digest") != FYND_ARTIFACT
                 or replacement.get("manifest_sha256") != FYND_PINS[FYND_TARGET]):

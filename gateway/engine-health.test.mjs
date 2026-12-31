@@ -235,3 +235,12 @@ test('snapshot reports only currently-cooling engines', () => {
   );
   assert.deepEqual(health.snapshot(clock.t + 90000).cooldown_engines, []);
 });
+
+test('Sina requires configured news membership for both news and strict selection', () => {
+  const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_STRICT: 'sina' };
+  assert.deepEqual(enginePoolConfig(env).pools.strict, []);
+  const { pools } = enginePoolConfig({ ...env, WAG_SEARCH_ENGINE_POOL_NEWS: 'chinaso news,sina' });
+  assert.deepEqual(pools.news, ['chinaso news', 'sina']);
+  assert.deepEqual(pools.strict, ['sina']);
+  assert.equal(pools.general.includes('sina'), false);
+});

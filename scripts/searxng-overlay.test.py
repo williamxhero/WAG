@@ -206,6 +206,39 @@ class OverlayReviewTests(unittest.TestCase):
             with self.assertRaises(self.helper.ReleaseError):
                 self.helper.switched_settings(active, candidate, dict(prior, **{field: "0" * 64}))
 
+    def test_sina_additions_preserve_prior_routes_and_rollback(self):
+        from release import FYND_TARGET, SINA_TARGET, SINA_ROLLBACK, SINA_ARTIFACT, SINA_PINS, manifest_filename
+        review = json.loads((OVERLAY.parent / "sina-additions.json").read_text())
+        self.assertEqual(review["config_digest"], SINA_TARGET[1])
+        original = dict(registry_digest=FYND_TARGET[0], config_digest=FYND_TARGET[1], manifest="/old/review.json")
+        target, prior = [dict(registry_digest=k[0], config_digest=k[1], artifact_digest=SINA_ARTIFACT,
+                              manifest_sha256=SINA_PINS[k], manifest=path)
+                         for k, path in ((SINA_TARGET, "/new/review.json"), (SINA_ROLLBACK, "/new/prior-supply.json"))]
+        self.assertEqual(manifest_filename(prior), "prior-supply.json")
+        base = {"use_default_settings": {"engines": {"keep_only": ["360search", "s1search"]}},
+                "outgoing": {"request_timeout": 5.0, "max_request_timeout": 5.0,
+                             "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": original["manifest"]}},
+                "engines": [{"name": "360search", "proxies": {}}, {"name": "s1search"}]}
+        switch = self.helper.switched_settings
+        active = switch(base, original, target)
+        added = active["engines"][2:]
+        self.assertEqual([e["name"] for e in added], ["sina"])
+        self.assertEqual([r["engine"] for r in review["additions"]], [e["name"] for e in added])
+        for entry in added:
+            self.assertEqual(entry, dict(name=entry["name"], categories=["news"], disabled=False, inactive=False,
+                                         proxies={}, timeout=3.0))
+        restored = switch(active, target, prior)
+        self.assertEqual(restored["engines"], base["engines"])
+        self.assertEqual(restored["use_default_settings"], base["use_default_settings"])
+        self.assertEqual(restored["outgoing"]["max_request_timeout"], 5.0)
+        self.assertEqual(switch(restored, prior, target), active)
+        for key in ("artifact_digest", "manifest_sha256"):
+            with self.assertRaises(self.helper.ReleaseError):
+                switch(base, original, dict(target, **{key: "0" * 64}))
+            with self.assertRaises(self.helper.ReleaseError):
+                switch(active, target, dict(prior, **{key: "0" * 64}))
+
     def test_fynd_additions_preserve_prior_routes_and_rollback(self):
         from release import FYND_BASE, FYND_TARGET, FYND_ROLLBACK, FYND_ARTIFACT, FYND_PINS, manifest_filename
         review = json.loads((OVERLAY.parent / "fynd-additions.json").read_text())

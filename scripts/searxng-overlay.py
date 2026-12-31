@@ -28,7 +28,8 @@ from release import (ReleaseError, Interrupted, canonical, digest, load, run,
                      save, safe_root, interrupt, valid_release_id, protection_binding, chinaso_route_transition,
                      reviewed_additions, reviewed_config_switch, CHINASO_ROUTE, IMAGE_TARGET, IMAGE_ROLLBACK,
                      REVIEWED_IMAGE_ADDITIONS, WEB_TARGET, WEB_ROLLBACK, WEB_CATEGORIES, SO_TARGET, SO_ROLLBACK,
-                     GENERAL_TARGET, GENERAL_ROLLBACK, GENERAL_ENGINES, FYND_TARGET, FYND_ROLLBACK, FYND_ENGINES)
+                     GENERAL_TARGET, GENERAL_ROLLBACK, GENERAL_ENGINES, FYND_TARGET, FYND_ROLLBACK, FYND_ENGINES,
+                     SINA_TARGET, SINA_ROLLBACK)
 
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
@@ -314,12 +315,15 @@ def switched_settings(base, previous, candidate):
     additions = reviewed_additions(previous, candidate)
     config_only = reviewed_config_switch(previous, candidate)
     web = candidate.get("registry_digest") == WEB_TARGET[0] and (additions or config_only)
-    domestic = candidate.get("registry_digest") == SO_TARGET[0] and (additions or config_only)
+    sina = candidate.get("registry_digest") == SINA_TARGET[0] and (additions or config_only)
+    domestic = sina or candidate.get("registry_digest") == SO_TARGET[0] and (additions or config_only)
     fynd = candidate.get("registry_digest") == FYND_TARGET[0] and (additions or config_only)
     general = fynd or candidate.get("registry_digest") == GENERAL_TARGET[0] and (additions or config_only)
-    rollback = FYND_ROLLBACK if fynd else GENERAL_ROLLBACK if general else SO_ROLLBACK if domestic else WEB_ROLLBACK if web else IMAGE_ROLLBACK
+    rollback = (SINA_ROLLBACK if sina else FYND_ROLLBACK if fynd else GENERAL_ROLLBACK if general
+                else SO_ROLLBACK if domestic else WEB_ROLLBACK if web else IMAGE_ROLLBACK)
     if config_only:
-        additions = (FYND_ENGINES if fynd else GENERAL_ENGINES if general else ("360search",) if domestic else tuple(WEB_CATEGORIES) if web
+        additions = (("sina",) if sina else FYND_ENGINES if fynd else GENERAL_ENGINES if general
+                     else ("360search",) if domestic else tuple(WEB_CATEGORIES) if web
                      else REVIEWED_IMAGE_ADDITIONS[CHINASO_ROUTE[1], IMAGE_TARGET])
     if config_only and candidate["config_digest"] == rollback[1]:
         names = sorted(entry["name"] for entry in merged["engines"])
@@ -339,7 +343,8 @@ def switched_settings(base, previous, candidate):
             merged["outgoing"].update(request_timeout=5.0, max_request_timeout=5.0)
         merged["use_default_settings"]["engines"]["keep_only"] = sorted(names + list(additions))
         if domestic:
-            merged["engines"].append({"name": "360search", "categories": ["general"], "disabled": False,
+            merged["engines"].append({"name": "sina" if sina else "360search",
+                                      "categories": ["news" if sina else "general"], "disabled": False,
                                       "inactive": False, "proxies": {}, "timeout": 3.0})
         else:
             merged["engines"].extend({"name": name, "categories": ["general" if general else WEB_CATEGORIES[name] if web else "images"],

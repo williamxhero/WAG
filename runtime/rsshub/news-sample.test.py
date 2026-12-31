@@ -3,6 +3,7 @@ import importlib
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
@@ -22,6 +23,40 @@ def payload(**data):
 
 
 class Samples(unittest.TestCase):
+    def test_json_negotiation_and_stop_on_406(self):
+        events = [{"binding": {}, "type": "start"}]
+        reader = news.Reader(SimpleNamespace(events=events, append=events.append), news.pipe.ORIGIN,
+                             resolve=lambda *_: ["1.1.1.1"], connect=Mock())
+        target = news.TARGETS["/gelonghui/live"]
+        reader.context = Mock()
+        with patch("http.client.HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.getheaders.return_value = []
+            response.getheader.side_effect = lambda name, default=None: default
+            response.status = 406
+            response.read.return_value = b""
+            with self.assertRaisesRegex(ValueError, "http_error"):
+                reader.fetch(target, "page", "sample", publisher={"host": "www.gelonghui.com"})
+            request = connection.return_value.request
+            request.assert_called_once()
+            self.assertEqual(request.call_args.args, ("GET", "/api/live-channels/all/lives/v4"))
+            self.assertEqual(request.call_args.kwargs["headers"]["Accept"], "application/json")
+        self.assertEqual([e["status"] for e in events if e["type"] == "response"], [406])
+        self.assertIn("text/html", reader.accept_header(urlsplit(news.TARGETS["/baidu/top"])))
+
+    def test_gelonghui_sends_only_three_rows_to_the_handler(self):
+        rows = [dict(route=f"https://www.gelonghui.com/live/{i}", createTimestamp=100+i,
+                     content="News") for i in range(1, 6)]
+        data, stamps = news.gelonghui(json.dumps(dict(result=rows)))
+        self.assertEqual(data, dict(result=rows[:3]))
+        self.assertEqual(list(stamps.values()), [101, 102, 103])
+        for bad in ([], [None], [rows[0]] * 2, [dict(rows[0], createTimestamp=True)],
+                    [dict(rows[0], route="https://other.example/live/1")], [dict(rows[0], content=" ")]):
+            read = Mock(return_value=json.dumps(dict(result=bad)))
+            with self.assertRaises(ValueError):
+                news.sample("/gelonghui/live", read)
+            read.assert_called_once_with(news.TARGETS["/gelonghui/live"])
+
     def test_fixed_targets(self):
         reader = object.__new__(news.Reader)
         for target in news.TARGETS.values():

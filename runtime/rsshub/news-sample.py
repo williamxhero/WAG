@@ -1,4 +1,4 @@
-"""Run three offline RSSHub fixtures or sample one fixed publisher route."""
+"""Run offline RSSHub fixtures or sample one fixed publisher route."""
 import argparse
 from email.utils import parsedate_to_datetime
 import json
@@ -13,6 +13,7 @@ from feed_fixture import pipe, probe, render_fixture
 
 API = "https://api-one-wscn.awtmt.com/apiv1/content/"
 TARGETS = {
+    "/gelonghui/live": "https://www.gelonghui.com/api/live-channels/all/lives/v4",
     "/baidu/top": "https://top.baidu.com/board?tab=realtime",
     "/wallstreetcn/live": API + "lives?channel=global-channel&limit=3",
     "/wallstreetcn/news": API + "information-flow?channel=global&accept=article&limit=3",
@@ -21,10 +22,16 @@ INDEXES = {target.split("?")[0]: target for target in TARGETS.values()}
 
 
 class Reader(probe.SafeHTTP):
+    def accept_header(self, parsed):
+        if parsed.hostname in {"api-one-wscn.awtmt.com", "www.gelonghui.com"}:
+            return "application/json"
+        return super().accept_header(parsed)
+
     def page_target(self, parsed):
         url = parsed.geturl()
         if url in INDEXES:
-            return parsed.path + "?" + urlsplit(INDEXES[url]).query
+            query = urlsplit(INDEXES[url]).query
+            return parsed.path + ("?" + query if query else "")
         if re.fullmatch(re.escape(API) + r"(articles|lives)/[1-9][0-9]{0,15}", url):
             return parsed.path + ("?extract=0" if "/articles/" in parsed.path else "")
         raise ValueError("publisher_not_admitted")
@@ -34,14 +41,38 @@ def reject_constant(_):
     raise ValueError("invalid_feed")
 
 
-def decode(body):
+def parse_object(body):
     try:
         data = json.loads(body, object_pairs_hook=probe.unique_fields, parse_constant=reject_constant)
     except (ValueError, RecursionError):
         raise ValueError("invalid_feed") from None
-    if not isinstance(data, dict) or data.get("code") != 20000 or not isinstance(data.get("data"), dict):
+    if not isinstance(data, dict):
         raise ValueError("invalid_feed")
     return data
+
+
+def decode(body):
+    data = parse_object(body)
+    if data.get("code") != 20000 or not isinstance(data.get("data"), dict):
+        raise ValueError("invalid_feed")
+    return data
+
+
+def gelonghui(body):
+    rows = parse_object(body).get("result")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("invalid_feed")
+    stamps = {}
+    for row in rows[:3]:
+        if not isinstance(row, dict):
+            raise ValueError("invalid_feed")
+        link, epoch = row.get("route"), row.get("createTimestamp")
+        if (not isinstance(link, str) or not re.fullmatch(r"https://www\.gelonghui\.com/live/[0-9]+", link)
+                or link in stamps or type(epoch) is not int or not 0 < epoch < 10**10
+                or not any(isinstance(s, str) and s.strip() for s in (row.get("title"), row.get("content")))):
+            raise ValueError("invalid_feed")
+        stamps[link] = epoch
+    return {"result": rows[:3]}, stamps
 
 
 def plan(route, data):
@@ -83,7 +114,9 @@ def sample(route, read):
     target = TARGETS[route]
     body = read(target)
     pages, stamps = {}, {}
-    if route != "/baidu/top":
+    if route == "/gelonghui/live":
+        body, stamps = gelonghui(body)
+    elif route != "/baidu/top":
         body = decode(body)
         targets, stamps = plan(route, body)
         for url in targets:
@@ -121,6 +154,9 @@ def smoke():
     board = [dict(word=f"Topic {i}", rawUrl=f"https://www.baidu.com/s?wd={i}") for i in range(3)]
     data = json.dumps(dict(data=dict(curBoardName="Board", cards=[dict(content=board)])))
     inputs = {TARGETS["/baidu/top"]: '<div id="sanRoot"><!--s-data:' + data + '--></div>'}
+    inputs[TARGETS["/gelonghui/live"]] = json.dumps(dict(result=[
+        dict(route=f"https://www.gelonghui.com/live/{i}", createTimestamp=1798646400-i,
+             content=f"Update {i}") for i in range(1, 6)]))
     inputs[TARGETS["/wallstreetcn/live"]] = json.dumps(dict(code=20000, data=dict(items=items)))
     news = [dict(resource_type="article", resource=item) for item in items]
     inputs[TARGETS["/wallstreetcn/news"]] = json.dumps(dict(code=20000, data=dict(items=news)))
@@ -142,7 +178,8 @@ if __name__ == "__main__":
         sys.exit(0)
     events = [{"binding": {}, "type": "start"}]
     reader = Reader(SimpleNamespace(events=events, append=events.append), pipe.ORIGIN,
-                    policy=dict(probe.POLICY, max_requests=4, max_redirects=0))
+                    policy=dict(probe.POLICY, max_requests=4 if args.live == "/wallstreetcn/news" else 1,
+                                max_redirects=0))
     report = dict(route=args.live, image=pipe.IMAGE, started_at=probe.iso_now(), reads=[])
 
     def fetch(target):

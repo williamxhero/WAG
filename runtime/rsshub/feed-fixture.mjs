@@ -13,6 +13,7 @@ const { route, index, list, pages, preview = false } = JSON.parse(readFileSync(0
 const broadcast = route === '/cctv/tv/lm/xwlb';
 const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
 const fixed = new Map([
+  ['/gelonghui/live', 'https://www.gelonghui.com/api/live-channels/all/lives/v4'],
   ['/baidu/top', 'https://top.baidu.com/board?tab=realtime'],
   ['/wallstreetcn/live', 'https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&limit=3'],
   ['/wallstreetcn/news', 'https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=global&accept=article&limit=3'],

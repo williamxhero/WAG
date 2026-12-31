@@ -241,7 +241,7 @@ async function readSearchJson(response, expectedProtection) {
   }
 }
 
-async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed, expectedProtection, release }) {
+async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall, relaxed, expectedProtection, release, observeNative }) {
   const params = buildSearchParams(input, { relaxed });
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.aborted ? signal.reason : searchError('Search deadline exceeded', 'timeout'));
@@ -263,6 +263,8 @@ async function requestSearch({ baseUrl, input, fetchImpl, signal, deadlineSignal
       }
       if (deadlineSignal.aborted || performance.now() >= deadlineAt) { abort(); return; }
       const protection = parseSearchProtection(body, expectedProtection);
+      // Even a failed HTTP response can carry a validated per-engine timeout.
+      if (protection && (response.ok || protection.status !== 'complete')) observeNative(protection);
       if (protection && ['refused', 'unfinished'].includes(protection.status)) {
         throw protectionRefusal(protectionReason(protection), protection);
       }
@@ -484,9 +486,10 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       const response = await requestSearch({
         baseUrl, input: requestInput, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall,
         relaxed, expectedProtection: expected, release,
+        observeNative: summary => attempt.observe(null, healthNow(), summary),
       });
       stages_ms[relaxed ? 'search_retry_ms' : 'search_ms'] = Date.now() - started;
-      attempt.observe(response.body, healthNow(), response.protection);
+      if (!response.protection) attempt.observe(response.body, healthNow());
       return response;
     } finally {
       attempt.release();

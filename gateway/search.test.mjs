@@ -56,6 +56,26 @@ test('native timeout cools only the failed engine and an admitted empty probe cl
   assert.deepEqual(selected, ['bing,yandex', 'yandex', 'bing,yandex', 'bing,yandex']);
 });
 
+test('a validated upstream HTTP failure cools the timed-out image engine before another explicit call', async () => {
+  const engineHealth = createEngineHealth();
+  let sends = 0;
+  const search = () => searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query: 'cat', categories: 'images', engines: 'wikicommons.images' },
+    enginePools: { images: ['wikicommons.images', 'artic'] }, engineHealth,
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async () => {
+      sends++;
+      return Response.json({ results: [], outbound_protection: nativeStatus('partial', [
+        { engine: 'wikicommons.images', category: 'images', status: 'admitted', outcome: 'timeout' },
+      ]) }, { status: 503 });
+    },
+  });
+  await assert.rejects(search(), { kind: 'outbound_protection_refused', blockedReason: 'timeout' });
+  await assert.rejects(search(), { kind: 'search_engine_pool_empty' });
+  assert.equal(sends, 1);
+  assert.equal(engineHealth.shouldSkip('artic'), false);
+});
+
 test('protected partial results never trigger empty retry, provider completion or GDELT', async () => {
   let searches = 0;
   let providers = 0;

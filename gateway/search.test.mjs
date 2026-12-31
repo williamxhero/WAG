@@ -20,6 +20,37 @@ function nativeStatus(status, entries) {
       deadline_exceeded: false, ...entry })) };
 }
 
+test('Fynd compact Han queries require title evidence before routing or counting results', async () => {
+  const rows = [
+    ['fynd', '钱包下载'], ['fynd', '故宫博物院院刊'], ['s1search', 'Museum'],
+    ['fynd', '故宫电视剧'], ['fynd', '地方博物馆与博物院'], ['fynd', '影视在线播放'],
+  ].map(([engine, title], i) => ({ engine, title, url: 'https://example.org/' + i, content: '故宫博物院' }));
+  const search = (query, options = {}, results = rows) => searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query },
+    enginePools: { general: ['s1search', 'fynd'] }, engineHealth: createEngineHealth(),
+    fetchImpl: async () => Response.json({ results, number_of_results: 99 }), ...options,
+  });
+  const expected = [rows[1], rows[2], rows[4]].map(row => row.title);
+  for (const options of [{}, { evidencePolicy: 'spec82_page_only' }]) {
+    const response = await search('故宫博物院', options);
+    assert.deepEqual(response.results.map(row => row.title), expected);
+    assert.equal(response.number_of_results, 3);
+    assert.deepEqual(response.filtered_reasons, { insufficient_title_overlap: 3 });
+  }
+  const empty = await search('故宫博物院', {}, [rows[0]]);
+  assert.equal(empty.number_of_results, 0);
+  assert.equal(empty.attempts, 1);
+  const explicit = await search('故宫博物院', { input: { query: '故宫博物院', engines: 'fynd' } },
+    rows.filter(row => row.engine === 'fynd'));
+  assert.deepEqual(explicit.results.map(row => row.title), [rows[1].title, rows[4].title]);
+  const repeated = await search('人人人人', {}, [{ ...rows[0], title: '人人参与' }]);
+  assert.equal(repeated.results.length, 1);
+  for (const [query, options] of [['Palace Museum'], ['故宫 museum'], ['故宫博物院', { qualityFilter: false }],
+    ['故宫博物院', { newsMode: 'ranked' }], ['故宫博物院的开放时间'], ['宫']]) {
+    assert.equal((await search(query, options)).results.length, rows.length);
+  }
+});
+
 test('native timeout cools only the failed engine and an admitted empty probe clears its backoff', async () => {
   let t = 0;
   const engineHealth = createEngineHealth({ cooldownMs: 10, stateTtlMs: 100 });

@@ -134,10 +134,16 @@ def inventory(checkout, receipts):
                          suspension_reasons=dict(reasons.get((name, "suspended"), {}))))
     missing = [row for row in rows if not row["observations"]]
     outcomes = Counter()
-    for name in seen.intersection(evidence):
-        counts = evidence[name]
-        outcomes[next(iter(counts)) if len(counts) == 1 else "mixed"] += 1
+    categories = {}
+    for row in rows:
+        counts = row["observations"]
+        outcome = next(iter(counts)) if len(counts) == 1 else "mixed" if counts else "unobserved"
+        if counts:
+            outcomes[outcome] += 1
+        for group in sorted(set(row["categories"] or [])):
+            categories.setdefault(group, Counter())[outcome] += 1
     return dict(definitions=len(rows), observed=len(rows) - len(missing),
+                category_counts={group: dict(counts) for group, counts in categories.items()},
                 outcome_counts=dict(outcomes),
                 suspended_only=sorted(row["engine"] for row in rows if set(row["observations"]) == {"suspended"}),
                 unmatched_receipt_count=len(evidence.keys() - seen),

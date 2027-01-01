@@ -872,6 +872,12 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     filtered_out: filtered.length,
     filtered_reasons: countReasons(filtered),
     ...(zeroResultReason ? { zero_result_reason: zeroResultReason } : {}),
+    ...(zeroResultReason === 'confirmed_empty' && protection?.status === 'complete'
+      && layer === 'news' && !release && !verifiedParams && !strictWindow && !input.time_range
+      && protection.engines.length === 1 && protection.engines[0].engine === 'chinaso news'
+      && /\p{Script=Han}/u.test(input.query) && Array.from(input.query.trim()).length >= 12
+      ? { query_hint: 'ChinaSo News found no matches. For a separate search, use a short topic or entity name and keep essential qualifiers.' }
+      : {}),
     publication_date_coverage: publicationDateCoverage(verifiedResults),
     ...temporalFields,
     ...(protection ? { outbound_protection: protection, retryable: protection.retryable } : {}),

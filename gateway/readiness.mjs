@@ -1,4 +1,4 @@
-import { isNativeRefusalReason } from './outbound-protection.mjs';
+import { isNativeRefusalReason, RELEASE_MINIMUM_ENGINES } from './outbound-protection.mjs';
 
 export const DEFAULT_PROBE_TIMEOUT_MS = 10000;
 const PUBLIC_EVIDENCE_LIFETIME_MS = 60000;
@@ -49,7 +49,7 @@ export function searchReadinessDiagnostic(search) {
   if (Number.isSafeInteger(responders) && responders >= 0 && Number.isSafeInteger(hits) && hits >= 0) {
     if (responders === 0) return 'no_responsive_engines';
     if (hits === 0) return 'empty_with_responses';
-    if (responders < 2) return 'insufficient_responsive_engines';
+    if (responders < RELEASE_MINIMUM_ENGINES) return 'insufficient_responsive_engines';
   }
   return search.reason === 'quality_failed' ? 'quality_failed' : 'degraded';
 }
@@ -108,7 +108,8 @@ async function probeJson(url, options, label) {
 }
 
 // Deadlines include DNS, connection establishment and response-body consumption.
-export function createReadiness({ searxUrl, crawlUrl, crawlToken, protectionState, secrets = [], cacheMs = 10000, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS, now = () => Math.floor(performance.now()), wallNow = Date.now }) {
+export function createReadiness({ searxUrl, crawlUrl, crawlToken, protectionState, generalDefaultCount,
+  secrets = [], cacheMs = 10000, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS, now = () => Math.floor(performance.now()), wallNow = Date.now }) {
   let cached;
   let cacheExpiresAt = 0;
   let inFlight;
@@ -146,7 +147,9 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, protectionStat
       if (descriptor !== undefined && !validDescriptor(descriptor)) {
         throw failure('dependency_invalid_data', 'SearXNG protection descriptor is invalid', { httpStatus: http_status });
       }
-      return { http_status, categories_count: body.categories.length, engines_count: body.engines.length, descriptor };
+      const defaults = generalDefaultCount?.(body.engines);
+      return { http_status, categories_count: body.categories.length, engines_count: body.engines.length, descriptor,
+        ...(defaults === undefined ? {} : { general_default_count: defaults, release_minimum_engines: RELEASE_MINIMUM_ENGINES }) };
     });
     const [config, crawler, snapshot] = await Promise.all([
       configProbe,

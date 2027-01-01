@@ -102,6 +102,10 @@ def dependencies(items):
         for key in ("ok", "initialized", "http_status", "duration_ms", "result_count", "responsive_engine_count", "categories_count", "engines_count", "public_unknown"):
             if isinstance(item.get(key), (bool, int, float)):
                 detail[key] = item[key]
+        if item.get("name") == "searxng_config":
+            for key in ("general_default_count", "release_minimum_engines"):
+                if type(item.get(key)) is int and 0 <= item[key] <= 65535:
+                    detail[key] = item[key]
         for key in ("status", "searxng_search", "egress_proxy"):
             if isinstance(item.get(key), str):
                 detail[key] = sanitize(item[key])

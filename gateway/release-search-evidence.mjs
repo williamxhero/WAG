@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { expectedSearchHostname } from './eval-case.mjs';
-import { isReleaseId, parseProtectionJson, parseSearchProtection, responsiveEngineCount } from './outbound-protection.mjs';
+import { isReleaseId, parseProtectionJson, parseSearchProtection, responsiveEngineCount, RELEASE_MINIMUM_ENGINES } from './outbound-protection.mjs';
 
 function unavailable() {
   return Object.assign(new Error('No matching release search evidence is available'), {
@@ -111,7 +111,7 @@ export async function replayReleaseSearch({ root, transaction, releaseId, query,
     if (!summary || summary.status !== search.protection_status
         || payload.results.length !== search.result_count || responsive !== search.responsive_engine_count
         || !['passed', 'degraded'].includes(search.status)
-        || search.status === 'passed' && (summary.status !== 'complete' || responsive < 2 || payload.results.length === 0)) throw unavailable();
+        || search.status === 'passed' && (summary.status !== 'complete' || responsive < RELEASE_MINIMUM_ENGINES || payload.results.length === 0)) throw unavailable();
     // Restore can change the journal while leaving the transaction pointer in place.
     if (!(await readBounded(sampleFile, 65536, signal)).equals(samples)
         || !(await readBounded(stateFile, 512 * 1024, signal)).equals(stateBytes)) throw unavailable();

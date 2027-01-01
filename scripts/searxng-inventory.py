@@ -84,6 +84,7 @@ def observations(receipts):
     domains = {}
     rankings = {}
     hit_times = {}
+    seen_attempts = set()
     for batch in receipts:
         if not isinstance(batch, list):
             raise ValueError("expected a list of local observations")
@@ -91,6 +92,15 @@ def observations(receipts):
             name = row.get("engine") if isinstance(row, dict) else None
             if not isinstance(name, str) or not name.strip():
                 raise ValueError("invalid engine identity")
+            # Copies of a timed discovery receipt can occur in separate files.
+            # Preserve legacy samples without a timestamp and repeated bodies
+            # from distinct attempts (including identical empty responses).
+            stamp = row.get("utc")
+            if isinstance(stamp, str) and stamp.strip():
+                identity = (name, stamp.strip())
+                if identity in seen_attempts:
+                    raise ValueError("duplicate engine observation at the same UTC timestamp")
+                seen_attempts.add(identity)
             count = row.get("results")
             failures = row.get("unresponsive")
             if isinstance(failures, list) and any(

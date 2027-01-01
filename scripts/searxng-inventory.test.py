@@ -111,6 +111,17 @@ class InventoryTests(unittest.TestCase):
         self.assertTrue(all(row["api_key_hint"] for row in report["engines"][:3]))
         self.assertNotIn("hidden-secret", json.dumps(report))
 
+    def test_specialist_and_uncategorized_sources_remain_discoverable(self):
+        report = self.report([
+            dict(name="photo", engine="shared", categories=["stock images", "stock images", "web"]),
+            dict(name="icon", engine="shared", categories=["icons"]),
+            dict(name="unknown", engine="computed"),
+            dict(name="empty", engine="shared", categories=[]),
+        ], [dict(engine="icon", results=0, unresponsive=[])])
+        self.assertEqual(report["unobserved"], {
+            "general": [], "news": [], "images": [], "stock images": ["photo"], "web": ["photo"], "icons": []})
+        self.assertEqual(report["unobserved_without_category"], ["empty", "unknown"])
+
     def test_keep_failures_and_never_credit_another_engine(self):
         sample = dict(engine="site", results=2, unresponsive=[])
         report = self.report([dict(name="site", engine="shared")],

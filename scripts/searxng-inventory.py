@@ -208,7 +208,9 @@ def inventory(checkout, receipts):
                 unmatched_receipt_count=len(evidence.keys() - seen),
                 unresolved_categories=[row["engine"] for row in rows if row["categories"] is None],
                 unobserved={group: sorted(row["engine"] for row in missing if group in (row["categories"] or []))
-                            for group in ("general", "news", "images")}, engines=rows)
+                            for group in sorted(set(categories) | {"general", "news", "images"})},
+                unobserved_without_category=sorted(row["engine"] for row in missing if not row["categories"]),
+                engines=rows)
 
 
 if __name__ == "__main__":

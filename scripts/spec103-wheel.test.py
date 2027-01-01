@@ -21,6 +21,28 @@ verify = checks["verify_wheel"]
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_chinaso_parser_review_preserves_other_engine_sources(self):
+        config = Path(__file__).resolve().parents[1] / "config" / "searxng"
+
+        def read(name):
+            return json.loads((config / name).read_bytes())
+
+        sources = read("chinaso-utc-review.json")["sources"]
+        for name in ("fynd", "sina", "kozmonavt", "500px"):
+            change = read(name + "-additions.json")
+            for entry in change["additions"]:
+                sources[entry["module"]] = entry["source_digest"]
+            for engine, update in change.get("source_updates", {}).items():
+                module = "chinaso" if engine == "chinaso news" else engine
+                self.assertEqual(sources[module], update["previous"])
+                sources[module] = update["replacement"]
+        review = read("chinaso-parser-review.json")
+        self.assertEqual(review["fork_commit"], "196b79ce1e717ede8bc953588a9c94a706f865b3")
+        self.assertEqual(review["baseline_registry_digest"],
+                         "93b7a41e24f83aafdabee08aa959cf0533c462eeddffb08dac294062a45a1436")
+        self.assertEqual(review["sources"], dict(sources,
+                         chinaso="09562fe39a17edd041f22f04b790fbf85f62a4e282b9344dfa54141fd3243cfa"))
+
     def test_news_review_covers_the_registered_modules(self):
         config = Path(__file__).resolve().parents[1] / "config" / "searxng"
         def read(name):

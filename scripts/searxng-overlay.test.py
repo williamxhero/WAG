@@ -502,6 +502,43 @@ class OverlayReviewTests(unittest.TestCase):
         with self.assertRaises(self.helper.ReleaseError):
             self.helper.switched_settings(base, previous, dict(candidate, config_digest="a" * 64))
 
+    def test_chinaso_parser_only_artifact_revision_preserves_settings_and_rolls_back(self):
+        import release
+        from unittest.mock import patch
+
+        previous = dict(
+            registry_digest="93b7a41e24f83aafdabee08aa959cf0533c462eeddffb08dac294062a45a1436",
+            config_digest="21cbed0c08e6944d8ea0b63f080112e47f55357e5259fa7b371dc0c4c545233a",
+            artifact_digest="9f2960033eeb87a26a42091831b762c69bdbc4dc0b837b8faa2494385161529a",
+            manifest_sha256="cfa52aef0847d8fe082ab8eb5f45b4715ac671a70ff322ea842034a40f54264d",
+            manifest="/old/review.json",
+        )
+        candidate = dict(
+            registry_digest="e7801f06002f791f6992b617fd51761753277474ff1cbff3b82668120aa2b79b",
+            config_digest=previous["config_digest"],
+            artifact_digest="98887c24d0383e3e2c592452efd4454dc6229dd3d8a218c988aabe049362f9e7",
+            manifest_sha256="335975d4a0c185106eaf270099bbc6ce36c61bf88943aa7ac835c380bd4dd8df",
+            manifest="/new/review.json",
+        )
+        receipt = dict(verified=True, old_registry_digest=previous["registry_digest"],
+                       new_registry_digest=candidate["registry_digest"], engines=["chinaso news"])
+        with patch.object(release, "load", return_value={"python_executable": sys.executable}), \
+                patch.object(release, "run", return_value=(json.dumps(receipt), "")) as native:
+            release.verify_artifact_registry_transition(previous, candidate, SOURCE)
+            native.return_value = json.dumps(dict(receipt, new_registry_digest="0" * 64)), ""
+            with self.assertRaises(release.ReleaseError):
+                release.verify_artifact_registry_transition(previous, candidate, SOURCE)
+
+        base = {"use_default_settings": {"engines": {"keep_only": ["chinaso news"]}},
+                "outgoing": {"wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                 "artifact_manifest": previous["manifest"]}},
+                "engines": [{"name": "chinaso news", "engine": "chinaso", "disabled": False, "inactive": False}]}
+        active = self.helper.switched_settings(base, previous, candidate)
+        expected = copy.deepcopy(base)
+        expected["outgoing"]["wag_protection"]["artifact_manifest"] = candidate["manifest"]
+        self.assertEqual(active, expected)
+        self.assertEqual(self.helper.switched_settings(active, candidate, previous), base)
+
     def test_approved_native_projection_is_preserved(self):
         base = yaml.safe_load(BASE)
         with tempfile.TemporaryDirectory() as folder:

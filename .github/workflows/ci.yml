@@ -201,7 +201,11 @@ jobs:
             PYTHONPATH="$runtime_lib" "$stage/build/bin/python" setup.py bdist_wheel -d "$stage/wheels")
           wheels=("$stage"/wheels/*.whl)
           test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
-          printf '%s  %s\n' "$WHEEL_SHA256" "${wheels[0]}" | sha256sum --check -
+          actual_wheel_sha256="$(sha256sum "${wheels[0]}" | cut -d" " -f1)"
+          if [[ "$actual_wheel_sha256" != "$WHEEL_SHA256" ]]; then
+            echo "Built wheel SHA-256 $actual_wheel_sha256 does not match pin $WHEEL_SHA256" >&2
+            exit 1
+          fi
           "$stage/runtime/bin/python" -m pip install --no-compile --no-index --no-deps "${wheels[0]}"
       - name: Verify installed stopped-sender recovery on isolated ledgers
         run: |

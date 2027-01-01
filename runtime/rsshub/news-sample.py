@@ -1,5 +1,6 @@
 """Run offline RSSHub fixtures or sample one fixed publisher route."""
 import argparse
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 import json
@@ -10,12 +11,16 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from feed_fixture import pipe, probe, render_fixture
+from feed_fixture import inspect_articles, pipe, probe, render_fixture
 
 API = "https://api-one-wscn.awtmt.com/apiv1/content/"
 DAILY = "https://daily.zhihu.com/api/4/story/"
 PAPER = "https://m.thepaper.cn/newsDetail_forward_"
 TARGETS = {
+    "/ithome/it": "https://it.ithome.com/",
+    "/ithome/ranking/24h": "https://www.ithome.com/block/rank.html",
+    "/bjnews/cat/depth": "https://www.bjnews.com.cn/depth",
+    "/36kr/newsflashes": "https://www.36kr.com/newsflashes",
     "/caixin/k": "https://k.caixin.com/app/v1/list?productIdList=8,28&uid&unit=1&name&code&deviceType&device&userTag&p=1&c=20",
     "/thepaper/sidebar": "https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar",
     "/thepaper/featured": "https://m.thepaper.cn/",
@@ -41,6 +46,8 @@ class Reader(probe.SafeHTTP):
         if url in INDEXES:
             query = urlsplit(INDEXES[url]).query
             return parsed.path + ("?" + query if query else "")
+        if any(re.fullmatch(pattern, url) for pattern in ARTICLE_ROUTES.values()):
+            return parsed.path
         if any(re.fullmatch(re.escape(prefix) + r"[1-9][0-9]{0,14}", url) for prefix in (DAILY, PAPER)):
             return parsed.path
         if re.fullmatch(re.escape(API) + r"(articles|lives)/[1-9][0-9]{0,15}", url):
@@ -208,6 +215,85 @@ def popular(body):
     return dict(code=0, data=dict(list=rows[:3])), stamps, len(rows)
 
 
+ARTICLE_ROUTES = {
+    "/ithome/it": r"https://www\.ithome\.com/[0-9]{1,4}/[0-9]{1,5}/[0-9]{1,5}\.htm",
+    "/ithome/ranking/24h": r"https://www\.ithome\.com/[0-9]{1,4}/[0-9]{1,5}/[0-9]{1,5}\.htm",
+    "/bjnews/cat/depth": r"https://www\.bjnews\.com\.cn/detail/[0-9]{10,20}\.html",
+}
+
+
+def article_epoch(value):
+    if not value:
+        raise DetailError(["missing_publication_time"])
+    if not re.fullmatch(r"[0-9]{4}([/-])[0-9]{1,2}\1[0-9]{1,2} [0-9]{1,2}:[0-9]{2}(:[0-9]{2})?", value):
+        raise DetailError(["unsupported_publication_time_format"])
+    try:
+        fmt = "%Y-%m-%d %H:%M" + (":%S" if value.count(":") == 2 else "")
+        date = datetime.strptime(value.replace("/", "-"), fmt)
+    except ValueError:
+        raise DetailError(["invalid_publication_time"]) from None
+    return int(date.replace(tzinfo=timezone(timedelta(hours=8))).timestamp())
+
+
+def articles(route, body, read):
+    data = inspect_articles(dict(route=route, list=body))
+    links = data["links"]
+    if (len(links) != 3 or any(not isinstance(link, str) or not re.fullmatch(ARTICLE_ROUTES[route], link)
+                               for link in links) or len(set(links)) != 3):
+        raise ValueError("invalid_feed")
+    pages, stamps = {}, {}
+    for link in links:
+        pages[link] = read(link)
+        value, = inspect_articles(dict(route=route, pages=[pages[link]]))
+        stamps[link] = article_epoch(value)
+    return data["list"], pages, stamps, data["count"]
+
+
+def flashes(body):
+    """Replay only a single plain newsflash list. Never evaluate page scripts."""
+    matches = re.findall(r"window\.initialState=(\{[^\r\n]*\})", body)
+    if len(matches) != 1 or body.count("window.initialState=") != 1:
+        raise ValueError("invalid_feed")
+    state = parse_object(matches[0])
+    if state.get("isEncrypt", False) is not False:
+        raise ValueError("invalid_feed")
+    pending, lists = [state], []
+    while pending:
+        obj = pending.pop()
+        if isinstance(obj, dict):
+            if isinstance(obj.get("itemList"), list):
+                lists.append(obj["itemList"])
+            pending.extend(obj.values())
+        elif isinstance(obj, list):
+            pending.extend(obj)
+    if len(lists) != 1 or not lists[0]:
+        raise ValueError("invalid_feed")
+    rows = lists[0]
+    stamps = {}
+    for row in rows[:3]:
+        if not isinstance(row, dict) or row.get("itemType") == 0:
+            raise ValueError("invalid_feed")
+        item = row.get("templateMaterial", row)
+        if not isinstance(item, dict):
+            raise ValueError("invalid_feed")
+        key, stamp, title = (item.get(k) for k in ("itemId", "publishTime", "widgetTitle"))
+        if (not re.fullmatch(r"[1-9][0-9]{0,18}", str(key))
+                or (type(key) is int and key > 2**53 - 1)
+                or type(stamp) is not int or not 10**12 <= stamp < 10**13
+                or not isinstance(title, str) or not title.strip()):
+            raise ValueError("invalid_feed")
+        link = TARGETS["/36kr/newsflashes"] + "/" + str(key)
+        if link in stamps:
+            raise ValueError("invalid_feed")
+        stamps[link] = stamp // 1000
+    return body, stamps, len(rows)
+
+
+def flash_html(rows):
+    return '<html><title>36Kr</title><script>window.initialState=' + json.dumps(
+        dict(itemList=rows)).replace("<", "\\u003c") + ';</script></html>'
+
+
 def caixin_wire(body):
     data = parse_object(body).get("data")
     rows = data.get("list") if isinstance(data, dict) else None
@@ -288,12 +374,16 @@ def sample(route, read):
     body = read(target)
     pages, stamps = {}, {}
     details = {}
-    if route in ("/thepaper/sidebar", "/thepaper/featured"):
+    if route in ARTICLE_ROUTES:
+        body, pages, stamps, details["list_items"] = articles(route, body, read)
+    elif route in ("/thepaper/sidebar", "/thepaper/featured"):
         body, pages, stamps, details["list_items"] = paper(route, body, read)
     elif route == "/zhihu/daily":
         body, pages, stamps, details["list_items"] = daily(body, read)
     elif route == "/bilibili/popular/all":
         body, stamps, details["list_items"] = popular(body)
+    elif route == "/36kr/newsflashes":
+        body, stamps, details["list_items"] = flashes(body)
     elif route == "/caixin/k":
         body, stamps, details["list_items"] = caixin_wire(body)
         details["http_identifiers"] = len(stamps)
@@ -337,6 +427,21 @@ def smoke():
     board = [dict(word=f"Topic {i}", rawUrl=f"https://www.baidu.com/s?wd={i}") for i in range(3)]
     data = json.dumps(dict(data=dict(curBoardName="Board", cards=[dict(content=board)])))
     inputs = {TARGETS["/baidu/top"]: '<div id="sanRoot"><!--s-data:' + data + '--></div>'}
+    anchors = [f'<a href="https://www.ithome.com/0/123/{i}.htm">Story {i}</a>' for i in range(100, 105)]
+    inputs[TARGETS["/ithome/it"]] = '<div id="list"><div class="fl"><ul>' + "".join(
+        f'<li><div><h2>{a}</h2></div></li>' for a in anchors) + '</ul></div></div>'
+    inputs[TARGETS["/ithome/ranking/24h"]] = '<ul id="d-1">' + "".join(f'<li>{a}</li>' for a in anchors) + '</ul>'
+    inputs[TARGETS["/bjnews/cat/depth"]] = '<div id="waterfall-container">' + "".join(
+        f'<div class="pin_demo"><a href="https://www.bjnews.com.cn/detail/1798646400{i}.html">Story {i}</a></div>'
+        for i in range(100, 105)) + '</div>'
+    for i in range(100, 103):
+        inputs[f"https://www.ithome.com/0/123/{i}.htm"] = (
+            '<div id="paragraph">Article</div><span id="pubtime_baidu">2026/12/30 9:30:00</span>')
+        inputs[f"https://www.bjnews.com.cn/detail/1798646400{i}.html"] = (
+            '<div id="contentStr">Article</div><div class="left-info"><span class="timer">2026-12-30 09:30:00</span></div>')
+    inputs[TARGETS["/36kr/newsflashes"]] = flash_html([
+        dict(templateMaterial=dict(itemId=str(i), publishTime=1798646400123-i*1000,
+                                   widgetTitle=f"Flash {i}", widgetContent="News")) for i in range(1, 6)])
     inputs[TARGETS["/caixin/k"]] = json.dumps(dict(data=dict(list=[
         dict(oneline_news_code=str(i), title=f"Wire {i}", text="News", ts=1798646400123-i*1000, audios={})
         for i in range(1, 6)])))
@@ -387,7 +492,7 @@ if __name__ == "__main__":
         smoke()
         sys.exit(0)
     events = [{"binding": {}, "type": "start"}]
-    with_details = ("/wallstreetcn/news", "/zhihu/daily", "/thepaper/sidebar", "/thepaper/featured")
+    with_details = (*ARTICLE_ROUTES, "/wallstreetcn/news", "/zhihu/daily", "/thepaper/sidebar", "/thepaper/featured")
     reader = Reader(SimpleNamespace(events=events, append=events.append), pipe.ORIGIN,
                     policy=dict(probe.POLICY, max_requests=4 if args.live in with_details else 1,
                                 max_redirects=0))

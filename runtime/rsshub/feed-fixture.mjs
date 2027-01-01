@@ -14,6 +14,7 @@ const broadcast = route === '/cctv/tv/lm/xwlb';
 const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
 const articles = ['/ithome/it', '/ithome/ranking/24h', '/bjnews/cat/depth'].includes(route);
 const fixed = new Map([
+  ['/ifeng/news', 'https://news.ifeng.com/'],
   ['/ithome/it', 'https://it.ithome.com/'],
   ['/ithome/ranking/24h', 'https://www.ithome.com/block/rank.html'],
   ['/bjnews/cat/depth', 'https://www.bjnews.com.cn/depth'],
@@ -31,7 +32,7 @@ const fixed = new Map([
 assert(fixed.has(route) || broadcast || cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
 if (fixed.has(route)) {
   assert.equal(index, fixed.get(route));
-  if (articles) assert.equal(Object.keys(pages).length, 3);
+  if (articles || route === '/ifeng/news') assert.equal(Object.keys(pages).length, 3);
   else assert(Object.keys(pages).length <= (['/wallstreetcn/news', '/zhihu/daily', '/thepaper/sidebar',
     '/thepaper/featured'].includes(route) ? 3 : 0));
 }
@@ -52,6 +53,7 @@ const direct = {
   '/thepaper/featured': ['thepaper-featured-DqLGkmtI', 'thepaper-utils-CT640ybD'],
 };
 globalThis.fixtureRead = async (url, options) => {
+  if (route === '/ifeng/news' && url === 'https://news.ifeng.com') url += '/';
   if (route === '/thepaper/featured' && url === 'https://m.thepaper.cn') url += '/';
   calls.push(url);
   assert.equal(options?.method?.toUpperCase() ?? 'GET', 'GET');
@@ -63,7 +65,7 @@ globalThis.fixtureRead = async (url, options) => {
     assert(Object.hasOwn(pages, url));
     return pages[url];
   }
-  assert(articles || broadcast || cctv || route === '/yicai/latest' || route === '/wallstreetcn/news');
+  assert(articles || broadcast || cctv || route === '/ifeng/news' || route === '/yicai/latest' || route === '/wallstreetcn/news');
   if (broadcast) {
     assert.match(url, /^https:\/\/tv\.cctv\.com\/lm\/xwlb\/day\/[0-9]{8}\.shtml$/);
     assert(calls.length <= 4);

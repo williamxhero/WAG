@@ -127,6 +127,8 @@ test('reviewed pools retain source failures but do not quarantine shared admissi
 test('reviewed candidates require explicit selection in their own layer', () => {
   const env = { WAG_SEARCH_REVIEWED_ONLY: '1' };
   assert.deepEqual(enginePoolConfig(env).pools.general, ['yandex']);
+  assert.deepEqual(enginePoolConfig({ ...env, WAG_SEARCH_EXPLICIT_GENERAL: 'yacy' }).pools.general,
+    ['yandex', 'yacy']);
   assert.deepEqual(enginePoolConfig({ ...env, WAG_SEARCH_ENGINE_POOL_GENERAL: '360search,s1search' }).pools.general,
     ['360search', 's1search']);
   assert.deepEqual(enginePoolConfig({ ...env, WAG_SEARCH_ENGINE_POOL_GENERAL: 'Yahoo,Fynd,grokipedia,yahoo news' }).pools.general,

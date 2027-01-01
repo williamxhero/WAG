@@ -1,4 +1,4 @@
-"""Exercise web and stock image adapters with synthetic responses only."""
+"""Exercise web, news and stock image adapters with synthetic responses only."""
 import unittest
 from unittest.mock import patch
 from urllib.parse import quote_plus
@@ -82,6 +82,46 @@ CASES = {
 
 
 class CandidateTests(unittest.TestCase):
+    def test_day_news_requests_and_publication_precision(self):
+        def adapter(name):
+            config = next(row for row in settings["engines"] if row["name"] == name)
+            return load_engine(dict(config, disabled=False, inactive=False))
+
+        def request(engine, window):
+            params = dict(time_range=window, pageno=1, method="GET", cookies={}, headers={},
+                          searxng_locale="zh-CN", safesearch=1)
+            engine.request(QUERY, params)
+            self.assertEqual(params["method"], "GET")
+            return params.get("url")
+
+        # A time-range flag can mean only month and year.
+        italian = adapter("il post")
+        self.assertTrue(italian.time_range_support)
+        self.assertTrue(request(italian, "month"))
+        self.assertFalse(request(italian, "day"))
+        for name in ("brave.news", "qwant news"):
+            with self.subTest(name=name):
+                self.assertFalse(adapter(name).time_range_support)
+
+        findborg = adapter("findborg news")
+        self.assertEqual(request(findborg, "day"),
+                         f"https://www.findborg.com/apis/proxy.php?q={quote_plus(QUERY)}&type=news&time=day")
+        for age, expected in (("2026-12-31T10:30:00+00:00", "2026-12-31T10:30:00+00:00"),
+                              ("3 hours ago", None), (None, None)):
+            with self.subTest(age=age):
+                hit = dict(url=PAGE, title=QUERY, description="Text", age=age)
+                row, = findborg.response(GuardedResponse(200, json={"data": {"results": [hit]}}))
+                self.assertEqual((row.url, row.title), (PAGE, QUERY))
+                self.assertEqual(row.publishedDate.isoformat() if row.publishedDate else None, expected)
+
+        tonline = adapter("tonline news")
+        self.assertEqual(request(tonline, "day"),
+                         f"https://suche.t-online.de/news?q={quote_plus(QUERY)}&mandant=toi&dia=suche&ptl=std&age=d&page=1")
+        body = (f'<div id="portal_re"><div class="doc"><a class="tMMReshl" href="{PAGE}">{QUERY}</a>'
+                '<div class="tMMRest">Text</div></div></div>')
+        row, = tonline.response(GuardedResponse(200, text=body))
+        self.assertEqual((row.url, row.title, row.publishedDate), (PAGE, QUERY, None))
+
     def test_yacy_general_and_images_share_the_configured_endpoint(self):
         configs = {c["name"]: c for c in settings["engines"] if c["engine"] == "yacy"}
         web = load_engine(dict(configs["yacy"], disabled=False))

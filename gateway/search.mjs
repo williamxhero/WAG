@@ -834,6 +834,15 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   if (partial && (routed?.results ?? verifiedResults).length === 0) {
     throw protectionRefusal(protectionReason(protection), protection);
   }
+  // Free-only protected searches skip provider fusion. Report the same provenance
+  // without scheduling publisher reads or upgrading engine dates to page proof.
+  if (protection && !routed && !release && !images && !pageOnly && !verifiedParams) {
+    verifiedResults = verifiedResults.map(item => {
+      const evidence = evaluateSpec82Evidence({}, {}, { auxiliary: item.temporal_evidence, checked_at: retrievedAt });
+      return { ...item, provider: 'searxng', providers: ['searxng'], cluster_representative: false,
+        policy: evidencePolicy, date_level: evidence.evidence_level, state: evidence.status, spec82_evidence: evidence };
+    });
+  }
   // Record only what the responses establish. A relaxed retry can hide an earlier
   // failure, and a successful fallback must never carry a zero-result diagnosis.
   let zeroResultReason;

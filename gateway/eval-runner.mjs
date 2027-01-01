@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { classifyReadiness, DEADLINE_KINDS, dimensionSummaries, evaluateGates, isEvaluationReportFileName, latestSnapshotText, REPORT_VERSION, safeArtifactId, summarizeCases, toolSummaries } from './eval-core.mjs';
+import { searchReadinessDiagnostic } from './readiness.mjs';
 import { evaluateCase, searchQualityChecks } from './eval-case.mjs';
 import { createOutboundProtectionState } from './outbound-protection.mjs';
 import { replayReleaseSearch } from './release-search-evidence.mjs';
@@ -99,7 +100,10 @@ function readinessQuality(body, scope) {
     { name: 'core-ready', passed: readiness.core_ready },
     { name: 'core-dependencies-ready', passed: readiness.core_ready && (body?.dependencies ?? []).filter(item => (item?.scope ?? 'core') === 'core').every(item => item?.ok === true) },
   ]);
-  return assertQuality([{ name: 'public-connectivity-ready', passed: readiness.public_ready }]);
+  const search = Array.isArray(body?.dependencies)
+    ? body.dependencies.find(item => item?.name === 'searxng_search' && item.scope === 'public_connectivity') : undefined;
+  return assertQuality([{ name: 'public-connectivity-ready', passed: readiness.public_ready,
+    search_diagnostic: searchReadinessDiagnostic(search) }]);
 }
 function evidenceChecks(value) {
   const retrieved = value?.temporal_evidence?.find(item => item.kind === 'retrieved_at');
@@ -277,8 +281,20 @@ async function main() {
     await runCase(cases, artifacts, { id: 'read-rendered', name: 'JavaScript-rendered page extraction', category: 'render', dimension: 'connectivity', retry: true, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.render.url, render: 'always', output: 'markdown' }), quality: payload => assertQuality([{ name: 'expected-text', passed: String(payload.markdown ?? '').includes(samples.render.expected_text) }, ...evidenceChecks(payload)]) });
     for (const output of ['screenshot', 'pdf']) await runCase(cases, artifacts, { id: `read-${output}`, name: `Rendered ${output}`, category: 'artifact', dimension: 'connectivity', retry: true, tool: 'web_read', run: async () => { const result = await callTool(client, 'web_read', { url: samples.static.url, render: 'always', output }); const artifact = artifactFrom(result.payload, output, `read-${output}`); if (!artifact) throw new Error(`missing ${output} artifact`); return { ...result, artifact }; }, quality: (_payload, outcome) => assertQuality([{ name: 'non-empty-artifact', passed: Number(outcome.artifact?.bytes) > 100 }]) });
     await runCase(cases, artifacts, { id: 'gateway-health', name: 'Authenticated gateway health', category: 'health', tool: 'health', run: async () => { const start = now(); const response = await fetchEvaluation(gatewayUrl.replace('/mcp', '/healthz'), { headers: { authorization: `Bearer ${token}` } }); const totalMs = elapsed(start); return { payload: { status: response.status }, total_ms: totalMs, first_valid_result_ms: totalMs, stages_ms: { http_ms: totalMs } }; }, quality: payload => assertQuality([{ name: 'returns-200', passed: payload.status === 200 }]) });
-    await runCase(cases, artifacts, { id: 'gateway-ready', name: 'Core dependency readiness', category: 'health', tool: 'ready', run: async () => { const start = now(); const response = await fetchEvaluation(gatewayUrl.replace('/mcp', '/readyz'), { headers: { authorization: `Bearer ${token}` } }); const body = await response.json(); const totalMs = elapsed(start); return { payload: { body }, total_ms: totalMs, first_valid_result_ms: totalMs, stages_ms: { http_ms: totalMs } }; }, quality: payload => readinessQuality(payload.body, 'core') });
-    await runCase(cases, artifacts, { id: 'gateway-public', name: 'Public connectivity readiness', category: 'health', dimension: 'connectivity', tool: 'ready', run: async () => { const start = now(); const response = await fetchEvaluation(gatewayUrl.replace('/mcp', '/readyz'), { headers: { authorization: `Bearer ${token}` } }); const body = await response.json().catch(() => null); const totalMs = elapsed(start); return { payload: { body }, total_ms: totalMs, first_valid_result_ms: totalMs, stages_ms: { http_ms: totalMs } }; }, quality: payload => readinessQuality(payload.body, 'public') });
+    // Both dimensions grade the same instant, even across a snapshot expiry.
+    let readinessRequest;
+    async function fetchReadiness() {
+      const start = now();
+      const response = await fetchEvaluation(gatewayUrl.replace('/mcp', '/readyz'), { headers: { authorization: `Bearer ${token}` } });
+      const body = await response.json();
+      const totalMs = elapsed(start);
+      return { payload: { body }, total_ms: totalMs, first_valid_result_ms: totalMs, stages_ms: { http_ms: totalMs } };
+    }
+    const readOnce = () => readinessRequest ??= fetchReadiness();
+    await runCase(cases, artifacts, { id: 'gateway-ready', name: 'Core dependency readiness', category: 'health',
+      tool: 'ready', run: readOnce, quality: payload => readinessQuality(payload.body, 'core') });
+    await runCase(cases, artifacts, { id: 'gateway-public', name: 'Public connectivity readiness', category: 'health',
+      dimension: 'connectivity', tool: 'ready', run: readOnce, quality: payload => readinessQuality(payload.body, 'public') });
     await runCase(cases, artifacts, { id: 'eval-api-auth', name: 'Evaluation API rejects missing token', category: 'security', expectation: 'expected_security', expected_outcome: { http_status: 401 }, tool: 'authentication', run: async () => { const start = now(); const response = await fetchEvaluation(gatewayUrl.replace('/mcp', '/api/evals')); const totalMs = elapsed(start); return { payload: { status: response.status }, total_ms: totalMs, first_valid_result_ms: totalMs, stages_ms: { http_ms: totalMs } }; } });
     await runCase(cases, artifacts, { id: 'auth-required', name: 'Health endpoint rejects missing token', category: 'security', expectation: 'expected_security', expected_outcome: { http_status: 401 }, tool: 'authentication', run: async () => { const start = now(); const response = await fetchEvaluation(gatewayUrl.replace('/mcp', '/healthz')); const totalMs = elapsed(start); return { payload: { status: response.status }, total_ms: totalMs, first_valid_result_ms: totalMs, stages_ms: { http_ms: totalMs } }; } });
     await runCase(cases, artifacts, { id: 'ssrf-loopback', name: 'Loopback URL is rejected', category: 'security', expectation: 'expected_security', expected_outcome: { kinds: ['ssrf_blocked'], blocked_reason: 'non_public_address' }, tool: 'web_read', run: () => callTool(client, 'web_read', { url: samples.security.loopback_url, render: 'never', output: 'markdown' }) });

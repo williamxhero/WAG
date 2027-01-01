@@ -35,6 +35,25 @@ function publicDependency(name, evidence, supportedStatuses, lookupStatus, durat
     ...(status === 'unknown' || status === 'not_checked' ? { public_unknown: true } : {}) };
 }
 
+// Only classify observations carried by the snapshot. Zero retained hits can
+// follow filtering, and zero responders does not prove an upstream outage.
+export function searchReadinessDiagnostic(search) {
+  if (search?.lookup_reason === 'evidence_expired') return 'evidence_expired';
+  if (search?.lookup_reason === 'evidence_unknown') return 'evidence_unknown';
+  if (search?.lookup_reason != null) return 'lookup_blocked';
+  if (search?.status === 'passed') return 'passed';
+  if (search?.status === 'refused') return 'refused';
+  if (search?.status !== 'degraded') return 'evidence_unknown';
+  if (search.reason === 'operation_failed') return 'operation_failed';
+  const { result_count: hits, responsive_engine_count: responders } = search;
+  if (Number.isSafeInteger(responders) && responders >= 0 && Number.isSafeInteger(hits) && hits >= 0) {
+    if (responders === 0) return 'no_responsive_engines';
+    if (hits === 0) return 'empty_with_responses';
+    if (responders < 2) return 'insufficient_responsive_engines';
+  }
+  return search.reason === 'quality_failed' ? 'quality_failed' : 'degraded';
+}
+
 function validDescriptor(value) {
   if (value?.version !== 2 || value.contract !== 'wag.outbound.v2' || typeof value.enabled !== 'boolean') return false;
   if (!value.enabled) return Object.keys(value).length === 3;
@@ -172,6 +191,7 @@ export function createReadiness({ searxUrl, crawlUrl, crawlToken, protectionStat
       : remaining !== null && remaining <= 0 ? 'evidence_expired'
       : identityMatches && snapshot.available && evidence === undefined ? 'evidence_unknown' : null);
     if (lookupReason) search.lookup_reason = egress.lookup_reason = lookupReason;
+    search.diagnostic = searchReadinessDiagnostic(search);
     if (searxng.ok && localConfigured && (!nativeEnabled || snapshot.identity && !identityMatches)) {
       searxng.ok = false;
       searxng.error = { kind: 'protection_identity_mismatch', message: 'SearXNG protection identity differs from WAG configuration' };

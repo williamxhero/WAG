@@ -3,6 +3,13 @@ import test from 'node:test';
 import { evaluateCase, searchQualityChecks } from './eval-case.mjs';
 import { evaluateGates, summarizeCases } from './eval-core.mjs';
 
+test('zero-result diagnostics explain a failed quality check without passing it or reflecting arbitrary text', () => {
+  const checks = (reason, results = []) => searchQualityChecks({ results, zero_result_reason: reason }, 'example.org')[0];
+  assert.deepEqual(checks('confirmed_empty'), { name: 'has-results', passed: false, zero_result_reason: 'confirmed_empty' });
+  assert.deepEqual(checks('private backend text'), { name: 'has-results', passed: false });
+  assert.deepEqual(checks('confirmed_empty', [{}]), { name: 'has-results', passed: true });
+});
+
 test('search quality uses DNS labels and validates source and UTC retrieval evidence', () => {
   const at = '2026-12-05T10:00:00Z';
   const row = (url, host, retrieved = at, origin = 'gateway.clock') => ({

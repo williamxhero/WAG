@@ -1,5 +1,5 @@
 import { domainToASCII } from 'node:url';
-import { deadlineKind, noProtectionRetry, runWithRetries } from './eval-core.mjs';
+import { deadlineKind, noProtectionRetry, runWithRetries, zeroResultDiagnostic } from './eval-core.mjs';
 
 export function evaluationErrorInfo(error, sanitizeMessage = message => message) {
   const payload = error?.payload ?? error;
@@ -52,7 +52,7 @@ export function searchQualityChecks(payload, expectedDomain) {
   const hosts = results.map(item => resultHostname(item?.url));
   const expected = expectedSearchHostname(expectedDomain);
   return [
-    { name: 'has-results', passed: results.length > 0 },
+    { name: 'has-results', passed: results.length > 0, ...zeroResultDiagnostic(payload) },
     { name: 'expected-domain', passed: expected !== null && hosts.some(host => host === expected || host?.endsWith('.' + expected)) },
     { name: 'search-provenance', passed: results.length > 0 && results.every((item, index) =>
       hosts[index] !== null && item?.source?.url === item?.url && typeof item.source.host === 'string'

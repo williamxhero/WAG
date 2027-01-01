@@ -20,6 +20,34 @@ function nativeStatus(status, entries) {
       deadline_exceeded: false, ...entry })) };
 }
 
+test('empty image recall distinguishes admission, evidence and discarded candidates', async () => {
+  const search = (entries, results = []) => searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query: 'museum', categories: 'images' },
+    enginePools: { images: ['bing'] },
+    fetchImpl: async () => Response.json({ results, outbound_protection: nativeStatus('complete',
+      entries.map(entry => ({ category: 'images', ...entry }))) }),
+  });
+  const empty = { status: 'admitted', outcome: 'empty', result_count: 0 };
+  assert.equal((await search([empty])).zero_result_reason, 'confirmed_empty');
+  assert.equal((await search([{ status: 'skipped' }])).zero_result_reason, 'no_engine_admitted');
+  assert.equal((await search([{ ...empty, result_count: null }])).zero_result_reason, 'unknown');
+  const ok = { status: 'admitted', outcome: 'ok', result_count: 1 };
+  const row = { engine: 'bing', title: 'museum', url: 'https://example.org/museum' };
+  assert.equal((await search([ok], [row])).zero_result_reason, 'no_eligible_results');
+  const hit = await search([ok], [{ ...row, img_src: 'https://example.org/image.png' }]);
+  assert.equal(hit.results.length, 1);
+  assert.equal(Object.hasOwn(hit, 'zero_result_reason'), false);
+});
+
+test('empty relaxed recall preserves evidence of first-attempt failures', async () => {
+  let calls = 0;
+  const result = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'museum' },
+    engineHealth: createEngineHealth(), enginePools: { general: ['bing', 'other'] },
+    fetchImpl: async () => Response.json({ results: [], unresponsive_engines: ++calls === 1 ? [['bing', 'timeout']] : [] }) });
+  assert.equal(calls, 2);
+  assert.equal(result.zero_result_reason, 'engine_failure_reported');
+});
+
 test('Fynd compact Han queries require title evidence before routing or counting results', async () => {
   const rows = [
     ['fynd', '钱包下载'], ['fynd', '故宫博物院院刊'], ['s1search', 'Museum'],

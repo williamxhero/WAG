@@ -10,6 +10,14 @@ import { buildCandidateReadFromToolResult, buildCandidateReadRecord, buildSearch
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
+test('probe retains only known empty-result diagnostics for empty result lists', () => {
+  const probe = (reason, results = []) => buildSearchEvidenceRecord({ params: { query: 'museum' },
+    response: { query: 'museum', results, zero_result_reason: reason } });
+  assert.equal(probe('no_engine_admitted').zero_result_reason, 'no_engine_admitted');
+  assert.equal(Object.hasOwn(probe('private backend text'), 'zero_result_reason'), false);
+  assert.equal(Object.hasOwn(probe('upstream_empty', [{}]), 'zero_result_reason'), false);
+});
+
 test('coverage separates releases, excluded hours, refusals and missing intervals', () => {
   const hour = h => '2026-12-20T' + h + ':00:00.000Z';
   const identity = { artifact_digest: 'a'.repeat(64), registry_digest: 'b'.repeat(64), config_digest: 'c'.repeat(64) };

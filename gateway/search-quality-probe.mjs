@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { zeroResultDiagnostic } from './eval-core.mjs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -74,6 +75,7 @@ export function buildSearchEvidenceRecord({ traceId, params, response }) {
     query: response?.query ?? null,
     query_echo_ok: checkUtf8Echo(params?.query, response?.query),
     number_of_results: response?.number_of_results ?? null,
+    ...zeroResultDiagnostic(response),
     time_range: response?.time_range ?? null,
     time_range_applied: response?.time_range_applied ?? null,
     time_range_enforced: response?.time_range_enforced ?? null,

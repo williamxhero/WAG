@@ -1,5 +1,13 @@
 export const REPORT_VERSION = 1;
 
+export const ZERO_RESULT_REASONS = Object.freeze(['engine_failure_reported', 'no_eligible_results',
+  'upstream_empty', 'no_engine_admitted', 'confirmed_empty', 'unknown']);
+
+export function zeroResultDiagnostic(payload) {
+  return Array.isArray(payload?.results) && !payload.results.length && ZERO_RESULT_REASONS.includes(payload.zero_result_reason)
+    ? { zero_result_reason: payload.zero_result_reason } : {};
+}
+
 export const DEADLINE_KINDS = Object.freeze(['timeout', 'upstream_timeout', 'egress_timeout']);
 
 export function deadlineKind(error, seen = new Set()) {

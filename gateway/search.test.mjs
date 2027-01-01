@@ -354,6 +354,25 @@ test('required native identity rejects missing, malformed or drifted replies bef
   }
 });
 
+test('protected news without a time filter reports a confirmed empty response once', async () => {
+  const summary = nativeStatus('complete', [{ engine: 'chinaso news', status: 'admitted',
+    outcome: 'empty', result_count: 0, reservations: 1, connection_attempts: 1, http_attempts: 1 }]);
+  let sends = 0;
+  const result = await searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query: 'report', categories: 'news', news_mode: 'ranked' },
+    enginePools: { news: ['chinaso news'] },
+    protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+    fetchImpl: async () => {
+      sends++;
+      return Response.json({ results: [], outbound_protection: summary });
+    },
+  });
+  assert.equal(sends, 1);
+  assert.equal(result.attempts, 1);
+  assert.equal(result.zero_result_reason, 'confirmed_empty');
+  assert.equal(result.stages_ms.search_retry_ms, undefined);
+});
+
 test('ordinary empty retry does not hide a subsequent native refusal', async () => {
   const refusal = nativeStatus('unfinished', [{ status: 'unfinished', reason: 'unfinished_attempt', deadline_exceeded: true }]);
   const responses = [{ results: [], outbound_protection: nativeStatus('complete', [{ status: 'admitted', outcome: 'empty' }]) },

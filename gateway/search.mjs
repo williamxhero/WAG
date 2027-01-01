@@ -587,7 +587,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const emptyFirst = !Array.isArray(body.results) || body.results.length === 0;
   // Strict opt-in: when a caller pins a time window and asks for strict handling, an empty first
   // response is a real answer about that window — the filter is never silently dropped to retry.
-  const mayRelax = !images && !release && !(strictWindow && requestedTimeRange);
+  // A protected search with no time filter would repeat the same outbound request.
+  const mayRelax = !images && !release && (requestedTimeRange ? !strictWindow : !protection);
   // Legacy replies can report an engine challenge inside an HTTP 200. Never
   // hide that signal behind an empty-result retry or a provider fallback.
   function stopLegacyRecall() {

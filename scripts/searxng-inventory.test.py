@@ -12,6 +12,22 @@ inventory = runpy.run_path(str(Path(__file__).with_name("searxng-inventory.py"))
 
 
 class InventoryTests(unittest.TestCase):
+    def test_ranked_domains_count_queries_and_preserve_unknown_order(self):
+        base = dict(engine="site", status=200, results=20, sources=["site"],
+                    unresponsive=[], domain_hits=2)
+        report = self.report([dict(name="site", engine="shared")], [
+            base, dict(base, domain_ranks=[10, 15]), dict(base, domain_ranks=[11, 20]),
+            dict(base, domain_hits=0), dict(base, status=403, domain_ranks=[1, 2])])
+        self.assertEqual(report["engines"][0]["target_domain_ranking"],
+                         dict(top10=1, later_only=1, no_hit=1, unknown=1))
+
+    def test_invalid_target_positions_are_rejected(self):
+        for ranks in (None, "12", [], [1], [True, 2], [0, 2], [1, 21], [2, 2], [3, 2], [1, 2.5]):
+            with self.subTest(ranks=ranks), self.assertRaisesRegex(ValueError, "invalid target domain ranks"):
+                self.report([dict(name="site", engine="shared")], [
+                    dict(engine="site", status=200, results=20, sources=["site"],
+                         unresponsive=[], domain_hits=2, domain_ranks=ranks)])
+
     def test_module_key_hint_does_not_execute_or_disclose_defaults(self):
         for declaration in ("api_key = 'private-marker'", "api_key: str = read_secret()"):
             with self.subTest(declaration=declaration):

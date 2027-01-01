@@ -4,7 +4,7 @@ import { filterLowQualityResults, normalizeSearchBatch, normalizeUrlForDedup, st
 import { applyEnginePool, createEngineHealth, enginePoolConfig, failureClasses } from './engine-health.mjs';
 import { evaluateResultEvidence, evaluateVerifiedStatus, normalizeNewsMode, normalizeVerifiedParams, resolveNewsWindow, aggregatePublisherEvidence } from './news-verified.mjs';
 import { parseProtectionJson, parseSearchProtection, protectionReason, protectionRefusal } from './outbound-protection.mjs';
-import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { evaluateSpec82Evidence, verifiedPublisherPage } from './spec82-evidence.mjs';
 import { inconsistentEnginePool } from './probe-response.mjs';
 
 const searchParameters = ['categories', 'engines', 'language'];
@@ -39,12 +39,23 @@ export function publicationDateCoverage(results) {
   const rows = Array.isArray(results) ? results : [];
   const publishedAt = rows.filter(item => typeof item?.published_at === 'string' && item.published_at).length;
   const publishedOn = rows.filter(item => typeof item?.published_on === 'string' && item.published_on).length;
+  const searchEngineClaims = rows.filter(item => Array.isArray(item?.temporal_evidence)
+    && item.temporal_evidence.some(evidence => evidence?.kind === 'published_at'
+      && (evidence.value || evidence.on) && typeof evidence?.source === 'string' && evidence.source.startsWith('searxng.result.'))).length;
+  const pageVerified = rows.filter(item => {
+    if (item?.spec82_evidence || item?.policy === 'spec82_page_only') return verifiedPublisherPage(item) !== null;
+    const news = item?.news_evidence;
+    return news?.status === 'verified' && news.source_kind === 'page_publisher'
+      && news.verified_eligible === true && news.conflict_count === 0 && (news.published_at || news.published_on);
+  }).length;
   return {
     total: rows.length,
     published_at: publishedAt,
     published_on: publishedOn,
     any_date: rows.filter(item => (typeof item?.published_at === 'string' && item.published_at)
       || (typeof item?.published_on === 'string' && item.published_on)).length,
+    search_engine_claims: searchEngineClaims,
+    page_verified: pageVerified,
   };
 }
 
@@ -782,7 +793,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     const window = resolveNewsWindow({ window: verifiedParams?.news_window, now: Date.parse(checkedAt) });
     verifiedResults = verifiedResults.map(item => {
       const evidence = evaluateSpec82Evidence({}, window, { auxiliary: item.temporal_evidence, checked_at: checkedAt });
-      return { ...item, content: item.content.replace(/^\[WAG publisher [^\n]*\]\n/, ''),
+      return { ...item, content: item.content.replace(/^\[WAG (?:publisher|search engine) [^\n]*\]\n/, ''),
         published_at: null, published_on: null, precision: null, ...(timeRange ? { time_range_status: 'unverified' } : {}),
         provider: 'searxng', providers: ['searxng'], cluster_representative: false,
         policy: evidencePolicy, date_level: evidence.evidence_level, state: evidence.status, spec82_evidence: evidence };

@@ -226,6 +226,7 @@ function publishedPage(url, value) {
 
 test('verified mode reports the full recall set, the bounded read attempts and returns only verified results', async () => {
   const body = candidateBody(5);
+  body.results[0].publishedDate = FRESH;
   const readOrder = [];
   // Four of the five candidates fit the read budget: two fresh, one stale, one with no publisher date.
   const plan = [FRESH, FRESH, STALE, null];
@@ -244,6 +245,8 @@ test('verified mode reports the full recall set, the bounded read attempts and r
   assert.equal(summary.unread_count, 1, 'the candidate the budget never reached is unread');
   assert.equal(readOrder.length, 4);
   assert.equal(summary.verified_count, 2);
+  assert.equal(result.publication_date_coverage.page_verified, 2);
+  assert.equal(result.publication_date_coverage.search_engine_claims, 1);
   assert.equal(summary.stale_count, 1);
   assert.equal(summary.unknown_count, 1, 'a page with no publisher date is unknown, not unread');
   assert.equal(summary.read_failure_count, 0);

@@ -319,13 +319,16 @@ test('native challenge and rate refusals keep usable hits but stop strict page r
   }
 });
 
-test('publicationDateCoverage separates precise instants, calendar days and undated results', () => {
+test('publicationDateCoverage separates date precision, search claims and page-verified dates', () => {
   assert.deepEqual(publicationDateCoverage([
-    { published_at: '2026-12-27T10:00:00Z', published_on: '2026-12-27' },
-    { published_at: null, published_on: '2026-12-26' },
+    { published_at: '2026-12-27T10:00:00Z', published_on: '2026-12-27',
+      temporal_evidence: [{ kind: 'published_at', value: '2026-12-27T10:00:00Z', source: 'searxng.result.publishedDate' }] },
+    { published_at: null, published_on: '2026-12-26',
+      spec82_evidence: { status: 'verified', evidence_level: 'E2' } },
     { published_at: null, published_on: null },
-  ]), { total: 3, published_at: 1, published_on: 2, any_date: 2 });
-  assert.deepEqual(publicationDateCoverage(undefined), { total: 0, published_at: 0, published_on: 0, any_date: 0 });
+  ]), { total: 3, published_at: 1, published_on: 2, any_date: 2, search_engine_claims: 1, page_verified: 0 });
+  assert.deepEqual(publicationDateCoverage(undefined), { total: 0, published_at: 0, published_on: 0, any_date: 0,
+    search_engine_claims: 0, page_verified: 0 });
 });
 
 test('ambiguous native status cannot turn refusal into an empty retry', async () => {

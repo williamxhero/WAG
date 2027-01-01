@@ -436,7 +436,7 @@ export function createProviderRouting({ now = Date.now, providers = [], budget, 
                 state: candidate.news_evidence?.status ?? evidence.status });
               continue;
             }
-            evaluated.set(key, { ...candidate, content: candidate.content.replace(/^\[WAG publisher [^\n]*\]\n/, ''),
+            evaluated.set(key, { ...candidate, content: candidate.content.replace(/^\[WAG (?:publisher|search engine) [^\n]*\]\n/, ''),
               ...(page.source?.url ? { final_url: page.final_url ?? page.source.url, source: { ...candidate.source, ...page.source } } : {}),
               date_level: evidence.evidence_level, state: failed ? 'read_failure' : evidence.status,
               policy: 'spec82_page_only', spec82_evidence: evidence, published_at: evidence.published_at,

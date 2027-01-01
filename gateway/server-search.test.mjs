@@ -31,7 +31,8 @@ const SEARCH_BODY = {
     { title: 'Duplicate copy of the report', url: 'https://publisher.example/2026/10/09/report?utm_source=news', content: 'The full story of the event.', engine: 'yandex', category: 'news' },
   ],
   number_of_results: 3,
-  publication_date_coverage: { total: 3, published_at: 0, published_on: 0, any_date: 0 },
+  publication_date_coverage: { total: 3, published_at: 0, published_on: 0, any_date: 0,
+    search_engine_claims: 0, page_verified: 0 },
 };
 
 async function listen(server) {
@@ -582,7 +583,7 @@ test('web_search auto-opts into news mode for a news category and forwards the n
   // Result set is unchanged in size (recall preserved) but reordered: the article outranks the root.
   assert.equal(payload.results.length, 2);
   assert.deepEqual(payload.publication_date_coverage,
-    { total: 2, published_at: 0, published_on: 1, any_date: 1 });
+    { total: 2, published_at: 0, published_on: 1, any_date: 1, search_engine_claims: 0, page_verified: 0 });
   assert.equal(payload.results[0].url, 'https://publisher.example/2026/10/09/report');
   assert.equal(payload.results.at(-1).url, 'https://home.example/');
   // category / engine / source survive on every result through the reordering.
@@ -627,7 +628,7 @@ test('normal web_search stays compatible: no news keys and unchanged engine orde
   // The pre-existing diagnostics shape is untouched.
   assert.equal(typeof payload.filtered_out, 'number');
   assert.deepEqual(payload.publication_date_coverage,
-    { total: 2, published_at: 0, published_on: 1, any_date: 1 });
+    { total: 2, published_at: 0, published_on: 1, any_date: 1, search_engine_claims: 0, page_verified: 0 });
   assert.equal(typeof payload.trace_id, 'string');
 });
 
@@ -921,6 +922,11 @@ test('web_search advertises the news_mode union and the verified-only controls i
     assert.ok(variants.some(item => (item.const ?? item.enum?.[0]) === literal), `${literal} must be accepted: ${JSON.stringify(mode)}`);
   }
   assert.equal(mode.optional ?? true, true);
+
+  const outputSchema = tools.find(tool => tool.name === 'web_search').outputSchema;
+  const coverage = outputSchema.properties.publication_date_coverage.properties;
+  assert.match(coverage.search_engine_claims.description, /engine/i);
+  assert.match(coverage.page_verified.description, /page/i);
 
   // The verified-only controls are advertised and bounded at the tool boundary.
   assert.deepEqual(schema.properties.news_source.enum, ['searxng', 'feeds', 'gdelt', 'hybrid']);

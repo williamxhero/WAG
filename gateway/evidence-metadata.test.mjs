@@ -182,7 +182,7 @@ test('a zoned search clock can refine a matching local day across UTC midnight',
   }
 });
 
-test('search result dates use publisher metadata before URL evidence', () => {
+test('search result dates use engine metadata before URL evidence', () => {
   const result = normalizeSearchResult({
     title: 'News',
     url: 'https://example.org/2026/10/02/news',
@@ -193,6 +193,7 @@ test('search result dates use publisher metadata before URL evidence', () => {
   assert.equal(result.published_on, '2026-09-30');
   assert.equal(result.precision, 'day');
   assert.equal(result.temporal_evidence[0].source, 'searxng.result.publishedDate');
+  assert.match(result.content, /^\[WAG search engine date: 2026-09-30/);
   assert.equal(result.temporal_evidence.some(item => item.source === 'url.pattern'), false);
 });
 

@@ -308,3 +308,23 @@ export function applyEnginePool({ layer, pools, health, now = Date.now }) {
   }
   return { layer, engines, configured, rejected: validated.rejected, cooling, source: 'config' };
 }
+
+// Local routing only. No provider probe or claim about upstream availability.
+export function describeEnginePools(config, health = createEngineHealth(config)) {
+  const report = {};
+  const at = Date.now();
+  for (const [layer, configured] of Object.entries(config.pools)) {
+    const selection = applyEnginePool({ layer, pools: config.pools, health, now: () => at });
+    const eligible = selection?.engines ?? [];
+    const defaults = layer === 'general' ? config.defaultGeneral
+      : layer === 'images' ? config.defaultImages : configured;
+    report[layer] = {
+      configured,
+      defaults: eligible.filter(name => defaults.includes(name)),
+      explicit_only: eligible.filter(name => !defaults.includes(name)),
+      excluded: selection?.cooling ?? [],
+      rejected: selection?.rejected ?? [],
+    };
+  }
+  return report;
+}

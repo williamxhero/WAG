@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   applyEnginePool,
   classifyFailureReason,
   createEngineHealth,
+  describeEnginePools,
   enginePoolConfig,
   failureClasses,
   parseEngineList,
@@ -12,6 +16,30 @@ import {
   DEFAULT_ENGINE_COOLDOWN_MS,
   DEFAULT_ENGINE_STATE_TTL_MS,
 } from './engine-health.mjs';
+
+test('startup routing applies durable exclusions to defaults and named sources without promoting extras', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wag-routing-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_EXCLUSION_DIR: dir,
+    WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search', WAG_SEARCH_EXPLICIT_GENERAL: 'grokipedia',
+    WAG_SEARCH_ENGINE_POOL_IMAGES: 'naver images,iconify,uxwing', WAG_SEARCH_DEFAULT_IMAGES: 'naver images,iconify' });
+  for (const name of ['naver images', 's1search', 'uxwing']) {
+    writeFileSync(join(dir, encodeURIComponent(name) + '.disabled'), 'timeout\n');
+  }
+  const report = describeEnginePools(config);
+  assert.deepEqual(report.images, { configured: ['naver images', 'iconify', 'uxwing'], defaults: ['iconify'],
+    explicit_only: [], excluded: ['naver images', 'uxwing'], rejected: [] });
+  assert.deepEqual(report.general.defaults, []);
+  assert.deepEqual(report.general.explicit_only, ['grokipedia']);
+  assert.deepEqual(report.strict.defaults, ['chinaso news']);
+});
+
+test('startup routing keeps strict rejections separate and handles unconfigured layers', () => {
+  const report = describeEnginePools(enginePoolConfig({ WAG_SEARCH_ENGINE_POOL_STRICT: 'yandex,chinaso news' }));
+  assert.deepEqual(report.strict.rejected, ['yandex']);
+  assert.deepEqual(report.strict.defaults, ['chinaso news']);
+  assert.deepEqual(report.images.defaults, []);
+});
 
 // Every raw form the SPEC #74 sampling matrix observed must map to a stable class — no dependence on
 // Chinese prose downstream. The table is the acceptance list, not a sample.

@@ -120,6 +120,8 @@ test('tool discovery preserves structured refusals and validates successful sear
   assert.equal(tools.some(tool => tool.name === 'web_browser'), false, 'web_browser must remain removed from MCP discovery');
   const schema = tools.find(tool => tool.name === 'web_search').outputSchema;
   assert.ok(schema.oneOf[0].required.includes('results'));
+  assert.equal(schema.properties.query_hint.type, 'string');
+  assert.match(tools.find(tool => tool.name === 'web_search').description, /concise topic keywords/);
   const refused = await fixture.search({ query: 'home', categories: 'images', engines: 'artic' });
   assert.equal(refused.isError, true);
   assert.equal(refused.structuredContent.error.kind, 'search_engine_not_allowed');

@@ -51,6 +51,28 @@ test('protected free recall reports provenance without publisher reads or date p
   }
 });
 
+test('ChinaSo long-question guidance preserves the request and requires confirmed empty news', async () => {
+  const question = '今年的世界人工智能大会有哪些新成果';
+  for (const [query, engine, count, hint] of [
+    [question, 'chinaso news', 0, true], ['人工智能大会', 'chinaso news', 0, false],
+    [question, 'bing', 0, false], [question, 'chinaso news', null, false],
+    ['World conference on AI', 'chinaso news', 0, false],
+  ]) {
+    let sends = 0;
+    const result = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query, categories: 'news' },
+      enginePools: { news: [engine] }, fetchImpl: async url => {
+        sends++;
+        assert.equal(new URL(url).searchParams.get('q'), query);
+        return Response.json({ results: [], outbound_protection: nativeStatus('complete', [
+          { engine, status: 'admitted', outcome: 'empty', result_count: count, reservations: 1, connection_attempts: 1, http_attempts: 1 },
+        ]) });
+      } });
+    assert.equal(sends, 1);
+    assert.equal(result.zero_result_reason, count === null ? 'unknown' : 'confirmed_empty');
+    assert.equal(Object.hasOwn(result, 'query_hint'), hint);
+  }
+});
+
 test('off-pool admissions cannot supply results, cause retries or exclude a different engine', async () => {
   const config = enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search',
     WAG_SEARCH_EXPLICIT_GENERAL: 'kozmonavt' });

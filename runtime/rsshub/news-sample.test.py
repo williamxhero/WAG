@@ -23,6 +23,43 @@ def payload(**data):
 
 
 class Samples(unittest.TestCase):
+    def test_page_date_requires_a_page_instant_without_feed_input(self):
+        url = "https://news.ifeng.com/c/Story001"
+        now = "2027-01-01T02:00:00.000Z"
+        proof = dict(status="verified", precision="instant", published_at="2027-01-01T08:00:00+08:00")
+        for changes, expected in [({}, 1798761600), (dict(status="out_of_window"), 1798761600),
+                                  (dict(status="unknown"), "unconfirmed"), (dict(status="claimed"), "unconfirmed"),
+                                  (dict(precision="day"), "day"), (dict(published_at=None), "unconfirmed"),
+                                  (dict(precision="unknown-timezone"), "unknown-timezone"),
+                                  (dict(reason="conflicting_evidence"), "rejected")]:
+            with patch.object(news.probe, "evidence_bridge", return_value={"evidence": {**proof, **changes}}) as bridge:
+                self.assertEqual(news.page_date(url, "body", now), expected)
+                bridge.assert_called_once_with(dict(operation="evaluate", now=now, window="rolling_24h",
+                                                    html="body", page_url=url, validated_url=url, retrieved_at=now))
+
+    def test_page_comparison_preserves_missing_and_disagreeing_rows(self):
+        links = [f"https://news.ifeng.com/c/Story00{i}" for i in range(3)]
+        feed = dict(format="rss", pubdate_items=3, items=[
+            dict(page_url=url, feed_dates=[dict(raw="Fri, 01 Jan 2027 00:00:00 GMT")]) for url in links])
+        parsed = ({}, dict.fromkeys(links, 1798761600), 3)
+        with patch.object(news, "ifeng", return_value=parsed), patch.object(news, "render_fixture", return_value=feed):
+            read = Mock(return_value="list")
+            times = dict(zip(links, [1798761600, 1798761601, "day"]))
+            result = news.sample("/ifeng/news", read, times)
+            read.assert_called_once_with(news.TARGETS["/ifeng/news"])
+            self.assertEqual(result["matched_epochs"], 3)
+            self.assertEqual(result["page_date_comparison"],
+                             dict(reference="list", matched=1, different=1, no_page_instant=1,
+                                  missing_reasons={"day": 1}))
+            self.assertNotIn("ifeng.com", json.dumps(result))
+            self.assertNotIn("page_date_comparison", news.sample("/ifeng/news", read))
+            with self.assertRaisesRegex(ValueError, "evidence_unavailable"):
+                news.sample("/ifeng/news", read, {})
+        read = Mock()
+        with self.assertRaises(ValueError):
+            news.sample(NEWS, read, {})
+        read.assert_not_called()
+
     def test_ifeng_plans_before_reads(self):
         rows = [dict(url=f"https://news.ifeng.com/c/Story00{i}", title="News",
                      newsTime="2027-01-01 08:00:00", thumbnails=dict(image=[])) for i in range(4)]

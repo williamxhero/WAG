@@ -1,5 +1,6 @@
 """Run offline RSSHub fixtures or sample one fixed publisher route."""
 import argparse
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
@@ -400,7 +401,30 @@ def plan(route, data):
     return pages, stamps
 
 
-def sample(route, read):
+HTML_ROUTES = {*ARTICLE_ROUTES, "/ifeng/news", "/thepaper/sidebar", "/thepaper/featured"}
+
+
+def page_date(url, html, retrieved_at):
+    # Keep feed claims out of the extractor so they cannot corroborate themselves.
+    result = probe.evidence_bridge(dict(operation="evaluate", now=retrieved_at, window="rolling_24h",
+                                        html=html, page_url=url, validated_url=url, retrieved_at=retrieved_at))
+    evidence = result["evidence"]
+    if evidence.get("reason") in ("conflicting_evidence", "mismatched_evidence_url"):
+        return "rejected"
+    if evidence["precision"] in ("day", "month", "unknown-timezone"):
+        return evidence["precision"]
+    if (evidence["status"] not in ("verified", "out_of_window")
+            or evidence["precision"] != "instant" or not evidence["published_at"]):
+        return "unconfirmed"
+    instant = datetime.fromisoformat(evidence["published_at"].replace("Z", "+00:00"))
+    if instant.tzinfo is None:
+        raise ValueError("evidence_unavailable")
+    return instant.timestamp()
+
+
+def sample(route, read, page_times=None):
+    if page_times is not None and route not in HTML_ROUTES:
+        raise ValueError("invalid_feed")
     target = TARGETS[route]
     body = read(target)
     pages, stamps = {}, {}
@@ -451,6 +475,16 @@ def sample(route, read):
                 raise ValueError("invalid_feed")
     elif not all(link.startswith(("https://www.baidu.com/", "https://m.baidu.com/")) for link in links):
         raise ValueError("invalid_feed")
+    if page_times is not None:
+        if set(page_times) != set(links):
+            raise ValueError("evidence_unavailable")
+        exact = sum(page_times[url] == stamps[url] for url in links)
+        reasons = Counter(value for value in page_times.values() if isinstance(value, str))
+        missing = sum(reasons.values())
+        details["page_date_comparison"] = dict(
+            reference="article" if route in ARTICLE_ROUTES else "list",
+            matched=exact, different=len(links) - exact - missing, no_page_instant=missing,
+            missing_reasons=dict(reasons))
     return dict(items=len(links), dated=feed["pubdate_items"], matched_epochs=len(stamps), **details)
 
 
@@ -525,7 +559,12 @@ def stop_details(events):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", choices=TARGETS)
+    parser.add_argument("--compare-page-dates", action="store_true",
+                        help="Compare HTML publication instants with RSSHub inputs in memory")
     args = parser.parse_args()
+    if args.compare_page_dates and args.live not in HTML_ROUTES:
+        parser.error("page dates require a live HTML article route")
+    page_times = {} if args.compare_page_dates else None
     if not args.live:
         smoke()
         sys.exit(0)
@@ -545,10 +584,13 @@ if __name__ == "__main__":
         if result["final_url"] != key:
             raise ValueError("publisher_not_admitted")
         report["reads"].append(dict(sha256=result["sha256"], retrieved_at=result["retrieved_at"]))
-        return result["body"].decode("utf-8-sig")
+        html = result["body"].decode("utf-8-sig")
+        if page_times is not None and target != TARGETS[args.live]:
+            page_times[key] = page_date(key, html, result["retrieved_at"])
+        return html
 
     try:
-        report.update(sample(args.live, fetch), status="complete")
+        report.update(sample(args.live, fetch, page_times), status="complete")
     except ValueError as exc:
         report.update(status="stopped", reason=probe.safe_cause(exc), last_http_phase=reader.last_phase,
                       **stop_details(events))

@@ -2,6 +2,7 @@ import { publisherPublicationInstant } from './evidence-metadata.mjs';
 import { verifiedPublisherPage } from './spec82-evidence.mjs';
 import { isNativeRefusalReason, parseSearchProtection } from './outbound-protection.mjs';
 import { createHash } from 'node:crypto';
+import { inconsistentEnginePool } from './probe-response.mjs';
 
 function latency(values) {
   const sorted = values.filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);
@@ -189,7 +190,7 @@ function nativeOutcome(row) {
 // Saved reports can contain useful partial hits. Only a complete response
 // with matching native production evidence contributes to the targets.
 function confirmedProducerCount(row) {
-  if (!successfulSearch(row) || row.degraded === true || row.retryable === false) return 0;
+  if (!successfulSearch(row) || row.degraded === true || row.retryable === false || inconsistentEnginePool(row)) return 0;
   let summary;
   try { summary = parseSearchProtection(row); }
   catch { return 0; }

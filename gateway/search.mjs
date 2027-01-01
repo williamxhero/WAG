@@ -92,15 +92,15 @@ export function isImageCategory(categories) {
 
 // Native counts precede SearXNG deduplication. Each retained row must fit
 // within its own producer's count, even in a partially successful search.
-function checkImageProducers(rows, protection) {
+function checkProducers(rows, protection, images) {
   const remaining = new Map();
   for (const entry of protection.engines) {
-    if (entry.status !== 'admitted' || entry.outcome !== 'ok' || entry.category !== 'images'
+    if (entry.status !== 'admitted' || entry.outcome !== 'ok' || (images ? entry.category !== 'images' : entry.category === 'images')
         || entry.deadline_exceeded || !(entry.result_count > 0)) continue;
     remaining.set(entry.engine, (remaining.get(entry.engine) ?? 0) + entry.result_count);
   }
   for (const row of rows) {
-    const count = remaining.get(row.engine);
+    const count = remaining.get(row?.engine);
     if (!count) throw protectionRefusal('provenance_error', protection);
     remaining.set(row.engine, count - 1);
   }
@@ -556,11 +556,8 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       });
       stages_ms[relaxed ? 'search_retry_ms' : 'search_ms'] = Date.now() - started;
       if (reviewed && !images && Array.isArray(response.body.results)) {
-        const producers = response.protection
-          ? response.protection.engines.filter(entry => entry.status === 'admitted' && entry.outcome === 'ok')
-            .map(entry => entry.engine)
-          : poolSelection.engines;
-        if (response.body.results.some(row => !producers.includes(row?.engine))) {
+        if (response.protection) checkProducers(response.body.results, response.protection, false);
+        else if (response.body.results.some(row => !poolSelection.engines.includes(row?.engine))) {
           throw protectionRefusal('provenance_error', response.protection);
         }
       }
@@ -607,7 +604,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const selected = new Set(poolSelection?.engines.map(name => name.toLowerCase()));
   const candidates = images ? (Array.isArray(body.results) ? body.results : []).filter(item =>
     selected.has(String(item?.engine).toLowerCase()) && (!item.category || isImageCategory(item.category))) : body.results;
-  if (images && protection) checkImageProducers(candidates, protection);
+  if (images && protection) checkProducers(candidates, protection, true);
   const { results: normalized, ...counts } = normalizeSearchBatch(candidates, retrievedAt, 20, { images });
   const filterEnabled = qualityFilter === undefined ? qualityFilterDefault() : Boolean(qualityFilter);
   const { results: filteredResults, filtered } = filterLowQualityResults(normalized, { enabled: filterEnabled });

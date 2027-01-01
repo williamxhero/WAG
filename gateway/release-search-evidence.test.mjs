@@ -53,6 +53,20 @@ async function fixture(t, url = 'https://publisher.test/story', { secondaryEngin
     payload, public_snapshot, file, sample };
 }
 
+test('a late second engine cannot satisfy the release minimum even with matching digests', async t => {
+  const { args, file, public_snapshot } = await fixture(t);
+  const record = JSON.parse(await readFile(file, 'utf8'));
+  record.payload.outbound_protection.engines.at(-1).deadline_exceeded = true;
+  const bytes = JSON.stringify(record);
+  await writeFile(file, bytes);
+  public_snapshot.search.quality_evidence_digest = createHash('sha256').update(bytes).digest('hex');
+  await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
+  public_snapshot.search.responsive_engine_count = 1;
+  await assert.rejects(replayReleaseSearch(args), { kind: 'release_evidence_unavailable', retryable: false });
+  public_snapshot.search.status = 'degraded';
+  assert.equal((await replayReleaseSearch(args)).release_search_status, 'degraded');
+});
+
 test('replay rejects duplicate fields even when the file digests match', async t => {
   for (const target of ['state', 'sample', 'record']) {
     const { args, sample, file, public_snapshot } = await fixture(t);

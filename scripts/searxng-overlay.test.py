@@ -37,14 +37,14 @@ IMAGE_ENGINES = {
     "artic", "devicons", "findthatmeme", "flickr", "frinkiac", "iconify", "imgur",
     "naver images", "openclipart", "pinterest", "selfhst icons", "uxwing", "wikicommons.images",
 }
-ENABLED = {"yandex", "bing", "chinaso news"} | IMAGE_ENGINES
+ENABLED = {"yandex", "bing", "chinaso news", "yacy"} | IMAGE_ENGINES
 # Engines the reviewed overlay keeps off, with the measured failure mode that
 # justifies it.  google news is listed on purpose: it is not a workaround for
 # google in this SearXNG release, it answers 403 from the same retired endpoint.
 DISABLED = {
     "quark", "google", "google news", "brave", "mojeek", "duckduckgo", "qwant",
     "baidu", "sogou", "360search", "startpage", "crowdview", "mwmbl",
-    "naver", "privacywall", "openverse", "artstation", "baidu images", "giphy", "pixiv", "quark images",
+    "naver", "privacywall", "openverse", "artstation", "baidu images", "giphy", "pixiv", "quark images", "yacy images",
 }
 BUDGET = 5.0
 CURRENT_A_ARTIFACT = "ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c"

@@ -724,9 +724,10 @@ test('reviewed reference search keeps single-character definitions out of entity
   assert.equal(ordinary.structuredContent.results[0].title, '院 (kanji)');
   const reference = await search({ query, engines: 'grokipedia' });
   assert.deepEqual(reference.structuredContent.results.map(row => row.title),
-    ['故宫博物院', '故宫博物院展览', 'Museum', 'Other']);
-  assert.equal(reference.structuredContent.number_of_results, 4);
-  assert.deepEqual(reference.structuredContent.filtered_reasons, { single_character_entry: 1 });
+    ['故宫博物院', '故宫博物院展览', 'Museum']);
+  assert.equal(reference.structuredContent.number_of_results, 3);
+  assert.deepEqual(reference.structuredContent.filtered_reasons,
+    { single_character_entry: 1, insufficient_reference_overlap: 1 });
   for (const term of ['院', 'kanji', '院 kanji']) {
     const single = await search({ query: term, engines: 'grokipedia' });
     assert.equal(single.structuredContent.results[0].title, '院 (kanji)');
@@ -741,9 +742,11 @@ test('reviewed reference search keeps single-character definitions out of entity
 
 test('mixed reference searches rank only Grokipedia slots and preserve other engines', async t => {
   const rows = [
-    ['s1search', '院 (kanji)'], ['grokipedia', 'Other'], ['s1search', 'Museum'],
+    ['s1search', '院 (kanji)'], ['grokipedia', '国立故宮博物院'], ['s1search', 'Museum'],
     ['grokipedia', '院 (kanji)'], ['grokipedia', 'Exhibition', '故宫博物院'],
     ['s1search', 'Gallery'], ['grokipedia', '故宫博物院'],
+    ['grokipedia', '迷宫 (song)'], ['grokipedia', '終物語 (novel)'], ['grokipedia', '整体院'],
+    ['grokipedia', '故宫', '物院'],
   ].map(([engine, title, content = 'Text'], i) => ({ engine, title, content, url: 'https://example.org/' + i }));
   const calls = [];
   const { search } = await searchFixture(t, (_, params) => {
@@ -754,7 +757,7 @@ test('mixed reference searches rank only Grokipedia slots and preserve other eng
   const engines = 's1search,grokipedia';
   const response = (await search({ query: '故宫博物院', engines })).structuredContent;
   assert.deepEqual(response.results.map(row => row.url), [0, 6, 2, 4, 5, 1].map(i => rows[i].url));
-  assert.deepEqual(response.filtered_reasons, { single_character_entry: 1 });
+  assert.deepEqual(response.filtered_reasons, { single_character_entry: 1, insufficient_reference_overlap: 4 });
   assert.equal(response.number_of_results, 6);
   const single = (await search({ query: '院', engines })).structuredContent;
   assert.deepEqual(single.results.map(row => row.url), rows.map(row => row.url));

@@ -15,6 +15,39 @@ SOURCE = Path(__file__).resolve().parents[1]
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_activation_capacity_uses_only_the_successful_local_check(self):
+        scope = runpy.run_path(str(SOURCE / "scripts/release.py"))
+        redact = runpy.run_path(str(SOURCE / "scripts/healthcheck-diagnostics.py"))["dependencies"]
+        config = dict(name="searxng_config", ok=True, general_default_count=1, release_minimum_engines=2,
+                      message="private-output")
+        search = dict(name="searxng_search", diagnostic="evidence_unknown")
+        state = {}
+        def check(deps, fail=False):
+            def probe(*args, diagnostics, **kwargs):
+                data = dict(layer="gateway-ready", ok=True, core_ok=True, dependencies=deps)
+                scope["record_diagnostics"](json.dumps(data).encode(), b"", diagnostics)
+                if fail:
+                    raise scope["ReleaseError"]("failed")
+            with patch.dict(scope["check_activation_core"].__globals__, run=probe):
+                scope["check_activation_core"]("health", {}, 2, state)
+
+        for count in (0, 1, 2, 3):
+            check(redact([search, dict(config, general_default_count=count)]))
+            self.assertEqual(state["activation_capacity"], dict(general_default_count=count,
+                             release_minimum_engines=2, shortfall=max(0, 2-count)))
+            self.assertEqual(state["readiness_diagnostics"][-1]["search_diagnostic"], "evidence_unknown")
+        with self.assertRaises(scope["ReleaseError"]):
+            check([config], fail=True)
+        self.assertNotIn("activation_capacity", state)
+        for deps in ([], [config, config], [dict(config, ok=False)], [dict(config, name="egress_proxy")],
+                     [dict(config, release_minimum_engines=0)], [dict(config, release_minimum_engines=True)]):
+            check(deps)
+            self.assertNotIn("activation_capacity", state)
+        for value in (True, -1, 65536, 1.5, "private-output", None):
+            check([dict(config, general_default_count=value)])
+            self.assertNotIn("activation_capacity", state)
+        self.assertNotIn("private-output", json.dumps(state))
+
     def test_search_diagnostics_are_bounded_at_both_steps(self):
         redact = runpy.run_path(str(SOURCE / "scripts/healthcheck-diagnostics.py"))["dependencies"]
         record = runpy.run_path(str(SOURCE / "scripts/release.py"))["record_diagnostics"]
@@ -898,6 +931,28 @@ if [[ "$1" == disable ]]; then rm -f -- "$TEST_UNIT_DIR/$2"; fi''')
         effects = self.effects.read_text()
         self.assertNotIn("service start web-access-gateway.service", effects)
         self.assertNotIn("service restart web-access-gateway.service", effects)
+
+    def test_protected_capacity_is_an_activation_snapshot_only(self):
+        self.previous_runtime()
+        tx = self.prepare_protected(self.protected_overlay_fixture())
+        report = dict(layer="gateway-ready", ok=True, core_ok=True, public_connectivity_ok=False,
+                      http_status=503, dependencies=[
+                          dict(name="searxng_search", diagnostic="evidence_unknown"),
+                          dict(name="searxng_config", ok=True, general_default_count=1,
+                               release_minimum_engines=2, detail="dummy-sensitive-output")])
+        self.stub("health", '[[ "$*" == --core-only ]]\necho ' + shlex.quote(json.dumps(report)))
+        for action in ("activate", "status", "commit", "status"):
+            result = self.command(action, tx)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["activation_capacity"],
+                             dict(general_default_count=1, release_minimum_engines=2, shortfall=1))
+            self.assertEqual(payload["public_readiness"], "degraded")
+            self.assertNotIn("dummy-sensitive-output", result.stdout)
+        self.assertNotIn("dummy-sensitive-output", (tx / "state.json").read_text())
+        restored = self.command("restore", tx)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertNotIn("activation_capacity", json.loads(restored.stdout))
 
     def test_protected_rollback_holds_legacy_native_and_callers(self):
         self.previous_runtime()

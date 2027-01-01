@@ -6,11 +6,13 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import time
 
 
 PIN = "745d0edf2659980caca68dd92a045d35574dc56cf7440c29485d3f2e1b28c9ed"
+result_diagnostics = runpy.run_path(str(Path(__file__).with_name("spec82-date-benchmark.py")))["result_diagnostics"]
 
 
 def ordered(raw):
@@ -59,17 +61,28 @@ def run(root, release, plan, output, first):
         subprocess.run([root / "runtime/node/bin/node", "--env-file=" + str(root / "secrets/gateway.env"),
                         root / "runtime/gateway/spec82-gateway-capture.mjs", "--live-once", plan, key, output],
                        check=True)
-        record = json.loads((output / (key + ".json")).read_bytes())
-        attempt, = record["attempts"]
-        payload = attempt["response"]["structuredContent"]
-        native = payload["outbound_protection"]
-        binding = tuple(native[k] for k in ("artifact_digest", "config_digest", "registry_digest"))
-        if (attempt["id"] != key or record["mode"] != "live" or record["plan_sha256"] != PIN
-                or payload.get("provider_attempts") or native["status"] != "complete"
-                or not native["engines"] or (identity is not None and binding != identity)
-                or any(e["outcome"] not in ("ok", "empty") or e["reservations"] not in (1, 2)
-                       for e in native["engines"])):
-            raise RuntimeError("unexpected capture")
+        try:
+            record = json.loads((output / (key + ".json")).read_bytes())
+            attempt, = record["attempts"]
+            payload = attempt["response"]["structuredContent"]
+            native = payload["outbound_protection"]
+            binding = tuple(native[k] for k in ("artifact_digest", "config_digest", "registry_digest"))
+            if (attempt["id"] != key or record["mode"] != "live" or record["plan_sha256"] != PIN
+                    or payload.get("provider_attempts") or native["status"] != "complete"
+                    or not native["engines"] or (identity is not None and binding != identity)
+                    or any(e["outcome"] not in ("ok", "empty") or e["reservations"] not in (1, 2)
+                           for e in native["engines"])):
+                raise RuntimeError("unexpected capture")
+            if result_diagnostics(payload["results"])["invalid_by_rank"]:
+                raise RuntimeError("incomplete result diagnostics")
+        except Exception:
+            # The one-shot collector has released its lock. Preserve the original
+            # intent on a later scoring refusal, without modifying the response.
+            with (output / "pending-or-stopped.json").open("xb") as marker:
+                marker.write((output / (key + ".intent")).read_bytes())
+                marker.flush()
+                os.fsync(marker.fileno())
+            raise
         identity = binding
         print(key, len(payload["results"]), flush=True)
 

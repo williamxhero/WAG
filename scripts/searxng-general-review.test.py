@@ -43,6 +43,18 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result["slowest_local_seconds"], 2.9)
         self.assertEqual((result["measured"], result["fast_top10_hits"]), (2, 2))
 
+    def test_duplicate_attempt_across_files_cannot_inflate_history(self):
+        sample = dict(self.hit, utc="2027-01-01T04:41:46.329566+00:00")
+        for copy in (dict(sample), dict(sample, status=403), dict(sample, utc=" " + sample["utc"])):
+            with self.subTest(status=copy["status"]), self.assertRaisesRegex(ValueError, "duplicate engine"):
+                review(self.root, [[sample], [copy]])
+
+    def test_equal_response_bodies_at_different_times_remain_distinct(self):
+        sample = dict(self.hit, utc="2027-01-01T04:41:46+00:00", sha256="a" * 64)
+        later = dict(sample, utc="2027-01-01T04:42:46+00:00")
+        result = self.check_group("review_history", sample, later, dict(sample, engine="other", sources=["other"]))
+        self.assertEqual(result["attributed_nonempty"], 2)
+
     def test_missing_fields_and_time_boundary(self):
         for key in ("status", "sources"):
             self.check_group("missing_http_or_source", {k: v for k, v in self.hit.items() if k != key})

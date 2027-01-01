@@ -87,6 +87,14 @@ class CandidateTests(unittest.TestCase):
         photo = dict(id="7", title="mountain", description="", width=800, height=600,
                      uploader={"displayName": "A"}, urls={"size_1": thumb, "size_2": large})
         cases = [
+            ("shopify stock", "https://www.shopify.com/stock-photos/photos/search?q=mountain&page=1",
+             '<div class="js-masonry-grid"><div><a class="photo-tile" href="/stock-photos/photos/snow-peak">'
+             f'<img class="photo-card__image" src="{thumb}"></a><p class="photo-tile__title">mountain</p></div></div>',
+             "https://www.shopify.com/stock-photos/photos/snow-peak", thumb,
+             "https://www.shopify.com/stock-photos/photos/snow-peak/download?quality=premium"),
+            ("1x", "https://1x.com/backend/search.php?q=mountain",
+             '<data><![CDATA[<a href="/photo/7"><img src="/peak.jpg">mountain</a>]]></data>',
+             "https://1x.com/photo/7", "https://gallery.1x.com/peak.jpg", "https://gallery.1x.com/peak.jpg"),
             ("500px", "https://api-neo.500px.com/graphql",
              {"data": {"searchResource": {"edges": [{"node": photo}]}}},
              "https://500px.com/photo/7", thumb, large),

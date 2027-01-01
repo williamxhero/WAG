@@ -739,6 +739,28 @@ test('reviewed reference search keeps single-character definitions out of entity
   assert.deepEqual(calls, ['s1search', ...Array(4).fill('grokipedia')]);
 });
 
+test('mixed reference searches rank only Grokipedia slots and preserve other engines', async t => {
+  const rows = [
+    ['s1search', '院 (kanji)'], ['grokipedia', 'Other'], ['s1search', 'Museum'],
+    ['grokipedia', '院 (kanji)'], ['grokipedia', 'Exhibition', '故宫博物院'],
+    ['s1search', 'Gallery'], ['grokipedia', '故宫博物院'],
+  ].map(([engine, title, content = 'Text'], i) => ({ engine, title, content, url: 'https://example.org/' + i }));
+  const calls = [];
+  const { search } = await searchFixture(t, (_, params) => {
+    calls.push(params.get('engines'));
+    return { results: rows, number_of_results: 99 };
+  }, { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search',
+    WAG_SEARCH_EXPLICIT_GENERAL: 'grokipedia' });
+  const engines = 's1search,grokipedia';
+  const response = (await search({ query: '故宫博物院', engines })).structuredContent;
+  assert.deepEqual(response.results.map(row => row.url), [0, 6, 2, 4, 5, 1].map(i => rows[i].url));
+  assert.deepEqual(response.filtered_reasons, { single_character_entry: 1 });
+  assert.equal(response.number_of_results, 6);
+  const single = (await search({ query: '院', engines })).structuredContent;
+  assert.deepEqual(single.results.map(row => row.url), rows.map(row => row.url));
+  assert.deepEqual(calls, [engines, engines]);
+});
+
 test('specialist image engines require explicit selection and never expand an empty default', { timeout: 60000 }, async t => {
   const calls = [];
   const backend = (_, params) => {

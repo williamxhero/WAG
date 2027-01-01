@@ -48,6 +48,20 @@ test('empty relaxed recall preserves evidence of first-attempt failures', async 
   assert.equal(result.zero_result_reason, 'engine_failure_reported');
 });
 
+test('a dollar-marked Fynd query suffix cannot establish title relevance by itself', async () => {
+  const query = '中国科学院';
+  const titles = ['体育直播_比分直播 中国科学院$', '比赛直播 中国科学院＄', '中国科学院大学 中国科学院$',
+    '研究进展 - 中国科学院', '中国科学院项目经费 $50', '国际论坛 中国科学院$'];
+  const results = titles.map((title, i) => ({ title, content: query, url: 'https://example.org/' + i,
+    engine: i === 5 ? 's1search' : 'fynd' }));
+  const reply = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query },
+    enginePools: { general: ['fynd', 's1search'] }, engineHealth: createEngineHealth(),
+    fetchImpl: async () => Response.json({ results, number_of_results: titles.length }) });
+  assert.deepEqual(reply.results.map(row => row.title), titles.slice(2));
+  assert.deepEqual(reply.filtered_reasons, { insufficient_title_overlap: 2 });
+  assert.equal(reply.number_of_results, 4);
+});
+
 test('Fynd compact Han queries require title evidence before routing or counting results', async () => {
   const rows = [
     ['fynd', '钱包下载'], ['fynd', '故宫博物院院刊'], ['s1search', 'Museum'],

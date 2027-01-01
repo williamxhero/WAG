@@ -129,7 +129,12 @@ function filterFyndTitles(rows, phrase, filtered) {
   const pairs = [...new Set(chars.slice(1).map((char, index) => chars[index] + char))];
   return rows.filter(row => {
     if (row.engine !== 'fynd') return true;
-    const hits = pairs.filter(pair => row.title?.includes(pair)).length;
+    // A templated advert can append the entire search phrase followed by
+    // a literal dollar sign. Only count independent evidence in its title.
+    const title = row.title ?? '';
+    const suffix = /\s(\p{Script=Han}{2,8})[$＄]\s*$/u.exec(title);
+    const evidence = suffix?.[1] === phrase ? title.slice(0, suffix.index) : title;
+    const hits = pairs.filter(pair => evidence.includes(pair)).length;
     if (hits * 2 >= pairs.length) return true;
     filtered.push({ url: row.url, reason: 'insufficient_title_overlap' });
     return false;

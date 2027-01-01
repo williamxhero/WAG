@@ -677,6 +677,29 @@ test('Kozmonavt requires explicit configuration and selection and respects durab
   assert.deepEqual(calls, ['s1search', 'kozmonavt']);
 });
 
+test('reviewed text rows require on-time producer counts before deduplication', async t => {
+  const hit = { engine: 's1search', title: 'Museum', url: 'https://example.org/' };
+  const ok = engine('admitted', { engine: hit.engine, outcome: 'ok', result_count: 1 });
+  const spare = { ...ok, engine: 'yandex', result_count: 5 };
+  let body;
+  const fixture = await searchFixture(t, () => body, {
+    WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search,yandex',
+  });
+  const request = { query: 'museum' };
+  for (const [producer, results] of [[{ ...ok, deadline_exceeded: true }, [hit]],
+    [{ ...ok, result_count: null }, [hit]], [{ ...ok, result_count: 0 }, [hit]],
+    [{ ...ok, category: 'images' }, [hit]], [ok, [hit, hit]]]) {
+    body = { results, outbound_protection: summary('complete', [producer, spare]) };
+    const reply = await fixture.search(request);
+    assert.equal(reply.isError, true);
+    assert.equal(reply.structuredContent.blocked_reason, 'provenance_error');
+    assert.equal(reply.structuredContent.retryable, false);
+  }
+  body = { results: [hit], outbound_protection: summary('complete', [ok, spare]) };
+  assert.equal((await fixture.search(request)).structuredContent.results[0].engine, hit.engine);
+  assert.equal(fixture.calls(), 6);
+});
+
 test('reviewed reference search keeps single-character definitions out of entity queries', { timeout: 60000 }, async t => {
   const calls = [];
   const backend = (_, params) => {

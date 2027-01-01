@@ -242,7 +242,7 @@ export function protectionReason(summary) {
 
 export function responsiveEngineCount(summary) {
   return new Set(summary.engines.filter(entry => entry.status === 'admitted'
-    && ['ok', 'empty'].includes(entry.outcome)).map(entry => entry.engine)).size;
+    && !entry.deadline_exceeded && ['ok', 'empty'].includes(entry.outcome)).map(entry => entry.engine)).size;
 }
 
 export function parseSearchProtection(body, expected) {

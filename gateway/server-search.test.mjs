@@ -530,6 +530,24 @@ test('MCP honors an enabled backend refusal when the gateway protection mode is 
   assert.equal(fixture.calls(), 1);
 });
 
+test('MCP keeps free search diagnostics without routing to paid providers', async t => {
+  const native = summary('complete', [engine('admitted', { engine: 's1search', outcome: 'ok',
+    reservations: 2, connection_attempts: 1, http_attempts: 2, result_count: 1, elapsed_s: 0.4 })]);
+  const fixture = await searchFixture(t, () => ({ outbound_protection: native,
+    results: [{ title: 'Report', url: 'https://example.org/report', engine: 's1search', category: 'general' }] }),
+  { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search' });
+  const result = await fixture.search({ query: 'report' });
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  const payload = result.structuredContent;
+  const [row] = payload.results;
+  assert.deepEqual([row.provider, row.date_level, row.state, row.cluster_representative],
+    ['searxng', 'E5', 'unknown', false]);
+  assert.equal(row.spec82_evidence.status, row.state);
+  assert.equal(payload.provider_attempts, undefined);
+  assert.deepEqual(payload.outbound_protection, native);
+  assert.equal(fixture.calls(), 1);
+});
+
 test('MCP preserves partial native results and keeps protected supply marked degraded', async t => {
   const native = summary('partial', [engine('admitted', { outcome: 'ok', reservations: 1, result_count: 1 }),
     engine('refused', { engine: 'yandex', reason: 'clock_error' })]);

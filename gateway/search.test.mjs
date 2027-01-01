@@ -20,6 +20,37 @@ function nativeStatus(status, entries) {
       deadline_exceeded: false, ...entry })) };
 }
 
+test('protected free recall reports provenance without publisher reads or date promotion', async () => {
+  for (const category of ['general', 'news']) {
+    const engine = category === 'general' ? 's1search' : 'chinaso news';
+    const summary = nativeStatus('complete', [{ engine, category, status: 'admitted', outcome: 'ok',
+      reservations: 1, connection_attempts: 1, http_attempts: 1, result_count: 3, elapsed_s: 0.1 }]);
+    const results = ['article', '2025/01/15/story', 'report'].map((path, index) => ({
+      url: 'https://example.org/' + path, engine, category, title: 'Story ' + index, content: 'Story details',
+      ...(index === 2 ? { publishedDate: '2025-01-16T09:00:00Z' } : {}),
+    }));
+    let sends = 0;
+    const result = await searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'Story', categories: category },
+      enginePools: { [category]: [engine] },
+      protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+      verifyPage: () => assert.fail('unexpected page read'),
+      fetchImpl: async () => { sends++; return Response.json({ results, outbound_protection: summary }); } });
+    assert.equal(sends, 1);
+    assert.equal(result.results.length, 3);
+    for (const item of result.results) {
+      assert.equal(item.provider, 'searxng');
+      assert.deepEqual(item.providers, ['searxng']);
+      assert.equal(item.engine, engine);
+      assert.equal(item.cluster_representative, false);
+      assert.equal(item.policy, 'spec78_legacy');
+      assert.equal(item.spec82_evidence.published_at, null);
+      assert.deepEqual([item.date_level, item.state], item.url.endsWith('report') ? ['E4', 'claimed']
+        : item.url.endsWith('story') ? ['E3', 'unknown'] : ['E5', 'unknown']);
+      if (item.state === 'claimed') assert.equal(item.published_at, '2025-01-16T09:00:00.000Z');
+    }
+  }
+});
+
 test('off-pool admissions cannot supply results, cause retries or exclude a different engine', async () => {
   const config = enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search',
     WAG_SEARCH_EXPLICIT_GENERAL: 'kozmonavt' });

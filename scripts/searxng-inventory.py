@@ -8,6 +8,7 @@ import argparse
 import ast
 from collections import Counter
 import json
+import math
 from pathlib import Path
 import re
 
@@ -82,6 +83,7 @@ def observations(receipts):
     reasons = {}
     domains = {}
     rankings = {}
+    hit_times = {}
     for batch in receipts:
         if not isinstance(batch, list):
             raise ValueError("expected a list of local observations")
@@ -131,15 +133,26 @@ def observations(receipts):
                     ranking["unknown"] += 1
                 else:
                     ranking["top10" if ranks[0] <= 10 else "later_only"] += 1
+                    if ranks[0] <= 10:
+                        # Compare the same response with the native search ceiling.
+                        # Even a faster local GET may exceed the remaining shared budget.
+                        times = hit_times.setdefault(name, dict(below_3s=0, at_or_above_3s=0, unknown=0))
+                        elapsed = row.get("elapsed")
+                        if elapsed is None:
+                            times["unknown"] += 1
+                        elif type(elapsed) not in (int, float) or elapsed < 0 or not math.isfinite(elapsed):
+                            raise ValueError("invalid elapsed seconds")
+                        else:
+                            times["below_3s" if elapsed < 3 else "at_or_above_3s"] += 1
             if outcome in ("suspended", "failed_or_unknown"):
                 reasons.setdefault((name, outcome), Counter())[failure_reason(row, name)] += 1
-    return evidence, reasons, domains, rankings
+    return evidence, reasons, domains, rankings, hit_times
 
 
 def inventory(checkout, receipts):
     searx = checkout / "searx"
     configs = yaml.safe_load((searx / "settings.yml").read_bytes())["engines"]
-    evidence, reasons, domains, rankings = observations(receipts)
+    evidence, reasons, domains, rankings, hit_times = observations(receipts)
     modules = {}
     seen = set()
     rows = []
@@ -165,6 +178,7 @@ def inventory(checkout, receipts):
                          observations=dict(evidence.get(name, {})),
                          target_domain_queries=domains.get(name),
                          target_domain_ranking=rankings.get(name),
+                         top10_local_elapsed=hit_times.get(name),
                          failure_reasons=dict(reasons.get((name, "failed_or_unknown"), {})),
                          suspension_reasons=dict(reasons.get((name, "suspended"), {}))))
     missing = [row for row in rows if not row["observations"]]

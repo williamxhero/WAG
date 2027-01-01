@@ -338,7 +338,60 @@ def calibration(report, quality):
             "requires_separate_evidence": ["date_extraction_accuracy", "monthly_cost"]}
 
 
-def inspect_stopped(directory):
+def stopped_inventory(directory, read, plan, intent, marker, raw):
+    """Count receipts, never infer dispatch or permission from absent files."""
+    ids = {q["id"] for q in plan["queries"] if "reference_clock" not in q}
+    names = set(os.listdir(directory)) - {"pending-or-stopped.json"}
+    present = {key for key in ids if key + ".intent" in names}
+    if names != {key + suffix for key in present for suffix in (".intent", ".json")}:
+        raise ValueError("unexpected or unpaired batch files")
+    records = [raw]
+    size = len(raw)
+    for key in sorted(present - {intent["id"]}):
+        other = json.loads(read(key + ".intent", 1024), object_pairs_hook=unique_fields)
+        data = read(key + ".json", 4 * 1024 * 1024)
+        size += len(data)
+        if size > 64 * 1024 * 1024:
+            raise ValueError("batch too large")
+        record = json.loads(data, object_pairs_hook=unique_fields)
+        if (other != dict(intent, id=key) or len(record["attempts"]) != 1
+                or record["attempts"][0]["id"] != key):
+            raise ValueError("mismatched batch record")
+        records.append(data)
+    result = score(*records)
+    if (intent["id"] not in present or read("pending-or-stopped.json", 1024) != marker
+            or set(os.listdir(directory)) != names | {"pending-or-stopped.json"}):
+        raise ValueError("batch changed during inspection")
+    totals = Counter()
+    unknown = Counter()
+    refusals = Counter()
+    missing = 0
+    for data in records:
+        attempt = json.loads(data)["attempts"][0]
+        payload = attempt.get("response", {}).get("structuredContent") or {}
+        if not protection_status(payload) or not payload["outbound_protection"]["engines"]:
+            missing += 1
+            continue
+        for entry in payload["outbound_protection"]["engines"]:
+            totals["reservations"] += entry["reservations"]
+            if entry["status"] == "refused" and entry["reservations"] == 0:
+                refusals[entry["reason"]] += 1
+            for field in ("connection_attempts", "http_attempts"):
+                if entry[field] is None:
+                    unknown[field] += 1
+                elif entry[field] > entry["reservations"]:
+                    raise ValueError("attempts exceed reservations")
+                else:
+                    totals[field] += entry[field]
+    return dict(planned=len(ids), recorded=len(records), without_record=len(ids - present),
+                statuses=dict(Counter(row["status"] for row in result["outcomes"] if row["id"] in present)),
+                records_without_engine_evidence=missing, zero_reservation_refusals=dict(refusals),
+                reservations=totals["reservations"],
+                **{field: dict(confirmed=totals[field], unknown_entries=unknown[field])
+                   for field in ("connection_attempts", "http_attempts")})
+
+
+def inspect_stopped(directory, *, inventory=False):
     """Check one stopped batch in place. Never grant permission to resume."""
     if not stat.S_ISDIR(directory.lstat().st_mode):
         raise ValueError("invalid batch directory")
@@ -422,6 +475,8 @@ def inspect_stopped(directory):
         engines = payload["outbound_protection"]["engines"]
         report["engines"] = [{k: entry[k] for k in ("status", "reason", "outcome", "reservations",
                                                     "connection_attempts", "http_attempts")} for entry in engines]
+    if inventory and report["record_authenticated"] and not current:
+        report["inventory"] = stopped_inventory(directory, read, plan, intent, marker, raw)
     return report
 
 
@@ -664,6 +719,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--inspect-stopped", type=Path, help="Audit a private stopped batch without resuming it.")
+    parser.add_argument("--inventory", action="store_true",
+                        help="Count paired receipts in a stopped golden batch without scoring it for acceptance.")
     mode.add_argument("--captures", type=Path, nargs="+")
     parser.add_argument("--local-replay", type=Path, help="Rescore a separate historical archive beside live captures.")
     judgement = parser.add_mutually_exclusive_group()
@@ -675,6 +732,8 @@ if __name__ == "__main__":
     judgement.add_argument("--baseline-captures", type=Path, nargs="+",
                            help="Compare candidate captures with the same golden plan in a separate run.")
     args = parser.parse_args()
+    if args.inventory and not args.inspect_stopped:
+        parser.error("--inventory requires --inspect-stopped")
     if args.audit_date_targets and (args.local_replay or args.inspect_stopped):
         parser.error("date target audit requires --plan or --captures without replay")
     if args.local_replay and (not args.captures or args.baseline_captures):
@@ -683,7 +742,7 @@ if __name__ == "__main__":
         parser.error("review and comparison require captures")
     try:
         if args.inspect_stopped:
-            sys.stdout.buffer.write(encode(inspect_stopped(args.inspect_stopped)))
+            sys.stdout.buffer.write(encode(inspect_stopped(args.inspect_stopped, inventory=args.inventory)))
             sys.exit(0)
         if args.plan and args.audit_date_targets:
             sys.stdout.buffer.write(encode(audit_date_targets(args.audit_date_targets, labels())))

@@ -165,6 +165,21 @@ function dispatchState(entry) {
   return tcp === 0 && http === 0 ? 'not_sent' : 'attempt_unknown';
 }
 
+// Historical reports predate HTTP counters. Keep their observed responses,
+// but never use that fallback for a versioned capture or an explicit zero.
+function responseState(entry, protection) {
+  if (!['ok', 'empty'].includes(entry.outcome)) return null;
+  if (entry.deadline_exceeded === true) return 'late';
+  const http = entry.http_attempts;
+  const current = protection.version !== undefined || protection.contract !== undefined;
+  if ((current || http !== undefined) && (!Number.isSafeInteger(http) || http <= 0)) return 'unconfirmed';
+  if (current && (protection.version !== 2 || protection.contract !== 'wag.outbound.v2'
+      || protection.enabled !== true || entry.deadline_exceeded !== false
+      || !Number.isSafeInteger(entry.reservations) || entry.reservations < http)) return 'unconfirmed';
+  if (entry.outcome === 'empty') return entry.result_count === 0 ? 'empty' : 'unconfirmed';
+  return Number.isSafeInteger(entry.result_count) && entry.result_count > 0 ? 'nonempty' : 'unconfirmed';
+}
+
 // Classify a lack of returned native results independently from any API fallback.
 function nativeOutcome(row) {
   const protection = row.outbound_protection;
@@ -178,12 +193,13 @@ function nativeOutcome(row) {
   const admitted = (protection?.engines ?? []).filter(e => e.status === 'admitted');
   if (!admitted.length) return 'unknown';
   const sent = admitted.filter(e => dispatchState(e) === 'attempted');
-  if (sent.some(e => e.outcome === 'ok' && e.result_count > 0)) return 'not_returned';
+  if (sent.some(e => responseState(e, protection) === 'nonempty')) return 'not_returned';
   if (admitted.every(e => dispatchState(e) === 'not_sent')) return 'not_sent';
   if (sent.length !== admitted.length) return 'unknown';
-  if (sent.every(e => e.outcome === 'empty' && e.result_count === 0) && protection.status === 'complete') return 'empty';
+  if (sent.every(e => responseState(e, protection) === 'empty') && protection.status === 'complete') return 'empty';
   if (sent.every(e => ['timeout', 'error', 'access_denied', 'captcha', 'rate_limited', 'parser_error',
-    'challenge_unknown', 'response_limit', 'redirect_refused', 'runtime_error'].includes(e.outcome))) return 'failed';
+    'challenge_unknown', 'response_limit', 'redirect_refused', 'protocol_retry_refused',
+    'runtime_error'].includes(e.outcome))) return 'failed';
   return 'unknown';
 }
 
@@ -197,9 +213,8 @@ function confirmedProducerCount(row) {
   if (summary?.status !== 'complete') return 0;
   const returned = nativeEngines(row);
   // HTTP can reuse a socket. A new connection alone cannot prove delivery.
-  return new Set(summary.engines.filter(entry => entry.status === 'admitted' && entry.outcome === 'ok'
-    && !entry.deadline_exceeded && entry.http_attempts > 0 && entry.reservations >= entry.http_attempts
-    && entry.result_count > 0 && returned.has(entry.engine))
+  return new Set(summary.engines.filter(entry => entry.status === 'admitted'
+    && responseState(entry, summary) === 'nonempty' && returned.has(entry.engine))
     .map(entry => entry.engine)).size;
 }
 
@@ -362,7 +377,7 @@ export function summarizeSupply(searches) {
         engine: entry.engine, category: entry.category };
       const id = JSON.stringify(identity);
       if (!hourly.has(id)) hourly.set(id, { ...identity, attempted: 0, nonempty: 0, empty: 0,
-        captcha: 0, refused: 0, refusal_reasons: {}, skipped: 0, unfinished: 0,
+        late: 0, unconfirmed: 0, captcha: 0, refused: 0, refusal_reasons: {}, skipped: 0, unfinished: 0,
         timeouts: { before_http: 0, http_attempted: 0, unknown: 0 },
         http_without_new_connection: 0, not_sent: 0, attempt_unknown: 0, times: [] });
       const bucket = hourly.get(id);
@@ -387,8 +402,8 @@ export function summarizeSupply(searches) {
       }
       if (state !== 'attempted') continue;
       if (entry.connection_attempts === 0) bucket.http_without_new_connection++;
-      if (entry.outcome === 'ok' && entry.result_count > 0) bucket.nonempty++;
-      if (entry.outcome === 'empty') bucket.empty++;
+      const response = responseState(entry, protection);
+      if (response) bucket[response]++;
       if (entry.outcome === 'captcha') bucket.captcha++;
       if (Number.isFinite(entry.elapsed_s)) bucket.times.push(Math.round(entry.elapsed_s * 1000));
     }

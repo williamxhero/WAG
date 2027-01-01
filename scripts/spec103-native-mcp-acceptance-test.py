@@ -695,6 +695,15 @@ def report_timeout_check(command, env, tx, observations, ledger, replay_unavaila
             "replay_reason": replayed["reason"], "retained_ledger_attempts": len(attempts)}
 
 
+def body_attempt_timings(rows, observed_mono):
+    """Return relative timing in attempt order without exposing absolute clock readings."""
+    return [
+        (None if reserved is None else round((observed_mono - reserved) * 1000),
+         None if reserved is None or finished is None else round((finished - reserved) * 1000))
+        for reserved, finished in rows
+    ]
+
+
 def body_timeout_check(command, env, tx, observations, ledger, wire, body, manifest):
     before = observations.read_bytes()
     initial_headers = wire.headers
@@ -745,13 +754,8 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body, manif
     for repeat, refused, reasons in ((active_repeat, active, active_reasons), (stopped_repeat, stopped, stopped_reasons)):
         if (repeat.returncode != 1 or refused.get("status") != "refused" or refused.get("reason") not in reasons
                 or refused["backend_transactions"] != 0):
-            # Report relative ages only. Keep URLs, timestamps and dispatch identifiers private.
-            ages_ms = [
-                (None if reserved is None else round((observed_mono - reserved) * 1000),
-                 None if reserved is None or finished is None else round((finished - reserved) * 1000))
-                for reserved, finished in timing_rows
-            ]
-            print("body deadline reservations (age_ms, duration_ms) in attempt order:", ages_ms, flush=True)
+            print("body deadline reservations (age_ms, duration_ms) in attempt order:",
+                  body_attempt_timings(timing_rows, observed_mono), flush=True)
             raise RuntimeError(f"unexpected body deadline replay: {first.returncode}, {result}, {active}, {stopped}, "
                                f"{attempts}, {claim[:2] if claim else None}, {bool(claim and claim[2])}, "
                                f"{retained}, {wire.headers - initial_headers}, {(pending / 'search-evidence.json').exists()}")
@@ -768,6 +772,8 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body, manif
             or not 0 < result["elapsed_ms"] <= 10500 or not body.sent.is_set()
             or wire.headers - initial_headers != len(attempts)
             or observations.read_bytes() != before + b"search\n" or (pending / "search-evidence.json").exists()):
+        print("body deadline reservations (age_ms, duration_ms) in attempt order:",
+              body_attempt_timings(timing_rows, observed_mono), flush=True)
         raise RuntimeError(f"upstream body deadline disagreed: {result}, {attempts}, "
                            f"{claim[:2] if claim else None}, {body.sent.is_set()}, {wire.headers - initial_headers}")
     detail = ({"search_status": result["search_status"], "egress_status": result["egress_status"]}

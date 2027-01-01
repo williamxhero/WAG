@@ -329,3 +329,17 @@ export function describeEnginePools(config, health = createEngineHealth(config))
   }
   return report;
 }
+
+export function startupPoolLog(config) {
+  const routing = describeEnginePools(config);
+  const pools = {};
+  for (const [layer, engines] of Object.entries(config.pools)) {
+    const validated = layer === 'strict' ? validateStrictPool(engines) : { engines, rejected: [] };
+    pools[layer] = { engines: validated.engines, ...(validated.rejected.length ? { rejected: validated.rejected } : {}) };
+  }
+  return {
+    component: 'search-engine-pool', pools, startup_routing: routing,
+    default_images: routing.images.defaults, default_general: routing.general.defaults,
+    cooldown_ms: config.cooldownMs, state_ttl_ms: config.stateTtlMs,
+  };
+}

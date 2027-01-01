@@ -24,7 +24,7 @@ import { evaluateIndexedEvidence, verifiedHostAudit } from './spec82-evidence.mj
 import { boundScienceNetPlaceholder } from './spec82-page-identity.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 import { discoverGdeltCandidates, GDELT_ORIGIN } from './news-gdelt.mjs';
-import { describeEnginePools, enginePoolConfig, validateStrictPool } from './engine-health.mjs';
+import { enginePoolConfig, startupPoolLog } from './engine-health.mjs';
 import { createArtifactStore } from './artifact-store.mjs';
 import { createReadiness, DEFAULT_PROBE_TIMEOUT_MS } from './readiness.mjs';
 import { createOutboundProtectionState, isReleaseId, protectionRefusal } from './outbound-protection.mjs';
@@ -979,14 +979,5 @@ app.listen(cfg.port, cfg.bindHost, () => {
   // Startup validation + visibility for the opt-in engine pools (SPEC #74 §2.1): print the resolved
   // layers so the strict layer's `time_range_support` filtering is auditable, and so an all-empty
   // (default) configuration is visibly a no-op.
-  const poolConfig = enginePoolConfig();
-  const pools = {};
-  for (const [layer, engines] of Object.entries(poolConfig.pools)) {
-    const validated = layer === 'strict' ? validateStrictPool(engines) : { engines, rejected: [] };
-    pools[layer] = { engines: validated.engines, ...(validated.rejected.length ? { rejected: validated.rejected } : {}) };
-  }
-  console.log(JSON.stringify({ component: 'search-engine-pool', pools, default_images: poolConfig.defaultImages,
-    startup_routing: describeEnginePools(poolConfig),
-    default_general: poolConfig.defaultGeneral,
-    cooldown_ms: poolConfig.cooldownMs, state_ttl_ms: poolConfig.stateTtlMs }));
+  console.log(JSON.stringify(startupPoolLog(enginePoolConfig())));
 });

@@ -306,7 +306,7 @@ async function readCandidate(client, candidate, timeoutMs) {
   try {
     const result = await withTimeout(
       client.callTool(
-        { name: 'web_read', arguments: { url: candidate.url, render: 'auto', output: 'markdown' } },
+        { name: 'web_read', arguments: { url: candidate.url, render: 'never', output: 'markdown' } },
         undefined,
         { signal: controller.signal },
       ),
@@ -332,7 +332,7 @@ export async function runCandidateReads({ toRead = [], read, onStop }) {
     const { record, timedOut } = await read(candidate);
     records[candidate.url] = record;
     const raw = record.raw;
-    if (timedOut || (!record.ok && !raw) || stopSignal(raw) || stopSignal(raw?.render_fallback)) {
+    if (timedOut || !record.ok || raw?.degraded === true || stopSignal(raw) || stopSignal(raw?.render_fallback)) {
       onStop?.();
       break;
     }

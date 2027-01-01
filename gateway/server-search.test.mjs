@@ -111,6 +111,9 @@ test('tool discovery preserves structured refusals and validates successful sear
     WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'iconify',
   });
   const { tools } = await fixture.client.listTools();
+  const toolNames = tools.map(tool => tool.name).sort();
+  assert.deepEqual(toolNames, ['web_read', 'web_search'], 'the gateway exposes only the retained read and search tools');
+  assert.equal(tools.some(tool => tool.name === 'web_browser'), false, 'web_browser must remain removed from MCP discovery');
   const schema = tools.find(tool => tool.name === 'web_search').outputSchema;
   assert.ok(schema.oneOf[0].required.includes('results'));
   const refused = await fixture.search({ query: 'home', categories: 'images', engines: 'artic' });

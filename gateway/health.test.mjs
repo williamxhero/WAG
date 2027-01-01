@@ -323,6 +323,8 @@ test('readiness separates reviewed default capacity from observed responses with
     WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search,yandex,fynd', WAG_SEARCH_EXPLICIT_GENERAL: 'grokipedia' });
   const health = createEngineHealth(config);
   const inventory = ['s1search', 's1search', 'yandex', 'grokipedia'].map(name => ({ name, categories: ['general'] }));
+  inventory.push({ name: 'fynd', enabled: false, categories: ['general'] },
+    { name: 'fynd', enabled: true, categories: ['news'] });
   const { read, counts } = await readinessFixture(t, {
     state: { config: { ...validConfig, engines: inventory } },
     config: { cacheMs: 0, generalDefaultCount: engines => generalDefaultCount(engines, config, health) },

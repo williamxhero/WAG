@@ -16,7 +16,8 @@ const defaultEngineHealth = createEngineHealth(enginePoolConfig());
 // This is a local routing bound, never a count of responsive providers.
 export function generalDefaultCount(inventory, config = enginePoolConfig(), health = defaultEngineHealth) {
   if (!config.reviewedOnly) return undefined;
-  const names = new Set(inventory.map(engine => engine.name));
+  const names = new Set(inventory.filter(engine => (engine.enabled === undefined || engine.enabled === true)
+    && engine.categories.includes('general')).map(engine => engine.name));
   const selection = applyEnginePool({ layer: 'general', pools: { general: config.defaultGeneral }, health });
   return selection?.engines.filter(name => names.has(name)).length ?? 0;
 }

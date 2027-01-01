@@ -159,6 +159,19 @@ def protection_binding(value, mode=None):
     return {"manifest": str(file), "manifest_sha256": digest(raw), **{key: manifest[key] for key in fields}}
 
 
+def release_capacity(config):
+    """Return a routing bound, never proof of actual responses or connectivity."""
+    if not isinstance(config, dict):
+        return {}
+    defaults = config.get("general_default_count")
+    minimum = config.get("release_minimum_engines")
+    if (type(defaults) is not int or not 0 <= defaults <= 65535
+            or type(minimum) is not int or not 1 <= minimum <= 65535):
+        return {}
+    return {"general_default_count": defaults, "release_minimum_engines": minimum,
+            "shortfall": max(0, minimum - defaults)}
+
+
 def record_diagnostics(out, error, records):
     layers = {"healthcheck", "process", "gateway", "crawl4ai", "gateway-ready",
               "egress-connect", "public-search", "proxy-restarts"}
@@ -179,6 +192,10 @@ def record_diagnostics(out, error, records):
                 item[key] = value[key]
         deps = value.get("dependencies")
         if value["layer"] == "gateway-ready" and isinstance(deps, list):
+            configs = [d for d in deps if isinstance(d, dict) and d.get("name") == "searxng_config"]
+            if (value.get("core_ok") is True and len(configs) == 1 and configs[0].get("ok") is True
+                    and (capacity := release_capacity(configs[0]))):
+                item["capacity"] = capacity
             for dep in deps:
                 if isinstance(dep, dict) and dep.get("name") == "searxng_search" and dep.get("diagnostic") in (
                         "passed", "refused", "operation_failed", "no_responsive_engines", "empty_with_responses",
@@ -197,6 +214,22 @@ def record_readiness_failure(records, error):
     """Retain a bounded, classification-only record when the checker emitted nothing."""
     kind = "healthcheck_timeout" if isinstance(error, subprocess.TimeoutExpired) else "command_error"
     records.append({"layer": "healthcheck", "ok": False, "error": {"kind": kind}})
+
+
+def check_activation_core(health, env, timeout, state):
+    # Only this successful check may describe the activated pool. Earlier
+    # attempts can describe the previous process or an incomplete startup.
+    current = []
+    state.pop("activation_capacity", None)
+    try:
+        run(["bash", health, "--core-only"], "core readiness", env=env, timeout=timeout, diagnostics=current)
+    finally:
+        records = state.setdefault("readiness_diagnostics", [])
+        records.extend(current)
+        records[:] = records[-20:]
+    ready = [item for item in current if item["layer"] == "gateway-ready"]
+    if len(ready) == 1 and "capacity" in ready[0]:
+        state["activation_capacity"] = ready[0]["capacity"]
 
 
 def run(args, label, env=None, timeout=120, allowed=(0,), diagnostics=None):
@@ -1703,8 +1736,7 @@ def activation(tx, state, root, unit_dir, bootstrap=False):
             diagnostics = state.setdefault("readiness_diagnostics", [])
             try:
                 before = len(diagnostics)
-                run(["bash", health, "--core-only"], "core readiness", env=env, timeout=min(47, remaining),
-                    diagnostics=diagnostics)
+                check_activation_core(health, env, min(47, remaining), state)
                 ready = True
                 break
             except (ReleaseError, subprocess.TimeoutExpired) as error:
@@ -2142,8 +2174,7 @@ def start_held(tx, state, root, unit_dir, recovery_id):
             diagnostics = state.setdefault("readiness_diagnostics", [])
             try:
                 before = len(diagnostics)
-                run(["bash", health, "--core-only"], "core readiness", env=env,
-                    timeout=min(47, remaining), diagnostics=diagnostics)
+                check_activation_core(health, env, min(47, remaining), state)
                 ready = True
                 break
             except (ReleaseError, subprocess.TimeoutExpired) as error:
@@ -2407,6 +2438,8 @@ def main():
         history["recovery_reference"] = (
             supplied if state.get("recovery_verified") is True and type(supplied) is int
             and 0 < supplied < 10**18 else None)
+    if state["status"] in ("activated", "committed") and (capacity := release_capacity(state.get("activation_capacity"))):
+        history["activation_capacity"] = capacity
     print(json.dumps({"transaction": str(tx), "status": state["status"], **history,
                       "release_id": state.get("release_id"),
                       "public_readiness": state.get("public_readiness"),

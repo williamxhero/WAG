@@ -10,6 +10,8 @@ The output groups unobserved engine names by category. Suspensions do not establ
 
 ## Inputs
 
+Fireball rejected the settings POST with HTTP 403 on January 1, 2027. The local test used the fork's request builder and stopped before sending the query. The inventory counts this as `setup_only` and reports the denial under `setup_reasons`. This observation provides no web or news results and does not identify the cause of the denial.
+
 SearchRockit returned HTTP 200 in 643 ms for 北京大学 at 22:12:50 UTC. The adapter returned no rows. All six result cards concerned SearchRockit's objection to SearXNG traffic. The receipt classifies this response as access denied. The response SHA-256 was `9993116038e096518f54d52d389d8cee695a091e69088ea3c1cb15283cbe6df4`. No follow-up request was sent.
 
 Use `category_counts` to distinguish missing samples, suspensions and returned results within each category. Each name counts once per category. Categories overlap. A mixed history includes multiple outcomes even if the latest sample returned results.

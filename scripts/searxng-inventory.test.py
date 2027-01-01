@@ -96,6 +96,19 @@ class InventoryTests(unittest.TestCase):
         (self.modules.parent / "settings.yml").write_text(yaml.safe_dump({"engines": rows}))
         return inventory(self.root, observations)
 
+    def test_setup_does_not_establish_a_search(self):
+        config = [dict(name="site", engine="shared")]
+        setup = dict(engine="site", stage="setup", status=403)
+        report = self.report(config, [setup])
+        row = report["engines"][0]
+        self.assertEqual(row["observations"], {"setup_only": 1})
+        self.assertEqual(row["setup_reasons"], {"denied": 1})
+        self.assertEqual(row["failure_reasons"], {})
+        self.assertIsNone(row["target_domain_queries"])
+        for delta in (dict(results=0), dict(domain_hits=1), dict(stage="other")):
+            with self.assertRaises(ValueError):
+                self.report(config, [dict(setup, **delta)])
+
     def test_defaults_overrides_and_unknowns(self):
         report = self.report([
             dict(name="site news", engine="shared", disabled=True),

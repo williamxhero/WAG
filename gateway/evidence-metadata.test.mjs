@@ -155,6 +155,33 @@ test('date-only publisher metadata is retained with day precision', () => {
   assert.match(prependPublishedEvidence('公告', evidence), /publisher date: 2026-09-28/);
 });
 
+test('invalid search clocks cannot roll into a verified day', () => {
+  const now = '2026-03-02T04:00:00Z';
+  for (const publishedDate of ['2026-02-30T00:00:00Z', '20260230T000000Z', '2026-03-01 24:00:00+0000',
+    '30 Feb 2026 00:00 GMT', '2026-03-02Z', '2026-03-02 01:00:00+14:01', '2026-03-02 01:00:00']) {
+    const result = normalizeSearchResult({ publishedDate }, now);
+    assert.equal(result.published_at, null, publishedDate);
+    assert.equal(strictTimeRangeCompliance(result, 'day', now), 'unverified', publishedDate);
+  }
+});
+
+test('a zoned search clock can refine a matching local day across UTC midnight', () => {
+  const now = '2024-02-29T17:00:00Z';
+  for (const pubdate of ['2024-03-01 00:30:00+0800', '20240301T0030+08:00', 'Fri, 1 Mar 2024 00:30:00 +0800']) {
+    const result = normalizeSearchResult({ publishedDate: '2024-03-01', pubdate }, now);
+    assert.equal(result.published_at, '2024-02-29T16:30:00.000Z', pubdate);
+    assert.equal(result.temporal_evidence[0].source, 'searxng.result.pubdate');
+    assert.equal(strictTimeRangeCompliance(result, 'day', now), 'within');
+    const conflict = normalizeSearchResult({ publishedDate: '2024-02-29', pubdate }, now);
+    assert.equal(conflict.published_at, null);
+    assert.equal(conflict.published_on, '2024-02-29');
+    assert.equal(strictTimeRangeCompliance(conflict, 'day', now), 'unverified');
+  }
+  for (const publishedDate of ['Thu, 29 Feb 2024 16:30:00 GMT', '2024-02-29 16:30 UTC']) {
+    assert.equal(normalizeSearchResult({ publishedDate }, now).published_at, '2024-02-29T16:30:00.000Z');
+  }
+});
+
 test('search result dates use publisher metadata before URL evidence', () => {
   const result = normalizeSearchResult({
     title: 'News',

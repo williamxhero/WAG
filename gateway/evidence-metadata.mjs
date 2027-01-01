@@ -5,15 +5,19 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function timestamp(value) {
-  let raw = text(value);
-  if (!raw) return null;
+function expandCompactTimestamp(raw) {
   const compact = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z|[+-]\d{2}:?\d{2})$/i.exec(raw);
   if (compact) {
     const [, year, month, day, hour, minute, second = '00'] = compact;
     const zone = compact[7].toUpperCase() === 'Z' ? 'Z' : compact[7].replace(/([+-]\d{2}):?(\d{2})/, '$1:$2');
-    raw = `${year}-${month}-${day}T${hour}:${minute}:${second}${zone}`;
+    return `${year}-${month}-${day}T${hour}:${minute}:${second}${zone}`;
   }
+  return raw;
+}
+
+function timestamp(value) {
+  const raw = expandCompactTimestamp(text(value));
+  if (!raw) return null;
   if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) && !/\b(?:GMT|UTC)\b/i.test(raw)) return null;
   const milliseconds = Date.parse(raw);
   return Number.isFinite(milliseconds) ? new Date(milliseconds).toISOString() : null;
@@ -819,6 +823,28 @@ function urlDate(value) {
   return month ?? urlQueryDate(url.searchParams);
 }
 
+// Date.parse silently normalizes impossible dates and accepts dates with a
+// zone but no clock. Validate the original calendar fields before conversion.
+function searchPublicationTime(value) {
+  let raw = expandCompactTimestamp(text(value));
+  if (!raw) return null;
+  // Keep zoned RFC feed dates and UTC/GMT clock forms supported.
+  const rfc = /^(?:[a-z]{3},\s+)?(\d{1,2})\s+([a-z]{3})\s+(\d{4})\s+(\d{2}:\d{2}(?::\d{2})?)\s+(GMT|UTC|[+-]\d{4})$/i.exec(raw);
+  if (rfc) {
+    const [, day, month, year, clock, zone] = rfc;
+    const number = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(month.toLowerCase()) + 1;
+    if (!number) return null;
+    raw = `${year}-${String(number).padStart(2, '0')}-${day.padStart(2, '0')}T${clock}${/^[+-]/.test(zone) ? zone : 'Z'}`;
+  } else if (/\d:\d{2} (GMT|UTC)$/i.test(raw)) {
+    raw = raw.slice(0, -4) + 'Z';
+  }
+  const offset = /[+-](\d{2}):?(\d{2})$/.exec(raw);
+  if (offset && Number(offset[1]) * 60 + Number(offset[2]) > 14 * 60) return null;
+  const date = normalizePagePublicationDate(raw);
+  if (date?.precision !== 'day' && date?.precision !== 'instant') return null;
+  return { ...date, localDay: pagePublicationDateText(raw).slice(0, 10) };
+}
+
 export function normalizeSearchResult(item, retrievedAt = new Date().toISOString()) {
   const url = text(item?.url);
   const candidates = [
@@ -828,8 +854,12 @@ export function normalizeSearchResult(item, retrievedAt = new Date().toISOString
   ];
   let published = null;
   for (const [field, value] of candidates) {
-    const normalized = temporalValue(value);
-    if (normalized) { published = { ...normalized, source: `searxng.result.${field}` }; break; }
+    const normalized = searchPublicationTime(value);
+    if (!normalized) continue;
+    // Compare days as written, before an offset can shift the UTC date.
+    if (published && normalized.localDay !== published.localDay) break;
+    if (!published || normalized.value) published = { ...normalized, source: `searxng.result.${field}` };
+    if (published.value) break;
   }
   const pathPublished = published ? null : urlDate(url);
   const source = {

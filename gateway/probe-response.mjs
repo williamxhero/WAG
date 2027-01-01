@@ -46,6 +46,19 @@ export function probeFailureClasses(response) {
   return failures;
 }
 
+// A skipped native entry can describe a source outside the selected pool.
+// An admitted source must belong to the pool actually sent by the gateway.
+export function inconsistentEnginePool(response) {
+  const pool = response?.engine_pool;
+  const entries = response?.outbound_protection?.engines;
+  if (pool == null || !Array.isArray(entries)) return false;
+  if (pool.source !== 'config' || !Array.isArray(pool.engines) || !pool.engines.length ||
+      pool.engines.some(name => typeof name !== 'string' || !name.trim())) return true;
+  if (pool.cooling != null && !Array.isArray(pool.cooling)) return true;
+  return entries.some(entry => entry?.status === 'admitted' &&
+    (!pool.engines.includes(entry.engine) || pool.cooling?.includes(entry.engine)));
+}
+
 // Evaluation is stricter than routing a single user request. Preserve the
 // current observation and stop even when another provider returned results.
 export function searchBatchFailure(response) {
@@ -56,7 +69,7 @@ export function searchBatchFailure(response) {
   // Only the current pool records exclusions that affected this request.
   // The global cooldown snapshot can also include unrelated categories.
   const cooling = response?.engine_pool?.cooling;
-  return stopSignal(response) || (status != null && (status < 200 || status >= 300)) ||
+  return stopSignal(response) || inconsistentEnginePool(response) || (status != null && (status < 200 || status >= 300)) ||
     (cooling != null && (!Array.isArray(cooling) || cooling.length > 0)) ||
     (classes != null && (typeof classes !== 'object' || Array.isArray(classes) ||
       Object.values(classes).some(count => count !== 0))) ||

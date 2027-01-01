@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { evaluateNewsQuality, hasPublisherInstant, hasSearchInstant, hourlyCoverage, summarizeSupply, summarizeProviderObservations } from './news-quality.mjs';
-import { invalidStatus, parseToolResult, probeFailureClasses, searchBatchFailure, stopSignal } from './probe-response.mjs';
+import { inconsistentEnginePool, invalidStatus, parseToolResult, probeFailureClasses, searchBatchFailure, stopSignal } from './probe-response.mjs';
 import { parseProtectionJson, parseSearchProtection } from './outbound-protection.mjs';
 
 // Read-only online probe for search temporal evidence (goal 3, SPEC issue #65) plus a bounded,
@@ -93,7 +93,7 @@ export function buildSearchEvidenceRecord({ traceId, params, response }) {
     news_verification: response?.news_verification ?? null,
     provider_attempts: response?.provider_attempts?.map(({ provider, status }) => ({ provider, status })) ?? null,
     outbound_protection: response?.outbound_protection ?? null,
-    error_kind: response?.error?.kind ?? null,
+    error_kind: response?.error?.kind ?? (inconsistentEnginePool(response) ? 'engine_pool_mismatch' : null),
     ...(response?.degraded === true ? { degraded: true } : {}),
     ...(response?.retryable === false ? { retryable: false } : {}),
     results: (Array.isArray(response?.results) ? response.results : []).map(projectResult),

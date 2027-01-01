@@ -552,6 +552,34 @@ function protectedSupply(engines = ['a', 'b']) {
       connection_attempts: 1, http_attempts: 1, reservations: 1, elapsed_s: .5, result_count: 1, deadline_exceeded: false })) };
 }
 
+test('an unselected admitted engine stops the batch and cannot satisfy SPEC74 on replay', async () => {
+  const params = { query: 'fixture', language: 'zh-CN' };
+  const value = { query: params.query, results: [{ engine: 'a' }, { engine: 'b' }],
+    engine_pool: { source: 'config', layer: 'general', engines: ['a'] }, outbound_protection: protectedSupply() };
+  const batch = await runSearchBatch([params, params], async () => ({
+    content: [{ type: 'text', text: JSON.stringify(value) }],
+  }));
+  assert.equal(batch.stopped, true);
+  assert.equal(batch.untested, 1);
+  assert.equal(batch.searches[0].error_kind, 'engine_pool_mismatch');
+  assert.equal(batch.searches[0].results.length, 2);
+  const historical = { ...batch.searches[0], error_kind: null };
+  const rows = Array.from({ length: 20 }, () => ({ ...historical }));
+  const score = () => summarizeProbe(rows).supply.native_supply[0].spec74_comparison;
+  assert.equal(score().remaining_calls, 0);
+  assert.equal(score().confirmed_native_calls, 0);
+  assert.equal(score().multi_engine_at_target, false);
+  historical.engine_pool.engines.push('b');
+  assert.equal(score().multi_engine_at_target, true);
+  historical.engine_pool.cooling = ['b'];
+  assert.equal(score().multi_engine_calls, 0);
+  historical.engine_pool.engines = ['a'];
+  Object.assign(historical.outbound_protection.engines[1], { status: 'skipped', outcome: null,
+    result_count: 0, http_attempts: 0, connection_attempts: 0, reservations: 0, elapsed_s: null });
+  assert.equal(score().confirmed_native_calls, 20);
+  assert.equal(score().multi_engine_calls, 0);
+});
+
 test('invalid complete protection stops sampling and cannot contribute a successful call', async () => {
   const params = { query: 'sample' };
   const protection = protectedSupply();

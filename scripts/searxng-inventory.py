@@ -32,6 +32,10 @@ def module_defaults(path):
         else:
             continue
         for target in targets:
+            # A module can declare an API key even when settings omit it.
+            # Retain only the declaration, never the assigned value.
+            if isinstance(target, ast.Name) and target.id == "api_key":
+                defaults["declares_api_key"] = True
             if isinstance(target, ast.Name) and target.id in {"categories", "disabled", "inactive", "about"}:
                 try:
                     if target.id == "about" and isinstance(node.value, ast.Dict):
@@ -138,7 +142,8 @@ def inventory(checkout, receipts):
         if not isinstance(categories, (list, tuple)) or not all(isinstance(c, str) for c in categories):
             categories = None
         about = entry.get("about", {})
-        key_hint = "api_key" in entry or about.get("require_api_key", defaults.get("key")) is True
+        key_hint = ("api_key" in entry or defaults.get("declares_api_key", False)
+                    or about.get("require_api_key", defaults.get("key")) is True)
         rows.append(dict(engine=name, module=module, categories=categories, api_key_hint=key_hint,
                          disabled=entry.get("disabled", defaults.get("disabled", False)),
                          inactive=entry.get("inactive", defaults.get("inactive", False)),

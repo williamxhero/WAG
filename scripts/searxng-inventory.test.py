@@ -12,6 +12,19 @@ inventory = runpy.run_path(str(Path(__file__).with_name("searxng-inventory.py"))
 
 
 class InventoryTests(unittest.TestCase):
+    def test_module_key_hint_does_not_execute_or_disclose_defaults(self):
+        for declaration in ("api_key = 'private-marker'", "api_key: str = read_secret()"):
+            with self.subTest(declaration=declaration):
+                (self.modules / "keyed.py").write_text(declaration + "\nraise RuntimeError()\n")
+                report = self.report([dict(name="site", engine="keyed")])
+                self.assertTrue(report["engines"][0]["api_key_hint"])
+                self.assertNotIn("private-marker", json.dumps(report))
+
+    def test_local_key_variable_is_not_module_configuration(self):
+        (self.modules / "local.py").write_text("def request():\n    api_key = 'local'\n")
+        report = self.report([dict(name="site", engine="local")])
+        self.assertFalse(report["engines"][0]["api_key_hint"])
+
     def test_domain_evidence_requires_explicit_counts_and_clean_attribution(self):
         config = [dict(name=name, engine="shared") for name in ("site", "unmeasured")]
         base = dict(engine="site", status=200, results=3, unresponsive=[], sources=["site"])

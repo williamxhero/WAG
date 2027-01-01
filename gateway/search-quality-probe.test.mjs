@@ -784,6 +784,42 @@ test('zero new connections alone cannot establish whether HTTP was attempted', (
   assert.deepEqual(supply.native_supply[0].native_outcomes, { empty: 1, unknown: 2, not_sent: 1 });
 });
 
+test('hourly supply separates late and unconfirmed responses from on-time delivery', () => {
+  const sample = (patch, version = 2) => {
+    const protection = protectedSupply(['a']);
+    protection.version = version;
+    Object.assign(protection.engines[0], patch);
+    return { params: { query: 'private' }, query_echo_ok: true, results: [],
+      started_at: '2026-12-30T09:01:00Z', outbound_protection: protection };
+  };
+  const empty = { outcome: 'empty', result_count: 0 };
+  const supply = summarizeProbe([
+    sample({ connection_attempts: 0 }), sample(empty),
+    sample({ deadline_exceeded: true }), sample({ ...empty, deadline_exceeded: true }),
+    sample({ http_attempts: 0 }), sample({ ...empty, http_attempts: null }),
+    sample({ http_attempts: undefined }), sample({ http_attempts: 2 }),
+    sample({ outcome: 'empty' }), sample({ result_count: 0 }), sample({}, 3),
+  ]).supply;
+  const [hour] = supply.hourly;
+  assert.equal(hour.attempted, 11);
+  assert.equal(hour.success_rate, 1 / 11);
+  assert.equal(hour.nonempty, 1);
+  assert.equal(hour.empty, 1);
+  assert.equal(hour.late, 2);
+  assert.equal(hour.unconfirmed, 7);
+  assert.deepEqual(supply.native_supply[0].native_outcomes, { not_returned: 1, empty: 1, unknown: 9 });
+});
+
+test('a refused protocol retry after dispatch is a failed attempt, not an empty search', () => {
+  const protection = protectedSupply(['a']);
+  Object.assign(protection, { status: 'partial', retryable: false });
+  protection.engines[0].outcome = 'protocol_retry_refused';
+  protection.engines[0].result_count = null;
+  const [group] = summarizeProbe([{ params: { query: 'fixture' }, results: [],
+    outbound_protection: protection, error_kind: 'outbound_protection_refused' }]).supply.native_supply;
+  assert.deepEqual(group.native_outcomes, { failed: 1 });
+});
+
 test('hourly timeouts distinguish HTTP attempts from connection activity and missing evidence', () => {
   const sample = (overrides, engine = 'sina') => ({
     started_at: '2026-12-31T22:27:25.969Z', params: { query: 'private' },

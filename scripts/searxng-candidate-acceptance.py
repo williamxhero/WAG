@@ -37,7 +37,8 @@ CASES = {
     "crowdview": ("crowdview-next-js.onrender.com/api/search-v3?query={}",
                   {"results": [{"link": PAGE, "title": QUERY, "snippet": "<b>Text</b>"}]}),
     "kozmonavt": ("kozmonavt.su/s?q={}",
-                  '<div class="list"><section><a href="/?q=example.org/article">{title}</a>'
+                  '<div class="list"><section><a href="/?q=example.org/article">example.org</a>'
+                  '<div class="info"><div class="title"><em>{title}</em></div></div>'
                   '<div class="snip">Text</div></section></div>'),
     "kukei": ("kukei.eu/?q={}",
               '<ul><li class="result-item-first-level"><a href="{url}"><h3>{title}</h3></a><p>Text</p></li></ul>'),

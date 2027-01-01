@@ -792,8 +792,23 @@ KOZMONAVT_PINS = {
 }
 
 
+PHOTO_TARGET = (
+    "93b7a41e24f83aafdabee08aa959cf0533c462eeddffb08dac294062a45a1436",
+    "21cbed0c08e6944d8ea0b63f080112e47f55357e5259fa7b371dc0c4c545233a",
+)
+PHOTO_ROLLBACK = (PHOTO_TARGET[0], KOZMONAVT_TARGET[1])
+PHOTO_ARTIFACT = "9f2960033eeb87a26a42091831b762c69bdbc4dc0b837b8faa2494385161529a"
+PHOTO_PINS = {
+    PHOTO_TARGET: "cfa52aef0847d8fe082ab8eb5f45b4715ac671a70ff322ea842034a40f54264d",
+    PHOTO_ROLLBACK: "8271af668a96a17a5f93e0e0853f263dbefa9e1abb15bd894329fd85933b02c8",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == PHOTO_ROLLBACK and binding.get("artifact_digest") == PHOTO_ARTIFACT
+            and binding.get("manifest_sha256") == PHOTO_PINS[key]):
+        return "prior-supply.json"
     if (key == KOZMONAVT_ROLLBACK and binding.get("artifact_digest") == KOZMONAVT_ARTIFACT
             and binding.get("manifest_sha256") == KOZMONAVT_PINS[key]):
         return "prior-supply.json"
@@ -821,6 +836,11 @@ def manifest_filename(binding):
 def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {PHOTO_TARGET, PHOTO_ROLLBACK}:
+        if any(item.get("artifact_digest") != PHOTO_ARTIFACT or item.get("manifest_sha256") != PHOTO_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed 500px configuration switch")
+        return True
     if set(pair) == {KOZMONAVT_TARGET, KOZMONAVT_ROLLBACK}:
         if any(item.get("artifact_digest") != KOZMONAVT_ARTIFACT or item.get("manifest_sha256") != KOZMONAVT_PINS[key]
                for item, key in zip((previous, replacement), pair)):
@@ -863,6 +883,12 @@ def reviewed_config_switch(previous, replacement):
 
 def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (KOZMONAVT_TARGET, PHOTO_TARGET):
+        if (previous.get("artifact_digest") != KOZMONAVT_ARTIFACT or previous.get("manifest_sha256") != KOZMONAVT_PINS[KOZMONAVT_TARGET]
+                or replacement.get("artifact_digest") != PHOTO_ARTIFACT
+                or replacement.get("manifest_sha256") != PHOTO_PINS[PHOTO_TARGET]):
+            raise ReleaseError("unreviewed 500px installation")
+        return ("500px",)
     if pair == (SINA_TARGET, KOZMONAVT_TARGET):
         if (previous.get("artifact_digest") != SINA_ARTIFACT or previous.get("manifest_sha256") != SINA_PINS[SINA_TARGET]
                 or replacement.get("artifact_digest") != KOZMONAVT_ARTIFACT

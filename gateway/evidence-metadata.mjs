@@ -69,6 +69,17 @@ function safeUrl(value, base) {
   return parsed && !parsed.username && !parsed.password ? parsed.href : null;
 }
 
+function firstMediaUrl(base, values, rejectHomepage = false) {
+  for (const value of values) {
+    const url = safeUrl(value, base);
+    if (!url) continue;
+    // Openclipart prefixes a missing src with its own origin.
+    if (rejectHomepage && normalizeUrlForDedup(url) === 'https://openclipart.org/') continue;
+    return url;
+  }
+  return null;
+}
+
 export function normalizeUrlForDedup(value) {
   const url = parseHttpUrl(value);
   if (!url) return text(value);
@@ -867,8 +878,8 @@ export function normalizeSearchResult(item, retrievedAt = new Date().toISOString
     host: parseHttpUrl(url)?.hostname.toLowerCase() ?? '',
     search_engine: text(item?.engine) || null,
   };
-  const imageUrl = safeUrl(item?.img_src ?? item?.image_url ?? item?.image, url);
-  const thumbnailUrl = safeUrl(item?.thumbnail_src ?? item?.thumbnail ?? item?.thumbnail_url, url);
+  const imageUrl = firstMediaUrl(url, [item?.img_src, item?.image_url, item?.image], item?.engine === 'openclipart');
+  const thumbnailUrl = firstMediaUrl(url, [item?.thumbnail_src, item?.thumbnail, item?.thumbnail_url]);
   const temporalEvidence = [];
   if (published) temporalEvidence.push({ kind: 'published_at', value: published.value, on: published.on, precision: published.precision, source: published.source });
   else if (pathPublished) temporalEvidence.push({ kind: 'published_on', value: null, on: pathPublished.on, precision: pathPublished.precision, source: pathPublished.source });
@@ -882,7 +893,7 @@ export function normalizeSearchResult(item, retrievedAt = new Date().toISOString
     content: `${prefix}${text(item?.content)}`,
     engine: item?.engine,
     category: item?.category,
-    ...(imageUrl ? { image_url: imageUrl, image_alt: text(item?.img_alt ?? item?.image_alt ?? item?.title) } : {}),
+    ...(imageUrl ? { image_url: imageUrl, image_alt: text(item?.img_alt) || text(item?.image_alt) || text(item?.title) } : {}),
     ...(thumbnailUrl ? { thumbnail_url: thumbnailUrl } : {}),
     published_at: published?.value ?? null,
     published_on: published?.on ?? pathPublished?.on ?? null,
@@ -913,10 +924,7 @@ export function normalizeSearchBatch(items, retrievedAt = new Date().toISOString
   for (const item of Array.isArray(items) ? items : []) {
     const result = normalizeSearchResult(item, retrievedAt);
     if (images) {
-      // Openclipart concatenates its origin with the extracted src. A missing
-      // attribute can therefore look like a valid URL for the site's homepage.
-      if (!result.image_url || !safeUrl(result.url) ||
-          (item?.engine === 'openclipart' && normalizeUrlForDedup(result.image_url) === 'https://openclipart.org/')) {
+      if (!result.image_url || !safeUrl(result.url)) {
         invalid++;
         continue;
       }

@@ -82,6 +82,22 @@ export function isImageCategory(categories) {
   return typeof categories === 'string' && IMAGE_CATEGORY.test(categories);
 }
 
+// Native counts precede SearXNG deduplication. Each retained row must fit
+// within its own producer's count, even in a partially successful search.
+function checkImageProducers(rows, protection) {
+  const remaining = new Map();
+  for (const entry of protection.engines) {
+    if (entry.status !== 'admitted' || entry.outcome !== 'ok' || entry.category !== 'images'
+        || entry.deadline_exceeded || !(entry.result_count > 0)) continue;
+    remaining.set(entry.engine, (remaining.get(entry.engine) ?? 0) + entry.result_count);
+  }
+  for (const row of rows) {
+    const count = remaining.get(row.engine);
+    if (!count) throw protectionRefusal('provenance_error', protection);
+    remaining.set(row.engine, count - 1);
+  }
+}
+
 // Engine-pool layer for a request (SPEC #74 §2.1). A pinned `time_range` needs the strict layer, whose
 // engines are the only ones that honour a window; otherwise a `news` category uses the news layer, and
 // everything else the general layer. The layer only *takes effect* when its pool is configured.
@@ -583,6 +599,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const selected = new Set(poolSelection?.engines.map(name => name.toLowerCase()));
   const candidates = images ? (Array.isArray(body.results) ? body.results : []).filter(item =>
     selected.has(String(item?.engine).toLowerCase()) && (!item.category || isImageCategory(item.category))) : body.results;
+  if (images && protection) checkImageProducers(candidates, protection);
   const { results: normalized, ...counts } = normalizeSearchBatch(candidates, retrievedAt, 20, { images });
   const filterEnabled = qualityFilter === undefined ? qualityFilterDefault() : Boolean(qualityFilter);
   const { results: filteredResults, filtered } = filterLowQualityResults(normalized, { enabled: filterEnabled });

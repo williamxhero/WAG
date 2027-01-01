@@ -105,6 +105,11 @@ def dependencies(items):
         for key in ("status", "searxng_search", "egress_proxy"):
             if isinstance(item.get(key), str):
                 detail[key] = sanitize(item[key])
+        if item.get("name") == "searxng_search" and item.get("diagnostic") in (
+                "passed", "refused", "operation_failed", "no_responsive_engines", "empty_with_responses",
+                "insufficient_responsive_engines", "quality_failed", "degraded", "evidence_unknown",
+                "evidence_expired", "lookup_blocked"):
+            detail["diagnostic"] = item["diagnostic"]
         if isinstance(item.get("reason"), str) and re.fullmatch(r"[a-z][a-z_]{0,47}", item["reason"]):
             detail["reason"] = sanitize(item["reason"])
         if item.get("public_unknown") is True and item.get("lookup_reason") in (

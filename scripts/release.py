@@ -177,6 +177,15 @@ def record_diagnostics(out, error, records):
         for key in ("ok", "core_ok", "public_connectivity_ok", "exit_code", "http_status"):
             if type(value.get(key)) in (bool, int):
                 item[key] = value[key]
+        deps = value.get("dependencies")
+        if value["layer"] == "gateway-ready" and isinstance(deps, list):
+            for dep in deps:
+                if isinstance(dep, dict) and dep.get("name") == "searxng_search" and dep.get("diagnostic") in (
+                        "passed", "refused", "operation_failed", "no_responsive_engines", "empty_with_responses",
+                        "insufficient_responsive_engines", "quality_failed", "degraded", "evidence_unknown",
+                        "evidence_expired", "lookup_blocked"):
+                    item["search_diagnostic"] = dep["diagnostic"]
+                    break
         failure = value.get("error")
         if isinstance(failure, dict) and isinstance(failure.get("kind"), str) and failure["kind"] in kinds:
             item["error"] = {"kind": failure["kind"]}

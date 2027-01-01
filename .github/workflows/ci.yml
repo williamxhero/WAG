@@ -290,7 +290,6 @@ jobs:
           "$stage/runtime/bin/python" -I -B scripts/searxng-inventory.py .native-fork \
             reports/spec403-local-discovery-20261231/*.json > "$stage/engine-inventory.json"
       - name: Retain real native offline evidence
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

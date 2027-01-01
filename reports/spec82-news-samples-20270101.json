@@ -1,0 +1,58 @@
+[
+  {
+    "dated": 3,
+    "image": "ghcr.io/diygod/rsshub@sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa",
+    "items": 3,
+    "list_items": 20,
+    "matched_epochs": 3,
+    "reads": [
+      {
+        "retrieved_at": "2027-01-01T13:03:19.938Z",
+        "sha256": "8a9851bf14fdafdc1b9b4782d3624dacbfbf561e8f0cd139ee263e6da462ad0c"
+      }
+    ],
+    "requests": 1,
+    "responses": [
+      200
+    ],
+    "route": "/36kr/newsflashes",
+    "started_at": "2027-01-01T13:03:19.246Z",
+    "status": "complete"
+  },
+  {
+    "image": "ghcr.io/diygod/rsshub@sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa",
+    "last_http_phase": "complete",
+    "reads": [
+      {
+        "retrieved_at": "2027-01-01T13:05:47.205Z",
+        "sha256": "945751215753b022be2db2934c89572ead270e33c068bcfafdeab306a5eaa8f7"
+      },
+      {
+        "retrieved_at": "2027-01-01T13:05:47.660Z",
+        "sha256": "5fcc189ab4037e12f4e0b047fa2dc70737a3e83f40f0e920ba78f103fac1b5df"
+      }
+    ],
+    "reason": "invalid_feed",
+    "requests": 2,
+    "responses": [
+      200,
+      200
+    ],
+    "route": "/ithome/it",
+    "started_at": "2027-01-01T13:05:46.996Z",
+    "status": "stopped"
+  },
+  {
+    "image": "ghcr.io/diygod/rsshub@sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa",
+    "last_http_phase": "body",
+    "reads": [],
+    "reason": "redirect_cap",
+    "requests": 1,
+    "responses": [
+      302
+    ],
+    "route": "/bjnews/cat/depth",
+    "started_at": "2027-01-01T13:05:48.049Z",
+    "status": "stopped"
+  }
+]

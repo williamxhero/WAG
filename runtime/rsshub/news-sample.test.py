@@ -23,6 +23,58 @@ def payload(**data):
 
 
 class Samples(unittest.TestCase):
+    def test_article_date_formats_and_diagnostics(self):
+        for value in ("2027/1/1 8:00:00", "2027-01-01 08:00"):
+            self.assertEqual(news.article_epoch(value), 1798761600)
+        for value, reason in (("", "missing_publication_time"), ("2027-02-29 13:45", "invalid_publication_time"),
+                              ("2027/1-2 8:30", "unsupported_publication_time_format"),
+                              ("2027-01-01 08:00 UTC", "unsupported_publication_time_format")):
+            with self.assertRaises(news.DetailError) as error:
+                news.article_epoch(value)
+            self.assertEqual(error.exception.fields, [reason])
+
+    def test_article_links_checked_before_any_read(self):
+        links = [f"https://www.ithome.com/0/123/{i}.htm" for i in range(100, 103)]
+        for bad in (links[0], links[2] + "?extra", links[2].replace("www.", "other."), None,
+                    "https://www.bjnews.com.cn/detail/1798646400123.html"):
+            with patch.object(news, "inspect_articles", return_value=dict(links=links[:2] + [bad])):
+                read = Mock()
+                with self.assertRaisesRegex(ValueError, "invalid_feed"):
+                    news.articles("/ithome/it", "list", read)
+                read.assert_not_called()
+
+    def test_stop_on_invalid_first_article_date(self):
+        links = [f"https://www.ithome.com/0/123/{i}.htm" for i in range(100, 103)]
+        for date in ("unknown", "2027-02-30 12:00:00"):
+            with patch.object(news, "inspect_articles", side_effect=[dict(links=links), [date]]):
+                read = Mock(return_value="page")
+                with self.assertRaisesRegex(ValueError, "invalid_feed"):
+                    news.articles("/ithome/ranking/24h", "list", read)
+                read.assert_called_once_with(links[0])
+
+    def test_plain_flashes_keep_list_order_and_milliseconds(self):
+        rows = [dict(itemId=str(i), widgetTitle="Flash", publishTime=1798646400123-i*1000) for i in range(1, 6)]
+        body = news.flash_html([dict(templateMaterial=r) for r in rows])
+        original, stamps, count = news.flashes(body)
+        self.assertEqual(original, body)
+        self.assertEqual(count, 5)
+        self.assertEqual(list(stamps.items()), [(f"https://www.36kr.com/newsflashes/{i}", 1798646400-i)
+                                               for i in range(1, 4)])
+        for patch_row in (dict(itemId="1"), dict(itemId="../"), dict(itemId=2**53),
+                          dict(widgetTitle=" "), dict(publishTime=1798646400), dict(itemType=0)):
+            with self.assertRaisesRegex(ValueError, "invalid_feed"):
+                news.flashes(news.flash_html([rows[0], dict(rows[1], **patch_row)]))
+
+    def test_ambiguous_or_encrypted_state_never_reaches_renderer(self):
+        for value in ("{}", '{"isEncrypt":true,"state":"x"}', '{"itemList":[],"other":{"itemList":[]}}'):
+            with patch.object(news, "render_fixture") as render:
+                read = Mock(return_value="window.initialState=" + value)
+                with self.assertRaisesRegex(ValueError, "invalid_feed"):
+                    news.sample("/36kr/newsflashes", read)
+                read.assert_called_once_with("https://www.36kr.com/newsflashes")
+                render.assert_not_called()
+
+
     def test_wire_uses_milliseconds_and_never_opens_article_identifiers(self):
         rows = [dict(oneline_news_code=str(i), ts="1798646400123", title="Wire", audios={}) for i in range(5)]
         data, stamps, count = news.caixin_wire(payload(list=rows))

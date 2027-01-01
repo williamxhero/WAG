@@ -12,7 +12,12 @@ process.stdout.write = process.stderr.write = () => true;
 const { route, index, list, pages, preview = false } = JSON.parse(readFileSync(0, 'utf8'));
 const broadcast = route === '/cctv/tv/lm/xwlb';
 const cctv = ['/cctv/china', '/cctv/world', '/cctv/tech'].includes(route);
+const articles = ['/ithome/it', '/ithome/ranking/24h', '/bjnews/cat/depth'].includes(route);
 const fixed = new Map([
+  ['/ithome/it', 'https://it.ithome.com/'],
+  ['/ithome/ranking/24h', 'https://www.ithome.com/block/rank.html'],
+  ['/bjnews/cat/depth', 'https://www.bjnews.com.cn/depth'],
+  ['/36kr/newsflashes', 'https://www.36kr.com/newsflashes'],
   ['/caixin/k', 'https://k.caixin.com/app/v1/list?productIdList=8,28&uid&unit=1&name&code&deviceType&device&userTag&p=1&c=20'],
   ['/thepaper/sidebar', 'https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar'],
   ['/thepaper/featured', 'https://m.thepaper.cn/'],
@@ -26,7 +31,8 @@ const fixed = new Map([
 assert(fixed.has(route) || broadcast || cctv || ['/yicai/brief', '/yicai/latest'].includes(route));
 if (fixed.has(route)) {
   assert.equal(index, fixed.get(route));
-  assert(Object.keys(pages).length <= (['/wallstreetcn/news', '/zhihu/daily', '/thepaper/sidebar',
+  if (articles) assert.equal(Object.keys(pages).length, 3);
+  else assert(Object.keys(pages).length <= (['/wallstreetcn/news', '/zhihu/daily', '/thepaper/sidebar',
     '/thepaper/featured'].includes(route) ? 3 : 0));
 }
 assert(!preview || broadcast);
@@ -40,6 +46,7 @@ if (cctv) {
 }
 const calls = [];
 const direct = {
+  '/bjnews/cat/depth': ['bjnews-cat-DNvPAVnD', 'bjnews-utils-Cw1BezvA'],
   '/zhihu/daily': ['zhihu-daily-uZN5S0Kd'],
   '/thepaper/sidebar': ['thepaper-sidebar-CLEn2QV7', 'thepaper-utils-CT640ybD'],
   '/thepaper/featured': ['thepaper-featured-DqLGkmtI', 'thepaper-utils-CT640ybD'],
@@ -56,7 +63,7 @@ globalThis.fixtureRead = async (url, options) => {
     assert(Object.hasOwn(pages, url));
     return pages[url];
   }
-  assert(broadcast || cctv || route === '/yicai/latest' || route === '/wallstreetcn/news');
+  assert(articles || broadcast || cctv || route === '/yicai/latest' || route === '/wallstreetcn/news');
   if (broadcast) {
     assert.match(url, /^https:\/\/tv\.cctv\.com\/lm\/xwlb\/day\/[0-9]{8}\.shtml$/);
     assert(calls.length <= 4);

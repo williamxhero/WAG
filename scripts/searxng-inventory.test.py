@@ -12,6 +12,20 @@ inventory = runpy.run_path(str(Path(__file__).with_name("searxng-inventory.py"))
 
 
 class InventoryTests(unittest.TestCase):
+    def test_domain_evidence_requires_explicit_counts_and_clean_attribution(self):
+        config = [dict(name=name, engine="shared") for name in ("site", "unmeasured")]
+        base = dict(engine="site", status=200, results=3, unresponsive=[])
+        report = self.report(config, [base, dict(base, domain_hits=2),
+            dict(base, domain_hits=0, matching_titles=3), dict(base, results=0, domain_hits=0),
+            dict(base, domain_hits=1, status=403), dict(base, domain_hits=1, sources=["other"]),
+            dict(base, engine="unmeasured", matching_titles=3)])
+        self.assertEqual(report["engines"][0]["target_domain_queries"],
+                         dict(hit=1, nonempty_miss=1, empty=1))
+        self.assertIsNone(report["engines"][1]["target_domain_queries"])
+        for bad in (True, -1, 4, "1", 1.5, None):
+            with self.assertRaisesRegex(ValueError, "invalid target domain count"):
+                self.report(config, [dict(base, domain_hits=bad)])
+
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)

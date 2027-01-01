@@ -5,6 +5,7 @@ import { applyEnginePool, createEngineHealth, enginePoolConfig, failureClasses }
 import { evaluateResultEvidence, evaluateVerifiedStatus, normalizeNewsMode, normalizeVerifiedParams, resolveNewsWindow, aggregatePublisherEvidence } from './news-verified.mjs';
 import { parseProtectionJson, parseSearchProtection, protectionReason, protectionRefusal } from './outbound-protection.mjs';
 import { evaluateSpec82Evidence } from './spec82-evidence.mjs';
+import { inconsistentEnginePool } from './probe-response.mjs';
 
 const searchParameters = ['categories', 'engines', 'language'];
 
@@ -521,9 +522,24 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
       const response = await requestSearch({
         baseUrl, input: requestInput, fetchImpl, signal, deadlineSignal, deadlineAt, cancelRecall,
         relaxed, expectedProtection: expected, release,
-        observeNative: summary => attempt.observe(null, healthNow(), summary),
+        observeNative: summary => {
+          // Check the actual attempt before attributing failures or using results.
+          if (inconsistentEnginePool({ engine_pool: poolSelection, outbound_protection: summary })) {
+            throw protectionRefusal('provenance_error', summary);
+          }
+          attempt.observe(null, healthNow(), summary);
+        },
       });
       stages_ms[relaxed ? 'search_retry_ms' : 'search_ms'] = Date.now() - started;
+      if (reviewed && !images && Array.isArray(response.body.results)) {
+        const producers = response.protection
+          ? response.protection.engines.filter(entry => entry.status === 'admitted' && entry.outcome === 'ok')
+            .map(entry => entry.engine)
+          : poolSelection.engines;
+        if (response.body.results.some(row => !producers.includes(row?.engine))) {
+          throw protectionRefusal('provenance_error', response.protection);
+        }
+      }
       if (!response.protection) attempt.observe(response.body, healthNow());
       return response;
     } finally {

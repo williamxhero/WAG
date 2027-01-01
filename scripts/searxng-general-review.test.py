@@ -33,6 +33,16 @@ class ReviewTests(unittest.TestCase):
         self.check_group("suspension_recorded", self.hit,
                          dict(self.hit, unresponsive=[["sample", "Suspended: CAPTCHA"]]))
 
+    def test_no_content_response_has_no_rank_or_measured_success(self):
+        result = self.check_group("adverse_or_unattributed", dict(engine="sample", status=204, elapsed=0.957))
+        self.assertEqual(result["observations"], {"failed_or_unknown": 1})
+        self.assertEqual((result["attributed_nonempty"], result["measured"], result["fast_top10_hits"]), (0, 0, 0))
+
+    def test_multiple_fast_hits_retain_distinct_outcomes_and_counts(self):
+        result = self.check_group("review_history", self.hit, dict(self.hit, elapsed=2.9))
+        self.assertEqual(result["slowest_local_seconds"], 2.9)
+        self.assertEqual((result["measured"], result["fast_top10_hits"]), (2, 2))
+
     def test_missing_fields_and_time_boundary(self):
         for key in ("status", "sources"):
             self.check_group("missing_http_or_source", {k: v for k, v in self.hit.items() if k != key})

@@ -54,5 +54,40 @@
     "route": "/bjnews/cat/depth",
     "started_at": "2027-01-01T13:05:48.049Z",
     "status": "stopped"
+  },
+  {
+    "dated": 3,
+    "image": "ghcr.io/diygod/rsshub@sha256:f22e220382555e9963dea224b7e70c80e0ca73dce26dc5c6ea1705a976113efa",
+    "items": 3,
+    "list_items": 20,
+    "matched_epochs": 3,
+    "reads": [
+      {
+        "retrieved_at": "2027-01-01T13:28:26.842Z",
+        "sha256": "f56d3bffc569d283712863c5aadc3d7c1ccc2a78dc4ffb9971f077d73ec1e369"
+      },
+      {
+        "retrieved_at": "2027-01-01T13:28:27.199Z",
+        "sha256": "cf95591b4c36fc1d0733c91fb3b5b9b79438be3498fdb7189832fda5d2010dfb"
+      },
+      {
+        "retrieved_at": "2027-01-01T13:28:27.565Z",
+        "sha256": "9fffe1570413048ff387d452a8723ae08a8677b3c6018eb52bb11ff1eb690dae"
+      },
+      {
+        "retrieved_at": "2027-01-01T13:28:27.908Z",
+        "sha256": "e84b9147da6e8ba01456703f10bce5b0a2b0ccd9218ed90b0efbf75ff15d8fe0"
+      }
+    ],
+    "requests": 4,
+    "responses": [
+      200,
+      200,
+      200,
+      200
+    ],
+    "route": "/ifeng/news",
+    "started_at": "2027-01-01T13:28:26.485Z",
+    "status": "complete"
   }
 ]

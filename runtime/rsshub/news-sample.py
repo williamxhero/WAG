@@ -17,6 +17,7 @@ API = "https://api-one-wscn.awtmt.com/apiv1/content/"
 DAILY = "https://daily.zhihu.com/api/4/story/"
 PAPER = "https://m.thepaper.cn/newsDetail_forward_"
 TARGETS = {
+    "/ifeng/news": "https://news.ifeng.com/",
     "/ithome/it": "https://it.ithome.com/",
     "/ithome/ranking/24h": "https://www.ithome.com/block/rank.html",
     "/bjnews/cat/depth": "https://www.bjnews.com.cn/depth",
@@ -46,7 +47,7 @@ class Reader(probe.SafeHTTP):
         if url in INDEXES:
             query = urlsplit(INDEXES[url]).query
             return parsed.path + ("?" + query if query else "")
-        if any(re.fullmatch(pattern, url) for pattern in ARTICLE_ROUTES.values()):
+        if re.fullmatch(IFENG_LINK, url) or any(re.fullmatch(pattern, url) for pattern in ARTICLE_ROUTES.values()):
             return parsed.path
         if any(re.fullmatch(re.escape(prefix) + r"[1-9][0-9]{0,14}", url) for prefix in (DAILY, PAPER)):
             return parsed.path
@@ -294,6 +295,36 @@ def flash_html(rows):
         dict(itemList=rows)).replace("<", "\\u003c") + ';</script></html>'
 
 
+IFENG_LINK = r"https://news\.ifeng\.com/c/[A-Za-z0-9]{6,24}"
+
+
+def ifeng(body, read):
+    # Mirror the pinned handler's first three rows without evaluating page scripts.
+    blocks = re.findall(r'"newsstream":(\[.*?\]),"cooperation"', body)
+    if len(blocks) != 1:
+        raise ValueError("invalid_feed")
+    rows = parse_object('{"rows":' + blocks[0] + '}')["rows"]
+    if not isinstance(rows, list) or len(rows) < 3:
+        raise ValueError("invalid_feed")
+    stamps = {}
+    for row in rows[:3]:
+        if not isinstance(row, dict):
+            raise ValueError("invalid_feed")
+        link, stamp = row.get("url"), row.get("newsTime")
+        if (not isinstance(link, str) or not re.fullmatch(IFENG_LINK, link) or link in stamps
+                or not isinstance(stamp, str) or not isinstance(row.get("title"), str) or not row["title"].strip()
+                or not isinstance(row.get("thumbnails"), dict) or not isinstance(row["thumbnails"].get("image"), list)):
+            raise ValueError("invalid_feed")
+        stamps[link] = article_epoch(stamp)
+    pages = {}
+    for link in stamps:
+        page = read(link)
+        if not re.search(r'"editorName":"(.*?)",', page) or not re.search(r'"contentList":(\[.+?\]),', page):
+            raise ValueError("invalid_feed")
+        pages[link] = page
+    return pages, stamps, len(rows)
+
+
 def caixin_wire(body):
     data = parse_object(body).get("data")
     rows = data.get("list") if isinstance(data, dict) else None
@@ -374,7 +405,9 @@ def sample(route, read):
     body = read(target)
     pages, stamps = {}, {}
     details = {}
-    if route in ARTICLE_ROUTES:
+    if route == "/ifeng/news":
+        pages, stamps, details["list_items"] = ifeng(body, read)
+    elif route in ARTICLE_ROUTES:
         body, pages, stamps, details["list_items"] = articles(route, body, read)
     elif route in ("/thepaper/sidebar", "/thepaper/featured"):
         body, pages, stamps, details["list_items"] = paper(route, body, read)
@@ -439,6 +472,11 @@ def smoke():
             '<div id="paragraph">Article</div><span id="pubtime_baidu">2026/12/30 9:30:00</span>')
         inputs[f"https://www.bjnews.com.cn/detail/1798646400{i}.html"] = (
             '<div id="contentStr">Article</div><div class="left-info"><span class="timer">2026-12-30 09:30:00</span></div>')
+    headlines = [dict(url=f"https://news.ifeng.com/c/Story00{i}", title=f"News {i}",
+                      newsTime=f"2027-01-01 08:00:0{i}", thumbnails=dict(image=[])) for i in range(5)]
+    inputs[TARGETS["/ifeng/news"]] = '<title>News</title>"newsstream":' + json.dumps(headlines) + ',"cooperation":{}'
+    for headline in headlines[:3]:
+        inputs[headline["url"]] = '"editorName":"Editor","contentList":[{"data":"Story"}],"more":0'
     inputs[TARGETS["/36kr/newsflashes"]] = flash_html([
         dict(templateMaterial=dict(itemId=str(i), publishTime=1798646400123-i*1000,
                                    widgetTitle=f"Flash {i}", widgetContent="News")) for i in range(1, 6)])
@@ -492,7 +530,7 @@ if __name__ == "__main__":
         smoke()
         sys.exit(0)
     events = [{"binding": {}, "type": "start"}]
-    with_details = (*ARTICLE_ROUTES, "/wallstreetcn/news", "/zhihu/daily", "/thepaper/sidebar", "/thepaper/featured")
+    with_details = (*ARTICLE_ROUTES, "/ifeng/news", "/wallstreetcn/news", "/zhihu/daily", "/thepaper/sidebar", "/thepaper/featured")
     reader = Reader(SimpleNamespace(events=events, append=events.append), pipe.ORIGIN,
                     policy=dict(probe.POLICY, max_requests=4 if args.live in with_details else 1,
                                 max_redirects=0))

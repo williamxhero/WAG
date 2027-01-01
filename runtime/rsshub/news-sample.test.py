@@ -23,6 +23,20 @@ def payload(**data):
 
 
 class Samples(unittest.TestCase):
+    def test_ifeng_plans_before_reads(self):
+        rows = [dict(url=f"https://news.ifeng.com/c/Story00{i}", title="News",
+                     newsTime="2027-01-01 08:00:00", thumbnails=dict(image=[])) for i in range(4)]
+        for replacement in [None, rows[0], dict(rows[2], url="https://example.org/c/Story002"),
+                            dict(rows[2], newsTime="2027-02-29 08:00:00"), dict(rows[2], thumbnails={})]:
+            read = Mock()
+            with self.assertRaises(ValueError):
+                news.ifeng('"newsstream":' + json.dumps(rows[:2] + [replacement]) + ',"cooperation"', read)
+            read.assert_not_called()
+        read = Mock(return_value="missing article")
+        with self.assertRaises(ValueError):
+            news.ifeng('"newsstream":' + json.dumps(rows) + ',"cooperation"', read)
+        read.assert_called_once_with(rows[0]["url"])
+
     def test_article_date_formats_and_diagnostics(self):
         for value in ("2027/1/1 8:00:00", "2027-01-01 08:00"):
             self.assertEqual(news.article_epoch(value), 1798761600)

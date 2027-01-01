@@ -69,6 +69,15 @@ class PacingTests(unittest.TestCase):
             send.assert_not_called()
 
     def test_fresh_slice_stops_on_changed_binding(self):
+        self.assert_stopped("unexpected capture", [], 2)
+
+    def test_first_bad_row_stops_before_another_send(self):
+        valid = dict(provider="searxng", date_level="E5", state="unknown", cluster_representative=False)
+        self.assert_stopped("incomplete result diagnostics", [valid, {}], 1)
+        self.assert_stopped("incomplete result diagnostics", [dict(valid, state="verified")], 1)
+        self.assert_stopped("unexpected capture", [valid], 2)
+
+    def assert_stopped(self, reason, results, count):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".release-current").write_text(str(root / "releases/runtime-a"))
@@ -82,9 +91,11 @@ class PacingTests(unittest.TestCase):
                 self.assertTrue(check)
                 key, directory = cmd[-2:]
                 calls.append(key)
+                (directory / (key + ".intent")).write_text(json.dumps(
+                    dict(plan_sha256=runner["PIN"], mode="live", id=key)))
                 native = dict(artifact_digest="a", config_digest=key, registry_digest="b",
-                              status="complete", engines=[dict(outcome="empty", reservations=2)])
-                payload = dict(results=[], outbound_protection=native)
+                              status="complete", engines=[dict(outcome="ok" if results else "empty", reservations=2)])
+                payload = dict(results=results, outbound_protection=native)
                 attempt = dict(id=key, response=dict(structuredContent=payload))
                 (directory / (key + ".json")).write_text(json.dumps(
                     dict(mode="live", plan_sha256=runner["PIN"], attempts=[attempt])))
@@ -92,9 +103,12 @@ class PacingTests(unittest.TestCase):
             pace = runner["paced"]
             with patch("subprocess.run", fake), patch.dict(runner["run"].__globals__,
                     paced=lambda keys, fn: pace(keys, fn, iter([0, 61, 62, 63, 64]).__next__)):
-                with self.assertRaisesRegex(RuntimeError, "unexpected capture"):
+                with self.assertRaisesRegex(RuntimeError, reason):
                     runner["run"](root, "runtime-a", path, root / "fresh", ids[4])
-            self.assertEqual(calls, ids[4:6])
+            self.assertEqual(calls, ids[4:4 + count])
+            output = root / "fresh"
+            self.assertEqual((output / "pending-or-stopped.json").read_bytes(),
+                             (output / (calls[-1] + ".intent")).read_bytes())
 
 
 if __name__ == "__main__":

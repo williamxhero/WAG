@@ -1,0 +1,33 @@
+{
+  "additions": [
+    {
+      "engine": "yacy",
+      "module": "yacy",
+      "aliases": [
+        "yacy"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "source_digest": "33af7327f759d396a1377da89d72a21ce97aeafa4b431ac862c41448e19ff105",
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "categories": [
+            "general"
+          ],
+          "search_type": "text",
+          "base_url": [
+            "https://yacy.searchlab.eu"
+          ],
+          "shortcut": "ya",
+          "disabled": false,
+          "search_mode": "global",
+          "timeout": 5.0,
+          "inactive": false
+        }
+      }
+    }
+  ],
+  "source_updates": {},
+  "config_digest": "fcb74683f4ffc8a619b0d63f2e09f2652c42f57e4eea1bf37853404fe2ad2b55"
+}

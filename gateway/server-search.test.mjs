@@ -656,27 +656,32 @@ test('reviewed MCP pools exclude a suspended engine across processes without sup
   assert.deepEqual(calls, ['artic', 'iconify']);
 });
 
-test('Kozmonavt requires explicit configuration and selection and respects durable exclusions', { timeout: 60000 }, async t => {
-  const calls = [];
-  const backend = (_, params) => {
-    const engine = params.get('engines');
-    calls.push(engine);
-    return { results: [{ engine, title: 'Museum', url: 'https://example.org/' }] };
-  };
-  const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search,kozmonavt' };
-  const ordinary = await searchFixture(t, backend, env);
-  const named = { query: 'museum', engines: 'Kozmonavt' };
-  assert.equal((await ordinary.search(named)).structuredContent.error.kind, 'search_engine_not_allowed');
-  const dir = await mkdtemp(path.join(tmpdir(), 'wag-kozmonavt-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const staged = await searchFixture(t, backend, { ...env, WAG_SEARCH_EXPLICIT_GENERAL: 'kozmonavt',
-    WAG_SEARCH_EXCLUSION_DIR: dir });
-  await staged.search({ query: named.query });
-  assert.equal((await staged.search(named)).structuredContent.results[0].engine, 'kozmonavt');
-  await writeFile(path.join(dir, 'kozmonavt.disabled'), 'timeout\n');
-  assert.equal((await staged.search(named)).structuredContent.error.kind, 'search_engine_pool_empty');
-  assert.deepEqual(calls, ['s1search', 'kozmonavt']);
-});
+for (const name of ['Kozmonavt', 'YaCy']) {
+  test(`${name} requires explicit configuration and selection and respects durable exclusions`, { timeout: 60000 }, async t => {
+    const id = name.toLowerCase();
+    const calls = [];
+    const backend = (_, params) => {
+      const engine = params.get('engines');
+      calls.push(engine);
+      return { results: [{ engine, title: 'Museum', url: 'https://example.org/' }] };
+    };
+    const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: `s1search,${id}`, WAG_SEARCH_ENGINE_POOL_IMAGES: 'uxwing' };
+    const ordinary = await searchFixture(t, backend, env);
+    const named = { query: 'museum', engines: name };
+    assert.equal((await ordinary.search(named)).structuredContent.error.kind, 'search_engine_not_allowed');
+    const dir = await mkdtemp(path.join(tmpdir(), 'wag-named-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const staged = await searchFixture(t, backend, { ...env, WAG_SEARCH_EXPLICIT_GENERAL: id,
+      WAG_SEARCH_EXCLUSION_DIR: dir });
+    assert.equal((await staged.search({ ...named, categories: 'images' })).structuredContent.error.kind,
+      'search_engine_not_allowed');
+    await staged.search({ query: named.query });
+    assert.equal((await staged.search(named)).structuredContent.results[0].engine, id);
+    await writeFile(path.join(dir, `${id}.disabled`), 'timeout\n');
+    assert.equal((await staged.search(named)).structuredContent.error.kind, 'search_engine_pool_empty');
+    assert.deepEqual(calls, ['s1search', id]);
+  });
+}
 
 test('reviewed text rows require on-time producer counts before deduplication', async t => {
   const hit = { engine: 's1search', title: 'Museum', url: 'https://example.org/' };

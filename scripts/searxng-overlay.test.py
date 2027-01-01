@@ -37,14 +37,14 @@ IMAGE_ENGINES = {
     "artic", "devicons", "findthatmeme", "flickr", "frinkiac", "iconify", "imgur",
     "naver images", "openclipart", "pinterest", "selfhst icons", "uxwing", "wikicommons.images",
 }
-ENABLED = {"yandex", "bing", "chinaso news", "yacy"} | IMAGE_ENGINES
+ENABLED = {"yandex", "bing", "chinaso news"} | IMAGE_ENGINES
 # Engines the reviewed overlay keeps off, with the measured failure mode that
 # justifies it.  google news is listed on purpose: it is not a workaround for
 # google in this SearXNG release, it answers 403 from the same retired endpoint.
 DISABLED = {
     "quark", "google", "google news", "brave", "mojeek", "duckduckgo", "qwant",
     "baidu", "sogou", "360search", "startpage", "crowdview", "mwmbl",
-    "naver", "privacywall", "openverse", "artstation", "baidu images", "giphy", "pixiv", "quark images", "yacy images",
+    "naver", "privacywall", "openverse", "artstation", "baidu images", "giphy", "pixiv", "quark images",
 }
 BUDGET = 5.0
 CURRENT_A_ARTIFACT = "ec7caa060bac66d4fcc14e5d136fd38958b05f65c40376ced60917906119d75c"
@@ -207,6 +207,40 @@ class OverlayReviewTests(unittest.TestCase):
                 self.helper.switched_settings(base, original, dict(candidate, **{field: "0" * 64}))
             with self.assertRaises(self.helper.ReleaseError):
                 self.helper.switched_settings(active, candidate, dict(prior, **{field: "0" * 64}))
+
+    def test_yacy_addition_is_reversible_and_keeps_news_routes(self):
+        from release import (PARSER_TARGET, PARSER_ARTIFACT, PARSER_MANIFEST, YACY_TARGET,
+                             YACY_ROLLBACK, YACY_ARTIFACT, YACY_PINS, manifest_filename)
+        review = json.loads((OVERLAY.parent / "yacy-additions.json").read_text())
+        self.assertEqual(review["config_digest"], YACY_TARGET[1])
+        self.assertEqual(review["source_updates"], {})
+        original = dict(registry_digest=PARSER_TARGET[0], config_digest=PARSER_TARGET[1], manifest="/old/review.json",
+                        artifact_digest=PARSER_ARTIFACT, manifest_sha256=PARSER_MANIFEST)
+        target, prior = [dict(registry_digest=k[0], config_digest=k[1], artifact_digest=YACY_ARTIFACT,
+                              manifest_sha256=YACY_PINS[k], manifest=path)
+                         for k, path in ((YACY_TARGET, "/new/review.json"),
+                                         (YACY_ROLLBACK, "/new/prior-supply.json"))]
+        self.assertEqual(manifest_filename(prior), "prior-supply.json")
+        base = {"use_default_settings": {"engines": {"keep_only": ["s1search", "sina"]}},
+                "outgoing": {"request_timeout": 5.0, "max_request_timeout": 5.0,
+                             "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": original["manifest"]}},
+                "engines": [{"name": "s1search"}, {"name": "sina", "proxies": {}}]}
+        switch = self.helper.switched_settings
+        active = switch(base, original, target)
+        self.assertEqual(active["engines"], base["engines"] + [
+            dict(name="yacy", categories=["general"], disabled=False, inactive=False)])
+        restored = switch(active, target, prior)
+        self.assertEqual(restored["outgoing"]["request_timeout"], 5.0)
+        self.assertEqual(restored["engines"], base["engines"])
+        self.assertEqual(restored["use_default_settings"], base["use_default_settings"])
+        self.assertEqual(switch(restored, prior, target), active)
+        for key in ("artifact_digest", "manifest_sha256"):
+            for source, before, after in [(base, original, target), (active, target, prior)]:
+                for bad_before, bad_after in [(dict(before, **{key: "0" * 64}), after),
+                                              (before, dict(after, **{key: "0" * 64}))]:
+                    with self.assertRaises(self.helper.ReleaseError):
+                        switch(source, bad_before, bad_after)
 
     def test_photo_addition_is_reversible_and_keeps_news_routes(self):
         from release import (KOZMONAVT_TARGET, KOZMONAVT_ARTIFACT, KOZMONAVT_PINS, PHOTO_TARGET,

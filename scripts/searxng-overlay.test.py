@@ -208,6 +208,50 @@ class OverlayReviewTests(unittest.TestCase):
             with self.assertRaises(self.helper.ReleaseError):
                 self.helper.switched_settings(active, candidate, dict(prior, **{field: "0" * 64}))
 
+    def test_kozmonavt_addition_is_reversible_and_keeps_news_routes(self):
+        from release import (SINA_TARGET, SINA_ARTIFACT, SINA_PINS, KOZMONAVT_TARGET,
+                             KOZMONAVT_ROLLBACK, KOZMONAVT_ARTIFACT, KOZMONAVT_PINS, manifest_filename)
+        review = json.loads((OVERLAY.parent / "kozmonavt-additions.json").read_text())
+        self.assertEqual(review["config_digest"], KOZMONAVT_TARGET[1])
+        self.assertEqual(set(review["source_updates"]), {"chinaso news", "sina"})
+        original = dict(registry_digest=SINA_TARGET[0], config_digest=SINA_TARGET[1], manifest="/old/review.json",
+                        artifact_digest=SINA_ARTIFACT, manifest_sha256=SINA_PINS[SINA_TARGET])
+        target, prior = [dict(registry_digest=k[0], config_digest=k[1], artifact_digest=KOZMONAVT_ARTIFACT,
+                              manifest_sha256=KOZMONAVT_PINS[k], manifest=path)
+                         for k, path in ((KOZMONAVT_TARGET, "/new/review.json"),
+                                         (KOZMONAVT_ROLLBACK, "/new/prior-supply.json"))]
+        self.assertEqual(manifest_filename(prior), "prior-supply.json")
+        from unittest.mock import patch
+        import release
+        receipt = dict(verified=True, old_registry_digest=original["registry_digest"],
+                       new_registry_digest=target["registry_digest"], engines=["chinaso news", "sina", "kozmonavt"])
+        with patch.object(release, "load", return_value={"python_executable": sys.executable}), \
+                patch.object(release, "run", return_value=(json.dumps(receipt), "")) as native:
+            release.verify_artifact_registry_transition(original, target, OVERLAY.parent)
+            for names in (["kozmonavt"], ["chinaso news", "sina", "other"]):
+                native.return_value = json.dumps(dict(receipt, engines=names)), ""
+                with self.assertRaises(release.ReleaseError):
+                    release.verify_artifact_registry_transition(original, target, OVERLAY.parent)
+        base = {"use_default_settings": {"engines": {"keep_only": ["s1search", "sina"]}},
+                "outgoing": {"request_timeout": 5.0, "max_request_timeout": 5.0,
+                             "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": original["manifest"]}},
+                "engines": [{"name": "s1search"}, {"name": "sina", "proxies": {}}]}
+        switch = self.helper.switched_settings
+        active = switch(base, original, target)
+        self.assertEqual(active["engines"], base["engines"] + [
+            dict(name="kozmonavt", categories=["general"], disabled=False, inactive=False)])
+        restored = switch(active, target, prior)
+        self.assertEqual(restored["engines"], base["engines"])
+        self.assertEqual(restored["use_default_settings"], base["use_default_settings"])
+        self.assertEqual(switch(restored, prior, target), active)
+        for key in ("artifact_digest", "manifest_sha256"):
+            for source, before, after in [(base, original, target), (active, target, prior)]:
+                for bad_before, bad_after in [(dict(before, **{key: "0" * 64}), after),
+                                              (before, dict(after, **{key: "0" * 64}))]:
+                    with self.assertRaises(self.helper.ReleaseError):
+                        switch(source, bad_before, bad_after)
+
     def test_sina_additions_preserve_prior_routes_and_rollback(self):
         from release import FYND_TARGET, SINA_TARGET, SINA_ROLLBACK, SINA_ARTIFACT, SINA_PINS, manifest_filename
         review = json.loads((OVERLAY.parent / "sina-additions.json").read_text())

@@ -134,7 +134,7 @@ class CandidateTests(unittest.TestCase):
             with self.subTest(engine=name):
                 cfg = next(row for row in settings["engines"] if row["name"] == name)
                 generic = "xpath" if isinstance(fixture, str) else "json_engine"
-                self.assertEqual(cfg["engine"], name if name in DEDICATED else generic)
+                self.assertEqual(cfg["engine"], name if name in DEDICATED or name == "kozmonavt" else generic)
                 engine = load_engine(dict(cfg, disabled=False, inactive=False))
                 self.assertFalse(engine.disabled)
                 self.assertIn("general", engine.categories)

@@ -85,6 +85,36 @@ class StagingCLI(unittest.TestCase):
 
 
 class RouteBundle(unittest.TestCase):
+    def test_addition_with_existing_source_change_checks_both_pins_before_mutation(self):
+        def sha(value):
+            return digest(json.dumps(value, sort_keys=True).encode())
+
+        old = dict(engine="news", module="news", source_digest=digest(b"old"))
+        new = dict(old, source_digest=digest(b"new"))
+        extra = dict(engine="web", module="web", source_digest=digest(b"web"))
+        prior, target = (sha([old]), "a"), (sha([new, extra]), "b")
+        pairs = {(prior, target): ("web",)}
+        doc = dict(registry=[old], registry_digest=prior[0], config_digest="a")
+        change = dict(previous=old["source_digest"], replacement=new["source_digest"])
+        review = dict(additions=[extra], source_updates={"news": change}, config_digest="b")
+        files = {}
+        apply = stage["stage_additions"]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "searx/engines"
+            folder.mkdir(parents=True)
+            (folder / "news.py").write_bytes(b"new")
+            (folder / "web.py").write_bytes(b"web")
+            for edits in ({}, {"news": dict(change, previous="wrong")}, {"news": dict(change, replacement="wrong")},
+                          {"news": change, "web": change}):
+                with self.assertRaises(ValueError):
+                    apply(doc, dict(review, source_updates=edits), pairs, sha, root, files)
+                self.assertEqual(sha(doc["registry"]), prior[0])
+                self.assertEqual(files, {})
+            apply(doc, review, pairs, sha, root, files)
+            self.assertEqual(doc["registry"], [new, extra])
+            self.assertEqual(files["searx/engines/news.py"], new["source_digest"])
+
     def test_engine_additions_pin_direction_config_and_installed_sources(self):
         def sha(value):
             return digest(json.dumps(value, sort_keys=True).encode())

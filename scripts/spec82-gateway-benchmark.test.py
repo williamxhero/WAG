@@ -234,6 +234,51 @@ class GatewayBenchmarkTests(unittest.TestCase):
             self.assertNotIn(item["arguments"]["query"].encode(), raw)
             self.assertEqual(before, {p: p.read_bytes() for p in root.iterdir()})
 
+    def test_stopped_inventory_distinguishes_proxy_requests_from_local_rate_refusal(self):
+        stopped = "general-zh-01"
+        previous = "general-en-01"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for key in (previous, stopped):
+                intent = dict(id=key, mode="synthetic", plan_sha256=pin)
+                (root / (key + ".intent")).write_bytes(bench["encode"](intent))
+            (root / "pending-or-stopped.json").write_bytes(bench["encode"](intent))
+            blocked = attempt(stopped, [])
+            refusal = protection("refused")
+            refusal["engines"][0].update(reason="engine_rate", reservations=0,
+                                         connection_attempts=None, http_attempts=None)
+            blocked["response"]["structuredContent"]["outbound_protection"] = refusal
+            (root / (stopped + ".json")).write_bytes(capture([blocked]))
+            item = attempt(previous, [{"url": "https://private.example/article"}])
+            summary = item["response"]["structuredContent"]["outbound_protection"]
+            entry = dict(protection("partial")["engines"][1], reservations=2, http_attempts=2)
+            summary["engines"] = [entry]
+            path = root / (previous + ".json")
+            path.write_bytes(capture([item]))
+            before = {p: p.read_bytes() for p in root.iterdir()}
+            raw = subprocess.check_output([sys.executable, SCRIPT, "--inspect-stopped", root, "--inventory"])
+            self.assertNotIn(b"private.example", raw)
+            self.assertNotIn(b"fixture", raw)
+            self.assertEqual(json.loads(raw)["inventory"], dict(
+                planned=120, recorded=2, without_record=118, statuses=dict(returned=1, refused=1),
+                records_without_engine_evidence=0, zero_reservation_refusals=dict(engine_rate=1), reservations=2,
+                connection_attempts=dict(confirmed=1, unknown_entries=1),
+                http_attempts=dict(confirmed=2, unknown_entries=1)))
+            self.assertEqual(before, {p: p.read_bytes() for p in root.iterdir()})
+            with self.assertRaises(ValueError):
+                bench["read_unstopped_capture"](path)
+            for invalid in (capture([blocked]), capture([item, item]), capture([item], "0" * 64)):
+                path.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    bench["inspect_stopped"](root, inventory=True)
+            entry.update(http_attempts=3)
+            path.write_bytes(capture([item]))
+            with self.assertRaisesRegex(ValueError, "exceed reservations"):
+                bench["inspect_stopped"](root, inventory=True)
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "unpaired"):
+                bench["inspect_stopped"](root, inventory=True)
+
     def test_stopped_batch_preserves_interruption_and_rejects_unrelated_receipts(self):
         inspect = bench["inspect_stopped"]
         key = "general-zh-03"

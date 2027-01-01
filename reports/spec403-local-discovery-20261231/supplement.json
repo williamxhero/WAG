@@ -1,4 +1,5 @@
 [
+  {"engine":"kukei","utc":"2027-01-01T00:47:00.091344+00:00","error":"ConnectError","elapsed":0.169},
   {"engine":"rawweb","utc":"2026-12-31T23:41:20.111103+00:00","status":200,"sha256":"440795af89e656a5e974826f2dd2a46b1629a7ebc64db06f2563af87cba977f8","elapsed":1.458,"results":10,"hosts":10,"matching_titles":1,"domain_hits":0,"sources":["rawweb"],"unresponsive":[]},
   {"results":2,"hosts":2,"matching_titles":2,"domain_hits":0,"unresponsive":[],"sources":["avalw"],"engine":"avalw","status":200,"elapsed":1.635,"utc":"2026-12-31T23:38:22.023968+00:00","sha256":"b4781566dd9047bb1606556409987217484c84cf544d7e1c242178a3886bd50d"},
   {"engine":"avalw","utc":"2026-12-31T23:39:51.754908+00:00","status":200,"sha256":"51e2699774a9b03e66a4c6982e3e44a0600fd080dceecec72a3c4651baeb77d6","elapsed":1.496,"results":0,"hosts":0,"matching_titles":0,"domain_hits":0,"unresponsive":[],"sources":[]},

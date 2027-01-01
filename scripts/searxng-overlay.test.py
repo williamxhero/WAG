@@ -208,6 +208,40 @@ class OverlayReviewTests(unittest.TestCase):
             with self.assertRaises(self.helper.ReleaseError):
                 self.helper.switched_settings(active, candidate, dict(prior, **{field: "0" * 64}))
 
+    def test_sogou_addition_is_reversible_and_keeps_news_routes(self):
+        from release import (YACY_ROLLBACK, YACY_ARTIFACT, YACY_PINS, SOGOU_TARGET,
+                             SOGOU_ROLLBACK, SOGOU_ARTIFACT, SOGOU_PINS, manifest_filename)
+        review = json.loads((OVERLAY.parent / "sogou-additions.json").read_text())
+        self.assertEqual(review["config_digest"], SOGOU_TARGET[1])
+        self.assertEqual(review["source_updates"], {})
+        original = dict(registry_digest=YACY_ROLLBACK[0], config_digest=YACY_ROLLBACK[1], manifest="/old/prior-supply.json",
+                        artifact_digest=YACY_ARTIFACT, manifest_sha256=YACY_PINS[YACY_ROLLBACK])
+        target, prior = [dict(registry_digest=k[0], config_digest=k[1], artifact_digest=SOGOU_ARTIFACT,
+                              manifest_sha256=SOGOU_PINS[k], manifest=path)
+                         for k, path in ((SOGOU_TARGET, "/new/review.json"),
+                                         (SOGOU_ROLLBACK, "/new/prior-supply.json"))]
+        self.assertEqual(manifest_filename(prior), "prior-supply.json")
+        base = {"use_default_settings": {"engines": {"keep_only": ["s1search", "sina"]}},
+                "outgoing": {"request_timeout": 5.0, "max_request_timeout": 5.0,
+                             "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": original["manifest"]}},
+                "engines": [{"name": "s1search"}, {"name": "sina", "proxies": {}}]}
+        switch = self.helper.switched_settings
+        active = switch(base, original, target)
+        self.assertEqual(active["engines"], base["engines"] + [
+            dict(name="sogou images", categories=["images"], disabled=False, inactive=False, proxies={}, timeout=3.0)])
+        restored = switch(active, target, prior)
+        self.assertEqual(restored["outgoing"]["request_timeout"], 5.0)
+        self.assertEqual(restored["engines"], base["engines"])
+        self.assertEqual(restored["use_default_settings"], base["use_default_settings"])
+        self.assertEqual(switch(restored, prior, target), active)
+        for key in ("artifact_digest", "manifest_sha256"):
+            for source, before, after in [(base, original, target), (active, target, prior)]:
+                for bad_before, bad_after in [(dict(before, **{key: "0" * 64}), after),
+                                              (before, dict(after, **{key: "0" * 64}))]:
+                    with self.assertRaises(self.helper.ReleaseError):
+                        switch(source, bad_before, bad_after)
+
     def test_yacy_addition_is_reversible_and_keeps_news_routes(self):
         from release import (PARSER_TARGET, PARSER_ARTIFACT, PARSER_MANIFEST, YACY_TARGET,
                              YACY_ROLLBACK, YACY_ARTIFACT, YACY_PINS, manifest_filename)

@@ -1,0 +1,29 @@
+{
+  "additions": [
+    {
+      "engine": "sogou images",
+      "module": "sogou_images",
+      "aliases": [
+        "sogou images"
+      ],
+      "capability": "online_one_send",
+      "domestic": true,
+      "source_digest": "6e7ef1d3941714246fa6aef7adf03ac08a5cdd376e60d4103c767cdc35b720c6",
+      "profile": {
+        "live_hold": false,
+        "proxy_digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "settings": {
+          "categories": [
+            "images"
+          ],
+          "disabled": false,
+          "inactive": false,
+          "shortcut": "sogoui",
+          "timeout": 3.0
+        }
+      }
+    }
+  ],
+  "config_digest": "2535a90e6be94a0a4f617731e6accba140c9d41cd74ef75583fcc5f4d9064095",
+  "source_updates": {}
+}

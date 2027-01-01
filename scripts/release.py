@@ -852,8 +852,23 @@ YACY_PINS = {
 }
 
 
+SOGOU_TARGET = (
+    "b488b89620293d993ec52cba288e845b074e2d8526629fa8ae7e39f191b10ce1",
+    "2535a90e6be94a0a4f617731e6accba140c9d41cd74ef75583fcc5f4d9064095",
+)
+SOGOU_ROLLBACK = (SOGOU_TARGET[0], YACY_ROLLBACK[1])
+SOGOU_ARTIFACT = "322675df928d3f4aa8a41d5d1e913a7b78258b67e7d7e9dcda5e79b2705c61d0"
+SOGOU_PINS = {
+    SOGOU_TARGET: "4827d138e0cb95f8ad6cc38ac785d73efc01711eb323e0856b210ce2936f1c5f",
+    SOGOU_ROLLBACK: "1ee632c4c8d3aaa064b7c32a41a60e4fff32328aa047c811eb9391d63db8adbb",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == SOGOU_ROLLBACK and binding.get("artifact_digest") == SOGOU_ARTIFACT
+            and binding.get("manifest_sha256") == SOGOU_PINS[key]):
+        return "prior-supply.json"
     if (key == YACY_ROLLBACK and binding.get("artifact_digest") == YACY_ARTIFACT
             and binding.get("manifest_sha256") == YACY_PINS[key]):
         return "prior-supply.json"
@@ -887,6 +902,11 @@ def manifest_filename(binding):
 def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {SOGOU_TARGET, SOGOU_ROLLBACK}:
+        if any(item.get("artifact_digest") != SOGOU_ARTIFACT or item.get("manifest_sha256") != SOGOU_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed Sogou Images configuration switch")
+        return True
     if set(pair) == {YACY_TARGET, YACY_ROLLBACK}:
         if any(item.get("artifact_digest") != YACY_ARTIFACT or item.get("manifest_sha256") != YACY_PINS[key]
                for item, key in zip((previous, replacement), pair)):
@@ -939,6 +959,13 @@ def reviewed_config_switch(previous, replacement):
 
 def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (YACY_ROLLBACK, SOGOU_TARGET):
+        if (previous.get("artifact_digest") != YACY_ARTIFACT
+                or previous.get("manifest_sha256") != YACY_PINS[YACY_ROLLBACK]
+                or replacement.get("artifact_digest") != SOGOU_ARTIFACT
+                or replacement.get("manifest_sha256") != SOGOU_PINS[SOGOU_TARGET]):
+            raise ReleaseError("unreviewed Sogou Images installation")
+        return ("sogou images",)
     if pair == (PARSER_TARGET, YACY_TARGET):
         if (previous.get("artifact_digest") != PARSER_ARTIFACT or previous.get("manifest_sha256") != PARSER_MANIFEST
                 or replacement.get("artifact_digest") != YACY_ARTIFACT

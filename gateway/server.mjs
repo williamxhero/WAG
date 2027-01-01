@@ -436,39 +436,48 @@ function decodePageBody(body, contentType) {
   }
   return { text: new TextDecoder('utf-8').decode(body).replace(/^\uFEFF/, ''), charset: 'utf-8' };
 }
-function imageAddress(value, baseUrl) {
+function markdownAddress(value, baseUrl) {
   if (!value?.trim()) return null;
   try {
     const url = new URL(value, baseUrl);
     if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
-  } catch { /* Malformed image address. */ }
+  } catch { /* Malformed Markdown destination. */ }
   return null;
 }
 
-function markdownOutput(text, evidence, baseUrl) {
+function markdownOutput(text, evidence, baseUrl, includeLinks) {
   const markdown = trimText(prependPublishedEvidence(text, evidence));
   const images = [];
+  const links = [];
+  let linksTruncated = false;
   // Parse the returned text so prefixes and truncation are reflected in the offsets.
-  if (markdown.includes('![')) {
+  if (includeLinks || markdown.includes('![')) {
     const pending = [fromMarkdown(markdown)];
     const definitions = new Map();
     const occurrences = [];
     while (pending.length) {
       const node = pending.pop();
       if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
-      if (node.type === 'image' || node.type === 'imageReference') occurrences.push(node);
+      if (node.type === 'image' || node.type === 'imageReference'
+          || (includeLinks && (node.type === 'link' || node.type === 'linkReference'))) occurrences.push(node);
       if (node.children) {
         for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]);
       }
     }
     // A definition may follow its uses. CommonMark resolves duplicate labels to the first definition.
     for (const node of occurrences) {
-      const target = node.type === 'image' ? node : definitions.get(node.identifier);
-      const url = imageAddress(target?.url, baseUrl);
-      if (url) images.push({ url, alt: node.alt?.trim() || target.title?.trim() || '', position: node.position.start.offset });
+      const target = node.type.endsWith('Reference') ? definitions.get(node.identifier) : node;
+      const url = markdownAddress(target?.url, baseUrl);
+      if (!url) continue;
+      if (node.type === 'link' || node.type === 'linkReference') {
+        if (links.length < 100) links.push({ url, position: node.position.start.offset, end: node.position.end.offset });
+        else linksTruncated = true;
+        continue;
+      }
+      images.push({ url, alt: node.alt?.trim() || target.title?.trim() || '', position: node.position.start.offset });
     }
   }
-  return { markdown, images };
+  return { markdown, images, ...(includeLinks ? { links, links_truncated: linksTruncated } : {}) };
 }
 
 function lightExtract(html, finalUrl) {
@@ -478,7 +487,7 @@ function lightExtract(html, finalUrl) {
   const main = document.querySelector('article, main, [role="main"]') ?? document.body;
   for (const image of main?.querySelectorAll('img') ?? []) {
     const src = ['data-src', 'data-original', 'src']
-      .map(key => imageAddress(image.getAttribute(key), finalUrl)).find(Boolean);
+      .map(key => markdownAddress(image.getAttribute(key), finalUrl)).find(Boolean);
     if (src) image.setAttribute('src', src);
     else image.remove();
   }
@@ -731,7 +740,10 @@ function toolOutput(success) {
 }
 
 const searchOutputSchema = toolOutput(z.object({ zero_result_reason: z.enum(ZERO_RESULT_REASONS).optional(), query_hint: z.string().optional(), trace_id: z.string(), query: z.string(), number_of_results: z.number(), results: z.array(z.object({ title: z.string().nullable().optional(), url: z.string(), content: z.string(), engine: z.string().nullable().optional(), category: z.string().nullable().optional(), image_url: z.string().url().optional(), source_page_url: z.string().url().nullable().optional().describe('Distinct page reported by the image engine, or null for a direct asset link.'), image_alt: z.string().optional(), thumbnail_url: z.string().url().optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string(), time_range_status: z.string().optional(), source: sourceSchema, temporal_evidence: z.array(temporalEvidenceSchema), news_evidence: newsEvidenceSchema.optional(), provider: z.string().optional(), providers: z.array(z.string()).optional(), cluster_representative: z.boolean().optional(), requested_urls: z.array(z.string()).optional(), final_url: z.string().optional(), date_level: z.enum(['E1', 'E2', 'E3', 'E4', 'E5']).optional(), state: z.string().optional(), policy: z.string().optional(), spec82_evidence: z.record(z.string(), z.unknown()).optional() })), time_range: z.string().nullable().optional(), time_range_applied: z.boolean().optional(), time_range_enforced: z.boolean().optional(), time_range_note: z.string().nullable().optional(), time_window_strict: z.boolean().optional(), filtered_out: z.number().optional(), filtered_reasons: z.record(z.string(), z.number()).optional(), publication_date_coverage: z.object({ total: z.number().int().nonnegative(), published_at: z.number().int().nonnegative(), published_on: z.number().int().nonnegative(), any_date: z.number().int().nonnegative(), search_engine_claims: z.number().int().nonnegative().optional().describe('Results with a search-engine publication date or timestamp. A row may also have independent page verification.'), page_verified: z.number().int().nonnegative().optional().describe('Results with a verified publication date found on the publisher page.') }).optional(), unresponsive_engines: z.unknown().optional(), engine_pool: z.object({ layer: z.string(), engines: z.array(z.string()), source: z.string() }).passthrough().optional(), failure_classes: z.record(z.string(), z.number()).optional(), cooldown_engines: z.array(z.object({ engine: z.string(), reason: z.string(), failure_class: z.string(), until_ms: z.number() }).passthrough()).optional(), news_mode: z.boolean().optional(), news_ranking: z.object({ applied: z.boolean(), total: z.number(), moved: z.number(), demoted: z.number(), promoted: z.number(), reasons: z.record(z.string(), z.number()) }).passthrough().optional(), news_verification: newsVerificationSchema.optional(), dedup: z.object({ raw_results: z.number(), unique_urls: z.number(), merged: z.number(), multi_source: z.number(), sources: z.array(z.object({ url: z.string(), engines: z.array(z.string()) })) }).passthrough().optional(), telemetry: telemetrySchema }).passthrough());
-const readOutputSchema = toolOutput(z.object({ trace_id: z.string(), url: z.string().optional(), renderer: z.string().optional(), title: z.string().optional(), markdown: z.string().optional(), http_status: z.number().optional(), content_type: z.string().nullable().optional(), bytes: z.number().optional(), content_hash: z.string().optional(), charset: z.string().optional(), images: z.array(z.object({ url: z.string().url(), alt: z.string(), position: z.number().int().nonnegative().describe('Zero-based UTF-16 offset of the image in markdown') })).optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), artifact: z.record(z.string(), z.unknown()).optional(), expires_after_days: z.number().optional(), blocked_reason: z.string().nullable().optional(), telemetry: telemetrySchema.optional() }).passthrough());
+const readOutputSchema = toolOutput(z.object({ trace_id: z.string(), url: z.string().optional(), renderer: z.string().optional(), title: z.string().optional(), markdown: z.string().optional(), http_status: z.number().optional(), content_type: z.string().nullable().optional(), bytes: z.number().optional(), content_hash: z.string().optional(), charset: z.string().optional(), links: z.array(z.object({
+    url: z.string().url(), position: z.number().int().nonnegative(), end: z.number().int().nonnegative(),
+  })).max(100).optional().describe('HTTP(S) links with zero-based UTF-16 Markdown offsets, end exclusive. Destinations have not been fetched.'),
+  links_truncated: z.boolean().optional(), images: z.array(z.object({ url: z.string().url(), alt: z.string(), position: z.number().int().nonnegative().describe('Zero-based UTF-16 offset of the image in markdown') })).optional(), published_at: z.string().nullable().optional(), published_on: z.string().nullable().optional(), precision: z.string().nullable().optional(), retrieved_at: z.string().optional(), source: sourceSchema.optional(), temporal_evidence: z.array(temporalEvidenceSchema).optional(), artifact: z.record(z.string(), z.unknown()).optional(), expires_after_days: z.number().optional(), blocked_reason: z.string().nullable().optional(), telemetry: telemetrySchema.optional() }).passthrough());
 function getServer(releaseContext) {
   const server = new McpServer({ name: 'web-access-gateway', version: '1.0.0' });
   server.registerTool('web_search', { description: 'Search public pages, news or images through SearXNG. For Chinese news use categories=news and concise topic keywords. ChinaSo links can be redirects and engine timestamps require publisher verification.', inputSchema: { query: z.string().min(1).max(500), categories: z.string().optional(), engines: z.string().optional(), language: z.string().optional(), time_range: z.enum(['day', 'week', 'month', 'year']).optional(), time_window_strict: z.boolean().optional(), wechat_intent: z.boolean().optional().describe('Also request WeChat official account results where enabled. Keywords still apply when false or omitted.'), news_mode: z.union([z.boolean(), z.literal('ranked'), z.literal('verified')]).optional(), news_source: z.enum(['searxng', 'feeds', 'gdelt', 'hybrid']).optional(), news_window: z.enum(['rolling_24h', 'calendar_today']).optional(), news_min_sources: z.number().int().min(1).max(4).optional(), news_max_reads: z.number().int().min(0).max(8).optional(), news_render: z.enum(['never', 'auto']).optional(), page: z.number().int().min(1).max(10).optional() }, outputSchema: searchOutputSchema }, async input => {
@@ -780,7 +792,9 @@ function getServer(releaseContext) {
       });
     }, new URL(cfg.searxUrl).hostname, releaseContext?.id);
   });
-  server.registerTool('web_read', { description: 'Read a public URL as clean Markdown. Uses lightweight extraction first and Crawl4AI rendering when needed.', inputSchema: { url: z.string().url(), render: z.enum(['auto', 'never', 'always']).default('auto'), output: z.enum(['markdown', 'screenshot', 'pdf']).default('markdown') }, outputSchema: readOutputSchema }, async input => {
+  server.registerTool('web_read', { description: 'Read a public URL as clean Markdown. Uses lightweight extraction first and Crawl4AI rendering when needed.', inputSchema: { url: z.string().url(),
+    include_links: z.boolean().optional().describe('Return up to 100 HTTP(S) links in Markdown order, resolving relative links against the final document URL.'),
+    render: z.enum(['auto', 'never', 'always']).default('auto'), output: z.enum(['markdown', 'screenshot', 'pdf']).default('markdown') }, outputSchema: readOutputSchema }, async input => {
     const trace_id = crypto.randomUUID(); const started = Date.now(); const stages_ms = {};
     return executeTool('web_read', trace_id, async () => {
       let fetched;
@@ -816,7 +830,7 @@ function getServer(releaseContext) {
           stages_ms.extract_ms = Date.now() - extractStarted;
           if (input.render === 'never' || (light.markdown.length >= 700 && input.output === 'markdown')) {
             const evidence = publisherEvidence(decoded.text, fetched.finalUrl, fetched.headers);
-            return textResult({ trace_id, telemetry: { first_valid_result_ms: Date.now() - started, stages_ms }, url: fetched.finalUrl, renderer: 'lightweight', title: light.title, ...markdownOutput(light.markdown, evidence, fetched.finalUrl), ...fetchedMetadata(fetched), charset: decoded.charset, ...evidence });
+            return textResult({ trace_id, telemetry: { first_valid_result_ms: Date.now() - started, stages_ms }, url: fetched.finalUrl, renderer: 'lightweight', title: light.title, ...markdownOutput(light.markdown, evidence, fetched.finalUrl, input.include_links), ...fetchedMetadata(fetched), charset: decoded.charset, ...evidence });
           }
         }
       }
@@ -867,12 +881,12 @@ function getServer(releaseContext) {
       }
       const base = { trace_id, telemetry: { first_valid_result_ms: Date.now() - started, stages_ms }, url: renderUrl, renderer: 'crawl4ai', ...metadata, charset, ...evidence, ...(renderFallback ? { render_fallback: renderFallback } : {}) };
       if (input.output === 'markdown') {
-        // Legacy evidence describes the initial fetch. Relative images belong to
+        // Legacy evidence describes the initial fetch. Relative URLs belong to
         // the renderer's final document even if it followed another redirect.
-        const imageBase = evidencePolicy !== 'spec82_page_only' && rendered.markdown.includes('![')
+        const documentBase = evidencePolicy !== 'spec82_page_only' && (input.include_links || rendered.markdown.includes('!['))
           ? await validatedRenderedUrl(rendered, renderUrl)
           : renderUrl;
-        return textResult({ ...base, ...markdownOutput(rendered.markdown, evidence, imageBase) });
+        return textResult({ ...base, ...markdownOutput(rendered.markdown, evidence, documentBase, input.include_links) });
       }
       const saveStarted = Date.now();
       const artifact = await saveArtifact(input.output === 'screenshot' ? rendered.result.screenshot : rendered.result.pdf, input.output === 'screenshot' ? 'png' : 'pdf');

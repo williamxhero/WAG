@@ -59,7 +59,7 @@ test('web_read preserves canonical evidence and final URLs through offline redir
     for (const [slug, canonicalUrl] of cases) {
       await t.test(`${render} read retains ${slug} publisher canonical evidence`, async () => {
         const result = await client.callTool({ name: 'web_read', arguments: {
-          url: `http://reader.example.test/start/${slug}`, render, output: 'markdown',
+          url: `http://reader.example.test/start/${slug}`, render, output: 'markdown', ...(slug === 'relative' ? { include_links: true } : {}),
         } });
         assert.notEqual(result.isError, true, JSON.stringify(result));
         const payload = result.structuredContent;
@@ -77,6 +77,19 @@ test('web_read preserves canonical evidence and final URLs through offline redir
         assert.equal(payload.temporal_evidence.find(item => item.kind === 'retrieved_at').value, payload.retrieved_at);
         assert.equal(JSON.parse(result.content[0].text).source.canonical_url, canonicalUrl ?? undefined);
         assert.match(payload.markdown, /fixture article/);
+        if (slug === 'relative') {
+          const rendered = render === 'always';
+          assert.equal(payload.links_truncated, rendered);
+          assert.equal(payload.links.length, rendered ? 100 : 1);
+          const [link, ...rest] = payload.links;
+          assert.equal(link.url, 'http://final.example.test/' + (rendered ? 'rendered/' : '') + 'releases/tag/v1.2.3');
+          assert.match(payload.markdown.slice(link.position, link.end), /^\[v1\.2\.3\]/);
+          assert.ok(rest.every(item => item.url === 'http://final.example.test/item'));
+          assert.deepEqual(JSON.parse(result.content[0].text).links, payload.links);
+        } else {
+          assert.equal(Object.hasOwn(payload, 'links'), false);
+          assert.equal(Object.hasOwn(payload, 'links_truncated'), false);
+        }
         if (render === 'never') {
           assert.deepEqual(payload.images.map(image => image.url), [
             'http://final.example.test/assets/cover.png', 'http://final.example.test/assets/lazy.png', 'http://final.example.test/assets/cover.png',

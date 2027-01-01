@@ -1,0 +1,52 @@
+"""Exercise offline grouping without importing the fork."""
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+review = runpy.run_path(str(Path(__file__).with_name("searxng-general-review.py")))["review"]
+
+
+class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "searx/engines").mkdir(parents=True)
+        (self.root / "searx/settings.yml").write_text(
+            "engines:\n  - {name: sample, engine: demo, categories: general}\n"
+            "  - {name: other, engine: demo, categories: images}\n")
+        self.hit = dict(engine="sample", status=200, results=15, sources=["sample"],
+                        unresponsive=[], elapsed=1.5, domain_hits=1, domain_ranks=[3])
+
+    def check_group(self, expected, *samples):
+        result = review(self.root, [list(samples)])
+        self.assertEqual(result["general_definitions"], 1)
+        self.assertEqual(list(result["groups"]), [expected])
+        return result["groups"][expected][0]
+
+    def test_preserves_adverse_history(self):
+        self.check_group("unobserved")
+        for delta in [dict(error="ConnectTimeout"), dict(status=403),
+                      dict(results=0, sources=[], domain_hits=0, domain_ranks=[]), dict(sources=["other"])]:
+            self.check_group("adverse_or_unattributed", self.hit, dict(self.hit, **delta))
+        self.check_group("suspension_recorded", self.hit,
+                         dict(self.hit, unresponsive=[["sample", "Suspended: CAPTCHA"]]))
+
+    def test_missing_fields_and_time_boundary(self):
+        for key in ("status", "sources"):
+            self.check_group("missing_http_or_source", {k: v for k, v in self.hit.items() if k != key})
+        self.check_group("missing_elapsed", dict(self.hit, elapsed=None))
+        self.check_group("reached_time_limit", self.hit, dict(self.hit, elapsed=3))
+
+    def test_does_not_combine_latency_and_rank_across_requests(self):
+        late = dict(self.hit, domain_ranks=[11])
+        self.check_group("no_documented_fast_top10_hit", late)
+        result = self.check_group("reached_time_limit", late, dict(self.hit, elapsed=3.845))
+        self.assertEqual(result["fast_top10_hits"], 0)
+        result = self.check_group("review_history", self.hit, late)
+        self.assertEqual((result["attributed_nonempty"], result["fast_top10_hits"]), (2, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

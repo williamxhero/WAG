@@ -761,6 +761,23 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   if (partial && (routed?.results ?? verifiedResults).length === 0) {
     throw protectionRefusal(protectionReason(protection), protection);
   }
+  // Record only what the responses establish. A relaxed retry can hide an earlier
+  // failure, and a successful fallback must never carry a zero-result diagnosis.
+  let zeroResultReason;
+  if (!(routed?.results ?? verifiedResults).length) {
+    const failed = [initial, { body, protection }].some(reply => !reply.protection
+      && Array.isArray(reply.body.unresponsive_engines) && reply.body.unresponsive_engines.length);
+    const admitted = protection?.engines.filter(entry => entry.status === 'admitted');
+    if (failed) zeroResultReason = 'engine_failure_reported';
+    else if (Array.isArray(body.results) && body.results.length) zeroResultReason = 'no_eligible_results';
+    else if (routed?.provider_attempts?.length || routeSourceFailures.length || newsVerification?.source_failures?.length
+        || routeCandidates.length || !Array.isArray(body.results) || !Array.isArray(initial.body.results)) {
+      zeroResultReason = 'unknown';
+    } else if (!protection) zeroResultReason = 'upstream_empty';
+    else if (!admitted.length) zeroResultReason = 'no_engine_admitted';
+    else zeroResultReason = admitted.every(entry => entry.outcome === 'empty' && entry.result_count === 0 && !entry.deadline_exceeded)
+      ? 'confirmed_empty' : 'unknown';
+  }
   return {
     results: verifiedResults,
     number_of_results: partial || images || referenceOnly || fyndFiltered ? verifiedResults.length : body.number_of_results ?? results.length,
@@ -772,6 +789,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     attempts,
     filtered_out: filtered.length,
     filtered_reasons: countReasons(filtered),
+    ...(zeroResultReason ? { zero_result_reason: zeroResultReason } : {}),
     publication_date_coverage: publicationDateCoverage(verifiedResults),
     ...temporalFields,
     ...(protection ? { outbound_protection: protection, retryable: protection.retryable } : {}),

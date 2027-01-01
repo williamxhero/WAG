@@ -632,7 +632,8 @@ test('reviewed MCP pools exclude a suspended engine across processes without sup
     return { results: [], unresponsive_engines: [['artic', 'suspended: timeout']] };
   }, env);
   const input = { query: 'home', categories: 'images', engines: 'artic' };
-  await first.search(input);
+  const noHits = await first.search(input);
+  assert.equal(noHits.structuredContent.zero_result_reason, 'engine_failure_reported');
   const second = await searchFixture(t, (_, params) => {
     calls.push(params.get('engines'));
     return { results: [] };
@@ -687,7 +688,7 @@ test('specialist image engines require explicit selection and never expand an em
     WAG_SEARCH_DEFAULT_IMAGES: 'naver images,unlisted' };
   const input = { query: 'docker', categories: 'images' };
   const first = await searchFixture(t, backend, env);
-  await first.search(input);
+  assert.equal((await first.search(input)).structuredContent.zero_result_reason, 'upstream_empty');
   await first.search({ ...input, engines: 'SELFHST ICONS' });
   const denied = await first.search({ ...input, engines: 'unlisted' });
   assert.equal(JSON.parse(denied.content[0].text).error.kind, 'search_engine_not_allowed');

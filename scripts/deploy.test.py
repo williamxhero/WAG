@@ -14,6 +14,29 @@ from unittest.mock import Mock, patch
 SOURCE = Path(__file__).resolve().parents[1]
 
 
+class DiagnosticTests(unittest.TestCase):
+    def test_search_diagnostics_are_bounded_at_both_steps(self):
+        redact = runpy.run_path(str(SOURCE / "scripts/healthcheck-diagnostics.py"))["dependencies"]
+        record = runpy.run_path(str(SOURCE / "scripts/release.py"))["record_diagnostics"]
+        for name, value, keep in [
+            ("searxng_search", "empty_with_responses", True),
+            ("searxng_search", "evidence_expired", True),
+            ("searxng_search", "private-output", False),
+            ("searxng_search", ["private-output"], False),
+            ("egress_proxy", "evidence_expired", False),
+        ]:
+            raw = [{"name": name, "diagnostic": value}]
+            clean = redact(raw)
+            self.assertEqual("diagnostic" in clean[0], keep)
+            for deps in (raw, clean):
+                records = []
+                record(json.dumps({"layer": "gateway-ready", "dependencies": deps}).encode(), b"", records)
+                expected = {"layer": "gateway-ready"}
+                if keep:
+                    expected["search_diagnostic"] = value
+                self.assertEqual(records, [expected])
+
+
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="wag-release-")

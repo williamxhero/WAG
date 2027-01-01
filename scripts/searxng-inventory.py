@@ -103,7 +103,13 @@ def observations(receipts):
                 seen_attempts.add(identity)
             count = row.get("results")
             failures = row.get("unresponsive")
-            if isinstance(failures, list) and any(
+            if row.get("stage", "search") not in ("setup", "search"):
+                raise ValueError("invalid observation stage")
+            if row.get("stage") == "setup":
+                if any(key in row for key in ("results", "sources", "domain_hits", "domain_ranks")):
+                    raise ValueError("setup cannot include search results")
+                outcome = "setup_only"
+            elif isinstance(failures, list) and any(
                     isinstance(item, list) and len(item) == 2 and item[0] == name
                     and str(item[1]).startswith("Suspended:") for item in failures):
                 outcome = "suspended"
@@ -154,7 +160,7 @@ def observations(receipts):
                             raise ValueError("invalid elapsed seconds")
                         else:
                             times["below_3s" if elapsed < 3 else "at_or_above_3s"] += 1
-            if outcome in ("suspended", "failed_or_unknown"):
+            if outcome in ("suspended", "failed_or_unknown", "setup_only"):
                 reasons.setdefault((name, outcome), Counter())[failure_reason(row, name)] += 1
     return evidence, reasons, domains, rankings, hit_times
 
@@ -190,6 +196,7 @@ def inventory(checkout, receipts):
                          target_domain_ranking=rankings.get(name),
                          top10_local_elapsed=hit_times.get(name),
                          failure_reasons=dict(reasons.get((name, "failed_or_unknown"), {})),
+                         setup_reasons=dict(reasons.get((name, "setup_only"), {})),
                          suspension_reasons=dict(reasons.get((name, "suspended"), {}))))
     missing = [row for row in rows if not row["observations"]]
     outcomes = Counter()

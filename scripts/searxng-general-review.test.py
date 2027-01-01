@@ -27,6 +27,9 @@ class ReviewTests(unittest.TestCase):
 
     def test_preserves_adverse_history(self):
         self.check_group("unobserved")
+        setup = dict(engine="sample", status=403, stage="setup")
+        self.check_group("adverse_or_unattributed", setup)
+        self.check_group("adverse_or_unattributed", setup, self.hit)
         for delta in [dict(error="ConnectTimeout"), dict(status=403),
                       dict(results=0, sources=[], domain_hits=0, domain_ranks=[]), dict(sources=["other"])]:
             self.check_group("adverse_or_unattributed", self.hit, dict(self.hit, **delta))

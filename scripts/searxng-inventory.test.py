@@ -12,6 +12,23 @@ inventory = runpy.run_path(str(Path(__file__).with_name("searxng-inventory.py"))
 
 
 class InventoryTests(unittest.TestCase):
+    def test_local_elapsed_only_counts_attributed_top_ten_hits(self):
+        base = dict(engine="site", status=200, results=12, sources=["site"],
+                    unresponsive=[], domain_hits=1, domain_ranks=[10])
+        report = self.report([dict(name="site", engine="shared")], [
+            base, dict(base, elapsed=2.999), dict(base, elapsed=3), dict(base, elapsed=3.845),
+            dict(base, elapsed=1, domain_ranks=[11]), dict(base, elapsed=1, sources=[]),
+            dict(base, elapsed=1, status=403), dict(base, elapsed=1, domain_hits=0, domain_ranks=[])])
+        self.assertEqual(report["engines"][0]["top10_local_elapsed"],
+                         dict(below_3s=1, at_or_above_3s=2, unknown=1))
+
+    def test_invalid_hit_times(self):
+        for elapsed in (True, -1, "1", float("nan"), float("inf")):
+            with self.subTest(elapsed=elapsed), self.assertRaisesRegex(ValueError, "invalid elapsed"):
+                self.report([dict(name="site", engine="shared")], [
+                    dict(engine="site", status=200, results=1, sources=["site"], unresponsive=[],
+                         domain_hits=1, domain_ranks=[1], elapsed=elapsed)])
+
     def test_ranked_domains_count_queries_and_preserve_unknown_order(self):
         base = dict(engine="site", status=200, results=20, sources=["site"],
                     unresponsive=[], domain_hits=2)

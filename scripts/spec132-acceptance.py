@@ -176,13 +176,66 @@ def validate(raw, report):
     }
 
 
+def audit_outcomes(queries, outcomes, categories):
+    """Rebuild category totals from frozen labels without exposing private URLs."""
+    if not isinstance(outcomes, list) or len(outcomes) != len(queries):
+        raise ValueError("incomplete private capture")
+    totals = {name: dict.fromkeys(("queries", "retained", "top10", "first", "two_publishers", "empty"), 0)
+              for name in categories}
+    for label, row in zip(queries, outcomes):
+        if (not isinstance(row, dict) or row.get("status") != "completed"
+                or any(row.get(k) != label[k] for k in ("id", "category", "language"))):
+            raise ValueError("capture does not match plan")
+        urls = row.get("returned_top10")
+        count = row.get("returned_count")
+        publishers = row.get("top10_distinct_representative_publishers")
+        retained = row.get("expected_retained_count")
+        if (type(count) is not int or count < 0 or not isinstance(urls, list)
+                or len(urls) != min(10, count) or not all(isinstance(url, str) and url for url in urls)
+                or type(publishers) is not int or not 0 <= publishers <= len(urls)
+                or type(retained) is not int or retained not in (0, 1)):
+            raise ValueError("invalid private result")
+        expected = label["expected"][0]["url"]
+        hit = expected in urls
+        first = urls[:1] == [expected]
+        if (hit > retained or row.get("first_relevant") is not first
+                or type(row.get("recall_at_10")) not in (int, float) or row["recall_at_10"] != int(hit)):
+            raise ValueError("inconsistent URL score")
+        group = totals[label["category"]]
+        group["queries"] += 1
+        group["retained"] += retained
+        group["top10"] += hit
+        group["first"] += first
+        group["two_publishers"] += publishers >= 2
+        group["empty"] += count == 0
+    if totals != categories:
+        raise ValueError("private outcomes disagree with category totals")
+    return len(outcomes)
+
+
+def audit_archive(report, directory):
+    raw, capture = _load(directory / "local150.json")
+    if (not isinstance(capture, dict) or hashlib.sha256(raw).hexdigest() != report.get("local150_sha256")
+            or hashlib.sha256((directory / "data/index.sqlite").read_bytes()).hexdigest() != report.get("source_index_sha256")
+            or hashlib.sha256((directory / "data/publishers.json").read_bytes()).hexdigest() != report["local150"]["publishers_sha256"]):
+        raise ValueError("private archive digest mismatch")
+    outcomes = capture.pop("outcomes", None)
+    if capture != report["local150"]:
+        raise ValueError("private summary mismatch")
+    return audit_outcomes(_load(GOLDEN)[1]["queries"], outcomes, report["by_category"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, nargs="?", default=DEFAULT_REPORT)
+    parser.add_argument("--private-archive", type=Path, help="Verify local150.json and the original data directory")
     args = parser.parse_args(argv)
     try:
         raw, report = _load(args.report)
-        print(json.dumps(validate(raw, report), ensure_ascii=False, indent=2))
+        result = validate(raw, report)
+        if args.private_archive:
+            result["private_outcomes_verified"] = audit_archive(report, args.private_archive)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         parser.exit(1, "Cannot validate SPEC132 P0 acceptance receipt.\n")
 

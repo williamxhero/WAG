@@ -1,14 +1,54 @@
+import hashlib
 import json
+import tempfile
 from pathlib import Path
 import runpy
 import unittest
 
 SCRIPT = Path(__file__).with_name("spec132-acceptance.py")
-validate = runpy.run_path(str(SCRIPT))["validate"]
+module = runpy.run_path(str(SCRIPT))
+validate = module["validate"]
 REPORT = Path(__file__).resolve().parents[1] / "docs/spec132-archive-20261229.json"
 
 
 class AcceptanceTest(unittest.TestCase):
+    def test_private_outcomes_rebuild_totals_from_urls(self):
+        label = dict(id="test", category="news", language="en", expected=[{"url": "https://expected.test"}])
+        row = dict(id="test", category="news", language="en", status="completed",
+                   returned_count=2, returned_top10=["https://other.test", "https://expected.test"],
+                   top10_distinct_representative_publishers=2, expected_retained_count=1,
+                   first_relevant=False, recall_at_10=1.0)
+        groups = dict(news=dict(queries=1, retained=1, top10=1, first=0, two_publishers=1, empty=0))
+        audit = module["audit_outcomes"]
+        self.assertEqual(audit([label], [row], groups), 1)
+        for change in (dict(id="other"), dict(returned_count=3), dict(recall_at_10=True),
+                       dict(returned_top10=row["returned_top10"][::-1]), dict(expected_retained_count=0),
+                       dict(top10_distinct_representative_publishers=1)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                audit([label], [dict(row, **change)], groups)
+        with self.assertRaises(ValueError):
+            audit([label], [], groups)
+
+    def test_private_archive_binds_each_input(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "data").mkdir()
+            files = {"data/index.sqlite": b"index", "data/publishers.json": b"{}"}
+            summary = {"publishers_sha256": hashlib.sha256(files["data/publishers.json"]).hexdigest()}
+            files["local150.json"] = json.dumps(dict(summary, outcomes=[])).encode()
+            report = dict(local150=summary, by_category={},
+                          local150_sha256=hashlib.sha256(files["local150.json"]).hexdigest(),
+                          source_index_sha256=hashlib.sha256(files["data/index.sqlite"]).hexdigest())
+            for path, data in files.items():
+                (root / path).write_bytes(data)
+            for path, data in files.items():
+                (root / path).write_bytes(data + b" ")
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    module["audit_archive"](report, root)
+                (root / path).write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "incomplete private capture"):
+                module["audit_archive"](report, root)
+
     def test_rejects_inconsistent_baseline(self):
         for path, value in (
             ("local150.summary.mean_recall_at_10", None),

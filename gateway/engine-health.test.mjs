@@ -81,6 +81,21 @@ test('failureClasses counts one response\u2019s unresponsive engines by class', 
   assert.deepEqual(failureClasses([['ok'], 'nonsense', ['x', '意外崩溃']]), { crash: 1 });
 });
 
+test('reviewed legacy failures exclude the affected source after the local cooldown', () => {
+  for (const [reason, expected] of [
+    ['HTTP/2 403', 'forbidden'], ['status code: 403', 'forbidden'], ['403', 'forbidden'],
+    ['parsing error', 'upstream_error'], ['HTTP error', 'upstream_error'],
+    ['解析错误', 'upstream_error'], ['HTTP 错误', 'upstream_error'],
+  ]) {
+    const health = createEngineHealth(enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1' }));
+    assert.equal(classifyFailureReason(reason), expected);
+    health.beginAttempt(['yandex']).observe({ unresponsive_engines: [['yandex', reason]] }, 1);
+    assert.equal(health.shouldSkip('yandex', 1e12), true);
+    assert.equal(health.shouldSkip('chinaso news'), false);
+  }
+  assert.equal(classifyFailureReason('timeout after 403 ms'), 'timeout');
+});
+
 test('parseEngineList trims, drops empties, collapses duplicates and keeps order', () => {
   assert.deepEqual(parseEngineList(' yandex, quark ,,yandex, naver '), ['yandex', 'quark', 'naver']);
   assert.deepEqual(parseEngineList(''), []);
@@ -161,6 +176,8 @@ test('the strict layer rejects engines that cannot honour a time window', () => 
   assert.equal(supportsTimeRange('chinaso news'), true);
   assert.equal(supportsTimeRange('yandex'), false);
   assert.equal(supportsTimeRange('bing'), false);
+  assert.equal(supportsTimeRange('baidu images'), false);
+  assert.equal(supportsTimeRange('quark images'), false);
   assert.equal(supportsTimeRange('mystery engine'), false, 'unknown engines are treated as unsupported');
 
   assert.deepEqual(validateStrictPool(['yandex', 'quark', 'bing', 'naver']), { engines: ['quark', 'naver'], rejected: ['yandex', 'bing'] });

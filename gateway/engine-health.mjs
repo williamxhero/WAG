@@ -25,9 +25,9 @@ export const FAILURE_CLASSES = ['captcha', 'timeout', 'rate_limited', 'upstream_
 const CAPTCHA = /验证码|captcha/i;
 const TIMEOUT = /超时|timed?\s*out|timeout/i;
 const RATE_LIMITED = /频繁|限流|too many requests|rate[\s_-]?limit|^429$|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?)[:\s=]+429\b/i;
-const UPSTREAM_ERROR = /服务器\s*API\s*错误|(?:server|upstream)[\s_-]*(?:api[\s_-]*)?error|bad gateway|service unavailable/i;
+const UPSTREAM_ERROR = /服务器\s*API\s*错误|(?:server|upstream)[\s_-]*(?:api[\s_-]*)?error|bad gateway|service unavailable|^(?:parsing error|http error|解析错误|HTTP 错误)$/i;
 const CRASH = /崩溃|crash|panic/i;
-const FORBIDDEN = /拒绝访问|forbidden|access denied|blocked/i;
+const FORBIDDEN = /拒绝访问|forbidden|access denied|blocked|^403$|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?)[:\s=]+403\b/i;
 const SUSPENDED = /暂停服务|suspended/i;
 
 // Map a raw SearXNG failure reason (for example `暂停服务: 验证码`) to a stable class. Anything we do
@@ -68,8 +68,9 @@ const TIME_RANGE_SUPPORT = new Map([
   ['chinaso news', true],
   ['sina', true],
   ['naver news', true],
-  ['baidu images', true],
-  ['quark images', true],
+  // The image branches ignore the time range advertised by their web modules.
+  ['baidu images', false],
+  ['quark images', false],
   ['naver', true],
   ['yandex', false],
   ['bing', false],

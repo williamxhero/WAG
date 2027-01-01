@@ -81,6 +81,7 @@ def observations(receipts):
     evidence = {}
     reasons = {}
     domains = {}
+    rankings = {}
     for batch in receipts:
         if not isinstance(batch, list):
             raise ValueError("expected a list of local observations")
@@ -116,15 +117,29 @@ def observations(receipts):
                     continue
                 counts = domains.setdefault(name, dict(hit=0, nonempty_miss=0, empty=0))
                 counts["hit" if hits else "nonempty_miss" if count else "empty"] += 1
+                # A positive count alone cannot establish a top-ten hit.
+                ranks = row.get("domain_ranks")
+                if "domain_ranks" in row and (
+                        not isinstance(ranks, list) or len(ranks) != hits
+                        or any(type(rank) is not int or not 1 <= rank <= count for rank in ranks)
+                        or ranks != sorted(set(ranks))):
+                    raise ValueError("invalid target domain ranks")
+                ranking = rankings.setdefault(name, dict(top10=0, later_only=0, no_hit=0, unknown=0))
+                if not hits:
+                    ranking["no_hit"] += 1
+                elif ranks is None:
+                    ranking["unknown"] += 1
+                else:
+                    ranking["top10" if ranks[0] <= 10 else "later_only"] += 1
             if outcome in ("suspended", "failed_or_unknown"):
                 reasons.setdefault((name, outcome), Counter())[failure_reason(row, name)] += 1
-    return evidence, reasons, domains
+    return evidence, reasons, domains, rankings
 
 
 def inventory(checkout, receipts):
     searx = checkout / "searx"
     configs = yaml.safe_load((searx / "settings.yml").read_bytes())["engines"]
-    evidence, reasons, domains = observations(receipts)
+    evidence, reasons, domains, rankings = observations(receipts)
     modules = {}
     seen = set()
     rows = []
@@ -149,6 +164,7 @@ def inventory(checkout, receipts):
                          inactive=entry.get("inactive", defaults.get("inactive", False)),
                          observations=dict(evidence.get(name, {})),
                          target_domain_queries=domains.get(name),
+                         target_domain_ranking=rankings.get(name),
                          failure_reasons=dict(reasons.get((name, "failed_or_unknown"), {})),
                          suspension_reasons=dict(reasons.get((name, "suspended"), {}))))
     missing = [row for row in rows if not row["observations"]]

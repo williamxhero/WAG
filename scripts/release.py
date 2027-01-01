@@ -804,8 +804,26 @@ PHOTO_PINS = {
 }
 
 
+PARSER_TARGET = ("e7801f06002f791f6992b617fd51761753277474ff1cbff3b82668120aa2b79b", PHOTO_TARGET[1])
+PARSER_ARTIFACT = "98887c24d0383e3e2c592452efd4454dc6229dd3d8a218c988aabe049362f9e7"
+PARSER_MANIFEST = "335975d4a0c185106eaf270099bbc6ce36c61bf88943aa7ac835c380bd4dd8df"
+YACY_TARGET = (
+    "ec99d34feb94875e6c40da1864ce662df1f9cdda072e6486f88743e6ac8dcd9e",
+    "b70fa1fa70422a12e8631df3b8b0d9ccbac6b28da3c428e3f028db9d0d01f21c",
+)
+YACY_ROLLBACK = (YACY_TARGET[0], PARSER_TARGET[1])
+YACY_ARTIFACT = "2449b4f3ff091ae416716ee97c6267cd1add2005cc0e783b9cad959b19ed98b2"
+YACY_PINS = {
+    YACY_TARGET: "00f70dfe297621356760c51dfc00ea6f689d0c34270f85c4449a7020ce7f12f8",
+    YACY_ROLLBACK: "0869702041d35b7214a1d7702c608876e419a31430bf58134e0a3331807ffcd2",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == YACY_ROLLBACK and binding.get("artifact_digest") == YACY_ARTIFACT
+            and binding.get("manifest_sha256") == YACY_PINS[key]):
+        return "prior-supply.json"
     if (key == PHOTO_ROLLBACK and binding.get("artifact_digest") == PHOTO_ARTIFACT
             and binding.get("manifest_sha256") == PHOTO_PINS[key]):
         return "prior-supply.json"
@@ -836,6 +854,11 @@ def manifest_filename(binding):
 def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {YACY_TARGET, YACY_ROLLBACK}:
+        if any(item.get("artifact_digest") != YACY_ARTIFACT or item.get("manifest_sha256") != YACY_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed yacy configuration switch")
+        return True
     if set(pair) == {PHOTO_TARGET, PHOTO_ROLLBACK}:
         if any(item.get("artifact_digest") != PHOTO_ARTIFACT or item.get("manifest_sha256") != PHOTO_PINS[key]
                for item, key in zip((previous, replacement), pair)):
@@ -883,6 +906,12 @@ def reviewed_config_switch(previous, replacement):
 
 def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (PARSER_TARGET, YACY_TARGET):
+        if (previous.get("artifact_digest") != PARSER_ARTIFACT or previous.get("manifest_sha256") != PARSER_MANIFEST
+                or replacement.get("artifact_digest") != YACY_ARTIFACT
+                or replacement.get("manifest_sha256") != YACY_PINS[YACY_TARGET]):
+            raise ReleaseError("unreviewed yacy installation")
+        return ("yacy",)
     if pair == (KOZMONAVT_TARGET, PHOTO_TARGET):
         if (previous.get("artifact_digest") != KOZMONAVT_ARTIFACT or previous.get("manifest_sha256") != KOZMONAVT_PINS[KOZMONAVT_TARGET]
                 or replacement.get("artifact_digest") != PHOTO_ARTIFACT

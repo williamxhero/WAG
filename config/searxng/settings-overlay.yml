@@ -81,18 +81,6 @@ engines:
     # explicit while preserving any existing operator proxy override.
     proxies: {}
 
-  # YaCy is enabled only for an explicit protected qualification. It is not
-  # added to WAG's default general pool until a live result is recorded.
-  - name: yacy
-    disabled: false
-    inactive: false
-    categories: [general]
-    search_type: text
-    timeout: 5.0
-  - name: yacy images
-    disabled: true
-    inactive: true
-
   # Disabled: measured to fail on every query from the current egress, with the
   # failure mode that makes them expensive.  Disabling is not optional - the
   # apply script merges by name and never deletes, so an engine left out here

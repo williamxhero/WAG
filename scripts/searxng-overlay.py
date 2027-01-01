@@ -29,7 +29,8 @@ from release import (ReleaseError, Interrupted, canonical, digest, load, run,
                      reviewed_additions, reviewed_config_switch, CHINASO_ROUTE, IMAGE_TARGET, IMAGE_ROLLBACK,
                      REVIEWED_IMAGE_ADDITIONS, WEB_TARGET, WEB_ROLLBACK, WEB_CATEGORIES, SO_TARGET, SO_ROLLBACK,
                      GENERAL_TARGET, GENERAL_ROLLBACK, GENERAL_ENGINES, FYND_TARGET, FYND_ROLLBACK, FYND_ENGINES,
-                     SINA_TARGET, SINA_ROLLBACK, KOZMONAVT_TARGET, KOZMONAVT_ROLLBACK, PHOTO_TARGET, PHOTO_ROLLBACK)
+                     SINA_TARGET, SINA_ROLLBACK, KOZMONAVT_TARGET, KOZMONAVT_ROLLBACK, PHOTO_TARGET, PHOTO_ROLLBACK,
+                     YACY_TARGET, YACY_ROLLBACK)
 
 UNIT = "searxng.service"
 OUTGOING = ("request_timeout", "max_request_timeout", "pool_connections", "pool_maxsize",
@@ -318,13 +319,14 @@ def switched_settings(base, previous, candidate):
     sina = candidate.get("registry_digest") == SINA_TARGET[0] and (additions or config_only)
     domestic = sina or candidate.get("registry_digest") == SO_TARGET[0] and (additions or config_only)
     fynd = candidate.get("registry_digest") == FYND_TARGET[0] and (additions or config_only)
+    yacy = candidate.get("registry_digest") == YACY_TARGET[0] and (additions or config_only)
     photo = candidate.get("registry_digest") == PHOTO_TARGET[0] and (additions or config_only)
     kozmonavt = candidate.get("registry_digest") == KOZMONAVT_TARGET[0] and (additions or config_only)
-    general = kozmonavt or fynd or candidate.get("registry_digest") == GENERAL_TARGET[0] and (additions or config_only)
-    rollback = (PHOTO_ROLLBACK if photo else KOZMONAVT_ROLLBACK if kozmonavt else SINA_ROLLBACK if sina else FYND_ROLLBACK if fynd else GENERAL_ROLLBACK if general
+    general = yacy or kozmonavt or fynd or candidate.get("registry_digest") == GENERAL_TARGET[0] and (additions or config_only)
+    rollback = (YACY_ROLLBACK if yacy else PHOTO_ROLLBACK if photo else KOZMONAVT_ROLLBACK if kozmonavt else SINA_ROLLBACK if sina else FYND_ROLLBACK if fynd else GENERAL_ROLLBACK if general
                 else SO_ROLLBACK if domestic else WEB_ROLLBACK if web else IMAGE_ROLLBACK)
     if config_only:
-        additions = (("500px",) if photo else ("kozmonavt",) if kozmonavt else ("sina",) if sina else FYND_ENGINES if fynd else GENERAL_ENGINES if general
+        additions = (("yacy",) if yacy else ("500px",) if photo else ("kozmonavt",) if kozmonavt else ("sina",) if sina else FYND_ENGINES if fynd else GENERAL_ENGINES if general
                      else ("360search",) if domestic else tuple(WEB_CATEGORIES) if web
                      else REVIEWED_IMAGE_ADDITIONS[CHINASO_ROUTE[1], IMAGE_TARGET])
     if config_only and candidate["config_digest"] == rollback[1]:

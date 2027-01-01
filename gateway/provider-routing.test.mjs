@@ -3,7 +3,7 @@ import test from 'node:test';
 import { extractPageEvidence } from './evidence-metadata.mjs';
 import { JSDOM } from 'jsdom';
 import { publisherFingerprint } from './spec82-reprint-fusion.mjs';
-import { searchSearxng } from './search.mjs';
+import { publicationDateCoverage, searchSearxng } from './search.mjs';
 import { createProviderRouting, createSearchProviderRuntime, loadProviderCredentials } from './provider-routing.mjs';
 import { createPersistentBudgetLedger } from './provider-budget.mjs';
 import { createProviderAdapter } from './provider-adapters.mjs';
@@ -383,6 +383,7 @@ test('strict searches use the earliest bound publisher date across reprints, inc
       assert.ok(!JSON.stringify(response).includes(fingerprint.body));
       if (visible) {
         const first = response.results[0];
+        assert.equal(publicationDateCoverage([first]).page_verified, 1);
         assert.equal(first.cluster_representative, true);
         assert.equal(first.spec82_evidence.reprint_count, 1);
         assert.equal(first.spec82_evidence.evidence_url, results[1].url);

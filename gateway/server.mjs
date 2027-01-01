@@ -24,7 +24,7 @@ import { evaluateIndexedEvidence, verifiedHostAudit } from './spec82-evidence.mj
 import { boundScienceNetPlaceholder } from './spec82-page-identity.mjs';
 import { resolveNewsWindow } from './news-verified.mjs';
 import { discoverGdeltCandidates, GDELT_ORIGIN } from './news-gdelt.mjs';
-import { enginePoolConfig, validateStrictPool } from './engine-health.mjs';
+import { describeEnginePools, enginePoolConfig, validateStrictPool } from './engine-health.mjs';
 import { createArtifactStore } from './artifact-store.mjs';
 import { createReadiness, DEFAULT_PROBE_TIMEOUT_MS } from './readiness.mjs';
 import { createOutboundProtectionState, isReleaseId, protectionRefusal } from './outbound-protection.mjs';
@@ -986,6 +986,7 @@ app.listen(cfg.port, cfg.bindHost, () => {
     pools[layer] = { engines: validated.engines, ...(validated.rejected.length ? { rejected: validated.rejected } : {}) };
   }
   console.log(JSON.stringify({ component: 'search-engine-pool', pools, default_images: poolConfig.defaultImages,
+    startup_routing: describeEnginePools(poolConfig),
     default_general: poolConfig.defaultGeneral,
     cooldown_ms: poolConfig.cooldownMs, state_ttl_ms: poolConfig.stateTtlMs }));
 });

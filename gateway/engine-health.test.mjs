@@ -8,6 +8,7 @@ import {
   classifyFailureReason,
   createEngineHealth,
   describeEnginePools,
+  startupPoolLog,
   enginePoolConfig,
   failureClasses,
   parseEngineList,
@@ -26,7 +27,11 @@ test('startup routing applies durable exclusions to defaults and named sources w
   for (const name of ['naver images', 's1search', 'uxwing']) {
     writeFileSync(join(dir, encodeURIComponent(name) + '.disabled'), 'timeout\n');
   }
-  const report = describeEnginePools(config);
+  const log = startupPoolLog(config);
+  const report = log.startup_routing;
+  assert.deepEqual(log.default_images, ['iconify']);
+  assert.deepEqual(log.default_general, []);
+  assert.deepEqual(log.pools.images.engines, ['naver images', 'iconify', 'uxwing']);
   assert.deepEqual(report.images, { configured: ['naver images', 'iconify', 'uxwing'], defaults: ['iconify'],
     explicit_only: [], excluded: ['naver images', 'uxwing'], rejected: [] });
   assert.deepEqual(report.general.defaults, []);

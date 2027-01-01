@@ -134,6 +134,23 @@ test('response date and search retrieval time are never presented as publication
   assert.deepEqual(result.temporal_evidence.map(item => item.kind), ['retrieved_at']);
 });
 
+test('image fields select the first usable original and thumbnail independently', () => {
+  const base = { url: 'https://images.example/items/1', title: 'Bird', img_alt: ' ', image_alt: 'Blue bird',
+    image_url: '/full.jpg', image: '/other.jpg', thumbnail_url: '/thumb.jpg' };
+  for (const value of ['', '  ', 'javascript:bad', 'https://user:password@private.example/image', {}]) {
+    const row = normalizeSearchResult({ ...base, img_src: value, thumbnail_src: value, thumbnail: 'data:image/png,AA' });
+    assert.equal(row.image_url, 'https://images.example/full.jpg');
+    assert.equal(row.thumbnail_url, 'https://images.example/thumb.jpg');
+    assert.equal(row.image_alt, 'Blue bird');
+  }
+  const preferred = normalizeSearchResult({ ...base, img_src: '/first.jpg', thumbnail_src: '/small.jpg' });
+  assert.equal(preferred.image_url, 'https://images.example/first.jpg');
+  assert.equal(preferred.thumbnail_url, 'https://images.example/small.jpg');
+  const thumbnailOnly = normalizeSearchResult({ ...base, image_url: '', image: 'file:///tmp/picture' });
+  assert.equal(thumbnailOnly.image_url, undefined);
+  assert.equal(thumbnailOnly.thumbnail_url, 'https://images.example/thumb.jpg');
+});
+
 test('image metadata is retained only for safe absolute image and thumbnail URLs', () => {
   const result = normalizeSearchResult({ title: 'Portrait', url: 'https://images.example/search/1', content: '',
     engine: 'artic', img_src: '/media/full.jpg', thumbnail_src: 'https://cdn.example/thumb.jpg' });

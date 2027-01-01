@@ -867,7 +867,9 @@ test('image accounting distinguishes origin placeholders, duplicates and the res
   const item = { title: 'Tree', engine: 'openclipart', category: 'images', url: 'https://openclipart.org/detail/1' };
   const photos = Array.from({ length: 21 }, (_, i) => ({ ...item, img_src: '/image/' + i + '.svg' }));
   const { search } = await searchFixture(t, () => ({
-    results: [{ ...item, img_src: 'https://openclipart.org' }, ...photos, ...photos.slice(0, 10)],
+    results: [{ ...item, img_src: 'https://openclipart.org' },
+      { ...item, img_src: 'https://openclipart.org/', image_url: photos[0].img_src,
+        thumbnail_src: '', thumbnail_url: '/thumb/0.png' }, ...photos.slice(1), ...photos.slice(0, 10)],
   }), { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'openclipart' });
   const response = await search({ query: 'tree', categories: 'images' });
   assert.notEqual(response.isError, true, JSON.stringify(response));
@@ -875,6 +877,8 @@ test('image accounting distinguishes origin placeholders, duplicates and the res
     received: 32, selected: 32, invalid: 1, duplicates: 10, over_limit: 1, filtered: 0, returned: 20,
   });
   assert.equal(response.structuredContent.results.length, 20);
+  assert.equal(response.structuredContent.results[0].image_url, 'https://openclipart.org/image/0.svg');
+  assert.equal(response.structuredContent.results[0].thumbnail_url, 'https://openclipart.org/thumb/0.png');
   assert.ok(response.structuredContent.results.every(row => row.image_url.startsWith('https://openclipart.org/image/')));
 });
 

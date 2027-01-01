@@ -731,6 +731,12 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body, manif
                               "ORDER BY attempt_id", (last_attempt,)).fetchall()
         claim = db.execute("SELECT state,ingress_used,evidence_json FROM release_checks WHERE release_id=?",
                            (BODY_RELEASE_ID,)).fetchone()
+        # Sample once before replay assertions. Never poll for settlement or extend the deadline.
+        observed_mono = time.monotonic()
+        timing_rows = db.execute(
+            "SELECT reserved_mono, finished_mono FROM attempts WHERE attempt_id>? ORDER BY attempt_id",
+            (last_attempt,),
+        ).fetchall()
         retained = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
     checks = runpy.run_path(str(SOURCE / "scripts/spec103-wheel.py"))
     settled = checks["settles_body_timeout"](manifest)
@@ -739,6 +745,13 @@ def body_timeout_check(command, env, tx, observations, ledger, wire, body, manif
     for repeat, refused, reasons in ((active_repeat, active, active_reasons), (stopped_repeat, stopped, stopped_reasons)):
         if (repeat.returncode != 1 or refused.get("status") != "refused" or refused.get("reason") not in reasons
                 or refused["backend_transactions"] != 0):
+            # Report relative ages only. Keep URLs, timestamps and dispatch identifiers private.
+            ages_ms = [
+                (None if reserved is None else round((observed_mono - reserved) * 1000),
+                 None if reserved is None or finished is None else round((finished - reserved) * 1000))
+                for reserved, finished in timing_rows
+            ]
+            print("body deadline reservations (age_ms, duration_ms) in attempt order:", ages_ms, flush=True)
             raise RuntimeError(f"unexpected body deadline replay: {first.returncode}, {result}, {active}, {stopped}, "
                                f"{attempts}, {claim[:2] if claim else None}, {bool(claim and claim[2])}, "
                                f"{retained}, {wire.headers - initial_headers}, {(pending / 'search-evidence.json').exists()}")

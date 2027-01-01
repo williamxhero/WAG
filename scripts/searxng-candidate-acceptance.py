@@ -1,4 +1,4 @@
-"""Exercise disabled general search adapters with synthetic responses only."""
+"""Exercise web and stock image adapters with synthetic responses only."""
 import unittest
 from urllib.parse import quote_plus
 from uuid import UUID
@@ -81,6 +81,46 @@ CASES = {
 
 
 class CandidateTests(unittest.TestCase):
+    def test_stock_image_adapters(self):
+        thumb = "https://example.org/thumb.jpg"
+        large = "https://example.org/large.jpg"
+        photo = dict(id="7", title="mountain", description="", width=800, height=600,
+                     uploader={"displayName": "A"}, urls={"size_1": thumb, "size_2": large})
+        cases = [
+            ("500px", "https://api-neo.500px.com/graphql",
+             {"data": {"searchResource": {"edges": [{"node": photo}]}}},
+             "https://500px.com/photo/7", thumb, large),
+            ("unsplash", "https://unsplash.com/napi/search/photos?query=mountain&page=1&per_page=20",
+             {"results": [{"links": {"html": PAGE}, "alt_description": "mountain",
+                           "urls": {"thumb": thumb, "regular": large + "?ixid=tracking&w=800"}}]},
+             PAGE, thumb, large + "?w=800"),
+            ("stocksnap", "https://stocksnap.io/api/search-photos/mountain/relevance/desc/1",
+             {"results": [dict(keywords=["peak"], img_id="7", tags="mountain", img_width=800, img_height=600)]},
+             "https://stocksnap.io/photo/peak-7", "https://cdn.stocksnap.io/img-thumbs/280h/7.jpg",
+             "https://cdn.stocksnap.io/img-thumbs/960w/7.jpg"),
+            ("picjumbo", "https://picjumbo.com/search/mountain/page/1",
+             f'<div class="photo_query"><div class="photo_item"><a class="image" href="{PAGE}">'
+             f'<img class="image" src="{thumb}?w=200"></a><h3>mountain</h3></div></div>',
+             PAGE, thumb + "?w=200", thumb + "?w=10000&quality=100"),
+        ]
+        for name, target, fixture, page, small, image in cases:
+            with self.subTest(engine=name):
+                cfg = next(row for row in settings["engines"] if row["name"] == name)
+                engine = load_engine(dict(cfg, disabled=False, inactive=False))
+                self.assertIn("stock images", engine.categories)
+                params = dict(pageno=1, headers={}, cookies={}, method="GET")
+                engine.request("mountain", params)
+                self.assertEqual(params["url"], target)
+                self.assertEqual(params["method"], "POST" if name == "500px" else "GET")
+                if name == "500px":
+                    self.assertEqual(params["json"]["variables"]["keyword"], "mountain")
+                response = (GuardedResponse(200, text=fixture) if isinstance(fixture, str)
+                            else GuardedResponse(200, json=fixture))
+                row, = engine.response(response)
+                keys = ("title", "url", "thumbnail_src", "img_src")
+                values = tuple(row[k] if isinstance(row, dict) else getattr(row, k) for k in keys)
+                self.assertEqual(values, ("mountain", page, small, image))
+
     def test_disabled_adapters(self):
         for name, (target, fixture) in CASES.items():
             with self.subTest(engine=name):

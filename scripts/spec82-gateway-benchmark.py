@@ -356,27 +356,36 @@ def inspect_stopped(directory):
 
     marker = read("pending-or-stopped.json", 1024)
     intent = json.loads(marker, object_pairs_hook=unique_fields)
-    current = intent["plan_sha256"] == DATES["CURRENT_PIN"]
+    # The original golden runner replaced the lock with just an ID and
+    # stopped=true. It cannot attest to the mode or duplicate the intent.
+    legacy = isinstance(intent, dict) and set(intent) == {"id", "stopped"} and intent["stopped"] is True
+    current = not legacy and intent["plan_sha256"] == DATES["CURRENT_PIN"]
     raw_plan = DATES["CURRENT_PLAN"].read_bytes() if current else encode(make_plan(labels()))
     plan = json.loads(raw_plan)
     key = intent["id"]
     planned = next((q for q in plan["queries"] if q["id"] == key and "reference_clock" not in q), None)
+    if legacy:
+        if not planned or read("plan.json", len(raw_plan)) != raw_plan:
+            raise ValueError("invalid legacy plan")
+        legacy_intent = read(key + ".intent", 1024)
+        intent = json.loads(legacy_intent, object_pairs_hook=unique_fields)
     if (not planned or intent["mode"] not in ("live", "synthetic")
             or intent != {"plan_sha256": digest(raw_plan), "mode": intent["mode"], "id": key}):
         raise ValueError("invalid batch marker")
     report = {"schema": "wag.spec82.stopped-batch.v1", **intent, "stopped": True,
               "marker_sha256": digest(marker), "receipt": "missing_intent"}
-    try:
-        intent_copy = read(key + ".intent", 1024)
-        if intent_copy != marker:
-            raise ValueError("mismatched intent")
-        report["receipt"] = "missing_record"
-        report["record_authenticated"] = True
-    except FileNotFoundError:
-        # The durable stop marker still identifies the frozen plan entry. Read
-        # a surviving record for forensic classification, but keep the receipt
-        # explicitly unauthenticated because the duplicate intent is absent.
-        report["record_authenticated"] = False
+    report["record_authenticated"] = False
+    if legacy:
+        report.update(receipt="legacy_marker", intent_sha256=digest(legacy_intent))
+    else:
+        try:
+            intent_copy = read(key + ".intent", 1024)
+        except FileNotFoundError:
+            pass  # Forensic classification only, without a duplicate intent.
+        else:
+            if intent_copy != marker:
+                raise ValueError("mismatched intent")
+            report.update(receipt="missing_record", record_authenticated=True)
     try:
         raw = read(key + ".json", 4 * 1024 * 1024)
     except FileNotFoundError:

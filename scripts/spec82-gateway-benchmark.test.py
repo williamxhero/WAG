@@ -173,6 +173,41 @@ class GatewayBenchmarkTests(unittest.TestCase):
         response["content"] = [{"type": "text", "text": json.dumps(payload, sort_keys=True)}]
         self.assertEqual(bench["evaluate"](row, queries[row["id"]], item)["status"], "returned")
 
+    def test_legacy_stop_requires_frozen_plan_and_matching_intent_without_unlocking(self):
+        key = "general-zh-01"
+        inspect = bench["inspect_stopped"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "pending-or-stopped.json"
+            marker.write_bytes(bench["encode"]({"id": key, "stopped": True}))
+            frozen = root / "plan.json"
+            frozen.write_bytes(bench["encode"](plan))
+            intent = root / (key + ".intent")
+            intent.write_bytes(bench["encode"](dict(id=key, mode="synthetic", plan_sha256=pin)))
+            record = root / (key + ".json")
+            record.write_bytes(capture([dict(queries[key], failure="connection", elapsed_ms=19)]))
+            before = {p: p.read_bytes() for p in root.iterdir()}
+            report = inspect(root)
+            self.assertTrue(report["stopped"])
+            self.assertFalse(report["record_authenticated"])
+            self.assertEqual(report["receipt"], "legacy_marker")
+            self.assertEqual(report["status"], "connection")
+            self.assertEqual(report["intent_sha256"], hashlib.sha256(before[intent]).hexdigest())
+            with self.assertRaises(ValueError):
+                bench["read_unstopped_capture"](record)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.iterdir()})
+            for path, bad in [(frozen, before[frozen] + b" "),
+                              (intent, before[intent].replace(key.encode(), b"general-zh-02")),
+                              (intent, before[intent].replace(b"synthetic", b"live")),
+                              (marker, before[marker].replace(key.encode(), b"../escape"))]:
+                path.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    inspect(root)
+                path.write_bytes(before[path])
+            intent.unlink()
+            with self.assertRaises(FileNotFoundError):
+                inspect(root)
+
     def test_stopped_batch_binds_intent_and_redacts_refusal_without_unlocking(self):
         key = "general-zh-04"
         item = attempt(key, [])

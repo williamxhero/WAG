@@ -208,6 +208,40 @@ class OverlayReviewTests(unittest.TestCase):
             with self.assertRaises(self.helper.ReleaseError):
                 self.helper.switched_settings(active, candidate, dict(prior, **{field: "0" * 64}))
 
+    def test_photo_addition_is_reversible_and_keeps_news_routes(self):
+        from release import (KOZMONAVT_TARGET, KOZMONAVT_ARTIFACT, KOZMONAVT_PINS, PHOTO_TARGET,
+                             PHOTO_ROLLBACK, PHOTO_ARTIFACT, PHOTO_PINS, manifest_filename)
+        review = json.loads((OVERLAY.parent / "500px-additions.json").read_text())
+        self.assertEqual(review["config_digest"], PHOTO_TARGET[1])
+        self.assertEqual(review["source_updates"], {})
+        original = dict(registry_digest=KOZMONAVT_TARGET[0], config_digest=KOZMONAVT_TARGET[1], manifest="/old/review.json",
+                        artifact_digest=KOZMONAVT_ARTIFACT, manifest_sha256=KOZMONAVT_PINS[KOZMONAVT_TARGET])
+        target, prior = [dict(registry_digest=k[0], config_digest=k[1], artifact_digest=PHOTO_ARTIFACT,
+                              manifest_sha256=PHOTO_PINS[k], manifest=path)
+                         for k, path in ((PHOTO_TARGET, "/new/review.json"),
+                                         (PHOTO_ROLLBACK, "/new/prior-supply.json"))]
+        self.assertEqual(manifest_filename(prior), "prior-supply.json")
+        base = {"use_default_settings": {"engines": {"keep_only": ["s1search", "sina"]}},
+                "outgoing": {"request_timeout": 5.0, "max_request_timeout": 5.0,
+                             "wag_protection": {"enabled": True, "root": "/var/lib/wag-route-probe",
+                                                "artifact_manifest": original["manifest"]}},
+                "engines": [{"name": "s1search"}, {"name": "sina", "proxies": {}}]}
+        switch = self.helper.switched_settings
+        active = switch(base, original, target)
+        self.assertEqual(active["engines"], base["engines"] + [
+            dict(name="500px", engine="photo500px", categories=["images"], disabled=False, inactive=False)])
+        restored = switch(active, target, prior)
+        self.assertEqual(restored["outgoing"]["request_timeout"], 5.0)
+        self.assertEqual(restored["engines"], base["engines"])
+        self.assertEqual(restored["use_default_settings"], base["use_default_settings"])
+        self.assertEqual(switch(restored, prior, target), active)
+        for key in ("artifact_digest", "manifest_sha256"):
+            for source, before, after in [(base, original, target), (active, target, prior)]:
+                for bad_before, bad_after in [(dict(before, **{key: "0" * 64}), after),
+                                              (before, dict(after, **{key: "0" * 64}))]:
+                    with self.assertRaises(self.helper.ReleaseError):
+                        switch(source, bad_before, bad_after)
+
     def test_kozmonavt_addition_is_reversible_and_keeps_news_routes(self):
         from release import (SINA_TARGET, SINA_ARTIFACT, SINA_PINS, KOZMONAVT_TARGET,
                              KOZMONAVT_ROLLBACK, KOZMONAVT_ARTIFACT, KOZMONAVT_PINS, manifest_filename)

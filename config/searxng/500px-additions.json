@@ -1,0 +1,28 @@
+{
+  "additions": [
+    {
+      "engine": "500px",
+      "module": "photo500px",
+      "aliases": [
+        "500px"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "source_digest": "1d2f55519aba3a08d66e32ff41ca5a5b2faae042b801a277e7fa2d6e38fec259",
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "500",
+          "timeout": 5,
+          "categories": [
+            "images"
+          ],
+          "disabled": false,
+          "inactive": false
+        }
+      }
+    }
+  ],
+  "source_updates": {},
+  "config_digest": "21cbed0c08e6944d8ea0b63f080112e47f55357e5259fa7b371dc0c4c545233a"
+}

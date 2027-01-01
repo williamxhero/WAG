@@ -106,6 +106,10 @@ def observations(receipts):
                 hits = row["domain_hits"]
                 if type(hits) is not int or not 0 <= hits <= count:
                     raise ValueError("invalid target domain count")
+                # Legacy discovery can omit HTTP status or source attribution.
+                # Require both for the narrower domain measurement.
+                if type(row.get("status")) is not int or row["status"] != 200 or row.get("sources") != ([name] if count else []):
+                    continue
                 counts = domains.setdefault(name, dict(hit=0, nonempty_miss=0, empty=0))
                 counts["hit" if hits else "nonempty_miss" if count else "empty"] += 1
             if outcome in ("suspended", "failed_or_unknown"):

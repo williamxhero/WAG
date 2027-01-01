@@ -107,8 +107,11 @@ async function searchFixture(t, getBody = () => SEARCH_BODY, environment = {}) {
 }
 
 test('tool discovery preserves structured refusals and validates successful search results', async t => {
-  const fixture = await searchFixture(t, () => SEARCH_BODY, {
+  const fixture = await searchFixture(t, call => call === 1 ? SEARCH_BODY : {
+    results: [SEARCH_BODY.results[0]], number_of_results: 1,
+  }, {
     WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'iconify',
+    WAG_SEARCH_ENGINE_POOL_GENERAL: 'yandex',
   });
   const { tools } = await fixture.client.listTools();
   const toolNames = tools.map(tool => tool.name).sort();
@@ -123,6 +126,10 @@ test('tool discovery preserves structured refusals and validates successful sear
   assert.equal(read.isError, true);
   assert.equal(read.structuredContent.error.kind, 'ssrf_blocked');
   assert.equal(fixture.calls(), 0);
+  const mixed = await fixture.search({ query: 'home' });
+  assert.equal(mixed.isError, true);
+  assert.equal(mixed.structuredContent.error.kind, 'outbound_protection_refused');
+  assert.equal(fixture.calls(), 1);
   const success = await fixture.search({ query: 'home' });
   assert.ok(success.structuredContent.results.length);
 });
@@ -646,6 +653,28 @@ test('reviewed MCP pools exclude a suspended engine across processes without sup
   assert.equal(JSON.parse(refused.content[0].text).error.kind, 'search_engine_pool_empty');
   await second.search({ query: 'home', categories: 'images' });
   assert.deepEqual(calls, ['artic', 'iconify']);
+});
+
+test('Kozmonavt requires explicit configuration and selection and respects durable exclusions', { timeout: 60000 }, async t => {
+  const calls = [];
+  const backend = (_, params) => {
+    const engine = params.get('engines');
+    calls.push(engine);
+    return { results: [{ engine, title: 'Museum', url: 'https://example.org/' }] };
+  };
+  const env = { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search,kozmonavt' };
+  const ordinary = await searchFixture(t, backend, env);
+  const named = { query: 'museum', engines: 'Kozmonavt' };
+  assert.equal((await ordinary.search(named)).structuredContent.error.kind, 'search_engine_not_allowed');
+  const dir = await mkdtemp(path.join(tmpdir(), 'wag-kozmonavt-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const staged = await searchFixture(t, backend, { ...env, WAG_SEARCH_EXPLICIT_GENERAL: 'kozmonavt',
+    WAG_SEARCH_EXCLUSION_DIR: dir });
+  await staged.search({ query: named.query });
+  assert.equal((await staged.search(named)).structuredContent.results[0].engine, 'kozmonavt');
+  await writeFile(path.join(dir, 'kozmonavt.disabled'), 'timeout\n');
+  assert.equal((await staged.search(named)).structuredContent.error.kind, 'search_engine_pool_empty');
+  assert.deepEqual(calls, ['s1search', 'kozmonavt']);
 });
 
 test('reviewed reference search keeps single-character definitions out of entity queries', { timeout: 60000 }, async t => {

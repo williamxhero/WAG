@@ -131,7 +131,8 @@ export function enginePoolConfig(env = process.env) {
   const defaultGeneral = env.WAG_SEARCH_REVIEWED_ONLY === '1'
     ? reviewedPool(env.WAG_SEARCH_ENGINE_POOL_GENERAL ?? 'yandex', candidates)
     : parseEngineList(env.WAG_SEARCH_ENGINE_POOL_GENERAL);
-  const extra = reviewedPool(env.WAG_SEARCH_EXPLICIT_GENERAL, candidates);
+  // Kozmonavt is staged for named evaluation only, even if listed in the default pool.
+  const extra = reviewedPool(env.WAG_SEARCH_EXPLICIT_GENERAL, [...candidates, 'kozmonavt']);
   const defaults = new Set(parseEngineList(env.WAG_SEARCH_DEFAULT_IMAGES));
   return {
     // Keep the entire allowlist under health tracking, including explicit-only engines.

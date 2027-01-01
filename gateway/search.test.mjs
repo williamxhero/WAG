@@ -20,6 +20,31 @@ function nativeStatus(status, entries) {
       deadline_exceeded: false, ...entry })) };
 }
 
+test('off-pool admissions cannot supply results, cause retries or exclude a different engine', async () => {
+  const config = enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search',
+    WAG_SEARCH_EXPLICIT_GENERAL: 'kozmonavt' });
+  const engineHealth = createEngineHealth(config);
+  let sends = 0;
+  for (const outcome of ['ok', 'timeout']) {
+    const ok = outcome === 'ok';
+    const summary = nativeStatus(ok ? 'complete' : 'partial', [{ engine: 'kozmonavt', category: 'general',
+      status: 'admitted', outcome, reservations: 1, connection_attempts: 1, http_attempts: 1,
+      result_count: ok ? 1 : 0, elapsed_s: 0.1 }]);
+    await assert.rejects(searchSearxng({ baseUrl: 'http://searxng.test', input: { query: 'museum' },
+      enginePools: { general: config.defaultGeneral }, engineHealth,
+      protectionState: { snapshot: async () => ({ enabled: true, descriptor: nativeDescriptor }) },
+      fetchImpl: async url => {
+        sends++;
+        assert.equal(new URL(url).searchParams.get('engines'), 's1search');
+        return Response.json({ outbound_protection: summary, results: ok
+          ? [{ engine: 'kozmonavt', url: 'https://example.org/', title: 'Museum' }] : [] });
+      },
+    }), { kind: 'outbound_protection_refused', blockedReason: 'provenance_error', retryable: false, protection: summary });
+    assert.equal(engineHealth.shouldSkip('kozmonavt'), false);
+  }
+  assert.equal(sends, 2);
+});
+
 test('empty image recall distinguishes admission, evidence and discarded candidates', async () => {
   const search = (entries, results = []) => searchSearxng({
     baseUrl: 'http://searxng.test', input: { query: 'museum', categories: 'images' },
@@ -861,4 +886,13 @@ test('reviewed text searches cannot re-enable cooling engines by pinning names o
       return Response.json({ results: [{ url: 'https://example.org/', engine: 'chinaso news', title: 'Report' }] });
     } });
   assert.deepEqual(reply.engine_pool.engines, ['chinaso news']);
+  const foreign = { engine: 'other', title: 'Other', url: 'https://example.org/' };
+  const selected = { ...foreign, engine: 'yandex' };
+  const empty = nativeStatus('complete', [{ engine: 'yandex', category: 'general', status: 'admitted',
+    outcome: 'empty', reservations: 1, connection_attempts: 1, http_attempts: 1, result_count: 0, elapsed_s: 0.1 }]);
+  for (const body of [{ results: [selected, foreign] }, { results: [selected], outbound_protection: empty }]) {
+    await assert.rejects(searchSearxng({ ...options, engineHealth: createEngineHealth(),
+      fetchImpl: async () => Response.json(body) }),
+    { kind: 'outbound_protection_refused', blockedReason: 'provenance_error', retryable: false });
+  }
 });

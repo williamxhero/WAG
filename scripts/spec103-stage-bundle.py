@@ -168,7 +168,21 @@ def stage_additions(manifest, review, reviewed_pairs, json_digest, root, files):
     """Extend a pinned registry without changing existing profiles or holds."""
     prior = (manifest["registry_digest"], manifest["config_digest"])
     additions = review["additions"]
-    rows = sorted(manifest["registry"] + additions, key=lambda row: row["engine"])
+    # Existing adapters can change in the same reviewed wheel. Require both
+    # digests and keep the original manifest intact until every check passes.
+    updates = review.get("source_updates", {})
+    if not isinstance(updates, dict) or updates.keys() - {row["engine"] for row in manifest["registry"]}:
+        raise ValueError("unknown engine source update")
+    retained = []
+    for row in manifest["registry"]:
+        if row["engine"] in updates:
+            change = updates[row["engine"]]
+            if (not isinstance(change, dict) or set(change) != {"previous", "replacement"}
+                    or change["previous"] != row["source_digest"] or change["replacement"] == change["previous"]):
+                raise ValueError("invalid engine source update")
+            row = dict(row, source_digest=change["replacement"])
+        retained.append(row)
+    rows = sorted(retained + additions, key=lambda row: row["engine"])
     replacement = (json_digest(rows), review["config_digest"])
     names = tuple(sorted(row["engine"] for row in additions))
     if (not names or json_digest(manifest["registry"]) != prior[0]

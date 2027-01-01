@@ -1,0 +1,36 @@
+{
+  "additions": [
+    {
+      "engine": "kozmonavt",
+      "module": "kozmonavt",
+      "aliases": [
+        "kozmonavt"
+      ],
+      "capability": "online_one_send",
+      "domestic": false,
+      "source_digest": "ef2fd6f8fdc47c3dbe304df64e4061ab6a21cc42f6bd6542d8f494d54c5b28b7",
+      "profile": {
+        "live_hold": false,
+        "settings": {
+          "shortcut": "koz",
+          "disabled": false,
+          "inactive": false,
+          "categories": [
+            "general"
+          ]
+        }
+      }
+    }
+  ],
+  "source_updates": {
+    "chinaso news": {
+      "previous": "10883ab07a188195f1c9ff4057c2510e431af09b1df2d1bf8bce3196b180870d",
+      "replacement": "a331a31ce182bcecf3295b4c330c850501de0b0cc56c530ee60679ab5bf02c9e"
+    },
+    "sina": {
+      "previous": "e23410a5e4e9958ba577dfdbc8685ccf4b2afb19543eb00658dac77a7d03f8fe",
+      "replacement": "4d46e297a49ced1fc1073251dcb4c1192851695c7c79c18920ca3e67af430a14"
+    }
+  },
+  "config_digest": "347952fc2b165ed40718954c776a4c5fdfb158ff8d7180efba316a9c8351d8a3"
+}

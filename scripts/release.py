@@ -780,8 +780,23 @@ SINA_PINS = {
 }
 
 
+KOZMONAVT_TARGET = (
+    "9359e82369a256db92ca7d573644d16d4750dbd4107d3221362a9a457ab16d43",
+    "347952fc2b165ed40718954c776a4c5fdfb158ff8d7180efba316a9c8351d8a3",
+)
+KOZMONAVT_ROLLBACK = (KOZMONAVT_TARGET[0], SINA_TARGET[1])
+KOZMONAVT_ARTIFACT = "30237b7462081d7248f69aad4f56a9fc0b82920140c58e94e591c38f8a044e62"
+KOZMONAVT_PINS = {
+    KOZMONAVT_TARGET: "2e801d48ebf307d0326f4f2ffe448f831688532da776677ab2b3610c38a7daf4",
+    KOZMONAVT_ROLLBACK: "c302773a1ecea75766feb5e945219330facce26a4aa322f5a1ea0e70248a8c58",
+}
+
+
 def manifest_filename(binding):
     key = (binding.get("registry_digest"), binding.get("config_digest"))
+    if (key == KOZMONAVT_ROLLBACK and binding.get("artifact_digest") == KOZMONAVT_ARTIFACT
+            and binding.get("manifest_sha256") == KOZMONAVT_PINS[key]):
+        return "prior-supply.json"
     if (key == SINA_ROLLBACK and binding.get("artifact_digest") == SINA_ARTIFACT
             and binding.get("manifest_sha256") == SINA_PINS[key]):
         return "prior-supply.json"
@@ -806,6 +821,11 @@ def manifest_filename(binding):
 def reviewed_config_switch(previous, replacement):
     """Two pinned manifests share one installation and one immutable registry."""
     pair = tuple((item.get("registry_digest"), item.get("config_digest")) for item in (previous, replacement))
+    if set(pair) == {KOZMONAVT_TARGET, KOZMONAVT_ROLLBACK}:
+        if any(item.get("artifact_digest") != KOZMONAVT_ARTIFACT or item.get("manifest_sha256") != KOZMONAVT_PINS[key]
+               for item, key in zip((previous, replacement), pair)):
+            raise ReleaseError("unreviewed Kozmonavt configuration switch")
+        return True
     if set(pair) == {SINA_TARGET, SINA_ROLLBACK}:
         if any(item.get("artifact_digest") != SINA_ARTIFACT or item.get("manifest_sha256") != SINA_PINS[key]
                for item, key in zip((previous, replacement), pair)):
@@ -843,6 +863,12 @@ def reviewed_config_switch(previous, replacement):
 
 def reviewed_additions(previous, replacement):
     pair = tuple((item.get("registry_digest"), item["config_digest"]) for item in (previous, replacement))
+    if pair == (SINA_TARGET, KOZMONAVT_TARGET):
+        if (previous.get("artifact_digest") != SINA_ARTIFACT or previous.get("manifest_sha256") != SINA_PINS[SINA_TARGET]
+                or replacement.get("artifact_digest") != KOZMONAVT_ARTIFACT
+                or replacement.get("manifest_sha256") != KOZMONAVT_PINS[KOZMONAVT_TARGET]):
+            raise ReleaseError("unreviewed Kozmonavt installation")
+        return ("kozmonavt",)
     if pair == (FYND_TARGET, SINA_TARGET):
         if (replacement.get("artifact_digest") != SINA_ARTIFACT
                 or replacement.get("manifest_sha256") != SINA_PINS[SINA_TARGET]):
@@ -885,6 +911,10 @@ def verify_artifact_registry_transition(previous, replacement, source):
     if reviewed_config_switch(previous, replacement):
         return
     additions = reviewed_additions(previous, replacement)
+    # The native receipt lists changed modules before newly added identities.
+    # Only the new identity belongs in the settings overlay.
+    expected_changes = (("chinaso news", "sina", "kozmonavt") if additions == ("kozmonavt",)
+                        else additions)
     direct = not additions and chinaso_route_transition(previous, replacement)
     if previous["registry_digest"] == replacement["registry_digest"]:
         if additions:
@@ -912,7 +942,7 @@ def verify_artifact_registry_transition(previous, replacement, source):
                 or not isinstance(engines, list) or not engines
                 or any(type(engine) is not str for engine in engines)
                 or len(set(engines)) != len(engines)
-                or (additions and tuple(engines) != additions)
+                or (expected_changes and tuple(engines) != expected_changes)
                 or (direct and engines != ["chinaso news"])):
             raise ValueError("invalid native source revision receipt")
     except (ValueError, TypeError, KeyError):

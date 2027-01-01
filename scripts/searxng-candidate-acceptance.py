@@ -1,10 +1,11 @@
 """Exercise web and stock image adapters with synthetic responses only."""
 import unittest
+from unittest.mock import patch
 from urllib.parse import quote_plus
 from uuid import UUID
 
 from searx import settings
-from searx.engines import load_engine
+from searx.engines import engines, load_engine
 from searx.network.protected import GuardedResponse
 
 
@@ -81,6 +82,30 @@ CASES = {
 
 
 class CandidateTests(unittest.TestCase):
+    def test_yacy_general_and_images_share_the_configured_endpoint(self):
+        configs = {c["name"]: c for c in settings["engines"] if c["engine"] == "yacy"}
+        web = load_engine(dict(configs["yacy"], disabled=False))
+        images = load_engine(dict(configs["yacy images"], disabled=False))
+        asset = "https://example.org/picture.jpg"
+        with patch.dict(engines, {"yacy": web}):
+            for adapter, kind in ((web, "text"), (images, "image")):
+                with self.subTest(kind=kind):
+                    params = dict(pageno=2, language="zh-CN", method="GET")
+                    adapter.request(QUERY, params)
+                    self.assertEqual(params["method"], "GET")
+                    self.assertNotIn("curl_options", params)
+                    self.assertEqual(params["url"], "https://yacy.searchlab.eu/yacysearch.json?"
+                                     f"query={quote_plus(QUERY)}&startRecord=10&maximumRecords=10"
+                                     f"&contentdom={kind}&resource=global&lr=lang_zh")
+                    self.assertEqual(adapter.response(GuardedResponse(200, json={"channels": []})), [])
+                    item = dict(link=PAGE, title=QUERY, description="<b>Text</b>", image=asset)
+                    row, = adapter.response(GuardedResponse(200, json={"channels": [{"items": [item]}]}))
+                    self.assertEqual((row["url"], row["title"]), (PAGE, QUERY))
+                    if kind == "image":
+                        self.assertEqual((row["template"], row["img_src"]), ("images.html", asset))
+                    else:
+                        self.assertEqual(row["content"], "Text")
+
     def test_stock_image_adapters(self):
         thumb = "https://example.org/thumb.jpg"
         large = "https://example.org/large.jpg"

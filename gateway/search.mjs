@@ -142,9 +142,16 @@ export function newsQueryTerms(query) {
   return terms;
 }
 
+function compactHanPairs(phrase) {
+  if (!/^\p{Script=Han}{2,8}$/u.test(phrase)) return null;
+  const chars = [...phrase];
+  return [...new Set(chars.slice(1).map((char, index) => chars[index] + char))];
+}
+
 // A reference search can match individual characters of a longer entity name.
 // Keep the provider's order within each group and never promote another source.
 function rankHanReferences(results, phrase, filtered) {
+  const pairs = compactHanPairs(phrase);
   const titles = [], mentions = [], other = [];
   const kept = results.filter(row => {
     if (row.engine !== 'grokipedia') return true;
@@ -154,7 +161,13 @@ function rankHanReferences(results, phrase, filtered) {
       return false;
     } else if (title.includes(phrase)) titles.push(row);
     else if (row.content.includes(phrase)) mentions.push(row);
-    else other.push(row);
+    // Translated titles can have a matching snippet. Evaluate each field
+    // independently so a title suffix cannot join with a snippet prefix.
+    else if (pairs && ![title, row.content].some(text =>
+      pairs.filter(pair => text.includes(pair)).length * 2 >= pairs.length)) {
+      filtered.push({ url: row.url, reason: 'insufficient_reference_overlap' });
+      return false;
+    } else other.push(row);
     return true;
   });
   const references = [...titles, ...mentions, ...other];
@@ -166,9 +179,8 @@ function rankHanReferences(results, phrase, filtered) {
 // For short Han phrases require at least half the distinct adjacent pairs
 // in the title. Preserve other engines and the order of surviving rows.
 function filterFyndTitles(rows, phrase, filtered) {
-  if (!/^\p{Script=Han}{2,8}$/u.test(phrase)) return rows;
-  const chars = [...phrase];
-  const pairs = [...new Set(chars.slice(1).map((char, index) => chars[index] + char))];
+  const pairs = compactHanPairs(phrase);
+  if (!pairs) return rows;
   return rows.filter(row => {
     if (row.engine !== 'fynd') return true;
     // A templated advert can append the entire search phrase followed by

@@ -776,6 +776,40 @@ test('image dedup prefers a distinct source page regardless of order or snippet 
   }
 });
 
+test('protected image results require matching producer counts before deduplication', { timeout: 30000 }, async t => {
+  const hit = { engine: 'iconify', category: 'images', title: 'Home', url: 'https://example.org/home',
+    img_src: 'https://example.org/home.svg' };
+  const ok = engine('admitted', { engine: 'iconify', category: 'images', outcome: 'ok', result_count: 1 });
+  const spare = { ...ok, engine: 'uxwing', result_count: 4 };
+  let body;
+  const fixture = await searchFixture(t, () => body,
+    { WAG_SEARCH_REVIEWED_ONLY: '1', WAG_SEARCH_ENGINE_POOL_IMAGES: 'iconify,uxwing' });
+  const request = { query: 'home', categories: 'images' };
+  const invalid = [
+    [{ ...ok, outcome: 'empty', result_count: 0 }, [hit]],
+    [{ ...ok, category: 'general' }, [hit]],
+    [{ ...ok, deadline_exceeded: true }, [hit]],
+    [{ ...ok, result_count: null }, [hit]],
+    [{ ...ok, result_count: 0 }, [hit]],
+    [engine('skipped', { engine: 'iconify', category: 'images' }), [hit]],
+    [ok, [hit, hit]],
+  ];
+  for (const [producer, results] of invalid) {
+    body = { results, outbound_protection: summary('complete', [producer, spare]) };
+    const reply = await fixture.search(request);
+    assert.equal(reply.isError, true);
+    assert.equal(reply.structuredContent.blocked_reason, 'provenance_error');
+    assert.equal(reply.structuredContent.retryable, false);
+    assert.equal(reply.structuredContent.results, undefined);
+  }
+  const timeout = { ...spare, outcome: 'timeout', result_count: null };
+  body = { results: [hit], outbound_protection: summary('partial', [ok, timeout]) };
+  const partial = await fixture.search(request);
+  assert.equal(partial.structuredContent.degraded, true);
+  assert.equal(partial.structuredContent.results[0].image_url, hit.img_src);
+  assert.equal(fixture.calls(), invalid.length + 1);
+});
+
 test('web_search returns safe structured image URLs for image-category results', { timeout: 30000 }, async t => {
   const requests = [];
   const item = { title: 'Fixture image', url: 'https://images.example/item/1',

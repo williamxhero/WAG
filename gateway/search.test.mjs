@@ -62,6 +62,17 @@ test('empty image recall distinguishes admission, evidence and discarded candida
   const hit = await search([ok], [{ ...row, img_src: 'https://example.org/image.png' }]);
   assert.equal(hit.results.length, 1);
   assert.equal(Object.hasOwn(hit, 'zero_result_reason'), false);
+  const image = { ...row, img_src: 'https://example.org/image.png' };
+  const deduped = await search([{ ...ok, result_count: 3 }], [image, image]);
+  assert.equal(deduped.image_counts.duplicates, 1);
+  assert.equal(deduped.results.length, 1);
+  const timeout = { category: 'images', status: 'admitted', outcome: 'timeout' };
+  await assert.rejects(searchSearxng({
+    baseUrl: 'http://searxng.test', input: { query: 'museum', categories: 'images' },
+    enginePools: { images: ['bing', 'iconify'] }, engineHealth: createEngineHealth(),
+    fetchImpl: async () => Response.json({ results: [image], outbound_protection: nativeStatus('partial',
+      [timeout, { ...ok, category: 'images', engine: 'iconify' }]) }),
+  }), { kind: 'outbound_protection_refused', blockedReason: 'provenance_error', retryable: false });
 });
 
 test('empty relaxed recall preserves evidence of first-attempt failures', async () => {

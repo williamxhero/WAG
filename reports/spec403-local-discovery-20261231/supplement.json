@@ -46,5 +46,6 @@
   {"engine": "fastbot", "status": 403},
   {"engine": "fynd", "status": 200, "elapsed": 2.103, "results": 10, "unresponsive": [], "sources": ["fynd"]},
   {"engine": "reloado", "status": 200, "elapsed": 1.665, "unresponsive": [["reloado", "parsing error"]]},
-  {"engine":"fireball","stage":"setup","utc":"2027-01-01T20:46:39.080402+00:00","status":403,"elapsed":0.667,"sha256":"b28f8414e44f1f27b9e2d64371040b4006bf3eabbc253bb1b3eca02b832e7de0"}
+  {"engine":"fireball","stage":"setup","utc":"2027-01-01T20:46:39.080402+00:00","status":403,"elapsed":0.667,"sha256":"b28f8414e44f1f27b9e2d64371040b4006bf3eabbc253bb1b3eca02b832e7de0"},
+  {"engine":"sogou","utc":"2027-01-01T21:41:19.803853+00:00","status":302,"elapsed":0.361,"unresponsive":[["sogou","CAPTCHA"]]}
 ]

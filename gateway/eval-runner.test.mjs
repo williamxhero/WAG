@@ -236,7 +236,8 @@ test('public readiness degradation degrades the run instead of failing a healthy
     // core is healthy, so this must not turn acceptance red - only degraded.
     response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({
       ok: false, core_ok: true, public_connectivity_ok: false, status: 'degraded',
-      dependencies: [{ name: 'searxng', scope: 'public_connectivity', ok: false, result_count: 0, error: { kind: 'search_empty', message: 'all engines blocked' } }],
+      dependencies: [{ name: 'searxng_search', scope: 'public_connectivity', ok: false, status: 'degraded',
+        result_count: 0, responsive_engine_count: 0, diagnostic: 'untrusted-diagnostic' }],
     }));
     return true;
   });
@@ -247,6 +248,9 @@ test('public readiness degradation degrades the run instead of failing a healthy
   const publicCase = report.cases.find(item => item.id === 'gateway-public');
   assert.equal(publicCase.status, 'failed');
   assert.equal(publicCase.dimension, 'connectivity');
+  assert.equal(f.requests.filter(request => request.url === '/readyz').length, 1);
+  assert.equal(publicCase.quality.checks[0].search_diagnostic, 'no_responsive_engines');
+  assert.ok(!JSON.stringify(report).includes('untrusted-diagnostic'));
   assert.ok(report.reasons.some(reason => reason.gate === 'connectivity' && reason.case_ids.includes('gateway-public')));
 });
 

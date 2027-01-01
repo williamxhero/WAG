@@ -390,6 +390,7 @@ test('readiness maps existing evidence and drops cached passes at evidence expir
   const expired = await read();
   assert.equal(expired.checked_at, new Date(wall).toISOString());
   assert.equal(expired.core_ok, true);
+  assert.equal(expired.dependencies[2].diagnostic, 'evidence_expired');
   assert.equal(expired.ok, false);
   assert.deepEqual(expired.dependencies.slice(2).map(({ status }) => status), ['unknown', 'unknown']);
   assert.ok(expired.dependencies.slice(2).every(item => item.lookup_reason === 'evidence_expired'));
@@ -405,6 +406,8 @@ test('readiness retains known zero hits and drops counts once evidence expires',
   assert.equal(result.ok, false);
   const [, , search, egress] = result.dependencies;
   assert.equal(search.reason, 'empty');
+  assert.equal(search.diagnostic, 'empty_with_responses');
+  assert.ok(!('diagnostic' in egress));
   assert.equal(search.result_count, 0);
   assert.equal(search.responsive_engine_count, 1);
   assert.equal(egress.reason, 'connect_failed');
@@ -413,6 +416,27 @@ test('readiness retains known zero hits and drops counts once evidence expires',
     assert.equal(dependency.public_unknown, true);
     for (const key of ['result_count', 'responsive_engine_count', 'reason']) assert.ok(!(key in dependency));
   }
+});
+
+test('search diagnostics preserve failed gates and never start provider probes', async t => {
+  const { read, set, counts } = await readinessFixture(t, { config: { cacheMs: 0 }, state: { config: protectedConfig } });
+  assert.equal((await read()).dependencies[2].diagnostic, 'evidence_unknown');
+  for (const [status, reason, result_count, responsive_engine_count, expected] of [
+    ['degraded', 'empty', 0, 0, 'no_responsive_engines'],
+    ['degraded', 'empty', 0, 2, 'empty_with_responses'],
+    ['degraded', 'quality_failed', 3, 1, 'insufficient_responsive_engines'],
+    ['degraded', 'quality_failed', 3, 2, 'quality_failed'],
+    ['degraded', 'operation_failed', null, null, 'operation_failed'],
+    ['refused', 'cooldown', null, null, 'refused'],
+  ]) {
+    set({ evidence: { ...identity, age_s: 1, search: { status, reason, result_count, responsive_engine_count },
+      egress: { status: 'passed' } } });
+    const result = await read();
+    assert.equal(result.dependencies[2].diagnostic, expected);
+    assert.equal(result.public_connectivity_ok, false);
+    assert.equal(result.core_ok, true);
+  }
+  assert.equal(counts.search, 0);
 });
 
 test('readiness preserves the difference between refusal and unobserved egress', async t => {

@@ -26,6 +26,7 @@ function readinessBody(mode = 'healthy') {
     Object.assign(crawler, { ok: false, error: { kind: 'crawler_uninitialized', message: 'crawler starting' } });
   }
   if (['public', 'zero-hit', 'expired', 'expired-counts', 'expired-reason'].includes(mode)) {
+    Object.assign(body.dependencies[0], { general_default_count: 1, release_minimum_engines: 2 });
     Object.assign(body, { ok: false, public_connectivity_ok: false, status: 'degraded' });
     Object.assign(search, mode === 'zero-hit'
       ? { ok: false, status: 'degraded', reason: 'empty', result_count: 0, responsive_engine_count: 1 }
@@ -367,6 +368,9 @@ test('shell preserves healthy core versus degraded public deployment outcomes', 
   const core = await run('public', ['--core-only']);
   assert.equal(core.code, 0, core.stderr);
   assert.equal(core.lines.find(line => line.layer === 'gateway-ready').public_connectivity_ok, false);
+  const config = core.lines.find(line => line.layer === 'gateway-ready').dependencies[0];
+  assert.equal(config.general_default_count, 1);
+  assert.equal(config.release_minimum_engines, 2);
   const full = await run('public');
   assert.equal(full.code, 1);
   assert.equal(full.lines.find(line => line.layer === 'gateway-ready').error.kind, 'public_connectivity');

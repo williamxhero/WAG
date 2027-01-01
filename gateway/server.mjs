@@ -18,7 +18,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createMcpExpressApp } from '@modelcontextprotocol/sdk/server/express.js';
 import * as z from 'zod/v4';
 import { extractPageEvidence, prependPublishedEvidence, normalizeUrlForDedup } from './evidence-metadata.mjs';
-import { searchSearxng } from './search.mjs';
+import { generalDefaultCount, searchSearxng } from './search.mjs';
 import { createSearchProviderRuntime } from './provider-routing.mjs';
 import { evaluateIndexedEvidence, verifiedHostAudit } from './spec82-evidence.mjs';
 import { boundScienceNetPlaceholder } from './spec82-page-identity.mjs';
@@ -95,6 +95,7 @@ const protectionState = (protectionManifest || manifestDigest) ? createOutboundP
   pythonPath: process.env.SEARXNG_PYTHON,
 }) : undefined;
 const getReadiness = createReadiness({
+  generalDefaultCount,
   searxUrl: cfg.searxUrl, crawlUrl: cfg.crawlUrl, crawlToken: cfg.crawlToken,
   probeTimeoutMs: cfg.probeTimeoutMs,
   protectionState,

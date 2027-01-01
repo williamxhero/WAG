@@ -7,6 +7,7 @@ const parent = path.dirname(moduleDirectory);
 const installationRoot = path.basename(parent) === 'runtime' ? path.dirname(parent) : parent;
 const CLI = path.join(installationRoot, 'scripts', 'searxng-protection-state.py');
 const CONTRACT = 'wag.outbound.v2';
+export const RELEASE_MINIMUM_ENGINES = 2;
 const VERSION = 2;
 const MAX_OUTPUT = 16 * 1024;
 const MAX_TIMEOUT = 1000;
@@ -77,7 +78,7 @@ function validEvidence(value, descriptor) {
     && (value.search.reason === null || NATIVE_REASONS.has(value.search.reason)
       || ['empty', 'quality_failed', 'public_not_checked', 'operation_failed'].includes(value.search.reason))
     && (value.search.status !== 'passed' || (value.search.reason === null && value.search.result_count > 0
-      && value.search.responsive_engine_count >= 2 && value.search.protection_status === 'complete'
+      && value.search.responsive_engine_count >= RELEASE_MINIMUM_ENGINES && value.search.protection_status === 'complete'
       && hex(value.search.quality_evidence_digest, 64)));
 }
 

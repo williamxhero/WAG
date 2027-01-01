@@ -39,12 +39,19 @@ export function publicationDateCoverage(results) {
   const rows = Array.isArray(results) ? results : [];
   const publishedAt = rows.filter(item => typeof item?.published_at === 'string' && item.published_at).length;
   const publishedOn = rows.filter(item => typeof item?.published_on === 'string' && item.published_on).length;
+  const searchEngineClaims = rows.filter(item => Array.isArray(item?.temporal_evidence)
+    && item.temporal_evidence.some(evidence => evidence?.kind === 'published_at'
+      && typeof evidence?.source === 'string' && evidence.source.startsWith('searxng.result.'))).length;
+  const pageVerified = rows.filter(item => item?.spec82_evidence?.status === 'verified'
+    && ['E1', 'E2'].includes(item.spec82_evidence.evidence_level)).length;
   return {
     total: rows.length,
     published_at: publishedAt,
     published_on: publishedOn,
     any_date: rows.filter(item => (typeof item?.published_at === 'string' && item.published_at)
       || (typeof item?.published_on === 'string' && item.published_on)).length,
+    search_engine_claims: searchEngineClaims,
+    page_verified: pageVerified,
   };
 }
 

@@ -1,4 +1,5 @@
 [
+  {"engine":"searchch","utc":"2027-01-01T04:14:32.991958+00:00","status":204,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","elapsed":0.957},
   {"engine":"xonaly","utc":"2027-01-01T03:53:36.548327+00:00","error":"ConnectTimeout"},
   {"engine":"abcnyheter","utc":"2027-01-01T02:56:17.556475+00:00","status":200,"sha256":"7e4dac599aa950135d18e500fbb96b02e03a4c59432d4aa3bd76b06ce97f0c5c","elapsed":3.845,"results":10,"hosts":7,"matching_titles":10,"domain_hits":5,"domain_ranks":[1,2,4,5,6],"sources":["abcnyheter"],"unresponsive":[]},
   {"engine":"searchmysite","utc":"2027-01-01T02:19:24.821747+00:00","status":403,"sha256":"985644ad3c005b4ab127f41898669776f5e225688366d0fc22b8b4482a122622","elapsed":0.506},

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expectedSearchHostname, searchQualityChecks } from './eval-case.mjs';
-import { isReleaseId, parseSearchProtection, responsiveEngineCount } from './outbound-protection.mjs';
+import { isReleaseId, parseSearchProtection, responsiveEngineCount, RELEASE_MINIMUM_ENGINES } from './outbound-protection.mjs';
 
 const MAX_RESPONSE = 2 * 1024 * 1024;
 const MAX_OUTPUT = 1024 * 1024;
@@ -70,7 +70,7 @@ async function run({ endpoint, releaseId, manifestProof, expected, budgetMs, sea
         || !Array.isArray(payload.results) || payload.results.length > 20) throw new Error();
     const checks = searchQualityChecks(payload, search.expected_domain);
     const count = payload.results.length;
-    const passed = status === 'complete' && responsive >= 2 && checks.every(check => check.passed);
+    const passed = status === 'complete' && responsive >= RELEASE_MINIMUM_ENGINES && checks.every(check => check.passed);
     return { payload, total_ms: Math.round(performance.now() - started),
       search: { status: passed ? 'passed' : 'degraded', result_count: count, responsive_engine_count: responsive,
         protection_status: status, reason: passed ? null : count === 0 ? 'empty' : 'quality_failed' } };

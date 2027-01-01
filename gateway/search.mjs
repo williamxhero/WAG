@@ -13,6 +13,14 @@ const searchParameters = ['categories', 'engines', 'language'];
 // across restarts in the configured directory, independently of the native ledger.
 const defaultEngineHealth = createEngineHealth(enginePoolConfig());
 
+// This is a local routing bound, never a count of responsive providers.
+export function generalDefaultCount(inventory, config = enginePoolConfig(), health = defaultEngineHealth) {
+  if (!config.reviewedOnly) return undefined;
+  const names = new Set(inventory.map(engine => engine.name));
+  const selection = applyEnginePool({ layer: 'general', pools: { general: config.defaultGeneral }, health });
+  return selection?.engines.filter(name => names.has(name)).length ?? 0;
+}
+
 export function buildSearchParams(input, { relaxed = false } = {}) {
   const params = new URLSearchParams({ q: input.query, format: 'json' });
   for (const key of searchParameters) if (input[key]) params.set(key, input[key]);

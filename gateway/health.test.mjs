@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createReadiness } from './readiness.mjs';
+import { generalDefaultCount } from './search.mjs';
+import { createEngineHealth, enginePoolConfig } from './engine-health.mjs';
 import { waitForListening } from './test-fixtures/wait-for-listening.mjs';
 import { listenHttp, reserveHttpPort } from './fixtures/safe-listen.mjs';
 
@@ -315,6 +317,30 @@ async function readinessFixture(t, options = {}) {
   });
   return { read, counts, set: change => { state = { ...state, ...change }; } };
 }
+
+test('readiness separates reviewed default capacity from observed responses without a search', async t => {
+  const config = enginePoolConfig({ WAG_SEARCH_REVIEWED_ONLY: '1',
+    WAG_SEARCH_ENGINE_POOL_GENERAL: 's1search,yandex,fynd', WAG_SEARCH_EXPLICIT_GENERAL: 'grokipedia' });
+  const health = createEngineHealth(config);
+  const inventory = ['s1search', 's1search', 'yandex', 'grokipedia'].map(name => ({ name, categories: ['general'] }));
+  const { read, counts } = await readinessFixture(t, {
+    state: { config: { ...validConfig, engines: inventory } },
+    config: { cacheMs: 0, generalDefaultCount: engines => generalDefaultCount(engines, config, health) },
+  });
+  for (const [excluded, expected] of [[null, 2], ['yandex', 1], ['s1search', 0]]) {
+    if (excluded) health.recordFailure(excluded, 'timeout');
+    const result = await read();
+    const [native, , search] = result.dependencies;
+    assert.equal(native.general_default_count, expected);
+    assert.equal(native.release_minimum_engines, 2);
+    assert.equal(search.responsive_engine_count, undefined);
+    assert.equal(result.public_connectivity_ok, false);
+    assert.equal(result.core_ok, true);
+    assert.equal(counts.search, 0);
+    assert.ok(!JSON.stringify(result).includes('s1search'));
+  }
+  assert.equal(generalDefaultCount(inventory, enginePoolConfig({}), health), undefined);
+});
 
 test('readiness rejects malformed config, including a 200 error page', async t => {
   for (const config of [null, {}, { categories: 'invalid' }, { categories: {} },

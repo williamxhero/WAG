@@ -145,15 +145,20 @@ export function newsQueryTerms(query) {
 // Keep the provider's order within each group and never promote another source.
 function rankHanReferences(results, phrase, filtered) {
   const titles = [], mentions = [], other = [];
-  for (const row of results) {
+  const kept = results.filter(row => {
+    if (row.engine !== 'grokipedia') return true;
     const title = String(row.title ?? '').trim();
     if (/^\p{Script=Han}\s*\((?:kanji|hanzi|chinese character)\)$/iu.test(title)) {
       filtered.push({ url: row.url, reason: 'single_character_entry' });
+      return false;
     } else if (title.includes(phrase)) titles.push(row);
     else if (row.content.includes(phrase)) mentions.push(row);
     else other.push(row);
-  }
-  return [...titles, ...mentions, ...other];
+    return true;
+  });
+  const references = [...titles, ...mentions, ...other];
+  let index = 0;
+  return kept.map(row => row.engine === 'grokipedia' ? references[index++] : row);
 }
 
 // Fynd snippets can quote an unrelated page containing the entire query.
@@ -670,13 +675,13 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   const strictPageEvidence = pageOnly && (strictWindow || verifiedParams !== null);
   const newsEnabled = normalizedNewsMode !== 'off';
   const ranked = newsEnabled ? rankNewsResults(results, input.query) : null;
-  const referenceOnly = filterEnabled && !newsEnabled && layer === 'general' && !strictWindow &&
-    selected.size === 1 && selected.has('grokipedia') && /^\p{Script=Han}{2,}$/u.test(input.query.trim()) &&
-    results.every(row => row.engine === 'grokipedia');
+  const rankReferences = filterEnabled && !newsEnabled && layer === 'general' && !strictWindow &&
+    selected.has('grokipedia') && /^\p{Script=Han}{2,}$/u.test(input.query.trim()) &&
+    (selected.size === 1 || results.some(row => row.engine === 'grokipedia'));
   const checkFynd = filterEnabled && !newsEnabled && layer === 'general' && results.some(row => row.engine === 'fynd');
   const reviewedResults = checkFynd ? filterFyndTitles(results, input.query.trim(), filtered) : results;
   const fyndFiltered = reviewedResults.length !== results.length;
-  let verifiedResults = referenceOnly ? rankHanReferences(results, input.query.trim(), filtered) : ranked ?? reviewedResults;
+  let verifiedResults = rankReferences ? rankHanReferences(reviewedResults, input.query.trim(), filtered) : ranked ?? reviewedResults;
   let newsVerification = null;
   if (verifiedParams && !pageOnly) {
     const verifiedNow = typeof now === 'function' ? now() : now;
@@ -767,7 +772,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
     : null;
   const cooldownSnapshot = enginePoolField ? engineHealth.snapshot(healthNow()) : null;
 
-  let routeCandidates = referenceOnly || fyndFiltered ? verifiedResults : ranked ?? filteredResults;
+  let routeCandidates = rankReferences || fyndFiltered ? verifiedResults : ranked ?? filteredResults;
   let routeReader = stopped ? undefined : verifyPage;
   let routeSourceFailures = [];
   if (pageOnly && verifiedParams) {
@@ -835,7 +840,7 @@ export async function searchSearxng({ baseUrl, input, fetchImpl = globalThis.fet
   }
   return {
     results: verifiedResults,
-    number_of_results: partial || images || referenceOnly || fyndFiltered ? verifiedResults.length : body.number_of_results ?? results.length,
+    number_of_results: partial || images || rankReferences || fyndFiltered ? verifiedResults.length : body.number_of_results ?? results.length,
     ...(images ? { image_counts: {
       received: Array.isArray(body.results) ? body.results.length : 0,
       selected: candidates.length, ...counts, filtered: filtered.length, returned: verifiedResults.length,

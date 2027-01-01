@@ -1,4 +1,5 @@
 """Exercise web, news and stock image adapters with synthetic responses only."""
+import json
 import unittest
 from unittest.mock import patch
 from urllib.parse import quote_plus
@@ -82,6 +83,22 @@ CASES = {
 
 
 class CandidateTests(unittest.TestCase):
+    def test_sogou_image_state_without_trailing_semicolon(self):
+        config = next(c for c in settings["engines"] if c["name"] == "sogou images")
+        adapter = load_engine(dict(config, disabled=False, inactive=False))
+        params = dict(pageno=1, method="GET")
+        adapter.request(QUERY, params)
+        self.assertEqual(params, dict(pageno=1, method="GET",
+                                      url=f"https://pic.sogou.com/pics?query={quote_plus(QUERY)}&start=0"))
+        card = dict(title=QUERY + " };", url=PAGE, oriPicUrl=PAGE + ".jpg", thumbUrl=PAGE + "-sm.jpg")
+        state = json.dumps({"searchList": {"searchList": [card]}})
+        body = "<script>window.__INITIAL_STATE__=" + state + "</script>"
+        row, = adapter.response(GuardedResponse(200, text=body))
+        self.assertEqual((row["title"], row["url"], row["img_src"], row["thumbnail_src"]),
+                         (card["title"], PAGE, card["oriPicUrl"], card["thumbUrl"]))
+        with self.assertRaises(ValueError):
+            adapter.response(GuardedResponse(200, text="<html></html>"))
+
     def test_day_news_requests_and_publication_precision(self):
         def adapter(name):
             config = next(row for row in settings["engines"] if row["name"] == name)

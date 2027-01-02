@@ -9,11 +9,11 @@ import subprocess
 import tempfile
 import zipfile
 
-OLD = Path('/opt/wag-searxng/artifacts/15a576ef52e614950348bbfe60179d3d6087e15523d9524c88ea91de68418b43')
-WHEEL = Path('/tmp/searxng-2026.12.21+79f06b3-py3-none-any.whl')
-ARTIFACTS = Path('/opt/wag-searxng/artifacts')
-FORK = '79f06b3fac515cba1df5f433ed802b5adf61953a'
-WHEEL_SHA = '6ef70c0d30819be89512f3be7994a2ac624af413af9c2200644582b46d994661'
+OLD = Path(__file__).resolve().parent / Path('artifacts/old-15a/15a576ef52e614950348bbfe60179d3d6087e15523d9524c88ea91de68418b43')
+WHEEL = Path(__file__).resolve().parent / Path('artifacts/a-registry-wheel5/searxng-2026.12.23+bfc686db1-py3-none-any.whl')
+ARTIFACTS = Path(__file__).resolve().parent / Path('artifacts')
+FORK = '0622c22aa465256fae72df2591e5f6ff7f83ea94'
+WHEEL_SHA = '9201bff1268933781a27592fdbe6b106ed634608a151ec9b460e6ed81118361b'
 
 def sha256(path):
     h = hashlib.sha256()
@@ -123,11 +123,11 @@ with tempfile.TemporaryDirectory(prefix='wag-artifact-') as td:
     wheel_path = patched_wheel
     d = json.loads((OLD / 'review.json').read_text())
     d['fork_commit'] = FORK
-    d['distributions']['searxng'] = '2026.12.21+79f06b3'
+    d['distributions']['searxng'] = '2026.12.23+bfc686db1'
     for key in list(d['wheels']):
         if key.startswith('searxng-'):
             del d['wheels'][key]
-    d['wheels']['searxng-2026.12.21+79f06b3-py3-none-any.whl'] = sha256(wheel_path)
+    d['wheels']['searxng-2026.12.23+bfc686db1-py3-none-any.whl'] = sha256(wheel_path)
     files = {}
     for rel in d['files']:
         if rel.startswith('searxng-'):
@@ -136,10 +136,10 @@ with tempfile.TemporaryDirectory(prefix='wag-artifact-') as td:
         if not path.is_file():
             raise SystemExit(f'missing expected installed file {rel}')
         files[rel] = sha256(path)
-    for path in sorted(root.glob('searxng-2026.12.21+79f06b3.dist-info/*')):
+    for path in sorted(root.glob('searxng-2026.12.23+bfc686db1.dist-info/*')):
         if path.name in {'INSTALLER', 'REQUESTED', 'direct_url.json', 'RECORD'}:
             files[str(path.relative_to(root))] = sha256(path)
-    wheel_relative = 'review_wheels/searxng-2026.12.21+79f06b3-py3-none-any.whl'
+    wheel_relative = 'review_wheels/searxng-2026.12.23+bfc686db1-py3-none-any.whl'
     files[wheel_relative] = sha256(wheel_path)
     d['files'] = dict(sorted(files.items()))
     d['module_root'] = str(ARTIFACTS / 'PLACEHOLDER' / 'runtime' / 'lib' / 'python3.12' / 'site-packages')
@@ -147,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix='wag-artifact-') as td:
     digest = hashlib.sha256(json.dumps({k: d[k] for k in keys}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
     d['artifact_digest'] = digest
     d['module_root'] = str(ARTIFACTS / digest / 'runtime' / 'lib' / 'python3.12' / 'site-packages')
-    out = Path('/tmp') / f'wag-artifact-{digest}'
+    out = ARTIFACTS / digest
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(Path(td) / 'runtime', out / 'runtime')

@@ -50,3 +50,31 @@ secrets/
 .DS_Store
 Thumbs.db
 !reports/spec82-upstream-20261225/receipt-06c57d66c.json
+
+# Local QMD state and issue exports
+/.qmd/*.sqlite
+/.qmd/*.sqlite-*
+/.qmd/init-state.json
+/.audit-issue-*.json
+/.audit-now-*.json
+/.tmp-issue-*.json
+/.tmp-ci-diagnose/
+/.tmp-ci-diagnose.zip
+
+# Test output and local interpreter files
+/tmp/wag*-evidence-*/
+/tmp/wag*-acceptance-*/
+/gateway/test-*.log
+/gateway/test-output*.txt
+/gateway/test-results.txt
+/gateway/*.bak-*
+/gateway/*.b2-backup
+/pyvenv.cfg
+/lib/python*/site-packages/
+
+# Target-specific probe configuration and manifests
+/route-probe-*-settings.yml
+/route-probe-settings.yml
+/route-probe-proxy-map.yml
+/target-manifest.json
+/target-protection-artifact.json
